@@ -1,0 +1,109 @@
+#usda 1.0
+(
+    defaultPrim = "Lens"
+    doc = """Five small glowing balls, 1, 1.5, 2, 4 and 8 meters away, seen through an 85 mm lens at f/1.4 that is sharp
+at 2 meters.
+
+Needs no Cycles, the answer is known. A point at distance d turns into a disc with a radius of
+(0.085 / 1.4 / 2) * |1/d - 1/2|, measured in a plane one meter from the lens. At 960 pixels wide that is
+34.4, 11.5, 0, 17.2 and 25.8 pixels. Each ball adds 4.5 pixels of its own.
+
+Look for: round discs, evenly bright, with a clean edge."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Lens"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 0.85
+        float focusDistance = 2
+        float fStop = 1.4
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "At_1m" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Lens/Glow>
+        float3 xformOp:scale = (0.002, 0.002, 0.002)
+        double3 xformOp:translate = (-0.16, 0, -1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "At_1_5m" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Lens/Glow>
+        float3 xformOp:scale = (0.003, 0.003, 0.003)
+        double3 xformOp:translate = (-0.12, 0, -1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "At_2m" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Lens/Glow>
+        float3 xformOp:scale = (0.004, 0.004, 0.004)
+        double3 xformOp:translate = (0, 0, -2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "At_4m" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Lens/Glow>
+        float3 xformOp:scale = (0.008, 0.008, 0.008)
+        double3 xformOp:translate = (0.32, 0, -4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "At_8m" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Lens/Glow>
+        float3 xformOp:scale = (0.016, 0.016, 0.016)
+        double3 xformOp:translate = (1.28, 0, -8)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Material "Glow"
+    {
+        token outputs:surface.connect = <Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor = (50, 50, 50)
+            color3f inputs:specularColor = (0, 0, 0)
+            int inputs:useSpecularWorkflow = 1
+            token outputs:surface
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Lens/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

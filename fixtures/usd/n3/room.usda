@@ -1,0 +1,141 @@
+#usda 1.0
+(
+    defaultPrim = "Room"
+    doc = """A room, open at the front. Gray walls, the left one red. One square light in the ceiling, one box
+placed twice.
+
+The first picture to compare with Cycles. No materials: a surface without one is matte and
+takes its display color.
+
+Look for: soft shadows, red light on the left sides, and the light itself as an even white square."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Room"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.35
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 1, 4.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def RectLight "Light"
+    {
+        float inputs:height = 0.6
+        float inputs:intensity = 16
+        float inputs:width = 0.6
+        float xformOp:rotateX = -90
+        double3 xformOp:translate = (0, 1.99, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def Xform "Walls"
+    {
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)] (
+            interpolation = "constant"
+        )
+
+        def "Floor" (
+            references = @./shapes.usda@</Card>
+        )
+        {
+            float xformOp:rotateX = -90
+            float3 xformOp:scale = (3.6, 2.4, 1)
+            uniform token[] xformOpOrder = ["xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def "Ceiling" (
+            references = @./shapes.usda@</Card>
+        )
+        {
+            float xformOp:rotateX = 90
+            float3 xformOp:scale = (3.6, 2.4, 1)
+            double3 xformOp:translate = (0, 2, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+        }
+
+        def "Back" (
+            references = @./shapes.usda@</Card>
+        )
+        {
+            float3 xformOp:scale = (3.6, 2, 1)
+            double3 xformOp:translate = (0, 1, -1.2)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def "Left" (
+            references = @./shapes.usda@</Card>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.6, 0.06, 0.05)] (
+                interpolation = "constant"
+            )
+            float xformOp:rotateY = 90
+            float3 xformOp:scale = (2.4, 2, 1)
+            double3 xformOp:translate = (-1.8, 1, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+        }
+
+        def "Right" (
+            references = @./shapes.usda@</Card>
+        )
+        {
+            float xformOp:rotateY = -90
+            float3 xformOp:scale = (2.4, 2, 1)
+            double3 xformOp:translate = (1.8, 1, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+        }
+    }
+
+    def Xform "TallBox" (
+        instanceable = true
+        references = </Shared/Box>
+    )
+    {
+        float xformOp:rotateY = 17
+        float3 xformOp:scale = (0.6, 1.2, 0.6)
+        double3 xformOp:translate = (-0.6, 0.6, -0.35)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+    }
+
+    def Xform "ShortBox" (
+        instanceable = true
+        references = </Shared/Box>
+    )
+    {
+        float xformOp:rotateY = -17
+        float3 xformOp:scale = (0.6, 0.6, 0.6)
+        double3 xformOp:translate = (0.6, 0.3, 0.35)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+    }
+}
+
+class "Shared"
+{
+    def Xform "Box"
+    {
+        def "Mesh" (
+            references = @./shapes.usda@</Box>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)] (
+                interpolation = "constant"
+            )
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Room/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

@@ -1,0 +1,166 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """Five balls of glass without any color, from clear to fully frosted, under a sky that is equally bright
+everywhere.
+
+Needs no Cycles, the answer is known: every pixel is 0.5 and no ball can be seen."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.5
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 0, 8.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.5
+    }
+
+    def "Ball_000" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Glass_000>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-2.32, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Ball_010" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Glass_010>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-1.16, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Ball_030" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Glass_030>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Ball_060" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Glass_060>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (1.16, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Ball_100" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Glass_100>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (2.32, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Glass_000"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Glass_010"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0.1
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Glass_030"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0.3
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Glass_060"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 0.6
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Glass_100"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.5
+                float inputs:specular_roughness = 1
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

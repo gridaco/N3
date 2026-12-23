@@ -1,0 +1,1310 @@
+{
+  "sources": [
+    {
+      "folder": "usd-wg",
+      "source": "https://github.com/usd-wg/assets",
+      "commit": "091bb5c6f8eb665ad4cf9d6c10025cecc07eda88",
+      "downloaded": "2026-12-24",
+      "license": "Apache-2.0; TextureCoordinateTest CC-BY-4.0; TextureTransformTest and RoughnessTest CC0-1.0",
+      "files": [
+        {
+          "path": "LICENSE",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+        },
+        {
+          "path": "docs/PrimvarInterpolation/primvar_interpolation.usda",
+          "bytes": 4237,
+          "sha256": "30912a91e0fbe30c14d15594f0c039bfcb08c7d298dc15446131bdafae463a4b"
+        },
+        {
+          "path": "test_assets/RoughnessTest/RoughnessTest.usdz",
+          "bytes": 61906,
+          "sha256": "f6ac0114409e6acf8be94d481c5399a8f674fb05baa0faf241770d4fb00ffacf"
+        },
+        {
+          "path": "test_assets/RoughnessTest/readme.md",
+          "bytes": 1548,
+          "sha256": "db130efdddf8c4a7477c675216c817df7c1ecea6b43e7166fa737158897e4eb5"
+        },
+        {
+          "path": "test_assets/TextureCoordinateTest/README.md",
+          "bytes": 3258,
+          "sha256": "d68f9152b1b8821347e247365540c08427e8d1291437279eeda18aef9648d08b"
+        },
+        {
+          "path": "test_assets/TextureCoordinateTest/TextureCoordinateTemplate.png",
+          "bytes": 7284,
+          "sha256": "07728c817d1f3d0b86d1fcc4610ed5ae4cf5064cb7f245bb891e84fb95fe28c8"
+        },
+        {
+          "path": "test_assets/TextureCoordinateTest/TextureCoordinateTest.usda",
+          "bytes": 18039,
+          "sha256": "cfb170f1f7bbb5f91452977135aeac80b0f7e5c04153528da32426c4883a6155"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/_scene.usda",
+          "bytes": 3496,
+          "sha256": "4d0f09873421cac603efdd1b4142a00c12c75604d5791979a2ffcb54026fe01a"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/all_files.usda",
+          "bytes": 2524,
+          "sha256": "2ebda840596103d731057515f80e6573f594101981d6c7403f6067c88fd52911"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/jpeg_cmyk_8-bit.jpg",
+          "bytes": 647385,
+          "sha256": "af83e9c6070eae867538dd32677b97e512dbf78e12eba9441e4ec9a659bd0fd8"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/jpeg_cmyk_8-bit.usda",
+          "bytes": 612,
+          "sha256": "ca78be8107ef936966f51d7231a50c069cb3a69957c230abd26ed6074cab1679"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/jpeg_grayscale_8-bit.jpg",
+          "bytes": 32287,
+          "sha256": "a041a6aa478a5b4633171cdfd7d8cbe18acad62f1a362efdff9b338d305379d5"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/jpeg_grayscale_8-bit.usda",
+          "bytes": 622,
+          "sha256": "199eb1edff5fba6c82345b90b3c63fe8ecaf953e86d209de0e13b9421e562b91"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/jpeg_rgb_8-bit.jpg",
+          "bytes": 79011,
+          "sha256": "5b471aaea32d4f4d8bc7c5c75d9bc8117ba60554601349c38cf6df3ccc04950f"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/jpeg_rgb_8-bit.usda",
+          "bytes": 610,
+          "sha256": "00fe8bc92007e0aaddf88939c2326d14aa343d2f6d9065c8b071297f818b7a04"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_grayscale_16-bit.png",
+          "bytes": 119651,
+          "sha256": "eb3a9f3f39b732599ac7b7f374beb9bdd2d2ad50e9dd19aff68dc3f30d242e03"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_grayscale_16-bit.usda",
+          "bytes": 622,
+          "sha256": "64b80d647770dd0c6d881ec89fa8409490231d3a9f1a61bd4e39ea30145e151a"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_grayscale_8-bit.png",
+          "bytes": 30057,
+          "sha256": "dedc1e81d3807f24bd5c46535c479cdaef84218d50e0e84b70e8d216e6caa625"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_grayscale_8-bit.usda",
+          "bytes": 620,
+          "sha256": "75fe499737492e896cffe184d00533265a8a084eb4234e58f5fdf2e0f4729302"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_rgb_16-bit.png",
+          "bytes": 227883,
+          "sha256": "40f8e36090c2082ecd4be40a73f0424e4093e9ccfbf5c26e8fabcc148c68ca60"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_rgb_16-bit.usda",
+          "bytes": 610,
+          "sha256": "ebd7a7f46948fd2e36841291005eaa048b5f12c8271deae3788adfe7012e6298"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_rgb_32-bit.png",
+          "bytes": 279150,
+          "sha256": "30baecc97e2691c51a205fff8d1e02004472043722844a3fd5431d7ac8b5c8f0"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_rgb_32-bit.usda",
+          "bytes": 610,
+          "sha256": "dc371cc59b850292669b9b327c45c0ba5a8ec425d721b6d33de9df45f75fbdc3"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_rgb_8-bit.png",
+          "bytes": 66938,
+          "sha256": "e20d171009f46ce201c4075f6c441f5b4bb5dce6f0b7bc1bfb4299d2afa310dc"
+        },
+        {
+          "path": "test_assets/TextureFileFormatTests/png_rgb_8-bit.usda",
+          "bytes": 608,
+          "sha256": "76243df732993bd164540f748bcc6c917c275513630d02f9aa3a1f3396cf4da7"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/0/TextureTransformTest Arrow_3f19c4b30ba512b6ada648d0556dd5cb.png",
+          "bytes": 1479,
+          "sha256": "9875532bf9eda6a0a5464c2620e9174aa4836ec016e8373555da8579af3e9e2c"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/0/TextureTransformTest Correct_1707e3f51203d3718e177cac0feb30a8.png",
+          "bytes": 3063,
+          "sha256": "163c9014aa31246f8c967180af4ce3cb27eb9861029e9d60da608bc0f73df8df"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/0/TextureTransformTest Error_3cb6f7004e7fc2a5bd84948bbfc8d2c5.png",
+          "bytes": 2840,
+          "sha256": "472c86db19cc849011a925ab76187da5dd37de9f37f7cfb8e2eeb8b27c523117"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/0/TextureTransformTest Not Supported_94a69d32159b22ca3b96ab8e43432351.png",
+          "bytes": 4231,
+          "sha256": "bf682321fff7ffeff2d21aeaec4faadc6d12ac72bae57fc25eeafb45cd4618f1"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/0/TextureTransformTest UV_244266e87c0f006acef7f70b1ae83a8f.png",
+          "bytes": 14401,
+          "sha256": "4ad4529b2da11d01f1e444b711c329898de4f199198195923e2c3a493259629e"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/Readme.md",
+          "bytes": 1430,
+          "sha256": "bcf1023cf4d1294b4be51e785ca9118f0319684e96c3d9b16a5e979679c2358b"
+        },
+        {
+          "path": "test_assets/TextureTransformTest/TextureTransformTest.usd",
+          "bytes": 41790,
+          "sha256": "db35606f8f5d546f8eb04ccd29e0d0aa717a7d03e9503ceb91c7ba5ee431a567"
+        },
+        {
+          "path": "test_assets/_common/axis.usda",
+          "bytes": 976,
+          "sha256": "3354a35f19cb6e2d9ea00a567566f834df6a1fbada0c776534e64c9ec33f777a"
+        },
+        {
+          "path": "test_assets/foundation/stage_composition/active.usda",
+          "bytes": 571,
+          "sha256": "ee2b214b8f79b954afdae97630039f2ba475e9f73113368012ea18a23f92fd64"
+        },
+        {
+          "path": "test_assets/foundation/stage_composition/purpose.usda",
+          "bytes": 1155,
+          "sha256": "bf1608e8d4f7529b62cfa96acc23572cfeeb3c71fbdf56a6cceacbe2bb6c7764"
+        },
+        {
+          "path": "test_assets/foundation/stage_configuration/metersPerUnit/metersPerUnit_1.usda",
+          "bytes": 300,
+          "sha256": "c3f34369ccb4e3153d15c1f660eb1ad912a14035daed9c9a6efe4998041e9b92"
+        },
+        {
+          "path": "test_assets/foundation/stage_configuration/metersPerUnit/metersPerUnit_10.usda",
+          "bytes": 298,
+          "sha256": "bead7320af7894f6b6326e08d270fa2308d6fd039410fc6525aa65075caff3a7"
+        },
+        {
+          "path": "test_assets/foundation/stage_configuration/metersPerUnit/metersPerUnit_mix.usda",
+          "bytes": 642,
+          "sha256": "91a23c0a0835855817444523d599b1db33bae59a9d9a56bfe7d389e9f3820437"
+        },
+        {
+          "path": "test_assets/foundation/stage_configuration/upAxis/upAxis_Y.usda",
+          "bytes": 253,
+          "sha256": "ccd65fb661d83522d52f19335f636762bd2059316eb641168972a85df7a6d91f"
+        },
+        {
+          "path": "test_assets/foundation/stage_configuration/upAxis/upAxis_Z.usda",
+          "bytes": 253,
+          "sha256": "9e187980229a994872c4ca8ad8d3d332442e04cacf5aafcbbf5746d435018e39"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/extent/inverse_extent.usda",
+          "bytes": 631,
+          "sha256": "9387a871f8153480227e2971e5959971d482ff2144213c0d0c5dd3dfe9fffba8"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/extent/no_extent.usda",
+          "bytes": 586,
+          "sha256": "365eb340fa5fa717fd575f81873e972393e80c47791111168770f64ae7bda926"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/doubleSided/doubleSided_quad.usda",
+          "bytes": 1021,
+          "sha256": "3f93caa00e1f43b744a6615acfa3fef4b6bce4e58f50282c49e96642ecb1c8db"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/empty_mesh/empty.usda",
+          "bytes": 209,
+          "sha256": "09527ddee6f08ce23ec18e2b64caa61460d8ac4a73c4273977632d1ce417e974"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/mixed_faceVertexCounts/mixed.usda",
+          "bytes": 637,
+          "sha256": "a335ff317f8869aef002bbb99dea1afd4a07bc874ec934b19db613a4e3a37499"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/normals_types/normalsTypes.usda",
+          "bytes": 13741,
+          "sha256": "f4f8133665648077272d77e9dedb2485e264291636e1c418a4e0f390bf86fac3"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/quad_mesh/quads.usda",
+          "bytes": 592,
+          "sha256": "9363022fbd3745b7fd0fba4196b0d872997928a62fb2aff2f0295ae055f36477"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/singleSided/singleSided.usda",
+          "bytes": 1021,
+          "sha256": "2b977d91a7ec0a83c046322a7b1bb054f54e7ab244c23572989cb9d42c9d4320"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/subdiv_bilinear/subdiv_bilinear.usda",
+          "bytes": 641,
+          "sha256": "4302aab64e40df6d20b6d3cb209515bb16dc11bf9f99904ba2e7c72fc8e8dc54"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/subdiv_catmullClark/subdiv_catmullClark.usda",
+          "bytes": 645,
+          "sha256": "a31a30c4a17cf51e59320d0c4c61f6cd6a09294379764034fb148c53ddcf5c10"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/subdiv_loop_triangles/subdiv_loop_triangles.usda",
+          "bytes": 691,
+          "sha256": "cb85a2d2d7f8c318c96fc44c6abaa561d1311e5fd31b21bdc6ac847bbdc25890"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/subdiv_none/subdiv_none.usda",
+          "bytes": 637,
+          "sha256": "113db68342260eabd5b859fc0f6c28421a5070c66a40aad79dcb4f126e760b2c"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/meshes/triangled_mesh/triangles.usda",
+          "bytes": 646,
+          "sha256": "913974e26f44c5e220745164645ba1935accc05225fa7681235de443f27aad49"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/primitives/all_primitives.usda",
+          "bytes": 1504,
+          "sha256": "39ae2ec0b94409ca95e1bff7f2c128c41dcd0a4bd1d9b3ec89fdd67a1e657a60"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/transforms/complex_transform.usda",
+          "bytes": 1742,
+          "sha256": "043a86d8e9c6ecbd575d8743140997c713c9400eff1a24d61d641bc978a902d6"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/transforms/matrix_transform.usda",
+          "bytes": 909,
+          "sha256": "c929c00b32ef5b1457de716202cd8e09211a16a966006e809f89c071fb32964c"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/transforms/simple_transform.usda",
+          "bytes": 964,
+          "sha256": "9a67fe201ff30c835ac2787896e3569caa67db78e360f38f60164a06a399dde6"
+        },
+        {
+          "path": "test_assets/schemaTests/usdGeom/transforms/xforms_nested.usda",
+          "bytes": 856,
+          "sha256": "50c5c5423bc4ad9808a079396d367d3f6e27bdc6369e489434bc14498b0ae588"
+        }
+      ]
+    },
+    {
+      "folder": "museum",
+      "source": "https://github.com/beersandrew/usd-museum",
+      "commit": "b76fc5a5a6aedd040e7d1cbcef0c3761e3890bc9",
+      "downloaded": "2026-12-24",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "path": "LICENSE",
+          "bytes": 7049,
+          "sha256": "7179683e8000e6bdc9bbc60d85edf0a4ac8e76f951857f54fcb775d5886f1309"
+        },
+        {
+          "path": "cameras/lenses/lenses/lenses.usda",
+          "bytes": 3313,
+          "sha256": "04b730c597c12075f7b90c456b3f29b229c220a98ab8514228ed3fa513265649"
+        },
+        {
+          "path": "cameras/lenses/lenses/parts/ghosts.usda",
+          "bytes": 18469,
+          "sha256": "a20eb4e3b7fdb06e527655f40839ffe850f54595c2249b908ebe59f49bc6b1d0"
+        },
+        {
+          "path": "cameras/lenses/lenses/parts/vase.usda",
+          "bytes": 56794,
+          "sha256": "5ac7617730bd8db9bbaca683e6238be81130bd7f08d02637a88e51d565309e97"
+        },
+        {
+          "path": "cameras/lenses/lenses/payload.usda",
+          "bytes": 235785,
+          "sha256": "99c522f1e2809bc653772e5aa11950dfb77b5e8359d75a6a8a00e8744e5fa18c"
+        },
+        {
+          "path": "cameras/lenses/lenses/textures/labels_atlas.3e8474e90e.png",
+          "bytes": 118960,
+          "sha256": "3e8474e90e3cbd11170a244927ba36e51e37030e70a0d807de4ef9ef0d8ca831"
+        },
+        {
+          "path": "cameras/lenses/lenses/textures/screen_L135.png",
+          "bytes": 49633,
+          "sha256": "528e9f658cab0c58627b1da0f7fa6207e9e881f3085b91e3a562dac71d6aee3e"
+        },
+        {
+          "path": "cameras/lenses/lenses/textures/screen_L18.png",
+          "bytes": 73680,
+          "sha256": "4ea62928ad2122eb22089eda72b87a015f5d8a8fb16c3037e1580c317804ba1c"
+        },
+        {
+          "path": "cameras/lenses/lenses/textures/screen_L50.png",
+          "bytes": 58491,
+          "sha256": "503d41785c2682c382ef5b90a7078f7b75b13afd8fc3dfff867e5752424c508e"
+        },
+        {
+          "path": "cameras/lenses/lenses/textures/screen_Ortho.png",
+          "bytes": 50807,
+          "sha256": "ce96eba9091a47e948183df720508b37234a9d2b71dd087a91a5847dba2ee16c"
+        },
+        {
+          "path": "cameras/lenses/lenses/thumbnail.jpg",
+          "bytes": 16446,
+          "sha256": "321defd4a6bf97daa67bbc26b2773a5ff36d2c678dc461193389918e5e06709a"
+        },
+        {
+          "path": "cameras/render/exposure/exposure.usda",
+          "bytes": 2978,
+          "sha256": "3e24b0f0c623856bb2754bc3af9d0104189690379fec1a802b7a3e60100bec76"
+        },
+        {
+          "path": "cameras/render/exposure/payload.usda",
+          "bytes": 152301,
+          "sha256": "0e6206552d2982eda4f52eab510fe1421f14e5bec455310f36c386a24cad767b"
+        },
+        {
+          "path": "cameras/render/exposure/textures/board_Base.png",
+          "bytes": 17298,
+          "sha256": "919fab6ce5a2b37b2166ea457dd781ff0b0279d5ef4f1b1bf4f9fb996d462c02"
+        },
+        {
+          "path": "cameras/render/exposure/textures/board_Iso1600.png",
+          "bytes": 17768,
+          "sha256": "25ae6fd5c214c4222df7942ebc483c8c6a4fe0f8c0c9f333050198afc4e535c7"
+        },
+        {
+          "path": "cameras/render/exposure/textures/board_Minus1.png",
+          "bytes": 18535,
+          "sha256": "8189b631d30d28e569521a4fdc3fd932481311008431543608eea6afb7e84fb5"
+        },
+        {
+          "path": "cameras/render/exposure/textures/labels_atlas.bc32ad2a34.png",
+          "bytes": 70923,
+          "sha256": "bc32ad2a34fe070955a4a2271eebc1d9604df7064bad61c3d8fe820cbf38ad80"
+        },
+        {
+          "path": "cameras/render/exposure/textures/screen_Base.png",
+          "bytes": 32369,
+          "sha256": "a1017f421deb7e839950d5cf7c424b22851ca2ef297b18494e24a7c289432536"
+        },
+        {
+          "path": "cameras/render/exposure/textures/screen_Iso1600.png",
+          "bytes": 36213,
+          "sha256": "3ccbb232b37347f95c251fea8c48f31f9b40ebcfabe0ae9e87824a7214857985"
+        },
+        {
+          "path": "cameras/render/exposure/textures/screen_Minus1.png",
+          "bytes": 30746,
+          "sha256": "50ae1bd6e454d32aeffec4c5bd42b87106817b17c2f1eb0cfeb89f69538b7aa3"
+        },
+        {
+          "path": "cameras/render/exposure/thumbnail.jpg",
+          "bytes": 14573,
+          "sha256": "70be2d4cbf4ba18f9d1b9beb37741cde299830a3e938f75b01d1825e1424392e"
+        },
+        {
+          "path": "geometry/meshes/meshes/meshes.usda",
+          "bytes": 3019,
+          "sha256": "c98cd6b48714343be33e2abcc43e3134f83992860890d7c735d3f1b4aa1bb98f"
+        },
+        {
+          "path": "geometry/meshes/meshes/payload.usda",
+          "bytes": 98918,
+          "sha256": "8355c28a4489815e9802aed224d3d780a50d61c7d5afb516f5199b99e1ffe72d"
+        },
+        {
+          "path": "geometry/meshes/meshes/textures/labels_atlas.788e5e39a9.png",
+          "bytes": 195859,
+          "sha256": "788e5e39a9c7c93f6ae88bf45d3797e0778a7cc20bffacb9dd53c3f765ba2e4d"
+        },
+        {
+          "path": "geometry/meshes/meshes/thumbnail.jpg",
+          "bytes": 15765,
+          "sha256": "cad155243cc5b68ead49b64220d29f6e53d67b9af9f1b8f33428ac7853a7ee07"
+        },
+        {
+          "path": "geometry/meshes/subdivision/payload.usda",
+          "bytes": 60682,
+          "sha256": "fb4d8cc897e7193993a88b7089c2c376c9b66096d5c0b23fe8b557808bcd41b4"
+        },
+        {
+          "path": "geometry/meshes/subdivision/payload_data.usdc",
+          "bytes": 340515,
+          "sha256": "318e48938d6e814923a1661a27dbcbeed53d09e66137cd3dafd6fcc5a04023e5"
+        },
+        {
+          "path": "geometry/meshes/subdivision/subdivision.usda",
+          "bytes": 2969,
+          "sha256": "ba28665169bd93e8bef8f0675bc5a28b35357cfb72084168b65e26143c3ef341"
+        },
+        {
+          "path": "geometry/meshes/subdivision/textures/labels_atlas.3b92b0c8b3.png",
+          "bytes": 140469,
+          "sha256": "3b92b0c8b325a492d418512c38e4d2c42c332b1aa86d4133fa48a6d5f99cd901"
+        },
+        {
+          "path": "geometry/meshes/subdivision/thumbnail.jpg",
+          "bytes": 13766,
+          "sha256": "66f122efee0a0ff001725aed3bf9fad0d7561505358c0b8bb7e00d0bfc07b1d8"
+        },
+        {
+          "path": "geometry/shapes/implicit/implicit.usda",
+          "bytes": 2872,
+          "sha256": "671d2a8a295d54bc7fbf862d0bf0f8502fb682c4d9b9bd5c22e72bd0050ba3cb"
+        },
+        {
+          "path": "geometry/shapes/implicit/payload.usda",
+          "bytes": 114077,
+          "sha256": "5e355024ba59995f58c47351de3d1425555817b5efd80ea217f04228f7dc3e83"
+        },
+        {
+          "path": "geometry/shapes/implicit/textures/labels_atlas.7a6f132f9a.png",
+          "bytes": 101754,
+          "sha256": "7a6f132f9a688f42a943835299c87f07b8e7fd8b2eebf0f0d27b54e62a4dc366"
+        },
+        {
+          "path": "geometry/shapes/implicit/thumbnail.jpg",
+          "bytes": 14738,
+          "sha256": "fae493827eed930eef4c8ce7ffc21ee5ea6b1ad9ace0a69b615fe6d9c15b0424"
+        },
+        {
+          "path": "geometry/xforms/transforms/payload.usda",
+          "bytes": 75786,
+          "sha256": "a102d6978b1bd38f9625c1a80e7ddf82a6deaedb8dd72f8634f9bc17b211ab8c"
+        },
+        {
+          "path": "geometry/xforms/transforms/textures/labels_atlas.041b81c1a4.png",
+          "bytes": 135097,
+          "sha256": "041b81c1a4e74e053f8ceb6c6df4fe92c0d727d40821c2aa42d7f28d4c4d1b0c"
+        },
+        {
+          "path": "geometry/xforms/transforms/thumbnail.jpg",
+          "bytes": 15847,
+          "sha256": "c5baa12db0297d3fe13d249067ff01eb361a143efd246607c503e6221d8e4f52"
+        },
+        {
+          "path": "geometry/xforms/transforms/transforms.usda",
+          "bytes": 2990,
+          "sha256": "ef4395b12528070550bf8dded5b10fbdc7da8756d074797ddba963353407ad1f"
+        },
+        {
+          "path": "instancing/native/native/native.usda",
+          "bytes": 2904,
+          "sha256": "b270f353e85137c4f5b71629380a052a7fd32d5a4e8d488773888249695fb6c9"
+        },
+        {
+          "path": "instancing/native/native/parts/cart.usda",
+          "bytes": 8954,
+          "sha256": "92551581fd3e2f83ad11c4e72661b688802a8d68770e84fa8ad073d5cebe1946"
+        },
+        {
+          "path": "instancing/native/native/parts/case.usda",
+          "bytes": 105197,
+          "sha256": "22f68ae4964fba6a96f7d33a0c5dd1980515c514792d846461abc8c615c659ed"
+        },
+        {
+          "path": "instancing/native/native/parts/inst/asset.usda",
+          "bytes": 510,
+          "sha256": "64ac337d492dfdfec3cc0c259f613d5eae2eb7302cf8b5f284e505eb2af6d979"
+        },
+        {
+          "path": "instancing/native/native/parts/inst/asset_ref.usda",
+          "bytes": 350,
+          "sha256": "c62b60699763f322baba892b5f6a008c9ff0ccd72ce4fbdb73adc0c107f8661a"
+        },
+        {
+          "path": "instancing/native/native/parts/inst/g2a.usda",
+          "bytes": 499,
+          "sha256": "6d9d9ddb740ad73466d37da590b4720637ed6b3a967cc49545bf13936b3ae0c5"
+        },
+        {
+          "path": "instancing/native/native/parts/inst/g2b.usda",
+          "bytes": 499,
+          "sha256": "89d0b497c187f4d46fadcaebd333551f7d8e69f33d21d4a85b53cc8b8a7b8f1d"
+        },
+        {
+          "path": "instancing/native/native/parts/inst/g3a.usda",
+          "bytes": 745,
+          "sha256": "4c96c8329135391f65edfde9ce0ae0dd0bd3953b67433a784eaf461cab5dbafe"
+        },
+        {
+          "path": "instancing/native/native/parts/inst/g3b.usda",
+          "bytes": 744,
+          "sha256": "302090b37535a10d65e2a8bd0f143a78e99b48cffa07b8b6b41b8cb98e664ffa"
+        },
+        {
+          "path": "instancing/native/native/parts/stack.usda",
+          "bytes": 1092,
+          "sha256": "cb078a5e726bb4738dec9a61857cd7b1f6810f17d84548bf7f52418c6f0d82d4"
+        },
+        {
+          "path": "instancing/native/native/parts/vase.usda",
+          "bytes": 56794,
+          "sha256": "5ac7617730bd8db9bbaca683e6238be81130bd7f08d02637a88e51d565309e97"
+        },
+        {
+          "path": "instancing/native/native/payload.usda",
+          "bytes": 201153,
+          "sha256": "956536479ba050ba16bc894137197fc5c23dd82c31e32c48bf200147e2d2b21d"
+        },
+        {
+          "path": "instancing/native/native/textures/Exhibit_Labels_Cart1.png",
+          "bytes": 11043,
+          "sha256": "815b360d384acd77979ac4f04d7a9a9de1e4d4308d1c5ff237e02030a4a703ca"
+        },
+        {
+          "path": "instancing/native/native/textures/Exhibit_Labels_Cart2.png",
+          "bytes": 11043,
+          "sha256": "815b360d384acd77979ac4f04d7a9a9de1e4d4308d1c5ff237e02030a4a703ca"
+        },
+        {
+          "path": "instancing/native/native/textures/Exhibit_Labels_Cart3.png",
+          "bytes": 16355,
+          "sha256": "1a0464410f3ecb60dbeda9d6608d9520262c98952b89e348232a85782c1ee746"
+        },
+        {
+          "path": "instancing/native/native/textures/Exhibit_Labels_ex1_t.png",
+          "bytes": 19385,
+          "sha256": "d93c1c4fefcf2a5b02a6b9f2d60e85400ce04d6fc83c2469f839df05300fa4b6"
+        },
+        {
+          "path": "instancing/native/native/textures/Exhibit_Labels_ex2_t.png",
+          "bytes": 17327,
+          "sha256": "a4d470ad06f0bd16c73c6fe275b8823885246fba3f1db064cfe400bbfe481080"
+        },
+        {
+          "path": "instancing/native/native/textures/Exhibit_Labels_ex3_t.png",
+          "bytes": 14898,
+          "sha256": "96adbcb51b2df3a35cbb2bd9075a573f51b6156c35a8c59d90e1b43a710607d9"
+        },
+        {
+          "path": "instancing/native/native/textures/labels_atlas.acc86cd956.png",
+          "bytes": 103919,
+          "sha256": "acc86cd9569138171e7daaab1fb494ee46dc756e4907ef97a442be46774107c2"
+        },
+        {
+          "path": "instancing/native/native/thumbnail.jpg",
+          "bytes": 16419,
+          "sha256": "2d03ca7d68ca329a42108ac1adbd375037a5b75c1bf0cea7dc5226fb2901753b"
+        },
+        {
+          "path": "instancing/points/points/parts/books.usda",
+          "bytes": 32566,
+          "sha256": "f0bbc5de2105b5fc64943222ad5fbddb804931893e9090d001f1b2a3e8953de7"
+        },
+        {
+          "path": "instancing/points/points/parts/textures/wrong.png",
+          "bytes": 8072,
+          "sha256": "82853c9d29afaae7361c86dce2c28f9d932686e11d6164e668de4c657c2a99ee"
+        },
+        {
+          "path": "instancing/points/points/payload.usda",
+          "bytes": 189973,
+          "sha256": "8dd814edff80c55a942eb0ece721bb1557b70cc9b93a3481ca9948007a451a74"
+        },
+        {
+          "path": "instancing/points/points/points.usda",
+          "bytes": 2936,
+          "sha256": "008a359b51a1c8671f0c6217436cdfed29557e150d840dcc1bafbd673144cbac"
+        },
+        {
+          "path": "instancing/points/points/textures/Exhibit_Labels_Rows.png",
+          "bytes": 11976,
+          "sha256": "d48cc7a75cf5d546684eda78b48642a73360f7fb6f50e9f5aa57dfb22f284f74"
+        },
+        {
+          "path": "instancing/points/points/textures/Exhibit_Labels_Rows2.png",
+          "bytes": 12696,
+          "sha256": "5ae2982fc925009d6940653b03851c8b9f284e7d21d4c5c3ebbe41e309fa1dcb"
+        },
+        {
+          "path": "instancing/points/points/textures/sign_exhibit_placards_sign_books.png",
+          "bytes": 82676,
+          "sha256": "5268608a08a954ee808044ac396331af5915b823744c8e5f2bd780077d903585"
+        },
+        {
+          "path": "instancing/points/points/thumbnail.jpg",
+          "bytes": 24968,
+          "sha256": "48b5e16a50671fdc0c39f3018dd086d95c562a454ff519eaffd3cfe07196ce7e"
+        },
+        {
+          "path": "lights/environment/dome/dome.usda",
+          "bytes": 2825,
+          "sha256": "72c9c88147d5a5b4bc310c963c046f5b8d42de02eb64bd31d81cbbafd4f2e440"
+        },
+        {
+          "path": "lights/environment/dome/payload.usda",
+          "bytes": 42465,
+          "sha256": "a637fd01d4f255962b3264a0a80e18bab2c54dfdab468804b9f2028e7791daba"
+        },
+        {
+          "path": "lights/environment/dome/textures/labels_atlas.7ee0934b5b.png",
+          "bytes": 65523,
+          "sha256": "7ee0934b5ba53269325b95e83da2887731e3f3605f60cc64baaedcffe03b2c89"
+        },
+        {
+          "path": "lights/environment/dome/textures/sky.png",
+          "bytes": 5891,
+          "sha256": "673cef76f38eefa236cbc170885110895352327f1e0de2baf969431524cb8093"
+        },
+        {
+          "path": "lights/environment/dome/thumbnail.jpg",
+          "bytes": 9181,
+          "sha256": "9e71051f74eb64eda06821800a85b1df57067d138dc06483d48d550a92de5724"
+        },
+        {
+          "path": "materials/binding/binding/binding.usda",
+          "bytes": 5217,
+          "sha256": "49a1710468c2420c189ca96885de4a1e716526d1d1f6420485139a136914f475"
+        },
+        {
+          "path": "materials/binding/binding/parts/backsplash.usda",
+          "bytes": 14537,
+          "sha256": "6789828c2be59a212db000bf3e912faf8ccd885d5d999b95044cf14e849543d0"
+        },
+        {
+          "path": "materials/binding/binding/parts/bowl.usda",
+          "bytes": 14755,
+          "sha256": "ef5abbe58931a398b73c905df3c32c8dea340ce7539741d407e56ba0a3d0b8da"
+        },
+        {
+          "path": "materials/binding/binding/parts/shelves.usda",
+          "bytes": 31472,
+          "sha256": "2eff4fc5242db8597a7fb046f85a461d9dff62c358aa635ff3a77d2d118a2d2d"
+        },
+        {
+          "path": "materials/binding/binding/parts/textures/jar_wrong.png",
+          "bytes": 15631,
+          "sha256": "7ac4cdace653abb85ac19b41890968029a4478f54a6bf474fcb468552c7f6424"
+        },
+        {
+          "path": "materials/binding/binding/parts/textures/key.png",
+          "bytes": 5044,
+          "sha256": "0cec1b8e080ae111f99f45630c894255d60632bc883ea6500b3d46b5fc458433"
+        },
+        {
+          "path": "materials/binding/binding/payload.usda",
+          "bytes": 44162,
+          "sha256": "486768e9a0d930ee1a57f4c2b479f069bfddb814a65ad6f90e706e4dbb783ba1"
+        },
+        {
+          "path": "materials/binding/binding/textures/labels_atlas.a9f4b99eab.png",
+          "bytes": 215597,
+          "sha256": "a9f4b99eabb7a2df07144b64e0dd284ca0901ce519e1ecc6e864faa99986f310"
+        },
+        {
+          "path": "materials/binding/binding/thumbnail.jpg",
+          "bytes": 18486,
+          "sha256": "69315c4ea97d2c9bb1cb6f81bc732a27243033ed070fb9c0fe673639c7280bad"
+        },
+        {
+          "path": "materials/color/spaces/parts/spaces.usda",
+          "bytes": 20913,
+          "sha256": "631b4afd2a4021a23a61490b6e37ea243fb6417c4886008aa346dceb126e0b59"
+        },
+        {
+          "path": "materials/color/spaces/parts/vase.usda",
+          "bytes": 55825,
+          "sha256": "8376e89495b1a926c69ebfa94b9d1c30dfe658ccd440f404dc124aebd89f4b19"
+        },
+        {
+          "path": "materials/color/spaces/payload.usda",
+          "bytes": 42293,
+          "sha256": "e1b4258d1262e2055e0be65b64908aa79b9e200fd0264e9c2d8503554de3dab3"
+        },
+        {
+          "path": "materials/color/spaces/spaces.usda",
+          "bytes": 2734,
+          "sha256": "8f1ffd0b9ff5da504b9f211644187cf54bc64bc3f20e70a8372e5cf4b44f4ada"
+        },
+        {
+          "path": "materials/color/spaces/textures/labels_atlas.534eb4605c.png",
+          "bytes": 158460,
+          "sha256": "534eb4605c989222bb4cd92922a18ab2656ec13b469c2120244fa06180e36df9"
+        },
+        {
+          "path": "materials/color/spaces/thumbnail.jpg",
+          "bytes": 13774,
+          "sha256": "7d0020272978c3289eae896b503240a6a132e7d2b4bbf2f45f9359f6509647fb"
+        },
+        {
+          "path": "materials/primvars/paint/paint.usda",
+          "bytes": 3370,
+          "sha256": "92b2a30dfc0cdd7f1083d50ac903b142c5f5b57fd0cd1312dca8778cfe9df63e"
+        },
+        {
+          "path": "materials/primvars/paint/parts/paint.usda",
+          "bytes": 69972,
+          "sha256": "071bba4206a90da6db9936bc340926064daa27930a4378de444c426346a45b53"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_ColConstant.png",
+          "bytes": 3374,
+          "sha256": "9dc7bc50c4145ecd56c74a93327e1c2b7910fb465f8db213c74930bf6cd99496"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_ColFaceVarying.png",
+          "bytes": 4836,
+          "sha256": "5048b395642783122efc8a94858c42fd3f669cc748a45977561f0855313b4954"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_ColUniform.png",
+          "bytes": 2431,
+          "sha256": "6a053549580f9ad8464c12fff1aa664a1acc699e493e6b7d68c1f48f4d99f491"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_ColVarying.png",
+          "bytes": 3206,
+          "sha256": "42ac4de5eb8b2f5812fda45e7fb787b8c3eec155f9fc8823354e2afcb12613ee"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_ColVertex.png",
+          "bytes": 2480,
+          "sha256": "5cc1e379437dad8aad8374d3e2e8693f0521ad4adf9a86be9dfa94353cc4e839"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_RowIndexed.png",
+          "bytes": 2821,
+          "sha256": "044b206048527a5efe50639a229e336905f03b53d57bf41de7968b1fa057fd20"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_RowPlain.png",
+          "bytes": 1912,
+          "sha256": "98207a538e6534ce6482552591ad2a7ee90cab23ce359a7a67d62e3bc86ee882"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/Paint_Rack_Lean_Labels_RowReference.png",
+          "bytes": 2647,
+          "sha256": "dbf7e11e9e8efdae604ae1b2c80346ec0c894f918f531f41cd2ff84906cf3174"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/ref_constant.png",
+          "bytes": 722,
+          "sha256": "5a2dba432a054703448367f7d5a1947249b2e8a99d4db0f015b4e81b282f7515"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/ref_facevarying.png",
+          "bytes": 22123,
+          "sha256": "5e3ea05de709712d2f2c082ffb32ea2f72cecaff736c47cc068cbb7498241e6d"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/ref_uniform.png",
+          "bytes": 783,
+          "sha256": "628ebc6479dce4e9e37e2ba28c17e94b37485fea86da8335c16144b2b182b1e2"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/ref_varying.png",
+          "bytes": 866,
+          "sha256": "0a14237d5a39f63519577b6be2d178d2e91cf41cf701c4b8881721bf8adffc5f"
+        },
+        {
+          "path": "materials/primvars/paint/parts/textures/ref_vertex.png",
+          "bytes": 882,
+          "sha256": "4f7af869dbec21bc73ea29f68b0c28b14e8c5b8fff7abea513c364bff3090b42"
+        },
+        {
+          "path": "materials/primvars/paint/payload.usda",
+          "bytes": 25425,
+          "sha256": "ce7b9140e37ae99044dad08a264244541ef8b507df351f786141d9cf7e4b6f27"
+        },
+        {
+          "path": "materials/primvars/paint/textures/labels_atlas.21659bb11a.png",
+          "bytes": 158143,
+          "sha256": "21659bb11aaff60056e17bdc693effa9bcf58f910d473d4845b6a8fe7e61bc78"
+        },
+        {
+          "path": "materials/primvars/paint/thumbnail.jpg",
+          "bytes": 16781,
+          "sha256": "614ffb8be7575db1c07ebb9455f334680f685d051a335f9a30268d427a266107"
+        },
+        {
+          "path": "materials/surfaces/materialx/materialx.usda",
+          "bytes": 5469,
+          "sha256": "3e7eafd52d77a0a77299cf7a6e2dd315dd83dcef1d45a9de4fb8bede3748b3e9"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/ball.usda",
+          "bytes": 301455,
+          "sha256": "ee8b14fa289ff637b9528ad875c0e41262b1ab506547682cfead308dece8d367"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/coated.usda",
+          "bytes": 2669,
+          "sha256": "6037ca8ea2881b66f076811dbda50bd5b75a78ac1822e8b33dcd601d749bb5ae"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/marble.mtlx",
+          "bytes": 8916,
+          "sha256": "478dd9712e3f001eb4238e4455dd0e2e7b7b96fd233c805e652334aa913d17ec"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/marble.usda",
+          "bytes": 2161,
+          "sha256": "fa3aaa96fdd3d800c7bef83935444ff8dd9d38f0c7c0fdd675b34b21edb3aaaf"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/plaques.usda",
+          "bytes": 26767,
+          "sha256": "2fac2a6b9be560d40a0b7d65afc082610b17755cffd9305c158c4c4560554bb3"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/textures/cs_orange_linear.png",
+          "bytes": 185,
+          "sha256": "3b0d79c3debf2b39f3b9fce8fc7996abbf50d639adc59ea89fa342470223b95a"
+        },
+        {
+          "path": "materials/surfaces/materialx/parts/textures/cs_orange_srgb.png",
+          "bytes": 185,
+          "sha256": "4dcccf4fdb01abaa2aa26d7c44ed75b73d6f6906bf8298ebe4fbde749c6a8c9a"
+        },
+        {
+          "path": "materials/surfaces/materialx/payload.usda",
+          "bytes": 65757,
+          "sha256": "7957b82b719e4643e6085dc0c0b7d300a846d900391574e8454e8bae68cd2f5a"
+        },
+        {
+          "path": "materials/surfaces/materialx/prints/coated.png",
+          "bytes": 50496,
+          "sha256": "52da47ddfa1c782b2ff641fffc933f1d03fc830f442b57e8c41ee9651ef3d0ac"
+        },
+        {
+          "path": "materials/surfaces/materialx/prints/marble.png",
+          "bytes": 75364,
+          "sha256": "e9b28fe23a1c1b8c3b0b74b752f4f1a0277ff761a4a7d67cf26ef3d90ec7830a"
+        },
+        {
+          "path": "materials/surfaces/materialx/textures/labels_atlas.17d7ba131d.png",
+          "bytes": 210574,
+          "sha256": "17d7ba131d95eb7cf5b1099cb0c0c4807e558aad744c2ba581ac5a6ae9f1af6b"
+        },
+        {
+          "path": "materials/surfaces/materialx/thumbnail.jpg",
+          "bytes": 16422,
+          "sha256": "5b40e734d088dc1d504b95ac7a409db2df554c415e29fc0f0e9b0f1abf07bf11"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/ball.usda",
+          "bytes": 378341,
+          "sha256": "349c284ce3cd6fba4611288c2e5707cee94e7c710e8055e09b33cacb947ed122"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/emissive.usda",
+          "bytes": 2472,
+          "sha256": "4b8eb8395e69fbbe57f852dc8cc7fe504faa57df3fc0255c6a6cb18bf432f85e"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/ior.usda",
+          "bytes": 2407,
+          "sha256": "7862870608fee3acc62bc6128838eadc43473403e23b7632cfa9958945bfa6f3"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/metallic.usda",
+          "bytes": 2448,
+          "sha256": "2744d658830108889af1f52f4ecbe551d06568302b4f33aa06ae9c27493819a5"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/opacity.usda",
+          "bytes": 4271,
+          "sha256": "913b674d715064910edad6dd318cfed2ef2295268385136ee27d3d1dd4e0c021"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/roughness.usda",
+          "bytes": 3170,
+          "sha256": "e6ec9d3b9121207f8f61e5919b86615a7d7d05e9f024e26b4ad4f2185c2f4d07"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/textures/roughness_bands.png",
+          "bytes": 234,
+          "sha256": "789b550b776d125749a6323f945aef8fa208195ca141f738b3bca0707a9e3ee8"
+        },
+        {
+          "path": "materials/surfaces/preview/parts/textures/stripes.png",
+          "bytes": 779,
+          "sha256": "dab75c3e5825cd8aae593c1bbde1688d11d266a8ef9e80bf56b232650c3c66ec"
+        },
+        {
+          "path": "materials/surfaces/preview/payload.usda",
+          "bytes": 84274,
+          "sha256": "ac517ea18fffb4fde433bc01c9c0bac7c8d6b7b72bc3332b700721364c48d4fd"
+        },
+        {
+          "path": "materials/surfaces/preview/preview.usda",
+          "bytes": 5162,
+          "sha256": "eac940a7db590ff39fa0ee1355b23d322993a91e95f2660ceaae0827a32d2795"
+        },
+        {
+          "path": "materials/surfaces/preview/prints/emissive.png",
+          "bytes": 35522,
+          "sha256": "b034f83aaf8b02dd82e900e25c0b80b9e563e481583bada4b51571f20e05ff07"
+        },
+        {
+          "path": "materials/surfaces/preview/prints/ior.png",
+          "bytes": 46956,
+          "sha256": "db0405e9bbed5cdff508b3f5aa144dd90af400d001c47db5d92206cfa2f7282e"
+        },
+        {
+          "path": "materials/surfaces/preview/prints/metallic.png",
+          "bytes": 50343,
+          "sha256": "92d1b377800d3c638ed16188df80fe495d7301c58104fd3e89dedc902da1ab78"
+        },
+        {
+          "path": "materials/surfaces/preview/prints/opacity.png",
+          "bytes": 57624,
+          "sha256": "f9938aee9346bb6ee84d443e6715a3ae487baa7ede518e7bd8b269e0a2424d6b"
+        },
+        {
+          "path": "materials/surfaces/preview/prints/roughness.png",
+          "bytes": 51775,
+          "sha256": "b3276a6eafcdc8256c67d33cab0f08fe95756fae411180a54af1129383f96b0a"
+        },
+        {
+          "path": "materials/surfaces/preview/textures/labels_atlas.cab91c2100.png",
+          "bytes": 121256,
+          "sha256": "cab91c21007676e90741475632839fb0168c0da1dc3d2cb70f7f3f8a37d033c0"
+        },
+        {
+          "path": "materials/surfaces/preview/thumbnail.jpg",
+          "bytes": 16754,
+          "sha256": "9aceb90690cc52e143dff5fa559b9eee1a5e6a60e6d8a02c35e111959d8d6b1e"
+        },
+        {
+          "path": "materials/textures/textures/parts/ball.usda",
+          "bytes": 378341,
+          "sha256": "349c284ce3cd6fba4611288c2e5707cee94e7c710e8055e09b33cacb947ed122"
+        },
+        {
+          "path": "materials/textures/textures/parts/bumps.usda",
+          "bytes": 4159,
+          "sha256": "f783a3643e2be45e5fba3119ad7ab8fe472adcdaf5b49e84667332aa9cd035f6"
+        },
+        {
+          "path": "materials/textures/textures/parts/exr.usda",
+          "bytes": 5046,
+          "sha256": "591b56c18bd59e71d45714996da67538dda3b1c7d9a437ab6ba29635ee18468e"
+        },
+        {
+          "path": "materials/textures/textures/parts/leaf.usda",
+          "bytes": 4595,
+          "sha256": "d2a9adc82bab5e902276bff7f695fa01bede62cf5fe76f2893aaae0114991ccf"
+        },
+        {
+          "path": "materials/textures/textures/parts/png16.usda",
+          "bytes": 5070,
+          "sha256": "7ec3bfb2a52ed3552136b8077abec1abc29a7e1fe3e83956be39623140c4e822"
+        },
+        {
+          "path": "materials/textures/textures/parts/png8.usda",
+          "bytes": 5058,
+          "sha256": "64128dd84d39194459f99f534659f97549c7bbe82e84f844f26e90b79040da97"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/bump_color.png",
+          "bytes": 860,
+          "sha256": "33aca32e0abcc8f285f8686fa25ff3f9ab437919c7dc43f58e7ec8ded83cb938"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/fmt_16bit.png",
+          "bytes": 4265,
+          "sha256": "c45f9f9c22a0e4db79aef58da31c9bff542e3a79255df8ba2ac2d8c830b6e2d8"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/fmt_8bit.png",
+          "bytes": 3082,
+          "sha256": "59d586ffb4dd6eb38643a6414115c11b69a4ddb9c1ea8968b3b6287722df8af2"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/fmt_half.exr",
+          "bytes": 224569,
+          "sha256": "d60a49fc3666c2dcfed2b4f8e3d0be3f8e690e4e81c0d6965ea30cd895b35178"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/leaf_rgba.png",
+          "bytes": 2953,
+          "sha256": "01474112489e2b02f61172f80faffd6301fb3ec4259f0e97a664ba60382d505b"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/tile_normal.png",
+          "bytes": 9187,
+          "sha256": "b7b8771a98f07b52f9364fe8c04d0e5754a85ca4d520d8c0ccc62959a381f6ec"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/tiles.png",
+          "bytes": 1252,
+          "sha256": "02b6c00a054dc79db4badf3e807f23fd79a4aa06144083a465cc83c834711d0a"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/udim.1001.png",
+          "bytes": 4498,
+          "sha256": "b714321fbc26dbb45421dd9f1d5b2b7f161fc7959775fb1c316c07b6b9480d01"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/udim.1002.png",
+          "bytes": 6112,
+          "sha256": "004b4f338733fec19d31ecaeea95df5bfb510153e1ea865ba97ee297c0410d84"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/udim.1003.png",
+          "bytes": 6322,
+          "sha256": "21d42610936926ed4ed1d5e60335ffa2a24a1f146de267e0333a3f90bc4ce8ba"
+        },
+        {
+          "path": "materials/textures/textures/parts/textures/udim.1004.png",
+          "bytes": 5202,
+          "sha256": "0aa957bf95e2783e32977b63a18d678c9ac5a3cd577f16ccb33fa1f11d27e6a2"
+        },
+        {
+          "path": "materials/textures/textures/parts/tiles.usda",
+          "bytes": 5271,
+          "sha256": "bc860f197776c75a8eca81dcbe497e3f0da089574695e5a3937c9cd5873ac7b8"
+        },
+        {
+          "path": "materials/textures/textures/parts/udim.usda",
+          "bytes": 5252,
+          "sha256": "78d8b8168ef4ce371c3c3a7763b5a307e4c79c6f5f90e937112d3f06ab80adc1"
+        },
+        {
+          "path": "materials/textures/textures/payload.usda",
+          "bytes": 129580,
+          "sha256": "7f165db85e9b4b12e9ba8ed03e853423eafe37a0992f53c5c5458908c4722e8e"
+        },
+        {
+          "path": "materials/textures/textures/prints/bumps.png",
+          "bytes": 105213,
+          "sha256": "68608f56817cb378b95e21df7992145086c647b554b3d4745aaaaa316ec07f60"
+        },
+        {
+          "path": "materials/textures/textures/prints/exr.png",
+          "bytes": 29769,
+          "sha256": "34192dfa6a50daaded54c8be7f1708b902fb51cbbceaa3687931acc23f491ede"
+        },
+        {
+          "path": "materials/textures/textures/prints/leaf.png",
+          "bytes": 27006,
+          "sha256": "2de30b61194eb6942206fa9b8f5df816d68a4f4f2830505cf4326b11ea228afd"
+        },
+        {
+          "path": "materials/textures/textures/prints/png16.png",
+          "bytes": 29589,
+          "sha256": "0cefcf00c77af94d33cec677368a03da4d2bc479cf553da423ed4d98c297ba9d"
+        },
+        {
+          "path": "materials/textures/textures/prints/png8.png",
+          "bytes": 29674,
+          "sha256": "929ba00d3d54ce2e60d4be0699541e2a4919492d957c51bc30c98a280e0f3d10"
+        },
+        {
+          "path": "materials/textures/textures/prints/tiles.png",
+          "bytes": 86987,
+          "sha256": "7747ffc96b09bdc0d6d0808b69390c24f32a140800e27787967f73fdf3027d18"
+        },
+        {
+          "path": "materials/textures/textures/prints/udim.png",
+          "bytes": 29195,
+          "sha256": "fd53d471cd0f8c52bbc1a1d0586874ce9ac08b4b783e3d63885cd94bfaf909fa"
+        },
+        {
+          "path": "materials/textures/textures/textures.usda",
+          "bytes": 6018,
+          "sha256": "68c078976c07f48967482e8588ed50b3221988e166c6560fd6dae5e4d3cb2daa"
+        },
+        {
+          "path": "materials/textures/textures/textures/labels_atlas.6e64494148.png",
+          "bytes": 251427,
+          "sha256": "6e64494148f41610d430a56acc816b127aa4da52b86e45e911f8cfa9af167fc4"
+        },
+        {
+          "path": "materials/textures/textures/thumbnail.jpg",
+          "bytes": 20962,
+          "sha256": "f83d4c35f2ede3b53348058dbb5605a31c5c1d0eee76e26455176ed95606201e"
+        }
+      ]
+    },
+    {
+      "folder": "openusd",
+      "source": "https://github.com/PixarAnimationStudios/OpenUSD",
+      "commit": "96c1989167d2aaab5bd34627f32a321a6b79866b",
+      "downloaded": "2026-12-24",
+      "license": "Tomorrow Open Source Technology License 1.0",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "bytes": 49827,
+          "sha256": "4d6e8e3a9bd0104e10c48e3bc6af2f0976448a70a377d20cef674740f96f4452"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPointInstancer/ni_pi.usda",
+          "bytes": 925,
+          "sha256": "083e480b03563614230b2d0e80a3a4c6f588cfac02298a0abdd0f785cd6d1b0b"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPointInstancer/ni_pi_variant.usda",
+          "bytes": 784,
+          "sha256": "16ac51c11f39e6803f19b0082564dfd9fb77d570fbd21abdd5b13714925339a9"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPointInstancer/pi_ni.usda",
+          "bytes": 4434,
+          "sha256": "22d378e027f4e03a618be61123972b09b99b266cc73f59208f1b7818d590a3fb"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPointInstancer/pi_ni_pi.usda",
+          "bytes": 829,
+          "sha256": "0c81c4dc0dc5ff7c9c2adf383da554482997c8d9e0e82f80841ddd55364fc08f"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPointInstancer/pi_ni_pi_ref.usda",
+          "bytes": 405,
+          "sha256": "7b7ae0c5dd6c903315aa00311f163dd43839a77d566835767e3a09a7f4e84389"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPointInstancer/pi_pi.usda",
+          "bytes": 5398,
+          "sha256": "3737c3e637152171ba5d2eada9e1470ae768aec1ab5c4b05e0d8b07de556058e"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPreviewSurface/testPreviewSurfaceOpacityThreshold.usda",
+          "bytes": 5166,
+          "sha256": "9187577f48d3bc38c986ff9bfa5141be9f706b1acbf98ef524787f2ad53c10ef"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLPreviewSurface/textureCutout.png",
+          "bytes": 4108,
+          "sha256": "b9bff308cf67d5edab89e7ac352bfb0c87c75b42cccb23ce83b609b5699ee70f"
+        },
+        {
+          "path": "pxr/usdImaging/usdImagingGL/testenv/testUsdImagingGLResetXformStack/resetXformStack.usda",
+          "bytes": 663,
+          "sha256": "7cdccfd5d571e89afdee1385da7d44533e6cc010578e4219044c3eff09972381"
+        }
+      ]
+    },
+    {
+      "folder": "light-comparison",
+      "source": "https://github.com/anderslanglands/light_comparison",
+      "commit": "76e3719553b675bc951a736c46a8c0a975c187bd",
+      "downloaded": "2026-12-24",
+      "license": "CC-BY-4.0",
+      "files": [
+        {
+          "path": "LICENSE.md",
+          "bytes": 17067,
+          "sha256": "0baf4d60c8b2b107cbdb959e0f6d0bded6244de5e7e2e2ccb88869d6555ca9ad"
+        },
+        {
+          "path": "luxtest/cylinder.usda",
+          "bytes": 21993,
+          "sha256": "70a70ba2d186642b74e833dc87e979411a56b80a753f032ef82a4536395ebfd9"
+        },
+        {
+          "path": "luxtest/disk.usda",
+          "bytes": 21957,
+          "sha256": "037f7c7f176ad02771f0e48118659f6a0c4c240a9f8a64078b4a5474801c7907"
+        },
+        {
+          "path": "luxtest/distant.usda",
+          "bytes": 9158,
+          "sha256": "40a9d11247eef5b6520b9869f1e27d671ce2f7968e16c73e1cb45e8f5aeea55f"
+        },
+        {
+          "path": "luxtest/rect.usda",
+          "bytes": 21973,
+          "sha256": "0b963618a8f26bc4d6ba18887a83fc650e98f0f1b0801ba058bf62321c510177"
+        },
+        {
+          "path": "luxtest/sphere.usda",
+          "bytes": 21808,
+          "sha256": "694a91d1b2f1bf356cc0633abfa372799f419e73ccc23057c89a2dd4f19c4f83"
+        },
+        {
+          "path": "luxtest/embree/distant-embree.0002.exr",
+          "bytes": 592680,
+          "sha256": "4eb6922ed401084177be20dfea4dde02197749befa0a114cd406b83505e02324"
+        },
+        {
+          "path": "luxtest/embree/distant-embree.0014.exr",
+          "bytes": 462537,
+          "sha256": "e0f5aaf57e1856ef6cc6856961da06aa78f9b495ef99ac5e215110b3ca614825"
+        },
+        {
+          "path": "luxtest/embree/rect-embree.0004.exr",
+          "bytes": 428061,
+          "sha256": "79d7d2c05efffa1014e04eac2ed8e5b6d55ec3d5902348e517fb9064f8a97fd4"
+        },
+        {
+          "path": "luxtest/embree/rect-embree.0009.exr",
+          "bytes": 428046,
+          "sha256": "08ac3871f25cdef663f22a8f2a73694950a3249dc5549b4c747fd8e1ecaa282a"
+        },
+        {
+          "path": "luxtest/embree/rect-embree.0017.exr",
+          "bytes": 392553,
+          "sha256": "86713e2449ba77d2fc23aa65c644dec993416b463f5293abfd5d9a6adae14fcc"
+        },
+        {
+          "path": "luxtest/embree/rect-embree.0019.exr",
+          "bytes": 147513,
+          "sha256": "4f36f8efc6bb1154f881e15d3c46208431204365cf4f778493548dda525e2c82"
+        },
+        {
+          "path": "luxtest/embree/rect-embree.0028.exr",
+          "bytes": 336830,
+          "sha256": "f021d1e8ad8dcc1a63e8124cfcd77392492c9d3b4fe5f946f7698b78c32e0383"
+        },
+        {
+          "path": "luxtest/embree/disk-embree.0018.exr",
+          "bytes": 201375,
+          "sha256": "d02df9dd3709f038acf0b362dd8ce4e65c011793ee8a48459b46c2c04f27ef0f"
+        },
+        {
+          "path": "luxtest/embree/disk-embree.0028.exr",
+          "bytes": 275808,
+          "sha256": "3d733c4cef018dbfbbbb49fc6c326efea092374ff9958a8e3e61b7057efa1028"
+        },
+        {
+          "path": "luxtest/embree/sphere-embree.0028.exr",
+          "bytes": 281485,
+          "sha256": "2d83738aabd3a5e5595746e5e80055fdfd44179c2ae3c72453e5f31793ea74a4"
+        },
+        {
+          "path": "luxtest/embree/cylinder-embree.0018.exr",
+          "bytes": 236592,
+          "sha256": "9d1b8feedaa1ea8567608024f1b5c58ccd7aefeb06258dd4f4f5af6a16b4c4f1"
+        },
+        {
+          "path": "luxtest/embree/cylinder-embree.0028.exr",
+          "bytes": 300420,
+          "sha256": "c4aaf778d71aecf66e232b64f20ecc8564fbaac045f3b5fbb7bf4d618f560a9d"
+        }
+      ]
+    },
+    {
+      "folder": "skies",
+      "source": "https://polyhaven.com/hdris",
+      "downloaded": "2026-12-24",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "path": "studio_small_09_1k.hdr",
+          "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr",
+          "bytes": 1615248,
+          "sha256": "e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45"
+        },
+        {
+          "path": "kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+          "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+          "bytes": 1435119,
+          "sha256": "fd94c84997b8a3c353b62c2125a9b44e19509956986a126e472684432a02d798"
+        }
+      ]
+    }
+  ]
+}

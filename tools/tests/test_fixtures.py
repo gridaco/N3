@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +14,31 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import fixtures  # noqa: E402
+
+
+class RecordedScenes(unittest.TestCase):
+    """The copied USD scenes stay exactly what their publishers released."""
+
+    folder = ROOT / "fixtures/usd"
+    sources = json.loads((folder / "provenance.json").read_text(encoding="utf-8"))["sources"]
+
+    def test_every_recorded_file_is_unchanged(self):
+        for source in self.sources:
+            for file in source["files"]:
+                path = self.folder / source["folder"] / file["path"]
+                with self.subTest(path=path.relative_to(ROOT)):
+                    data = path.read_bytes()
+                    self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (file["bytes"], file["sha256"]))
+
+    def test_every_copied_file_is_recorded(self):
+        for source in self.sources:
+            root = self.folder / source["folder"]
+            found = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+            self.assertEqual(found, {file["path"] for file in source["files"]}, source["folder"])
+
+    def test_every_folder_is_ours_or_has_a_source(self):
+        found = {path.name for path in self.folder.iterdir() if path.is_dir()}
+        self.assertEqual(found, {"n3"} | {source["folder"] for source in self.sources})
 
 
 class Downloads(unittest.TestCase):

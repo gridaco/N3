@@ -1,0 +1,48 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """A ball that reflects all light, under a sky that is equally bright everywhere.
+
+Needs no Cycles, the answer is known: every pixel is 0.5 and the ball cannot be seen.
+
+Look for: nothing. A ball that shows is light lost, or light made up."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.5
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 0, 7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.5
+    }
+
+    def "Ball" (
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        color3f[] primvars:displayColor = [(1, 1, 1)] (
+            interpolation = "constant"
+        )
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

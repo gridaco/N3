@@ -1,0 +1,518 @@
+#usda 1.0
+(
+    defaultPrim = "Chart"
+    doc = """Eighteen balls. Rows from the top: plastic, metal, coated. From left to right the surface goes from
+mirror to matte: 0, 0.1, 0.25, 0.5, 0.75, 1. In the last row it is the coat that changes.
+
+Described with UsdPreviewSurface, the material every USD app reads.
+
+Look for: highlights that grow and fade in even steps, metal reflections in the metal's own color,
+colorless reflections on plastic and coat."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Chart"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 0.5
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 0, 10.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        asset inputs:texture:file = @../skies/studio_small_09_1k.hdr@
+    }
+
+    def "Wall" (
+        references = @./shapes.usda@</Card>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.18, 0.18, 0.18)] (
+            interpolation = "constant"
+        )
+        float3 xformOp:scale = (30, 20, 1)
+        double3 xformOp:translate = (0, 0, -1.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Plastic_000"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.6)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0
+                token outputs:surface
+            }
+        }
+
+        def Material "Plastic_010"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.6)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.1
+                token outputs:surface
+            }
+        }
+
+        def Material "Plastic_025"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.6)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.25
+                token outputs:surface
+            }
+        }
+
+        def Material "Plastic_050"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.6)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+
+        def Material "Plastic_075"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.6)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.75
+                token outputs:surface
+            }
+        }
+
+        def Material "Plastic_100"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.6)
+                float inputs:ior = 1.5
+                float inputs:roughness = 1
+                token outputs:surface
+            }
+        }
+
+        def Material "Metal_000"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0.71, 0.29)
+                float inputs:metallic = 1
+                float inputs:roughness = 0
+                token outputs:surface
+            }
+        }
+
+        def Material "Metal_010"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0.71, 0.29)
+                float inputs:metallic = 1
+                float inputs:roughness = 0.1
+                token outputs:surface
+            }
+        }
+
+        def Material "Metal_025"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0.71, 0.29)
+                float inputs:metallic = 1
+                float inputs:roughness = 0.25
+                token outputs:surface
+            }
+        }
+
+        def Material "Metal_050"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0.71, 0.29)
+                float inputs:metallic = 1
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+
+        def Material "Metal_075"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0.71, 0.29)
+                float inputs:metallic = 1
+                float inputs:roughness = 0.75
+                token outputs:surface
+            }
+        }
+
+        def Material "Metal_100"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 0.71, 0.29)
+                float inputs:metallic = 1
+                float inputs:roughness = 1
+                token outputs:surface
+            }
+        }
+
+        def Material "Coated_000"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0
+                color3f inputs:diffuseColor = (0.6, 0.04, 0.03)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+
+        def Material "Coated_010"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.1
+                color3f inputs:diffuseColor = (0.6, 0.04, 0.03)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+
+        def Material "Coated_025"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.25
+                color3f inputs:diffuseColor = (0.6, 0.04, 0.03)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+
+        def Material "Coated_050"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.5
+                color3f inputs:diffuseColor = (0.6, 0.04, 0.03)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+
+        def Material "Coated_075"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 0.75
+                color3f inputs:diffuseColor = (0.6, 0.04, 0.03)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+
+        def Material "Coated_100"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                float inputs:clearcoat = 1
+                float inputs:clearcoatRoughness = 1
+                color3f inputs:diffuseColor = (0.6, 0.04, 0.03)
+                float inputs:ior = 1.5
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+    }
+
+    def "PlasticBall_000" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Plastic_000>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-2.9, 1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "PlasticBall_010" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Plastic_010>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-1.74, 1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "PlasticBall_025" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Plastic_025>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-0.58, 1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "PlasticBall_050" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Plastic_050>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (0.58, 1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "PlasticBall_075" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Plastic_075>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (1.74, 1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "PlasticBall_100" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Plastic_100>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (2.9, 1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "MetalBall_000" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Metal_000>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-2.9, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "MetalBall_010" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Metal_010>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-1.74, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "MetalBall_025" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Metal_025>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-0.58, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "MetalBall_050" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Metal_050>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (0.58, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "MetalBall_075" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Metal_075>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (1.74, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "MetalBall_100" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Metal_100>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (2.9, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "CoatedBall_000" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Coated_000>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-2.9, -1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "CoatedBall_010" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Coated_010>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-1.74, -1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "CoatedBall_025" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Coated_025>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-0.58, -1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "CoatedBall_050" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Coated_050>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (0.58, -1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "CoatedBall_075" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Coated_075>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (1.74, -1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "CoatedBall_100" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </Chart/Looks/Coated_100>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (2.9, -1.16, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Chart/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

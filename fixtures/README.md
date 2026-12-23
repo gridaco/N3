@@ -74,6 +74,12 @@ just run fixtures/obj/suzanne.obj
 skinning, and morph animation through the read-only scene viewer. Their upstream
 revision, licenses, and exact bytes are recorded separately from the OBJ fixtures.
 
+## USD scenes
+
+[USD scenes](usd/README.md) are for testing the renderer N3 is getting: small scenes
+that each check one thing, and three larger ones to download. Each entry says what
+it checks and when a picture is right.
+
 ## Benchmark scenes
 
 [Chess Set](benchmarks/chess-set/README.md) is a bounded CC0 Poly Haven scene for

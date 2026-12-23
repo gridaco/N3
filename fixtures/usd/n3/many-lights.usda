@@ -1,0 +1,1042 @@
+#usda 1.0
+(
+    defaultPrim = "Hall"
+    doc = """A dark hall with a hundred small colored lights and a hundred posts between them.
+
+Most lights are hidden from most spots, so picking lights at random gives a very noisy picture.
+
+Look for: how fast the noise goes away, compared with Cycles after the same time."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Hall"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 0.3
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        float xformOp:rotateX = -20
+        double3 xformOp:translate = (0, 3.4, 9.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def "Floor" (
+        references = @./shapes.usda@</Card>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (
+            interpolation = "constant"
+        )
+        float xformOp:rotateX = -90
+        float3 xformOp:scale = (24, 24, 1)
+        double3 xformOp:translate = (0, 0, -2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+    }
+
+    def Xform "Lights"
+    {
+        def SphereLight "Light_00"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.4, 0.45, 5.25)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_01"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.0311, 0.8, 4.9678)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_02"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.249, 0.65, 4.7583)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_03"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.6016, 0.5, 5.0945)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_04"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.6436, 0.85, 5.2173)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_05"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.4659, 0.7, 4.8495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_06"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (2.0414, 0.55, 4.8214)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_07"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (2.7781, 0.9, 5.1965)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_08"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.2858, 0.75, 5.1279)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_09"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.4953, 0.6, 4.7705)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_10"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.6264, 0.45, 3.5812)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_11"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.9614, 0.8, 3.8972)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_12"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.1254, 0.65, 3.6551)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_13"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.8536, 0.5, 3.4015)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_14"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.3956, 0.85, 3.709)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_15"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.3521, 0.7, 3.8833)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_16"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.9612, 0.55, 3.5309)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_17"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.0102, 0.9, 3.4474)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_18"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.0238, 0.75, 3.8213)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_19"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.6497, 0.6, 3.8085)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_20"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.5921, 0.45, 2.0879)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_21"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.1665, 0.8, 2.1962)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_22"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.8574, 0.65, 2.5389)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_23"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.0439, 0.5, 2.3423)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_24"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.383, 0.85, 2.0502)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_25"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.5238, 0.7, 2.3221)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_26"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.6954, 0.55, 2.5441)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_27"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.2305, 0.9, 2.215)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_28"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.9647, 0.75, 2.0778)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_29"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.5165, 0.6, 2.4423)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_30"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.3365, 0.45, 1.1355)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_31"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.4101, 0.8, 0.7599)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_32"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.7536, 0.65, 0.8134)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_33"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.9533, 0.5, 1.1753)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_34"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.6203, 0.85, 1.0285)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_35"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.7833, 0.7, 0.7045)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_36"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.55, 0.55, 0.9347)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_37"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.1854, 0.9, 1.1994)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_38"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.1766, 0.75, 0.901)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_39"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.2491, 0.6, 0.7132)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_40"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.1541, 0.45, -0.29)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_41"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.4118, 0.8, -0.1916)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_42"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.9335, 0.65, -0.5637)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_43"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.6862, 0.5, -0.5662)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_44"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.8343, 0.85, -0.1934)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_45"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.8317, 0.7, -0.287)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_46"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.6926, 0.55, -0.6357)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_47"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (2.9268, 0.9, -0.4523)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_48"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.4155, 0.75, -0.1508)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_49"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.1555, 0.6, -0.4119)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_50"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.2548, 0.45, -1.9961)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_51"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.1695, 0.8, -1.6746)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_52"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.1901, 0.65, -1.5233)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_53"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.5501, 0.5, -1.8838)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_54"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.7784, 0.85, -1.9422)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_55"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.6133, 0.7, -1.5667)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_56"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.9588, 0.55, -1.605)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_57"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (2.7525, 0.9, -1.9707)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_58"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.4062, 0.75, -1.8381)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_59"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.3434, 0.6, -1.5066)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_60"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.5228, 0.45, -3.0746)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_61"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.9624, 0.8, -3.3499)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_62"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.2277, 0.65, -3.061)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_63"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.7018, 0.5, -2.8601)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_64"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.5171, 0.85, -3.2008)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_65"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.3796, 0.7, -3.3139)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_66"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (2.0422, 0.55, -2.9441)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_67"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (2.8633, 0.9, -2.9263)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_68"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.1595, 0.75, -3.3007)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_69"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.5965, 0.6, -3.222)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_70"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.6493, 0.45, -4.2179)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_71"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.0289, 0.8, -4.3878)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_72"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-3.0031, 0.65, -4.6981)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_73"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.9666, 0.5, -4.4482)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_74"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.3512, 0.85, -4.2023)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_75"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.3997, 0.7, -4.5156)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_76"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.8466, 0.55, -4.6808)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_77"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.1315, 0.9, -4.3249)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_78"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.9594, 0.75, -4.2515)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_79"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.6233, 0.6, -4.6262)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_80"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.4887, 0.45, -5.9531)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_81"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.2924, 0.8, -5.5843)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_82"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.7749, 0.65, -5.7024)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_83"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.0395, 0.5, -6.0408)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_84"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.4719, 0.85, -5.8355)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_85"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.6505, 0.7, -5.55)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_86"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.5974, 0.55, -5.8289)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_87"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.2483, 0.9, -6.0425)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_88"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.0364, 0.75, -5.7086)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_89"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.3929, 0.6, -5.581)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_90"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-5.226, 0.45, -7.2978)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_91"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-4.4496, 0.8, -7.3309)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_92"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-2.806, 0.65, -6.9555)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_93"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-1.8366, 0.5, -7.0192)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_94"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (-0.7401, 0.85, -7.3781)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_95"
+        {
+            color3f inputs:color = (0.95, 0.3, 0.45)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (0.8432, 0.7, -7.222)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_96"
+        {
+            color3f inputs:color = (0.35, 0.6, 1)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (1.5815, 0.55, -6.9033)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_97"
+        {
+            color3f inputs:color = (0.4, 0.95, 0.7)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (3.0792, 0.9, -7.1416)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_98"
+        {
+            color3f inputs:color = (1, 0.85, 0.6)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (4.3018, 0.75, -7.3989)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def SphereLight "Light_99"
+        {
+            color3f inputs:color = (1, 0.55, 0.25)
+            float inputs:intensity = 60
+            float inputs:radius = 0.04
+            double3 xformOp:translate = (5.1707, 0.6, -7.0943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def PointInstancer "Posts"
+    {
+        quath[] orientations = [
+            (1, 0, 0, 0), (0.9483, 0, 0.3173, 0), (0.7986, 0, 0.6018, 0), (0.9833, 0, 0.1822, 0),
+            (0.8746, 0, 0.4848, 0), (0.999, 0, 0.0436, 0), (0.9336, 0, 0.3584, 0), (0.7716, 0, 0.6361, 0),
+            (0.9744, 0, 0.225, 0), (0.8526, 0, 0.5225, 0), (0.9962, 0, 0.0872, 0), (0.9171, 0, 0.3987, 0),
+            (0.7431, 0, 0.6691, 0), (0.9636, 0, 0.2672, 0), (0.829, 0, 0.5592, 0), (0.9914, 0, 0.1305, 0),
+            (0.8988, 0, 0.4384, 0), (0.7133, 0, 0.7009, 0), (0.9511, 0, 0.309, 0), (0.8039, 0, 0.5948, 0),
+            (0.9848, 0, 0.1736, 0), (0.8788, 0, 0.4772, 0), (0.9994, 0, 0.0349, 0), (0.9367, 0, 0.3502, 0),
+            (0.7771, 0, 0.6293, 0), (0.9763, 0, 0.2164, 0), (0.8572, 0, 0.515, 0), (0.9969, 0, 0.0785, 0),
+            (0.9205, 0, 0.3907, 0), (0.749, 0, 0.6626, 0), (0.9659, 0, 0.2588, 0), (0.8339, 0, 0.5519, 0),
+            (0.9925, 0, 0.1219, 0), (0.9026, 0, 0.4305, 0), (0.7193, 0, 0.6947, 0), (0.9537, 0, 0.3007, 0),
+            (0.809, 0, 0.5878, 0), (0.9863, 0, 0.165, 0), (0.8829, 0, 0.4695, 0), (0.9997, 0, 0.0262, 0),
+            (0.9397, 0, 0.342, 0), (0.7826, 0, 0.6225, 0), (0.9781, 0, 0.2079, 0), (0.8616, 0, 0.5075, 0),
+            (0.9976, 0, 0.0698, 0), (0.9239, 0, 0.3827, 0), (0.7547, 0, 0.6561, 0), (0.9681, 0, 0.2504, 0),
+            (0.8387, 0, 0.5446, 0), (0.9936, 0, 0.1132, 0), (0.9063, 0, 0.4226, 0), (0.7254, 0, 0.6884, 0),
+            (0.9563, 0, 0.2924, 0), (0.8141, 0, 0.5807, 0), (0.9877, 0, 0.1564, 0), (0.887, 0, 0.4617, 0),
+            (0.9998, 0, 0.0175, 0), (0.9426, 0, 0.3338, 0), (0.788, 0, 0.6157, 0), (0.9799, 0, 0.1994, 0),
+            (0.866, 0, 0.5, 0), (0.9981, 0, 0.061, 0), (0.9272, 0, 0.3746, 0), (0.7604, 0, 0.6494, 0),
+            (0.9703, 0, 0.2419, 0), (0.8434, 0, 0.5373, 0), (0.9945, 0, 0.1045, 0), (0.91, 0, 0.4147, 0),
+            (0.7314, 0, 0.682, 0), (0.9588, 0, 0.284, 0), (0.8192, 0, 0.5736, 0), (0.989, 0, 0.1478, 0),
+            (0.891, 0, 0.454, 0), (1, 0, 0.0087, 0), (0.9455, 0, 0.3256, 0), (0.7934, 0, 0.6088, 0),
+            (0.9816, 0, 0.1908, 0), (0.8704, 0, 0.4924, 0), (0.9986, 0, 0.0523, 0), (0.9304, 0, 0.3665, 0),
+            (0.766, 0, 0.6428, 0), (0.9724, 0, 0.2334, 0), (0.848, 0, 0.5299, 0), (0.9954, 0, 0.0958, 0),
+            (0.9135, 0, 0.4067, 0), (0.7373, 0, 0.6756, 0), (0.9613, 0, 0.2756, 0), (0.8241, 0, 0.5664, 0),
+            (0.9903, 0, 0.1392, 0), (0.8949, 0, 0.4462, 0), (1, 0, 0, 0), (0.9483, 0, 0.3173, 0),
+            (0.7986, 0, 0.6018, 0), (0.9833, 0, 0.1822, 0), (0.8746, 0, 0.4848, 0), (0.999, 0, 0.0436, 0),
+            (0.9336, 0, 0.3584, 0), (0.7716, 0, 0.6361, 0), (0.9744, 0, 0.225, 0), (0.8526, 0, 0.5225, 0),
+        ]
+        point3f[] positions = [
+            (-4.8, 0.25, 4.4), (-3.6, 0.6706, 4.4), (-2.4, 0.5412, 4.4), (-1.2, 0.4118, 4.4), (0, 0.2824, 4.4),
+            (1.2, 0.7029, 4.4), (2.4, 0.5735, 4.4), (3.6, 0.4441, 4.4), (4.8, 0.3147, 4.4), (6, 0.7353, 4.4),
+            (-4.8, 0.6059, 3.05), (-3.6, 0.4765, 3.05), (-2.4, 0.3471, 3.05), (-1.2, 0.7676, 3.05), (0, 0.6382, 3.05),
+            (1.2, 0.5088, 3.05), (2.4, 0.3794, 3.05), (3.6, 0.25, 3.05), (4.8, 0.6706, 3.05), (6, 0.5412, 3.05),
+            (-4.8, 0.4118, 1.7), (-3.6, 0.2824, 1.7), (-2.4, 0.7029, 1.7), (-1.2, 0.5735, 1.7), (0, 0.4441, 1.7),
+            (1.2, 0.3147, 1.7), (2.4, 0.7353, 1.7), (3.6, 0.6059, 1.7), (4.8, 0.4765, 1.7), (6, 0.3471, 1.7),
+            (-4.8, 0.7676, 0.35), (-3.6, 0.6382, 0.35), (-2.4, 0.5088, 0.35), (-1.2, 0.3794, 0.35), (0, 0.25, 0.35),
+            (1.2, 0.6706, 0.35), (2.4, 0.5412, 0.35), (3.6, 0.4118, 0.35), (4.8, 0.2824, 0.35), (6, 0.7029, 0.35),
+            (-4.8, 0.5735, -1), (-3.6, 0.4441, -1), (-2.4, 0.3147, -1), (-1.2, 0.7353, -1), (0, 0.6059, -1),
+            (1.2, 0.4765, -1), (2.4, 0.3471, -1), (3.6, 0.7676, -1), (4.8, 0.6382, -1), (6, 0.5088, -1),
+            (-4.8, 0.3794, -2.35), (-3.6, 0.25, -2.35), (-2.4, 0.6706, -2.35), (-1.2, 0.5412, -2.35), (0, 0.4118, -2.35),
+            (1.2, 0.2824, -2.35), (2.4, 0.7029, -2.35), (3.6, 0.5735, -2.35), (4.8, 0.4441, -2.35), (6, 0.3147, -2.35),
+            (-4.8, 0.7353, -3.7), (-3.6, 0.6059, -3.7), (-2.4, 0.4765, -3.7), (-1.2, 0.3471, -3.7), (0, 0.7676, -3.7),
+            (1.2, 0.6382, -3.7), (2.4, 0.5088, -3.7), (3.6, 0.3794, -3.7), (4.8, 0.25, -3.7), (6, 0.6706, -3.7),
+            (-4.8, 0.5412, -5.05), (-3.6, 0.4118, -5.05), (-2.4, 0.2824, -5.05), (-1.2, 0.7029, -5.05), (0, 0.5735, -5.05),
+            (1.2, 0.4441, -5.05), (2.4, 0.3147, -5.05), (3.6, 0.7353, -5.05), (4.8, 0.6059, -5.05), (6, 0.4765, -5.05),
+            (-4.8, 0.3471, -6.4), (-3.6, 0.7676, -6.4), (-2.4, 0.6382, -6.4), (-1.2, 0.5088, -6.4), (0, 0.3794, -6.4),
+            (1.2, 0.25, -6.4), (2.4, 0.6706, -6.4), (3.6, 0.5412, -6.4), (4.8, 0.4118, -6.4), (6, 0.2824, -6.4),
+            (-4.8, 0.7029, -7.75), (-3.6, 0.5735, -7.75), (-2.4, 0.4441, -7.75), (-1.2, 0.3147, -7.75), (0, 0.7353, -7.75),
+            (1.2, 0.6059, -7.75), (2.4, 0.4765, -7.75), (3.6, 0.3471, -7.75), (4.8, 0.7676, -7.75), (6, 0.6382, -7.75),
+        ]
+        int[] protoIndices = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
+        rel prototypes = </Hall/Posts/Post>
+        float3[] scales = [
+            (0.28, 0.5, 0.28), (0.28, 1.3412, 0.28), (0.28, 1.0824, 0.28), (0.28, 0.8235, 0.28), (0.28, 0.5647, 0.28),
+            (0.28, 1.4059, 0.28), (0.28, 1.1471, 0.28), (0.28, 0.8882, 0.28), (0.28, 0.6294, 0.28), (0.28, 1.4706, 0.28),
+            (0.28, 1.2118, 0.28), (0.28, 0.9529, 0.28), (0.28, 0.6941, 0.28), (0.28, 1.5353, 0.28), (0.28, 1.2765, 0.28),
+            (0.28, 1.0176, 0.28), (0.28, 0.7588, 0.28), (0.28, 0.5, 0.28), (0.28, 1.3412, 0.28), (0.28, 1.0824, 0.28),
+            (0.28, 0.8235, 0.28), (0.28, 0.5647, 0.28), (0.28, 1.4059, 0.28), (0.28, 1.1471, 0.28), (0.28, 0.8882, 0.28),
+            (0.28, 0.6294, 0.28), (0.28, 1.4706, 0.28), (0.28, 1.2118, 0.28), (0.28, 0.9529, 0.28), (0.28, 0.6941, 0.28),
+            (0.28, 1.5353, 0.28), (0.28, 1.2765, 0.28), (0.28, 1.0176, 0.28), (0.28, 0.7588, 0.28), (0.28, 0.5, 0.28),
+            (0.28, 1.3412, 0.28), (0.28, 1.0824, 0.28), (0.28, 0.8235, 0.28), (0.28, 0.5647, 0.28), (0.28, 1.4059, 0.28),
+            (0.28, 1.1471, 0.28), (0.28, 0.8882, 0.28), (0.28, 0.6294, 0.28), (0.28, 1.4706, 0.28), (0.28, 1.2118, 0.28),
+            (0.28, 0.9529, 0.28), (0.28, 0.6941, 0.28), (0.28, 1.5353, 0.28), (0.28, 1.2765, 0.28), (0.28, 1.0176, 0.28),
+            (0.28, 0.7588, 0.28), (0.28, 0.5, 0.28), (0.28, 1.3412, 0.28), (0.28, 1.0824, 0.28), (0.28, 0.8235, 0.28),
+            (0.28, 0.5647, 0.28), (0.28, 1.4059, 0.28), (0.28, 1.1471, 0.28), (0.28, 0.8882, 0.28), (0.28, 0.6294, 0.28),
+            (0.28, 1.4706, 0.28), (0.28, 1.2118, 0.28), (0.28, 0.9529, 0.28), (0.28, 0.6941, 0.28), (0.28, 1.5353, 0.28),
+            (0.28, 1.2765, 0.28), (0.28, 1.0176, 0.28), (0.28, 0.7588, 0.28), (0.28, 0.5, 0.28), (0.28, 1.3412, 0.28),
+            (0.28, 1.0824, 0.28), (0.28, 0.8235, 0.28), (0.28, 0.5647, 0.28), (0.28, 1.4059, 0.28), (0.28, 1.1471, 0.28),
+            (0.28, 0.8882, 0.28), (0.28, 0.6294, 0.28), (0.28, 1.4706, 0.28), (0.28, 1.2118, 0.28), (0.28, 0.9529, 0.28),
+            (0.28, 0.6941, 0.28), (0.28, 1.5353, 0.28), (0.28, 1.2765, 0.28), (0.28, 1.0176, 0.28), (0.28, 0.7588, 0.28),
+            (0.28, 0.5, 0.28), (0.28, 1.3412, 0.28), (0.28, 1.0824, 0.28), (0.28, 0.8235, 0.28), (0.28, 0.5647, 0.28),
+            (0.28, 1.4059, 0.28), (0.28, 1.1471, 0.28), (0.28, 0.8882, 0.28), (0.28, 0.6294, 0.28), (0.28, 1.4706, 0.28),
+            (0.28, 1.2118, 0.28), (0.28, 0.9529, 0.28), (0.28, 0.6941, 0.28), (0.28, 1.5353, 0.28), (0.28, 1.2765, 0.28),
+        ]
+
+        def "Post" (
+            references = @./shapes.usda@</Box>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)] (
+                interpolation = "constant"
+            )
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Hall/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

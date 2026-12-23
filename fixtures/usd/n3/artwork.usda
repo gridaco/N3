@@ -1,0 +1,357 @@
+#usda 1.0
+(
+    defaultPrim = "Stage"
+    doc = """Flat artwork among solid things: an unlit poster, the same picture as a print, a glowing screen, a sticker
+with a cut-out shape, and three see-through discs. The middle disc cuts through the ball.
+
+Compare the solid things and the print with Cycles.
+
+Look for: the unlit poster keeps its own colors exactly, whatever the light does. Its five gray fields read
+0, 0.051, 0.216, 0.527 and 1. The print gets shadows and looks different. The screen lights the floor, the
+poster does not. Each disc covers only what is behind it, also where it cuts the ball."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Stage"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.5
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        float xformOp:rotateX = -4
+        double3 xformOp:translate = (0, 1.15, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def DomeLight "Fill"
+    {
+        color3f inputs:color = (0.8, 0.9, 1)
+        float inputs:intensity = 0.25
+    }
+
+    def RectLight "Key"
+    {
+        color3f inputs:color = (1, 0.92, 0.8)
+        float inputs:height = 0.8
+        float inputs:intensity = 34
+        float inputs:width = 0.8
+        float3 xformOp:rotateXYZ = (-42, 40, 0)
+        double3 xformOp:translate = (2.2, 2.9, 2.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def "Floor" (
+        references = @./shapes.usda@</Card>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (
+            interpolation = "constant"
+        )
+        float xformOp:rotateX = -90
+        float3 xformOp:scale = (9, 9, 1)
+        uniform token[] xformOpOrder = ["xformOp:rotateX", "xformOp:scale"]
+    }
+
+    def "Wall" (
+        references = @./shapes.usda@</Card>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.35, 0.35, 0.38)] (
+            interpolation = "constant"
+        )
+        float3 xformOp:scale = (9, 4, 1)
+        double3 xformOp:translate = (0, 2, -1.8)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Poster" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </Stage/Looks/Poster>
+        float3 xformOp:scale = (0.9, 1.2, 1)
+        double3 xformOp:translate = (-1.55, 1, -1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Print" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </Stage/Looks/Print>
+        float3 xformOp:scale = (0.9, 1.2, 1)
+        double3 xformOp:translate = (-0.5, 1, -1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Screen" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </Stage/Looks/Screen>
+        float3 xformOp:rotateXYZ = (-12, -22, 0)
+        float3 xformOp:scale = (1.28, 0.72, 1)
+        double3 xformOp:translate = (1.3, 0.42, -0.7)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+    }
+
+    def "Ball" (
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.75, 0.75, 0.72)] (
+            interpolation = "constant"
+        )
+        float3 xformOp:scale = (0.36, 0.36, 0.36)
+        double3 xformOp:translate = (0.25, 0.36, 0.3)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Xform "Crate"
+    {
+        float xformOp:rotateY = 24
+        double3 xformOp:translate = (-0.85, 0.275, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+
+        def "Box" (
+            references = @./shapes.usda@</Box>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.45, 0.27, 0.13)] (
+                interpolation = "constant"
+            )
+            float3 xformOp:scale = (0.55, 0.55, 0.55)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+
+        def "Sticker" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+            references = @./shapes.usda@</Card>
+        )
+        {
+            rel material:binding = </Stage/Looks/Sticker>
+            float3 xformOp:scale = (0.42, 0.42, 1)
+            double3 xformOp:translate = (0, 0, 0.276)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def "CyanDisc" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </Stage/Looks/Cyan>
+        double3 xformOp:translate = (-0.3, 0.85, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "MagentaDisc" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </Stage/Looks/Magenta>
+        float xformOp:rotateY = 58
+        double3 xformOp:translate = (0.3, 0.5, 0.35)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+
+    def "YellowDisc" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </Stage/Looks/Yellow>
+        double3 xformOp:translate = (0.62, 1.12, -0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Poster"
+        {
+            token outputs:mtlx:surface.connect = <Unlit.outputs:out>
+
+            def Shader "Unlit"
+            {
+                uniform token info:id = "ND_surface_unlit"
+                color3f inputs:emission_color.connect = <../Picture.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Picture"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @./textures/poster.png@ (
+                    colorSpace = "srgb_texture"
+                )
+                float2 inputs:texcoord.connect = <../Coordinates.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "ND_geompropvalue_vector2"
+                string inputs:geomprop = "st"
+                float2 outputs:out
+            }
+        }
+
+        def Material "Print"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = <../Picture.outputs:rgb>
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+
+            def Shader "Picture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./textures/poster.png@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = <../Coordinates.outputs:result>
+                float3 outputs:rgb
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+
+        def Material "Screen"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor.connect = <../Picture.outputs:rgb>
+                float inputs:roughness = 0.1
+                token outputs:surface
+            }
+
+            def Shader "Picture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./textures/screen.png@
+                float4 inputs:scale = (2, 2, 2, 1)
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = <../Coordinates.outputs:result>
+                float3 outputs:rgb
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+
+        def Material "Sticker"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = <../Picture.outputs:rgb>
+                float inputs:opacity.connect = <../Picture.outputs:a>
+                float inputs:opacityThreshold = 0.5
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+
+            def Shader "Picture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./textures/sticker.png@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = <../Coordinates.outputs:result>
+                float outputs:a
+                float3 outputs:rgb
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+
+        def Material "Cyan"
+        {
+            token outputs:mtlx:surface.connect = <Unlit.outputs:out>
+
+            def Shader "Unlit"
+            {
+                uniform token info:id = "ND_surface_unlit"
+                color3f inputs:emission_color = (0.02, 0.6, 0.85)
+                float inputs:opacity.connect = <../Shape.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Shape"
+            {
+                uniform token info:id = "ND_image_float"
+                asset inputs:file = @./textures/soft-disc.png@
+                float2 inputs:texcoord.connect = <../Coordinates.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "ND_geompropvalue_vector2"
+                string inputs:geomprop = "st"
+                float2 outputs:out
+            }
+        }
+
+        def "Magenta" (
+            references = </Stage/Looks/Cyan>
+        )
+        {
+            over "Unlit"
+            {
+                color3f inputs:emission_color = (0.85, 0.03, 0.4)
+            }
+        }
+
+        def "Yellow" (
+            references = </Stage/Looks/Cyan>
+        )
+        {
+            over "Unlit"
+            {
+                color3f inputs:emission_color = (0.95, 0.7, 0.03)
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Stage/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}
