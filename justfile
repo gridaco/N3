@@ -201,6 +201,10 @@ docs mode="serve" *args:
 docs-preview-test:
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_docs_preview.py'
 
+# List the test scenes that are too big for the repository, or download them by name.
+fixtures *names:
+    python3 tools/fixtures.py "$@"
+
 # Exercise Git hook behavior in temporary repositories without pushing anything.
 hooks-test:
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_git_hooks.py'
