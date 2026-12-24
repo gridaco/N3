@@ -12,6 +12,7 @@
 #include <pxr/usdImaging/usdImaging/sceneIndex.h>
 
 #include "n3-hydra/src/hydra.h"
+#include "n3-hydra/src/mended.h"
 #include "rust/cxx.h"
 
 namespace n3::hydra {
@@ -72,6 +73,7 @@ class Stage : public pxr::TfWeakBase {
 
     pxr::UsdStageRefPtr stage_;
     pxr::UsdImagingSceneIndexRefPtr hydra_;
+    pxr::TfRefPtr<Mended> mended_;
     std::unique_ptr<BelowMaterials> below_materials_;
     // OpenUSD has lost track of what Hydra has to know.
     bool is_lost_ = false;

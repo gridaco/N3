@@ -10,6 +10,8 @@
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/errorMark.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/imaging/hd/dataSource.h>
+#include <pxr/imaging/hd/sceneIndex.h>
 #include <pxr/usd/sdf/path.h>
 
 #include "rust/cxx.h"
@@ -54,6 +56,20 @@ template <class Ask> auto OrThrow(Ask ask) {
         throw std::runtime_error(Complaints(errors));
     }
     return answer;
+}
+
+// The value of a data source, or what holds when the scene says nothing.
+template <class Source, class Value>
+Value ValueOr(const Source &source, Value otherwise, pxr::HdSampledDataSource::Time moment = 0.0f) {
+    return source ? Value(source->GetTypedValue(moment)) : otherwise;
+}
+
+inline pxr::HdContainerDataSourceHandle DataAt(const pxr::HdSceneIndexBase &scene, const pxr::SdfPath &path) {
+    const pxr::HdSceneIndexPrim prim = scene.GetPrim(path);
+    if (!prim.dataSource) {
+        throw std::runtime_error("Hydra has nothing at " + path.GetString());
+    }
+    return prim.dataSource;
 }
 
 } // namespace n3::hydra

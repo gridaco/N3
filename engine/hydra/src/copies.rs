@@ -17,6 +17,7 @@ use crate::color;
 use crate::difference::{Difference, compare};
 use crate::name::{Layout, Name};
 use crate::units::{affine, shrinks_to_a_point, usable};
+use crate::values::{DISPLAY_COLOR, DISPLAY_OPACITY};
 
 /// Where a copy is, and what it brings along.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -624,15 +625,14 @@ impl Colors {
         instancer: &str,
         changed: &mut Vec<usize>,
     ) -> Result<bool, cxx::Exception> {
-        let new = hydra.primvars(instancer)?;
+        let names = [DISPLAY_COLOR, DISPLAY_OPACITY];
+        let new = hydra.primvars(instancer, &names)?;
         // Hydra often says that all of them could have changed, when a list has.
-        let same = |old: &bridge::Primvars| {
-            old.same(&new, "displayColor") && old.same(&new, "displayOpacity")
-        };
+        let same = |old: &bridge::Primvars| names.iter().all(|name| old.same(&new, name));
         if self.from.as_ref().is_some_and(|old| same(old)) {
             return Ok(false);
         }
-        let (read, missing) = color::display(&new)?;
+        let (read, missing) = color::display(&new);
         let old = std::mem::replace(
             &mut self.given,
             bytemuck::cast_slice(&read.numbers).to_vec(),

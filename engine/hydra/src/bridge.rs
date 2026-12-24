@@ -51,6 +51,10 @@ mod ffi {
         camera: bool,
         /// [`Hydra::render_settings`].
         settings: bool,
+        /// [`Hydra::networks`].
+        material: bool,
+        /// [`Hydra::faces`].
+        faces: bool,
     }
 
     /// One entry of the Hydra scene: a shape, a light, a camera, a group.
@@ -85,6 +89,8 @@ mod ffi {
     #[derive(Debug, Clone, Default)]
     struct Values {
         numbers: Vec<f32>,
+        /// How many numbers make one value, from one to four.
+        width: usize,
         /// USD's word: `constant`, `uniform`, `varying`, `vertex` or `faceVarying`. For
         /// values that belong to copies, `instance`. Empty when there are no values.
         spread: String,
@@ -314,6 +320,54 @@ mod ffi {
         color_space: String,
     }
 
+    /// What a material does, as nodes that hand their results on to others.
+    #[derive(Debug, Clone, Default)]
+    struct Network {
+        /// Which renderers understand it: `mtlx` for those that know MaterialX. Empty when
+        /// all of them do.
+        renderers: String,
+        nodes: Vec<Node>,
+        /// `surface`, `displacement` and `volume`, each connected to a node.
+        results: Vec<Input>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct Node {
+        /// Its path from the material on.
+        name: String,
+        /// What it does, such as `UsdPreviewSurface`.
+        identifier: String,
+        /// Those that the file says something about.
+        inputs: Vec<Input>,
+    }
+
+    /// What goes into a node: something from another node, numbers, a word or a file.
+    #[derive(Debug, Clone, Default)]
+    struct Input {
+        name: String,
+        /// The name of the other node, and of its result. Both are empty without a connection.
+        node: String,
+        result: String,
+        /// Row by row for a matrix, meant for row vectors.
+        numbers: Vec<f32>,
+        word: String,
+        /// Where a file was found, or what the scene says about it when it was not found.
+        file: String,
+        is_found: bool,
+        /// Like [`Values::color_space`], for colors and files.
+        color_space: String,
+        /// OpenUSD's word for something that is none of these. Empty otherwise.
+        unknown: String,
+    }
+
+    /// One of the files that make up a picture of several tiles.
+    #[derive(Debug, Clone, Default)]
+    struct Tile {
+        path: String,
+        /// Four digits, counted from 1001 at the lower left.
+        number: String,
+    }
+
     /// Something OpenUSD could not put together, such as a file that is not there.
     #[derive(Debug, Clone)]
     struct Problem {
@@ -330,6 +384,7 @@ mod ffi {
     }
 
     unsafe extern "C++" {
+        include!("n3-hydra/src/files.h");
         include!("n3-hydra/src/hydra.h");
         include!("n3-hydra/src/smooth.h");
         include!("n3-hydra/src/watch.h");
@@ -346,7 +401,7 @@ mod ffi {
         fn prim(&self, path: &str) -> Prim;
         fn mesh(&self, path: &str) -> Result<Mesh>;
         fn solid(&self, path: &str) -> Result<Solid>;
-        fn primvars(&self, path: &str) -> Result<UniquePtr<Primvars>>;
+        fn primvars(&self, path: &str, names: &[&str]) -> Result<UniquePtr<Primvars>>;
         fn topology(&self, instancer: &str) -> Result<Topology>;
         /// For each copy whether it is shown. Empty when all are.
         fn shown(&self, instancer: &str) -> Result<Vec<bool>>;
@@ -354,6 +409,11 @@ mod ffi {
         fn light(&self, path: &str) -> Result<Light>;
         fn camera(&self, path: &str) -> Result<Camera>;
         fn render_settings(&self) -> Result<RenderSettings>;
+        /// All that a material has. There is at most one for the same renderers.
+        fn networks(&self, material: &str) -> Result<Vec<Network>>;
+        /// The faces of a mesh that a part of it stands for. Refuses parts that are not made
+        /// of faces.
+        fn faces(&self, part: &str) -> Result<Vec<i32>>;
     }
 
     unsafe extern "C++" {
@@ -364,15 +424,14 @@ mod ffi {
     }
 
     unsafe extern "C++" {
-        /// The `points`, `normals`, `displayColor` and `displayOpacity` of a thing. As long as
-        /// the scene has the same ones, holding on to them costs no memory.
+        /// Values that belong to a thing, by their names. As long as the scene has the same
+        /// ones, holding on to them costs no memory.
         type Primvars;
 
+        /// Also when neither has a value of this name.
         fn same(&self, other: &Primvars, name: &str) -> bool;
-        /// Values with three numbers each: all but the opacity.
-        fn triples(&self, name: &str) -> Result<Values>;
-        /// Values with one number each.
-        fn singles(&self, name: &str) -> Result<Values>;
+        /// The values as the scene has them. Refuses those that are not one to four numbers.
+        fn values(&self, name: &str) -> Result<Values>;
         /// Which of the values in the file each of these is. Empty when the file does not say.
         fn indices(&self, name: &str) -> Vec<i32>;
     }
@@ -435,6 +494,22 @@ mod ffi {
     }
 
     unsafe extern "C++" {
+        /// A file, wherever OpenUSD found it. It can be inside of another one.
+        type File;
+
+        fn bytes(&self) -> &[u8];
+    }
+
+    unsafe extern "C++" {
+        /// Opens a file by a path that OpenUSD has found.
+        fn open_file(path: &str) -> Result<UniquePtr<File>>;
+        /// The tiles of a picture whose path has `<UDIM>` in place of their numbers.
+        fn tiles(path: &str) -> Result<Vec<Tile>>;
+        /// Where the files are that describe the nodes of MaterialX.
+        fn materialx_folders() -> Result<Vec<String>>;
+    }
+
+    unsafe extern "C++" {
         /// Works out the smooth surface.
         fn smooth(cage: &Cage) -> Result<Finer>;
     }
@@ -462,6 +537,8 @@ impl Topics {
         light: true,
         camera: true,
         settings: true,
+        material: true,
+        faces: true,
     };
 }
 

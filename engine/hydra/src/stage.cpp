@@ -65,11 +65,13 @@ void Stage::make_hydra() {
             .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(true))
             .Build());
     UsdImagingSceneIndex::SceneIndexAppendCallbacks between;
-    between.overridesSceneIndexCallback = [stage = stage_](const HdSceneIndexBaseRefPtr &scene,
-                                                           const HdContainerDataSourceHandle &) {
+    between.overridesSceneIndexCallback = [&](const HdSceneIndexBaseRefPtr &scene,
+                                              const HdContainerDataSourceHandle &) {
+        mended_ = TfCreateRefPtr(new Mended(scene, stage_));
+        const auto completed = TfCreateRefPtr(new Completed(mended_, stage_));
         // OpenUSD knows how far things get by their `velocities` between two samples, but does not
         // use it by itself.
-        return HdsiVelocityMotionResolvingSceneIndex::New(TfCreateRefPtr(new Completed(scene, stage)));
+        return HdsiVelocityMotionResolvingSceneIndex::New(completed);
     };
     hydra_ = UsdImagingSceneIndex::New(arguments, between);
     // Hydra itself would start at frame 0.
@@ -119,6 +121,7 @@ void Stage::show_frame(double frame) {
 void Stage::hand_on_changes() {
     try_on_hydra([&] {
         hydra_->ApplyPendingUpdates();
+        mended_->say_the_rest();
         is_lost_ |= below_materials_->is_something_new();
     });
     if (is_lost_) {

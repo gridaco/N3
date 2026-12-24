@@ -1,16 +1,37 @@
 //! A scene of the renderer as a target, and cameras in the renderer's words.
 
+#[cfg(test)]
+mod drawn;
+
+use bytemuck::NoUninit;
 use glam::{Vec3, Vec4};
 use n3_render as render;
 
-use crate::scene::{Camera, Projection, Shape, Values};
-use crate::target::{Placed, Target};
+use crate::material::{Act, Look};
+use crate::pictures::Pixels;
+use crate::scene::{Camera, NamedValues, Projection, Shape, Values};
+use crate::tangents;
+use crate::target::{Material, Placed, Target};
+use crate::values::DISPLAY_COLOR;
 
 impl Target for render::Scene {
+    type Picture = render::TextureId;
     type Shape = render::ShapeId;
     type Material = render::MaterialId;
     type Object = render::ObjectId;
     type Light = render::LightId;
+
+    fn add_picture(&mut self, picture: Pixels) -> Result<render::TextureId, render::Error> {
+        self.add_texture(&render::Texture {
+            size: picture.size,
+            format: picture.format,
+            bytes: &picture.bytes,
+        })
+    }
+
+    fn remove_picture(&mut self, id: render::TextureId) -> Result<(), render::Error> {
+        Ok(self.remove_texture(id)?)
+    }
 
     fn add_shape(&mut self, shape: Shape) -> Result<render::ShapeId, render::Error> {
         with_borrowed(&shape, |shape| self.add_shape(shape))
@@ -24,16 +45,19 @@ impl Target for render::Scene {
         Ok(self.remove_shape(id)?)
     }
 
-    fn add_material(&mut self, color: Option<Vec3>) -> Result<render::MaterialId, render::Error> {
-        self.add_material(matte(color))
+    fn add_material(
+        &mut self,
+        material: Material<Self>,
+    ) -> Result<render::MaterialId, render::Error> {
+        self.add_material(material.into())
     }
 
     fn set_material(
         &mut self,
         id: render::MaterialId,
-        color: Option<Vec3>,
+        material: Material<Self>,
     ) -> Result<(), render::Error> {
-        self.set_material(id, matte(color))
+        self.set_material(id, material.into())
     }
 
     fn remove_material(&mut self, id: render::MaterialId) -> Result<(), render::Error> {
@@ -104,6 +128,15 @@ impl Camera {
     }
 }
 
+impl From<Material<'_, render::Scene>> for render::Material {
+    fn from(material: Material<render::Scene>) -> Self {
+        match material {
+            Material::Matte(color) => matte(color),
+            Material::Look { look, pictures } => with_network(look, pictures),
+        }
+    }
+}
+
 /// Without a color, it is the shape's own.
 fn matte(color: Option<Vec3>) -> render::Material {
     let mut material = render::Material::matte(color.unwrap_or(Vec3::ONE));
@@ -117,24 +150,94 @@ fn matte(color: Option<Vec3>) -> render::Material {
     material
 }
 
-/// What the color of a shape is called.
-const DISPLAY_COLOR: &str = "displayColor";
+fn with_network(look: &Look, pictures: &[render::TextureId]) -> render::Material {
+    let mut network = render::Network::default();
+    let mut wires: Vec<render::Wire> = Vec::with_capacity(look.steps.len());
+    for step in &look.steps {
+        let input = |place: usize| wires[step.inputs[place].0 as usize];
+        let step = match &step.act {
+            Act::Value(value) => render::Step::Value(*value),
+            Act::Named { name, otherwise } => render::Step::Named {
+                name: name.clone(),
+                otherwise: *otherwise,
+            },
+            Act::Tangent(places) => render::Step::Named {
+                name: tangents::name(places).into(),
+                // The renderer then takes some direction along the surface.
+                otherwise: Vec4::ZERO,
+            },
+            Act::Position(space) => render::Step::Position(*space),
+            Act::Normal(space) => render::Step::Normal(*space),
+            Act::Picture {
+                picture,
+                beyond,
+                otherwise,
+            } => render::Step::Texture {
+                texture: pictures[*picture as usize],
+                place: input(0),
+                beyond: *beyond,
+                otherwise: *otherwise,
+            },
+            Act::Bend => render::Step::Bend {
+                normal: input(0),
+                tangent: input(1),
+            },
+            Act::ToWorld => render::Step::ToWorld(input(0)),
+            Act::Mix => render::Step::Mix {
+                from: input(0),
+                to: input(1),
+                share: input(2),
+            },
+            Act::Choose => render::Step::Choose {
+                this: input(0),
+                that: input(1),
+                then: input(2),
+                otherwise: input(3),
+            },
+            Act::Pick(places) => render::Step::Pick(input(0), *places),
+            Act::Combine => render::Step::Combine([input(0), input(1), input(2), input(3)]),
+            Act::Transform(rows) => render::Step::Transform(input(0), *rows),
+            Act::Noise { octaves } => render::Step::Noise {
+                place: input(0),
+                octaves: *octaves,
+                lacunarity: input(1),
+                diminish: input(2),
+            },
+            Act::Unary(act) => render::Step::Unary(*act, input(0)),
+            Act::Binary(act) => render::Step::Binary(*act, input(0), input(1)),
+        };
+        wires.push(network.add(step));
+    }
+    for (setting, wire) in &look.made {
+        network.set(*setting, wires[wire.0 as usize]);
+    }
+    render::Material {
+        settings: look.settings,
+        network,
+    }
+}
 
 /// Calls `take` with a shape in the renderer's words.
-fn with_borrowed<Taken>(shape: &Shape, take: impl FnOnce(&render::Shape) -> Taken) -> Taken {
-    let color = shape.colors.as_ref().map(|colors| {
-        let colors = render::NamedValues::Three(borrowed_values(colors));
-        (DISPLAY_COLOR, colors)
+pub fn with_borrowed<Taken>(shape: &Shape, take: impl FnOnce(&render::Shape) -> Taken) -> Taken {
+    let named = shape.named.iter().map(|(name, values)| {
+        let values = match values {
+            NamedValues::One(values) => render::NamedValues::One(borrowed(values)),
+            NamedValues::Two(values) => render::NamedValues::Two(borrowed(values)),
+            NamedValues::Three(values) => render::NamedValues::Three(borrowed(values)),
+            NamedValues::Four(values) => render::NamedValues::Four(borrowed(values)),
+        };
+        (&**name, values)
     });
     take(&render::Shape {
         points: &shape.points,
         triangles: &shape.triangles,
-        normals: shape.normals.as_ref().map(borrowed_values),
-        named: color.as_slice(),
+        normals: shape.normals.as_ref().map(borrowed),
+        named: &named.collect::<Vec<_>>(),
     })
 }
 
-fn borrowed_values(values: &Values) -> render::Values<'_, Vec3> {
+/// Values in the renderer's words.
+pub fn borrowed<T: NoUninit>(values: &Values<T>) -> render::Values<'_, T> {
     match values {
         Values::Everywhere(value) => render::Values::Everywhere(*value),
         Values::Triangles(values) => render::Values::Triangles(values),

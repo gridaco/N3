@@ -1,8 +1,9 @@
 //! Meshes that are the cage of a smooth surface.
 
 use super::*;
-use crate::scene::{Shape, Values};
+use crate::scene::{NamedValues, Shape, Values};
 use crate::testing::distance;
+use crate::values::DISPLAY_COLOR;
 
 /// A cube from -1 to 1, with something more about it. Its last four points are the top.
 fn cube(more: &str) -> String {
@@ -148,7 +149,7 @@ fn colors_become_smooth_where_the_file_says_so() {
         );
         assert_eq!(missing(&scene), []);
         let shape = only_shape(&scene);
-        let Some(Values::Corners(colors)) = &shape.colors else {
+        let Some(NamedValues::Three(Values::Corners(colors))) = shape.named(DISPLAY_COLOR) else {
             panic!("a color for each corner");
         };
         let corners = shape.triangles.as_flattened().iter();
@@ -184,7 +185,7 @@ fn colors_become_smooth_where_the_file_says_so() {
         "few",
         &cube(r#"color3f[] primvars:displayColor = [(1, 0, 0)] ( interpolation = "vertex" )"#),
     );
-    assert_eq!(only_shape(&scene).colors, None);
+    assert_eq!(only_shape(&scene).named(DISPLAY_COLOR), None);
     let expected = "It has 1 colors, but needs 8. They are not used.";
     assert_eq!(missing(&scene), [("/Stone".into(), expected.into())]);
 }

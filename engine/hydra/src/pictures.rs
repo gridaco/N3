@@ -1,0 +1,352 @@
+//! The pictures of materials, from their files to the target.
+
+mod file;
+mod pixels;
+mod tiles;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::UVec2;
+use n3_render::Error;
+
+use self::file::Raw;
+use self::pixels::Meaning;
+pub use self::pixels::Pixels;
+use crate::bridge;
+use crate::material::{Colors, File, Picture, Tiles};
+use crate::shared::remove_all;
+use crate::target::{Target, if_there, refused};
+
+/// Every graphics device takes pictures with this many pixels in each direction, and the
+/// renderer does not ask for one that takes more.
+const MOST_PIXELS: u32 = 8192;
+
+/// Every picture is in the target once, however many materials use it.
+pub struct Pictures<T: Target> {
+    /// The same picture can be here several times, because what its numbers mean can be
+    /// said in several ways.
+    known: HashMap<Key, usize>,
+    all: HashMap<usize, Entry<T>>,
+    /// How many there have been.
+    count: usize,
+    /// No material uses these any more, but they may still be in the target.
+    retired: Vec<T::Picture>,
+}
+
+/// A file, and what the numbers in it mean.
+type Key = (Arc<str>, Colors);
+
+struct Entry<T: Target> {
+    id: T::Picture,
+    about: Picture,
+    /// What is not shown of it.
+    missing: Vec<String>,
+    /// Materials.
+    users: usize,
+}
+
+impl<T: Target> Default for Pictures<T> {
+    fn default() -> Self {
+        Self {
+            known: HashMap::new(),
+            all: HashMap::new(),
+            count: 0,
+            retired: Vec::new(),
+        }
+    }
+}
+
+impl<T: Target> Pictures<T> {
+    /// The names in the target of the pictures that a material uses.
+    pub fn ids(&self, used: &[usize]) -> Vec<T::Picture> {
+        used.iter().map(|picture| self.all[picture].id).collect()
+    }
+
+    /// One more material uses these.
+    pub fn take(&mut self, used: &[usize]) {
+        for picture in used {
+            self.entry(*picture).users += 1;
+        }
+    }
+
+    /// One less material uses these.
+    pub fn release(&mut self, used: &[usize]) {
+        for picture in used {
+            self.entry(*picture).users -= 1;
+        }
+    }
+
+    fn entry(&mut self, picture: usize) -> &mut Entry<T> {
+        self.all
+            .get_mut(&picture)
+            .expect("pictures stay as long as a material uses them")
+    }
+
+    /// Takes away what no material uses any more.
+    pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
+        let unused = self.all.extract_if(|_, entry| entry.users == 0);
+        self.retired.extend(unused.map(|(_, entry)| entry.id));
+        if !self.retired.is_empty() {
+            self.known
+                .retain(|_, picture| self.all.contains_key(picture));
+        }
+        remove_all(&mut self.retired, |id| target.remove_picture(id))
+    }
+
+    /// Takes everything away, as far as it is there.
+    pub fn clear(&self, target: &mut T) -> Result<(), Error> {
+        let all = self.all.values().map(|entry| entry.id);
+        for id in all.chain(self.retired.iter().copied()) {
+            if_there(target.remove_picture(id))?;
+        }
+        Ok(())
+    }
+}
+
+/// Finds the pictures of one material.
+pub struct Finder<'a, T: Target> {
+    pictures: &'a mut Pictures<T>,
+    target: &'a mut T,
+    /// Those that it uses, by the numbers it knows them by.
+    pub used: Vec<usize>,
+    /// What is not shown of them.
+    pub missing: Vec<String>,
+    /// Why nothing more can go to the target.
+    pub failed: Option<Error>,
+}
+
+impl<'a, T: Target> Finder<'a, T> {
+    pub fn new(pictures: &'a mut Pictures<T>, target: &'a mut T) -> Self {
+        Self {
+            pictures,
+            target,
+            used: Vec::new(),
+            missing: Vec::new(),
+            failed: None,
+        }
+    }
+
+    fn load(&mut self, key: Key) -> Result<usize, String> {
+        let (path, colors) = &key;
+        let read = if path.contains("<UDIM>") {
+            read_tiles
+        } else {
+            read_one
+        };
+        let read = read(path, colors);
+        let read = read.map_err(|why| format!("Its picture {path} cannot be read: {why}."))?;
+        // Somebody else may have said what it means in another way.
+        let same = (path.clone(), read.colors.clone());
+        if let Some(&known) = self.pictures.known.get(&same) {
+            self.pictures.known.insert(key, known);
+            return Ok(known);
+        }
+        let id = match refused(self.target.add_picture(read.pixels)) {
+            Ok(id) => id.map_err(|why| format!("Its picture {path} is left out. {why}"))?,
+            Err(error) => {
+                self.failed = Some(error);
+                return Err(String::new());
+            }
+        };
+        let picture = self.pictures.count;
+        self.pictures.count += 1;
+        let entry = Entry {
+            id,
+            about: read.about,
+            missing: read.missing,
+            users: 0,
+        };
+        self.pictures.all.insert(picture, entry);
+        self.pictures.known.insert(same, picture);
+        self.pictures.known.insert(key, picture);
+        Ok(picture)
+    }
+}
+
+impl<T: Target> crate::material::Pictures for Finder<'_, T> {
+    fn find(&mut self, file: &File, colors: Colors) -> Result<Picture, String> {
+        if !file.is_found {
+            return Err(format!("Its picture {} was not found.", file.path));
+        }
+        let key = (file.path.clone(), colors);
+        let known = self.pictures.known.get(&key).copied();
+        let picture = match known {
+            Some(known) => known,
+            None => self.load(key)?,
+        };
+        let place = self.used.iter().position(|&used| used == picture);
+        let place = place.unwrap_or_else(|| {
+            self.used.push(picture);
+            self.missing
+                .extend(self.pictures.all[&picture].missing.iter().cloned());
+            self.used.len() - 1
+        });
+        let about = self.pictures.all[&picture].about;
+        Ok(Picture {
+            number: place as u32,
+            ..about
+        })
+    }
+}
+
+/// A picture on its way to the target.
+struct Read {
+    pixels: Pixels,
+    about: Picture,
+    /// What its numbers mean, after a look into the file.
+    colors: Colors,
+    missing: Vec<String>,
+}
+
+fn open(path: &str) -> Result<Raw, String> {
+    let file = bridge::open_file(path).map_err(|error| error.to_string())?;
+    let raw = file::read(file.bytes(), path)?;
+    if raw.size.min_element() == 0 {
+        return Err("it has no pixels".to_owned());
+    }
+    Ok(raw)
+}
+
+/// What the numbers mean in a file that has to know by itself. This is USD's rule.
+fn known_colors(colors: &Colors, raw: &Raw) -> Colors {
+    match colors {
+        Colors::Auto => {
+            let is_color = raw.channels >= 3 && matches!(raw.numbers, file::Numbers::Bytes(_));
+            if raw.is_srgb.unwrap_or(is_color) {
+                Colors::Srgb
+            } else {
+                Colors::Plain
+            }
+        }
+        known => known.clone(),
+    }
+}
+
+fn meaning(colors: &Colors) -> Meaning<'_> {
+    match colors {
+        Colors::Plain | Colors::Auto => Meaning::Plain,
+        Colors::Srgb => Meaning::Srgb,
+        Colors::Named(space) => Meaning::Space(space),
+    }
+}
+
+fn read_one(path: &str, colors: &Colors) -> Result<Read, String> {
+    let raw = open(path)?;
+    let colors = known_colors(colors, &raw);
+    let size = raw.size;
+    let raw = raw.resized(fitting(size), meaning(&colors));
+    let mut read = finish(path, raw, colors);
+    if read.about.size != size {
+        read.missing.push(format!(
+            "Its picture {path} is {} x {} pixels large. The graphics card gets it with {} x {}.",
+            size.x, size.y, read.about.size.x, read.about.size.y
+        ));
+    }
+    Ok(read)
+}
+
+/// The largest size with the same proportions that the graphics card takes.
+fn fitting(size: UVec2) -> UVec2 {
+    let largest = size.max_element();
+    if largest <= MOST_PIXELS {
+        return size;
+    }
+    let share = f64::from(MOST_PIXELS) / f64::from(largest);
+    (size.as_dvec2() * share).round().as_uvec2().max(UVec2::ONE)
+}
+
+fn read_tiles(path: &str, colors: &Colors) -> Result<Read, String> {
+    let tiles = bridge::tiles(path).map_err(|error| error.to_string())?;
+    let tiles: Vec<_> = tiles
+        .into_iter()
+        .filter_map(|tile| Some((tiles::place(&tile.number)?, tile.path)))
+        .collect();
+    let places: Vec<UVec2> = tiles.iter().map(|(place, _)| *place).collect();
+    // The first one decides for all, because they belong together.
+    let mut known = None;
+    let mut largest = UVec2::ONE;
+    let joined = tiles::join(&places, MOST_PIXELS, |tile| {
+        let raw = open(&tiles[tile].1).map_err(|why| format!("{why} ({})", tiles[tile].1))?;
+        largest = largest.max(raw.size);
+        let colors = known.get_or_insert_with(|| known_colors(colors, &raw));
+        let is_srgb = *colors == Colors::Srgb;
+        Ok((
+            raw,
+            if is_srgb {
+                Meaning::Srgb
+            } else {
+                Meaning::Plain
+            },
+        ))
+    })?;
+    let mut read = finish(path, joined.raw, known.unwrap_or(Colors::Plain));
+    read.about.tiles = Some(Tiles {
+        first: joined.first,
+        count: joined.count,
+    });
+    let size = read.about.size / joined.count;
+    if size.cmplt(largest).any() {
+        read.missing.push(format!(
+            "The tiles of its picture {path} are up to {} x {} pixels large. The graphics card gets them with {} x {}.",
+            largest.x, largest.y, size.x, size.y
+        ));
+    }
+    Ok(read)
+}
+
+fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
+    let raw = raw.without_idle_alpha();
+    let about = Picture {
+        number: 0,
+        size: raw.size,
+        channels: raw.channels,
+        tiles: None,
+    };
+    let (pixels, known) = raw.pixels(meaning(&colors));
+    let missing = known.err().into_iter();
+    Read {
+        pixels,
+        about,
+        missing: missing
+            .map(|what| format!("Its picture {path}: {what}"))
+            .collect(),
+        colors,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file::Numbers;
+    use super::*;
+
+    #[test]
+    fn files_know_what_they_mean() {
+        let meaning = |channels, numbers, is_srgb| {
+            let raw = Raw {
+                size: UVec2::ONE,
+                channels,
+                numbers,
+                is_srgb,
+            };
+            known_colors(&Colors::Auto, &raw)
+        };
+        let bytes = |channels, is_srgb| {
+            let numbers = Numbers::Bytes(vec![0; channels]);
+            meaning(channels, numbers, is_srgb)
+        };
+        // Colors with 8 bits are made for screens. Gray is more often a number.
+        assert_eq!(bytes(3, None), Colors::Srgb);
+        assert_eq!(bytes(4, None), Colors::Srgb);
+        assert_eq!(bytes(1, None), Colors::Plain);
+        assert_eq!(bytes(2, None), Colors::Plain);
+        assert_eq!(meaning(3, Numbers::Shorts(vec![0; 3]), None), Colors::Plain);
+        assert_eq!(
+            meaning(3, Numbers::Floats(vec![0.0; 3]), None),
+            Colors::Plain
+        );
+        // What the file says about itself counts more.
+        assert_eq!(bytes(1, Some(true)), Colors::Srgb);
+        assert_eq!(bytes(3, Some(false)), Colors::Plain);
+    }
+}

@@ -946,6 +946,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1296,6 +1298,7 @@ dependencies = [
  "cxx-build",
  "exr",
  "glam",
+ "image",
  "lexopt",
  "n3-render",
  "pollster",

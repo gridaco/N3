@@ -11,7 +11,7 @@ use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 
 use glam::{DAffine3, DVec3, Vec3};
-use n3_hydra::{Projection, Scene, Shape, Stage, Values};
+use n3_hydra::{NamedValues, Projection, Scene, Shape, Stage, Values};
 use n3_render::LightForm;
 
 fn main() -> ExitCode {
@@ -55,6 +55,15 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
     for (index, object) in scene.objects.iter().enumerate() {
         let facts = &facts[object.shape as usize];
         let [low, high] = world_box(&facts.points, object.to_world);
+        let material = object
+            .material
+            .map(|index| &scene.materials[index as usize]);
+        // A material that is shown counts instead of the thing's own colors.
+        let colors = match (material, object.color) {
+            (Some(material), _) if material.is_shown() => "-".into(),
+            (_, Some(color)) => everywhere(color),
+            (_, None) => facts.colors.clone(),
+        };
         writeln!(
             out,
             "object\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -66,12 +75,8 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
             number(facts.area),
             number(facts.volume),
             facts.normals,
-            object
-                .color
-                .map_or_else(|| facts.colors.clone(), everywhere),
-            object
-                .material
-                .map_or("-", |material| &scene.materials[material as usize]),
+            colors,
+            material.map_or("-", |material| &material.path),
         )?;
     }
 
@@ -237,8 +242,12 @@ impl Facts {
         // Points as seen from the middle, at most one away from it.
         let largest = (high - middle).max_element();
         let place = |point: u32| (shape.points[point as usize].as_dvec3() - middle) / largest;
+        let colors = match shape.named("displayColor") {
+            Some(NamedValues::Three(colors)) => Some(colors),
+            _ => None,
+        };
         let [normals, colors] =
-            [&shape.normals, &shape.colors].map(|values| summary(&shape.triangles, values, place));
+            [shape.normals.as_ref(), colors].map(|values| summary(&shape.triangles, values, place));
         Self {
             area,
             volume,
@@ -253,7 +262,7 @@ impl Facts {
 /// has it, however many triangles meet there.
 fn summary(
     triangles: &[[u32; 3]],
-    values: &Option<Values>,
+    values: Option<&Values<Vec3>>,
     place: impl Fn(u32) -> DVec3,
 ) -> String {
     let mut pairs = BTreeSet::new();

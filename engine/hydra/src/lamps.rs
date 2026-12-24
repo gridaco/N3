@@ -8,7 +8,7 @@ use n3_render::{self as render, Error};
 use crate::bridge;
 use crate::lights::Kind;
 use crate::scene::DomeLight;
-use crate::target::{Target, refused};
+use crate::target::{Target, if_there, refused};
 use crate::things::Visit;
 use crate::{color, lights};
 
@@ -137,8 +137,9 @@ impl<T: Target> Lamps<T> {
     }
 
     pub fn remove(&mut self, path: &str, target: &mut T) -> Result<(), Error> {
-        if let Some(mut lamp) = self.lamps.remove(path) {
+        if let Some(lamp) = self.lamps.get_mut(path) {
             lamp.send(Vec::new(), &mut Vec::new(), target)?;
+            self.lamps.remove(path);
         }
         Ok(())
     }
@@ -185,11 +186,11 @@ impl<T: Target> Lamps<T> {
     }
 
     /// Takes everything away, as far as it is there.
-    pub fn clear(&mut self, target: &mut T) {
+    pub fn clear(&self, target: &mut T) -> Result<(), Error> {
         for (.., light) in self.sent() {
-            let _ = target.remove_light(light);
+            if_there(target.remove_light(light))?;
         }
-        *self = Self::new(self.meters);
+        Ok(())
     }
 }
 
@@ -213,19 +214,26 @@ impl<T: Target> Lamp<T> {
                     self.sent.insert(copy, id);
                 }
                 Err(why) => {
-                    if let Some(id) = self.sent.remove(&copy) {
-                        target.remove_light(id)?;
-                    }
+                    self.remove(copy, target)?;
                     why_not = Some(why);
                 }
             }
         }
         missing.extend(why_not);
-        let gone = self
-            .sent
-            .extract_if(.., |copy, _| stay.binary_search(copy).is_err());
-        for (_, id) in gone {
+        let gone = self.sent.keys().copied();
+        let gone: Vec<_> = gone
+            .filter(|copy| stay.binary_search(copy).is_err())
+            .collect();
+        for copy in gone {
+            self.remove(copy, target)?;
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, copy: usize, target: &mut T) -> Result<(), Error> {
+        if let Some(&id) = self.sent.get(&copy) {
             target.remove_light(id)?;
+            self.sent.remove(&copy);
         }
         Ok(())
     }

@@ -127,7 +127,23 @@ fn reasons(missing: &[Missing]) -> Vec<Reason> {
 
 #[cfg(test)]
 mod tests {
+    use n3_render::RaySearch;
+
     use super::*;
+    use crate::testing::{fixture, gpu};
+
+    #[test]
+    fn a_mesh_with_several_materials_is_one_thing() {
+        let (device, queue) = gpu();
+        let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
+        let scene = fixture("museum/materials/binding/binding/parts/backsplash.usda");
+        let mut world = World::open(&scene, &renderer).unwrap();
+        let tiles = world.parts("/Backsplash/Tiles");
+        assert_eq!(tiles.len(), 3, "white, blue and black ones");
+        for part in tiles {
+            assert_eq!(world.thing(part).as_deref(), Some("/Backsplash/Tiles"));
+        }
+    }
 
     #[test]
     fn a_reason_is_told_once_with_all_its_places() {

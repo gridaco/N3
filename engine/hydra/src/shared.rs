@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use n3_render::Error;
+
 /// Equal things have the same key. What nobody uses any more is kept until
 /// [`Self::take_unused`], because something else may want it a moment later.
 pub struct Shared<Key, Id> {
@@ -79,9 +81,38 @@ impl<Key: Copy + Eq + Hash, Id: Copy + Eq + Hash> Shared<Key, Id> {
     }
 }
 
+/// Takes everything on a list out of a target. When something goes wrong, what is still
+/// there also stays on the list.
+pub fn remove_all<Id: Copy>(
+    list: &mut Vec<Id>,
+    mut remove: impl FnMut(Id) -> Result<(), Error>,
+) -> Result<(), Error> {
+    while let Some(&id) = list.last() {
+        remove(id)?;
+        list.pop();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_could_not_be_removed_is_still_known() {
+        let mut list = vec![1, 2, 3];
+        let remove = |id| {
+            if id == 2 {
+                Err(Error::LostWork)
+            } else {
+                Ok(())
+            }
+        };
+        assert!(remove_all(&mut list, remove).is_err());
+        assert_eq!(list, [1, 2]);
+        remove_all(&mut list, |_| Ok(())).unwrap();
+        assert_eq!(list, []);
+    }
 
     #[test]
     fn what_nobody_uses_is_forgotten() {

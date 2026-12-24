@@ -8,7 +8,15 @@ mod pictures;
 mod steps;
 mod surface;
 #[cfg(test)]
-mod testing;
+pub mod testing;
 mod value;
 mod walk;
 mod wiring;
+
+pub use library::Library;
+pub use network::{Given, Link, Network, Node};
+pub use pictures::{Colors, Picture, Pictures, Tiles};
+pub use steps::Act;
+pub use surface::{Look, Surroundings, Wants, look};
+pub use value::File;
+pub use walk::Axes;

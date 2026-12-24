@@ -1,8 +1,57 @@
 //! What several tests need.
 
 use glam::Vec3;
+use n3_render::{Error as DrawError, Needs, RaySearch, Renderer, wgpu};
 
 use crate::stage::{Error, Stage};
+
+/// The real renderer, on the graphics card.
+pub fn renderer() -> Renderer {
+    let search = RaySearch::Software;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let needs = Needs::of(&adapter, search);
+    let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("n3-hydra tests"),
+        required_features: needs.features,
+        required_limits: needs.limits,
+        ..Default::default()
+    }));
+    let (device, queue) = device.unwrap();
+    Renderer::new(&device, &queue, search).unwrap()
+}
+
+/// Asks again when the card was restarted, which any program on the computer can cause.
+pub fn patiently<T>(mut ask: impl FnMut() -> Result<T, DrawError>) -> T {
+    for _ in 0..3 {
+        match ask() {
+            Err(DrawError::LostWork) => {}
+            answer => return answer.unwrap(),
+        }
+    }
+    ask().unwrap()
+}
+
+/// Numbers that look random, but are the same every time.
+pub struct Random(pub u64);
+
+impl Random {
+    /// SplitMix64, which is in the public domain.
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
+    }
+
+    pub fn below(&mut self, count: usize) -> usize {
+        (self.next() % count as u64) as usize
+    }
+
+    pub fn one_of<'a, T>(&mut self, list: &'a [T]) -> &'a T {
+        &list[self.below(list.len())]
+    }
+}
 
 /// Opens a scene that is written down in a test. Every scene has its own name.
 pub fn try_to_open_text(name: &str, text: &str) -> Result<Stage, Error> {

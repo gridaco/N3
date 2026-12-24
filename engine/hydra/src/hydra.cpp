@@ -6,6 +6,19 @@
 
 #include <pxr/base/arch/hash.h>
 #include <pxr/base/gf/colorSpace.h>
+#include <pxr/base/gf/half.h>
+#include <pxr/base/gf/vec2d.h>
+#include <pxr/base/gf/vec2f.h>
+#include <pxr/base/gf/vec2h.h>
+#include <pxr/base/gf/vec2i.h>
+#include <pxr/base/gf/vec3d.h>
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/base/gf/vec3h.h>
+#include <pxr/base/gf/vec3i.h>
+#include <pxr/base/gf/vec4d.h>
+#include <pxr/base/gf/vec4f.h>
+#include <pxr/base/gf/vec4h.h>
+#include <pxr/base/gf/vec4i.h>
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/capsuleSchema.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
@@ -13,6 +26,7 @@
 #include <pxr/imaging/hd/cubeSchema.h>
 #include <pxr/imaging/hd/cylinderSchema.h>
 #include <pxr/imaging/hd/extComputationPrimvarsSchema.h>
+#include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/instancerTopologySchema.h>
 #include <pxr/imaging/hd/lensDistortionSchema.h>
@@ -54,11 +68,6 @@ using Moment = HdSampledDataSource::Time;
 // nothing is kept for it.
 constexpr Moment AFRESH = std::numeric_limits<Moment>::min();
 
-// The value of a data source, or what holds when the scene says nothing.
-template <class Source, class Value> Value ValueOr(const Source &source, Value otherwise, Moment moment = 0.0f) {
-    return source ? Value(source->GetTypedValue(moment)) : otherwise;
-}
-
 template <class Value> Value Named(const HdContainerDataSourceHandle &from, const TfToken &name, Value otherwise) {
     const auto source = HdSampledDataSource::Cast(from->Get(name));
     return source ? source->GetValue(0.0f).GetWithDefault(otherwise) : otherwise;
@@ -88,27 +97,45 @@ rust::Slice<const float> Numbers(const VtVec3fArray &values) {
 
 rust::Vec<int32_t> Ints(const VtIntArray &values) { return ints(View(values)); }
 
-rust::Vec<float> Floats(const VtVec3fArray &values) { return floats(Numbers(values)); }
-
 rust::Vec<float> Floats(const VtFloatArray &values) { return floats(View(values)); }
 
-HdContainerDataSourceHandle DataAt(const HdSceneIndexBase &scene, const SdfPath &path) {
-    const HdSceneIndexPrim prim = scene.GetPrim(path);
-    if (!prim.dataSource) {
-        throw std::runtime_error("Hydra has nothing at " + path.GetString());
+// Copies values of this type, whether the file has a list or a single one. Says whether it
+// was this type.
+template <class Element> bool Copy(const VtValue &value, Values &out) {
+    const Element *first;
+    size_t count = 1;
+    if (value.IsHolding<VtArray<Element>>()) {
+        first = value.UncheckedGet<VtArray<Element>>().cdata();
+        count = value.UncheckedGet<VtArray<Element>>().size();
+    } else if (value.IsHolding<Element>()) {
+        first = &value.UncheckedGet<Element>();
+    } else {
+        return false;
     }
-    return prim.dataSource;
+    if constexpr (GfIsGfVec<Element>::value) {
+        out.width = Element::dimension;
+        if constexpr (std::is_same_v<typename Element::ScalarType, float>) {
+            out.numbers = floats({count ? first->data() : nullptr, count * out.width});
+            return true;
+        } else {
+            out.numbers.reserve(count * out.width);
+            for (size_t i = 0; i < count * out.width; ++i) {
+                out.numbers.push_back(float(first->data()[i]));
+            }
+        }
+    } else {
+        out.width = 1;
+        out.numbers.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            out.numbers.push_back(float(first[i]));
+        }
+    }
+    return true;
 }
 
-// The values of a primvar in the wanted type, whether the file has a list or a single one.
-template <class Element> VtArray<Element> ListOf(const VtValue &value, const std::string &name) {
-    if (value.CanCast<VtArray<Element>>()) {
-        return VtValue::Cast<VtArray<Element>>(value).template UncheckedGet<VtArray<Element>>();
-    }
-    if (value.CanCast<Element>()) {
-        return {VtValue::Cast<Element>(value).template UncheckedGet<Element>()};
-    }
-    throw std::runtime_error(name + " holds values of the type " + value.GetTypeName());
+// Copies values of whichever of these types they are.
+template <class... Elements> bool CopyOneOf(const VtValue &value, Values &out) {
+    return (Copy<Elements>(value, out) || ...);
 }
 
 // The light's own data leaves the color spaces out. Hydra also describes a light as a
@@ -232,14 +259,25 @@ Solid Hydra::solid(rust::Str path) const {
     });
 }
 
-std::unique_ptr<Primvars> Hydra::primvars(rust::Str path) const {
-    return OrThrow([&] { return std::make_unique<Primvars>(DataAt(*scene_, PathOf(path))); });
+rust::Vec<int32_t> Hydra::faces(rust::Str part) const {
+    return OrThrow([&] {
+        const auto subset = HdGeomSubsetSchema::GetFromParent(DataAt(*scene_, PathOf(part)));
+        const TfToken type = ValueOr(subset.GetType(), TfToken());
+        if (type != HdGeomSubsetSchemaTokens->typeFaceSet) {
+            throw std::runtime_error("it is made of something else than faces");
+        }
+        return Ints(ValueOr(subset.GetIndices(), VtIntArray()));
+    });
 }
 
-Primvars::Primvars(const HdContainerDataSourceHandle &thing) {
+std::unique_ptr<Primvars> Hydra::primvars(rust::Str path, rust::Slice<const rust::Str> names) const {
+    return OrThrow([&] { return std::make_unique<Primvars>(DataAt(*scene_, PathOf(path)), names); });
+}
+
+Primvars::Primvars(const HdContainerDataSourceHandle &thing, rust::Slice<const rust::Str> names) {
     const auto given = HdPrimvarsSchema::GetFromParent(thing);
-    for (const TfToken &name :
-         {HdTokens->points, HdTokens->normals, HdTokens->displayColor, HdTokens->displayOpacity}) {
+    for (const rust::Str word : names) {
+        const TfToken name{std::string(word)};
         const HdPrimvarSchema primvar = given.GetPrimvar(name);
         const auto values = primvar.GetFlattenedPrimvarValue();
         if (!values) {
@@ -281,28 +319,22 @@ bool Primvars::same(const Primvars &other, rust::Str name) const {
     return a.spread == b.spread && a.color_space == b.color_space && a.indices == b.indices && a.value == b.value;
 }
 
-template <class Element> VtArray<Element> Primvars::list(const Primvar &primvar) const {
-    if (primvar.value.IsEmpty()) {
-        return {};
-    }
-    const VtValue value = primvar.spread_out ? primvar.spread_out->GetValue(0.0f) : primvar.value;
-    return ListOf<Element>(value, primvar.name.GetString());
-}
-
-Values Primvars::triples(rust::Str name) const {
+Values Primvars::values(rust::Str name) const {
     return OrThrow([&] {
+        Values out{};
         const Primvar &primvar = named(name);
-        return Values{Floats(list<GfVec3f>(primvar)), Text(primvar.spread.GetString()),
-                      Text(primvar.color_space.GetString())};
-    });
-}
-
-Values Primvars::singles(rust::Str name) const {
-    return OrThrow([&] {
-        const Primvar &primvar = named(name);
-        const VtFloatArray values = list<float>(primvar);
-        return Values{floats({values.cdata(), values.size()}), Text(primvar.spread.GetString()),
-                      Text(primvar.color_space.GetString())};
+        if (primvar.value.IsEmpty()) {
+            return out;
+        }
+        const VtValue value = primvar.spread_out ? primvar.spread_out->GetValue(0.0f) : primvar.value;
+        if (!CopyOneOf<float, GfVec2f, GfVec3f, GfVec4f, double, GfVec2d, GfVec3d, GfVec4d, GfHalf, GfVec2h, GfVec3h,
+                       GfVec4h, int, GfVec2i, GfVec3i, GfVec4i, bool, unsigned char, unsigned, int64_t, uint64_t>(
+                value, out)) {
+            throw std::runtime_error("They are of the type " + value.GetTypeName());
+        }
+        out.spread = Text(primvar.spread.GetString());
+        out.color_space = Text(primvar.color_space.GetString());
+        return out;
     });
 }
 

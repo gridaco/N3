@@ -1,10 +1,11 @@
 //! Turns a mesh as USD describes it, with faces of any size, into triangles.
 
-use glam::Vec3;
+use bytemuck::Pod;
+use glam::{Vec2, Vec3, Vec4};
 
 use crate::bridge;
 use crate::polygon;
-use crate::scene::Values;
+use crate::scene::{NamedValues, Values};
 
 /// The faces of a mesh, cut into triangles.
 #[derive(Debug, PartialEq)]
@@ -14,7 +15,7 @@ pub struct Cut {
     /// For each triangle, the places of its corners in the mesh's list of corners.
     corners: Vec<[u32; 3]>,
     /// For each triangle, the face it was cut from.
-    faces: Vec<u32>,
+    pub faces: Vec<u32>,
     mesh_points: usize,
     mesh_corners: usize,
     mesh_faces: usize,
@@ -103,10 +104,38 @@ impl Cut {
     /// Hands on to the triangles what the file gives to faces, points or corners. `None`
     /// when it gives nothing. `name` is what the values are, for the message when they do
     /// not fit.
-    pub fn spread(&self, name: &str, given: &bridge::Values) -> Result<Option<Values>, String> {
-        let values: &[Vec3] = bytemuck::cast_slice(&given.numbers);
+    pub fn spread(
+        &self,
+        name: &str,
+        given: &bridge::Values,
+    ) -> Result<Option<NamedValues>, String> {
+        if given.spread.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(match given.width {
+            1 => NamedValues::One(self.spread_as::<f32>(name, given)?),
+            2 => NamedValues::Two(self.spread_as::<Vec2>(name, given)?),
+            3 => NamedValues::Three(self.spread_as::<Vec3>(name, given)?),
+            _ => {
+                // These want to lie in memory in a way that numbers in a list need not.
+                let numbers = given.numbers.as_chunks().0.iter().copied();
+                let numbers: Vec<_> = numbers.map(Vec4::from_array).collect();
+                NamedValues::Four(self.spread_values(name, &numbers, given)?)
+            }
+        }))
+    }
+
+    fn spread_as<T: Pod>(&self, name: &str, given: &bridge::Values) -> Result<Values<T>, String> {
+        self.spread_values(name, bytemuck::cast_slice(&given.numbers), given)
+    }
+
+    fn spread_values<T: Copy>(
+        &self,
+        name: &str,
+        values: &[T],
+        given: &bridge::Values,
+    ) -> Result<Values<T>, String> {
         let expected = match given.spread.as_str() {
-            "" => return Ok(None),
             "constant" => 1,
             "uniform" => self.mesh_faces,
             // These two only differ on smoothed surfaces.
@@ -125,7 +154,7 @@ impl Cut {
             ));
         }
         let value = |index: u32| values[index as usize];
-        Ok(Some(match given.spread.as_str() {
+        Ok(match given.spread.as_str() {
             "constant" => Values::Everywhere(values[0]),
             "uniform" => Values::Triangles(self.faces.iter().map(|&face| value(face)).collect()),
             "faceVarying" => Values::Corners(
@@ -135,13 +164,13 @@ impl Cut {
                     .collect(),
             ),
             _ => Values::Points(values.to_vec()),
-        }))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use glam::vec3;
+    use glam::{vec2, vec3, vec4};
 
     use super::*;
 
@@ -178,19 +207,22 @@ mod tests {
         vec3(number, 0.0, 0.0)
     }
 
-    fn spread(cut: &Cut, spread: &str, values: &[f32]) -> Result<Option<Values>, String> {
-        let numbers = values
-            .iter()
-            .flat_map(|&value| v(value).to_array())
-            .collect();
-        cut.spread(
-            "colors",
-            &bridge::Values {
-                numbers,
-                spread: spread.into(),
-                color_space: String::new(),
-            },
-        )
+    fn given(width: usize, spread: &str, numbers: Vec<f32>) -> bridge::Values {
+        bridge::Values {
+            numbers,
+            width,
+            spread: spread.into(),
+            color_space: String::new(),
+        }
+    }
+
+    fn spread(cut: &Cut, spread: &str, values: &[f32]) -> Result<Option<Values<Vec3>>, String> {
+        let numbers = values.iter().flat_map(|&value| v(value).to_array());
+        let found = cut.spread("colors", &given(3, spread, numbers.collect()))?;
+        Ok(found.map(|found| match found {
+            NamedValues::Three(values) => values,
+            other => panic!("three numbers went in, but {other:?} came out"),
+        }))
     }
 
     #[test]
@@ -240,6 +272,29 @@ mod tests {
         assert_eq!(
             turned,
             Ok(Some(Values::Corners(expected.map(|t| t.map(v)).to_vec())))
+        );
+    }
+
+    #[test]
+    fn values_have_any_width() {
+        let cut = cut(&mesh());
+        let spread = |width, numbers: &[f32]| {
+            let given = given(width, "uniform", numbers.to_vec());
+            cut.spread("values", &given).unwrap().unwrap()
+        };
+        assert_eq!(
+            spread(1, &[7.0, 8.0]),
+            NamedValues::One(Values::Triangles(vec![7.0, 7.0, 8.0]))
+        );
+        let [a, b] = [vec2(1.0, 2.0), vec2(3.0, 4.0)];
+        assert_eq!(
+            spread(2, &[1.0, 2.0, 3.0, 4.0]),
+            NamedValues::Two(Values::Triangles(vec![a, a, b]))
+        );
+        let [a, b] = [vec4(1.0, 2.0, 3.0, 4.0), vec4(5.0, 6.0, 7.0, 8.0)];
+        assert_eq!(
+            spread(4, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
+            NamedValues::Four(Values::Triangles(vec![a, a, b]))
         );
     }
 

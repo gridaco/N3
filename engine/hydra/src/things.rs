@@ -11,6 +11,7 @@ use crate::color;
 use crate::copies::{Found, Instance, Instancer, Instances, Spot, Step};
 use crate::name::Name;
 use crate::units::{affine, shrinks_to_a_point};
+use crate::values::{DISPLAY_COLOR, DISPLAY_OPACITY};
 
 /// All paths are where Hydra keeps things, not where they are in the file.
 pub struct Things {
@@ -44,6 +45,8 @@ pub struct Visit<'a> {
     /// What has to be asked again.
     pub about: Topics,
     pub found: Found<'a>,
+    /// The parts of a mesh, by name.
+    pub parts: Vec<&'a Prim>,
     /// The number of the update.
     pub now: u64,
 }
@@ -92,6 +95,21 @@ impl Things {
         itself
             .chain(self.all.range(below))
             .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// The parts of a mesh, by name. Nothing else has any.
+    pub fn parts(&self, prim: &Prim) -> Vec<&Prim> {
+        if prim.kind != "mesh" {
+            return Vec::new();
+        }
+        let (from, to) = (format!("{}/", prim.path), format!("{}0", prim.path));
+        let is_inside = |path: &str| !path[from.len()..].contains('/');
+        let below = (Bound::Included(&from), Bound::Excluded(&to));
+        let below = self.all.range::<String, _>(below);
+        below
+            .filter(|(path, thing)| thing.prim.is_part() && is_inside(path))
+            .map(|(_, thing)| &thing.prim)
             .collect()
     }
 
@@ -315,9 +333,8 @@ impl Things {
     /// Reads a native instance. Hydra also has a list with the colors of all of them, but not
     /// what color space each is in.
     fn instance(&self, hydra: &bridge::Hydra, path: &str) -> Instance {
-        let read = hydra.primvars(path);
-        let read = read.and_then(|primvars| color::display(&primvars));
-        let (color, missing) = match read {
+        let read = hydra.primvars(path, &[DISPLAY_COLOR, DISPLAY_OPACITY]);
+        let (color, missing) = match read.map(|primvars| color::display(&primvars)) {
             Ok((colors, missing)) if matches!(colors.spread.as_str(), "" | "constant") => {
                 (colors.numbers.first_chunk().copied(), missing)
             }

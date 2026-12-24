@@ -74,13 +74,14 @@ impl Follower {
         Some(self.following.things.name(path)?.text(copy))
     }
 
-    /// Everything with a surface that is at a path or below it.
+    /// Everything with a surface that is at a path or below it. A mesh whose faces have
+    /// different materials is several objects.
     pub fn objects(&self, path: &str) -> Vec<render::ObjectId> {
         let surfaces = self.following.shown.surfaces.iter();
         surfaces
             .filter_map(|(thing, surface)| {
                 let copies = self.following.things.name(thing)?.copies_at(path);
-                Some(copies.into_iter().filter_map(|copy| surface.object(copy)))
+                Some(copies.into_iter().flat_map(|copy| surface.objects(copy)))
             })
             .flatten()
             .collect()

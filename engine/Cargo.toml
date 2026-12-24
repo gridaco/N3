@@ -23,7 +23,14 @@ egui-winit = { version = "=0.38.1", default-features = false, features = [
 ] }
 exr = "=1.74.3"
 glam = { version = "=0.34.4", features = ["bytemuck"] }
-image = { version = "=0.25.10", default-features = false, features = ["png"] }
+image = { version = "=0.25.10", default-features = false, features = [
+  "bmp",
+  "hdr",
+  "jpeg",
+  "png",
+  "tga",
+  "tiff",
+] }
 lexopt = "=0.3.2"
 libloading = "=0.9.1"
 nv-flip = "=0.2.0"

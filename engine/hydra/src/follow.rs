@@ -19,7 +19,7 @@ use crate::lights::Kind;
 use crate::scene::{Camera, Missing, Settings};
 use crate::surfaces::Surfaces;
 use crate::target::Target;
-use crate::things::{Things, Visit};
+use crate::things::{Thing, Things, Visit};
 use crate::units::to_meters_y_up;
 
 pub struct Following<T: Target> {
@@ -52,8 +52,6 @@ pub struct Shown<T: Target> {
     pub surfaces: Surfaces<T>,
     pub lamps: Lamps<T>,
     pub cameras: Cameras,
-    /// Faces of a mesh that are set apart, so that they can have another material.
-    parts: HashSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -62,7 +60,6 @@ enum Role {
     Lamp(Kind),
     Dome,
     Camera,
-    Part,
     Nothing,
 }
 
@@ -80,17 +77,17 @@ struct Todo {
 
 impl<T: Target> Following<T> {
     pub fn new(hydra: UniquePtr<bridge::Hydra>, units: Units) -> Self {
+        let to_ours = to_meters_y_up(units.meters, &units.up_axis);
         Self {
             watch: hydra.watch(),
             hydra,
             now: 0,
             starts_over: false,
-            things: Things::new(to_meters_y_up(units.meters, &units.up_axis)),
+            things: Things::new(to_ours),
             shown: Shown {
-                surfaces: Surfaces::default(),
+                surfaces: Surfaces::new(to_ours, units.meters),
                 lamps: Lamps::new(units.meters),
                 cameras: Cameras::default(),
-                parts: HashSet::new(),
             },
             complaints: String::new(),
             render_settings: Ok(bridge::RenderSettings::default()),
@@ -112,8 +109,8 @@ impl<T: Target> Following<T> {
     /// anything. After an error the next call starts from the beginning.
     pub fn update(&mut self, target: &mut T) -> Result<bool, Error> {
         if self.starts_over {
-            self.shown.surfaces.clear(target);
-            self.shown.lamps.clear(target);
+            self.shown.surfaces.clear(target)?;
+            self.shown.lamps.clear(target)?;
             let hydra = std::mem::replace(&mut self.hydra, UniquePtr::null());
             *self = Self::new(hydra, self.units.clone());
         }
@@ -157,6 +154,8 @@ impl<T: Target> Following<T> {
             self.add_members(path, &mut todo);
         }
         self.follow_instancers(&mut todo);
+        self.follow_parts(&changes, &gone, &mut todo);
+        self.follow_materials(&changes, &gone, &mut todo, target)?;
 
         let things = std::mem::take(&mut todo.things).into_iter();
         let mut things: Vec<_> = things
@@ -246,6 +245,48 @@ impl<T: Target> Following<T> {
         }
     }
 
+    /// Parts of a mesh are not shown by themselves. The mesh has to look at them.
+    fn follow_parts(&self, changes: &Changes, gone: &[String], todo: &mut Todo) {
+        let changed = changes.changed.iter();
+        let changed = changed.map(|change| (&change.path, change.about.faces));
+        for (path, other_faces) in changed.chain(gone.iter().map(|path| (path, false))) {
+            let Some((around, _)) = path.rsplit_once('/') else {
+                continue;
+            };
+            let is_mesh = |thing: &Thing| thing.prim.kind == "mesh";
+            if self.things.get(around).is_some_and(is_mesh) {
+                todo.about.entry(around.to_owned()).or_default().faces |= other_faces;
+                self.add(around, todo);
+            }
+        }
+    }
+
+    /// Passes on what is different about materials. Things only have to look again when
+    /// their material wants to know something else about them.
+    fn follow_materials(
+        &mut self,
+        changes: &Changes,
+        gone: &[String],
+        todo: &mut Todo,
+        target: &mut T,
+    ) -> Result<(), render::Error> {
+        let changed = changes
+            .changed
+            .iter()
+            .filter(|change| change.about.material);
+        let changed = changed.map(|change| change.path.as_str());
+        let changed = changed.chain(gone.iter().map(String::as_str));
+        let surfaces = &mut self.shown.surfaces;
+        let others = surfaces.materials.refresh(changed, &self.hydra, target)?;
+        if !others.is_empty() {
+            // Those that are gone still have their materials until the end.
+            let is_there = |path: &&String| self.things.get(path).is_some();
+            let these = surfaces.with(&others).filter(is_there);
+            todo.things.extend(these.cloned());
+        }
+        Ok(())
+    }
+
     fn visit(&mut self, path: &str, about: Topics, target: &mut T) -> Result<(), render::Error> {
         let prim = &self.things.get(path).expect("it was just described").prim;
         if prim.kind == "instancer" {
@@ -265,6 +306,7 @@ impl<T: Target> Following<T> {
                 prim,
                 about,
                 found,
+                parts: self.things.parts(prim),
                 now: self.now,
             };
             self.shown.refresh(role, &visit, &mut missing, target)?;
@@ -310,13 +352,15 @@ impl<T: Target> Following<T> {
                 if surface.has_shape() && thing.prim.gives_light {
                     missing.push("It is also a light, but gives off none.".to_owned());
                 }
-                let material = thing.prim.material.as_str();
-                if surface.has_shape() && !material.is_empty() {
+                for material in surface.materials() {
                     if self.things.get(material).is_some() {
                         materials.insert(material);
                     } else {
                         missing.push(format!("Its material {material} is not in the scene."));
                     }
+                }
+                if surface.hands_on_colors() && self.brings_colors(path) {
+                    missing.push("Its copies have colors of their own, which its material would show. They all look the same.".to_owned());
                 }
                 let mut refused = surface.refused();
                 if let (Some((copy, why)), Some(name)) = (refused.next(), self.things.name(path)) {
@@ -329,9 +373,6 @@ impl<T: Target> Following<T> {
                     path: name.text(copy),
                     what: what.to_owned(),
                 });
-            }
-            if self.shown.parts.contains(path) && !self.has_material_of_its_mesh(&thing.prim) {
-                missing.push("These faces have a material of their own. They have the material of the whole mesh instead.".to_owned());
             }
             if let Some(instancer) = self.things.instancer(path) {
                 let broken = instancer.broken();
@@ -354,12 +395,11 @@ impl<T: Target> Following<T> {
             }
         }
         for path in materials {
-            let what =
-                "It is a material, which is not shown yet. Shapes have their own color instead.";
-            list.push(Missing {
+            let missing = self.shown.surfaces.materials.missing(path);
+            list.extend(missing.map(|what| Missing {
                 path: self.things.first_name(path),
-                what: what.to_owned(),
-            });
+                what: what.clone(),
+            }));
         }
         if !self.complaints.is_empty() {
             list.push(Missing {
@@ -373,12 +413,14 @@ impl<T: Target> Following<T> {
         list
     }
 
-    fn has_material_of_its_mesh(&self, part: &Prim) -> bool {
-        let mesh = part
-            .path
-            .rsplit_once('/')
-            .and_then(|(mesh, _)| self.things.get(mesh));
-        mesh.is_none_or(|mesh| mesh.prim.material == part.material)
+    /// Whether the copies of a thing have colors of their own.
+    fn brings_colors(&self, path: &str) -> bool {
+        let found = self.things.find(path, &mut Vec::new());
+        found.is_some_and(|found| {
+            let place = |copy| found.lookup(1).at(copy);
+            let first = found.first_shown().and_then(place);
+            first.is_some_and(|place| place.color.is_some())
+        })
     }
 
     /// Hydra skips some prototypes, and their copies would be gone without a word: those that
@@ -460,8 +502,9 @@ impl Prim {
 /// Whether a thing is shown where it is, or where its copies are.
 fn can_be_shown(prim: &Prim) -> bool {
     match prim.kind.as_str() {
-        // Groups, and things that only count once something else names them.
-        "" | "instancer" | "material" | "renderSettings" | "renderProduct" | "renderVar" => false,
+        // Groups, and things that only count for something else.
+        "" | "instancer" | "material" | "geomSubset" | "renderSettings" | "renderProduct"
+        | "renderVar" => false,
         // A camera takes pictures even when it is hidden itself.
         "camera" => true,
         _ => prim.visible && prim.is_for_pictures(),
@@ -492,7 +535,6 @@ fn role(prim: &Prim, missing: &mut Vec<String>) -> Role {
         "distantLight" => Role::Lamp(Kind::Distant),
         "domeLight" => Role::Dome,
         "camera" => Role::Camera,
-        "geomSubset" => Role::Part,
         _ => {
             missing.push(format!("It is a `{kind}`, which is not shown yet."));
             Role::Nothing
@@ -513,9 +555,6 @@ impl<T: Target> Shown<T> {
             Role::Lamp(kind) => self.lamps.refresh(visit, kind, missing, target)?,
             Role::Dome => self.lamps.refresh_dome(visit, missing),
             Role::Camera => self.cameras.refresh(visit, missing),
-            Role::Part => {
-                self.parts.insert(visit.prim.path.clone());
-            }
             Role::Nothing => {}
         }
         Ok(())
@@ -552,9 +591,6 @@ impl<T: Target> Shown<T> {
         }
         if keeps != Role::Camera {
             self.cameras.remove(path);
-        }
-        if keeps != Role::Part {
-            self.parts.remove(path);
         }
         Ok(())
     }

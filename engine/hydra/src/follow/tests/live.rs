@@ -1,15 +1,15 @@
 //! A scene that is open and followed into plain data, with a count of what that takes.
 
-use std::collections::HashSet;
-
 use glam::Vec3;
 use n3_render::{Error, Light};
 
+use crate::bridge;
 use crate::follow::Following;
-use crate::scene::{Scene, Shape};
+use crate::pictures::Pixels;
+use crate::scene::{Material, Scene, Shape};
 use crate::stage::Stage;
 use crate::surfaces::fingerprint;
-use crate::target::{Placed, Plain, Target};
+use crate::target::{self, Placed, Plain, Target};
 
 pub struct Live {
     pub stage: Stage,
@@ -24,12 +24,15 @@ pub struct Work {
     pub described: usize,
     /// Meshes and solids that were read again.
     pub shapes_read: usize,
+    /// Materials that were read again.
+    pub materials_read: usize,
     pub sent: Sent,
 }
 
 /// How many times something was added, changed or removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Sent {
+    pub pictures: usize,
     pub shapes: usize,
     pub materials: usize,
     pub objects: usize,
@@ -68,10 +71,12 @@ impl Live {
 
     pub fn follow(&mut self) -> Result<Work, crate::Error> {
         let count = |following: &Following<Counted>| {
-            (
+            let surfaces = &following.shown.surfaces;
+            [
                 following.things.described,
-                following.shown.surfaces.shapes_read,
-            )
+                surfaces.shapes_read,
+                surfaces.materials.read,
+            ]
         };
         let before = count(&self.following);
         self.target.sent = Sent::default();
@@ -80,10 +85,11 @@ impl Live {
         let now = count(&self.following);
         self.check_for_leftovers();
         // After a failure it counts from the beginning.
-        let since = |before: usize, now: usize| now.checked_sub(before).unwrap_or(now);
+        let since = |which: usize| now[which].checked_sub(before[which]).unwrap_or(now[which]);
         Ok(Work {
-            described: since(before.0, now.0),
-            shapes_read: since(before.1, now.1),
+            described: since(0),
+            shapes_read: since(1),
+            materials_read: since(2),
             sent: self.target.sent,
         })
     }
@@ -96,13 +102,20 @@ impl Live {
         let (plain, scene) = (&self.target.plain, self.scene());
         assert_eq!(there(&plain.objects), scene.objects.len());
         assert_eq!(there(&plain.lights), scene.lights.len());
-        let used = plain.objects.iter().flatten().map(|object| object.material);
-        assert_eq!(there(&plain.colors), used.collect::<HashSet<_>>().len());
-        // Hidden things keep their shapes.
-        let surfaces = self.following.shown.surfaces.iter();
-        let unseen =
-            surfaces.filter(|(_, surface)| surface.has_shape() && surface.shown().next().is_none());
-        assert!(there(&plain.shapes) <= scene.shapes.len() + unseen.count());
+        let surfaces = &self.following.shown.surfaces;
+        // Hidden things keep their materials and shapes.
+        let (materials, pictures) = surfaces.materials.needed();
+        assert_eq!(there(&plain.materials), materials.len());
+        assert_eq!(there(&plain.pictures), pictures.len());
+        for path in surfaces.materials.paths() {
+            let mut all = surfaces.iter();
+            assert!(all.any(|(_, surface)| surface.has(path)), "{path}");
+        }
+        let unseen = surfaces
+            .iter()
+            .filter(|(_, surface)| surface.shown().next().is_none())
+            .map(|(_, surface)| surface.shapes());
+        assert!(there(&plain.shapes) <= scene.shapes.len() + unseen.sum::<usize>());
     }
 
     pub fn scene(&self) -> Scene {
@@ -146,7 +159,7 @@ fn lines(scene: &Scene) -> Vec<String> {
     lines.extend(scene.objects.iter().enumerate().map(|(index, object)| {
         let material = object
             .material
-            .map(|material| &scene.materials[material as usize]);
+            .map(|material| &scene.materials[material as usize].path);
         format!(
             "object {} {:?} mirrored {} color {:?} material {material:?} shape {}",
             scene.object_path(index),
@@ -156,12 +169,18 @@ fn lines(scene: &Scene) -> Vec<String> {
             shapes[object.shape as usize],
         )
     }));
-    lines.extend(
-        scene
-            .materials
-            .iter()
-            .map(|path| format!("material {path}")),
-    );
+    let picture = |picture: &Pixels| {
+        let print = bridge::fingerprint(&picture.bytes, [0, 1]);
+        format!("{} {:?} {print:x?}", picture.size, picture.format)
+    };
+    let pictures: Vec<_> = scene.pictures.iter().map(picture).collect();
+    lines.extend(scene.materials.iter().map(|Material { path, look }| {
+        let look = look.as_ref().map(|(look, used)| {
+            let used = used.iter().map(|&picture| &pictures[picture]);
+            (look, used.collect::<Vec<_>>())
+        });
+        format!("material {path} {look:?}")
+    }));
     lines.extend(scene.lights.iter().map(|light| format!("{light:?}")));
     lines.extend(scene.dome_lights.iter().map(|light| format!("{light:?}")));
     lines.extend(scene.cameras.iter().map(|camera| format!("{camera:?}")));
@@ -197,11 +216,27 @@ fn plain(object: Placed<Counted>) -> Placed<Plain> {
     }
 }
 
+fn plain_material<'a>(material: &'a target::Material<'a, Counted>) -> target::Material<'a, Plain> {
+    match *material {
+        target::Material::Matte(color) => target::Material::Matte(color),
+        target::Material::Look { look, pictures } => target::Material::Look { look, pictures },
+    }
+}
+
 impl Target for Counted {
+    type Picture = usize;
     type Shape = usize;
     type Material = usize;
     type Object = usize;
     type Light = usize;
+
+    fn add_picture(&mut self, picture: Pixels) -> Result<usize, Error> {
+        self.count(|sent| &mut sent.pictures)?.add_picture(picture)
+    }
+
+    fn remove_picture(&mut self, id: usize) -> Result<(), Error> {
+        self.count(|sent| &mut sent.pictures)?.remove_picture(id)
+    }
 
     fn add_shape(&mut self, shape: Shape) -> Result<usize, Error> {
         self.count(|sent| &mut sent.shapes)?.add_shape(shape)
@@ -215,13 +250,14 @@ impl Target for Counted {
         self.count(|sent| &mut sent.shapes)?.remove_shape(id)
     }
 
-    fn add_material(&mut self, color: Option<Vec3>) -> Result<usize, Error> {
-        self.count(|sent| &mut sent.materials)?.add_material(color)
+    fn add_material(&mut self, material: target::Material<Self>) -> Result<usize, Error> {
+        self.count(|sent| &mut sent.materials)?
+            .add_material(plain_material(&material))
     }
 
-    fn set_material(&mut self, id: usize, color: Option<Vec3>) -> Result<(), Error> {
+    fn set_material(&mut self, id: usize, material: target::Material<Self>) -> Result<(), Error> {
         self.count(|sent| &mut sent.materials)?
-            .set_material(id, color)
+            .set_material(id, plain_material(&material))
     }
 
     fn remove_material(&mut self, id: usize) -> Result<(), Error> {

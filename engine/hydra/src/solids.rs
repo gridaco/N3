@@ -161,7 +161,7 @@ fn around_z(outlines: &[Vec<Ring>]) -> Shape {
         points,
         triangles,
         normals: Some(Values::Points(normals)),
-        colors: None,
+        named: Vec::new(),
     }
 }
 
@@ -191,7 +191,7 @@ fn cube(size: f64) -> Shape {
         points,
         triangles,
         normals: None,
-        colors: None,
+        named: Vec::new(),
     }
 }
 
@@ -219,7 +219,7 @@ fn plane(solid: &Solid) -> Shape {
         points: points.into(),
         triangles,
         normals: None,
-        colors: None,
+        named: Vec::new(),
     }
 }
 

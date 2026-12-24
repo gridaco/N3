@@ -4,10 +4,14 @@
 //! Rec. 709 primaries. Places in the world have double precision, because single
 //! precision is too coarse far from the origin. Every number is finite.
 
-use glam::{DAffine3, UVec2, Vec2, Vec3};
+use std::sync::Arc;
+
+use glam::{DAffine3, UVec2, Vec2, Vec3, Vec4};
 use n3_render as render;
 
+use crate::material::Look;
 use crate::name::Name;
+use crate::pictures::Pixels;
 
 /// A scene at one moment.
 #[derive(Debug, Clone, Default)]
@@ -15,8 +19,8 @@ pub struct Scene {
     /// Each shape once, however many objects have it.
     pub shapes: Vec<Shape>,
     pub objects: Vec<Object>,
-    /// The materials that objects name, as paths in the USD file.
-    pub materials: Vec<String>,
+    /// The materials that objects have.
+    pub materials: Vec<Material>,
     pub lights: Vec<Light>,
     pub dome_lights: Vec<DomeLight>,
     pub cameras: Vec<Camera>,
@@ -29,6 +33,8 @@ pub struct Scene {
     pub(crate) names: Vec<(usize, Name)>,
     /// For each object, which copy it is of those with the same name.
     pub(crate) copies: Vec<u32>,
+    /// The pictures that materials use.
+    pub(crate) pictures: Vec<Pixels>,
 }
 
 impl Scene {
@@ -61,26 +67,64 @@ pub struct Shape {
     pub triangles: Vec<[u32; 3]>,
     /// Of length one and pointing outside. Without them the triangles are flat, and also
     /// where the file gives a normal without a direction, which is zero here.
-    pub normals: Option<Values>,
-    /// Only when they change along the surface. One color for all of it is
-    /// [`Object::color`], so that things of other colors can share the shape.
-    pub colors: Option<Values>,
+    pub normals: Option<Values<Vec3>>,
+    /// What its material asks for, by name: places on pictures, tangents, colors.
+    ///
+    /// Without a material these are only its colors, and only when they change along the
+    /// surface. One color for all of it is [`Object::color`], so that things of other colors
+    /// can share the shape.
+    pub named: Vec<(Arc<str>, NamedValues)>,
 }
 
 /// Values on a surface, by how far each one reaches.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Values {
+pub enum Values<T> {
     /// The same everywhere.
-    Everywhere(Vec3),
+    Everywhere(T),
     /// One for each triangle.
-    Triangles(Vec<Vec3>),
+    Triangles(Vec<T>),
     /// One for each point, blended in between.
-    Points(Vec<Vec3>),
+    Points(Vec<T>),
     /// One for each corner of each triangle, blended in between.
-    Corners(Vec<[Vec3; 3]>),
+    Corners(Vec<[T; 3]>),
 }
 
-/// A shape somewhere in the world.
+/// Values with one to four numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NamedValues {
+    One(Values<f32>),
+    Two(Values<Vec2>),
+    Three(Values<Vec3>),
+    Four(Values<Vec4>),
+}
+
+impl Shape {
+    /// Its values of this name.
+    pub fn named(&self, name: &str) -> Option<&NamedValues> {
+        let mut all = self.named.iter();
+        all.find(|(known, _)| &**known == name)
+            .map(|(_, values)| values)
+    }
+}
+
+/// How things look.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Material {
+    /// Where it is in the USD file.
+    pub path: String,
+    /// With it are the places in the list of pictures of those that it uses.
+    pub(crate) look: Option<(Look, Vec<usize>)>,
+}
+
+impl Material {
+    /// Without a surface that we know, a material leaves things their own colors.
+    pub fn is_shown(&self) -> bool {
+        self.look.is_some()
+    }
+}
+
+/// A shape somewhere in the world. A mesh whose faces have different materials is several
+/// objects.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Object {
     pub to_world: DAffine3,
@@ -92,8 +136,8 @@ pub struct Object {
     pub shape: u32,
     /// Index into [`Scene::materials`].
     pub material: Option<u32>,
-    /// The color of all of it. Only a shape without colors can have one. When both have
-    /// none, the scene says nothing about the color.
+    /// The color of all of it, without a material that can be shown. Only a shape without
+    /// colors can have one. When both have none, the scene says nothing about the color.
     pub color: Option<Vec3>,
 }
 

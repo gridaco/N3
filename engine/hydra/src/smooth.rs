@@ -37,10 +37,6 @@ pub struct Smooth {
     /// What was given, in the same order and spread in the same way. Or why it is not used.
     pub values: Vec<Result<bridge::Values, String>>,
     /// For each triangle the face of the cage that it is a part of.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "faces do not have materials of their own yet")
-    )]
     pub faces: Vec<u32>,
     /// What is not as the file wants it.
     pub missing: Vec<String>,
@@ -173,6 +169,7 @@ fn smooth_as(
         };
         Ok(bridge::Values {
             numbers,
+            width: given.width,
             spread: given.values.spread.clone(),
             color_space: given.values.color_space.clone(),
         })

@@ -9,15 +9,19 @@ fn main() {
     for header in [
         "ask.h",
         "completed.h",
+        "files.h",
         "hydra.h",
+        "mended.h",
         "smooth.h",
         "stage.h",
         "watch.h",
     ] {
         println!("cargo::rerun-if-changed=src/{header}");
     }
-    let sources =
-        ["completed", "hydra", "smooth", "stage", "watch"].map(|name| format!("src/{name}.cpp"));
+    let sources = [
+        "completed", "files", "hydra", "mended", "networks", "smooth", "stage", "watch",
+    ]
+    .map(|name| format!("src/{name}.cpp"));
     for source in &sources {
         println!("cargo::rerun-if-changed={source}");
     }

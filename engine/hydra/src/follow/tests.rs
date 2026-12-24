@@ -4,6 +4,7 @@
 mod drawn;
 mod edits;
 mod live;
+mod materials;
 mod random;
 
 use glam::{DAffine3, Vec3, dvec3};
@@ -15,6 +16,10 @@ use crate::target::Plain;
 use crate::testing::open_text;
 
 const MOVING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/moving.usda");
+const MATERIALS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/follow/tests/materials.usda"
+);
 
 fn repository(path: &str) -> String {
     format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))

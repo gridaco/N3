@@ -1,12 +1,15 @@
 //! Long rows of changes that nobody planned. The same rows every time.
 
+use std::ops::Range;
+
 use glam::{DAffine3, DMat3, DVec3};
 
 use super::edits::{Edits, KIND};
 use super::live::{Live, compare};
-use super::{MOVING, repository, scene_of_the_proof};
+use super::{MATERIALS, MOVING, repository, scene_of_the_proof};
 use crate::stage::{Error, Stage};
 use crate::target::Plain;
+use crate::testing::Random;
 
 /// A topic, and what could be said about it.
 type Idea = (&'static str, &'static [&'static str]);
@@ -157,6 +160,7 @@ const SOLID: &[Idea] = &[
     ),
 ];
 
+/// No two copies are in one plane, where it would be chance which of them is seen.
 const INSTANCER: &[Idea] = &[
     (
         "protoIndices",
@@ -170,9 +174,9 @@ const INSTANCER: &[Idea] = &[
     (
         "positions",
         &[
-            "point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0)]",
-            "point3f[] positions = [(0, 0, 0), (1, 0, 9), (2, 0, 0), (3, 0, 0), (4, 0, 0)]",
-            "point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0)]",
+            "point3f[] positions = [(0, 0, 0.1), (1, 0, 0.2), (2, 0, 0.3), (3, 0, 0.4), (4, 0, 0.5)]",
+            "point3f[] positions = [(0, 0, 0.1), (1, 0, 9), (2, 0, 0.3), (3, 0, 0.4), (4, 0, 0.5)]",
+            "point3f[] positions = [(0, 0, 0.1), (1, 0, 0.2), (2, 0, 0.3)]",
             "point3f[] positions = []",
             "point3f[] positions.timeSamples = { 1: [(0, 0, 0), (1, 0, 0), (2, 0, 0)], 7: [(0, 0, 0), (1, 0, 5), (2, 0, 0)] }",
         ],
@@ -304,6 +308,289 @@ const CAMERA: &[Idea] = &[
     ("projection", &["token projection = \"orthographic\""]),
 ];
 
+const BINDING: &[Idea] = &[
+    (
+        "material",
+        &[
+            "rel material:binding = </Looks/Paint>",
+            "rel material:binding = </Looks/Cloth>",
+            "rel material:binding = </Looks/Stone>",
+            "rel material:binding = </Looks/Colored>",
+            "rel material:binding = </Nowhere>",
+            "rel material:binding = None",
+        ],
+    ),
+    (
+        "best material",
+        &[
+            "rel material:binding:full = </Looks/Stone>",
+            "rel material:binding:full = None",
+        ],
+    ),
+];
+
+/// Some faces of a mesh.
+const PART: &[Idea] = &[
+    (
+        "indices",
+        &[
+            "int[] indices = [0]",
+            "int[] indices = [1]",
+            "int[] indices = [0, 1]",
+            "int[] indices = [2, 0]",
+            "int[] indices = []",
+            "int[] indices = [9, -1]",
+        ],
+    ),
+    (
+        "elements",
+        &[
+            "uniform token elementType = \"face\"",
+            "uniform token elementType = \"point\"",
+        ],
+    ),
+    (KIND, &["def GeomSubset", "def Xform", "over"]),
+];
+
+/// Values that materials ask for.
+const VALUES: &[Idea] = &[
+    (
+        "st",
+        &[
+            "texCoord2f[] primvars:st = [(0.5, 0.5)] (\ninterpolation = \"constant\"\n)",
+            "texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (\ninterpolation = \"vertex\"\n)",
+            "float2[] primvars:st = [(0, 0), (1, 0), (2, 1), (0, 1), (3, 1), (3, 0), (1, 1)] (\ninterpolation = \"vertex\"\n)",
+            "texCoord2f[] primvars:st = [(0, nan)] (\ninterpolation = \"constant\"\n)",
+            "float[] primvars:st = [1] (\ninterpolation = \"constant\"\n)",
+            "string[] primvars:st = [\"no number\"]",
+            "texCoord2f[] primvars:st = None",
+        ],
+    ),
+    (
+        "uv",
+        &[
+            "texCoord2f[] primvars:uv = [(0, 0), (1, 0), (1, 1)] (\nelementSize = 1\ninterpolation = \"uniform\"\n)",
+        ],
+    ),
+    (
+        "dirt",
+        &[
+            "color3f[] primvars:dirt = [(1, 0, 0)]",
+            "color3f[] primvars:dirt = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (\ninterpolation = \"uniform\"\n)",
+            "color3f[] primvars:dirt = [(1, 0, 0), (0, 1, 0)] (\ninterpolation = \"uniform\"\n)",
+            "float[] primvars:dirt = [0.5]",
+        ],
+    ),
+];
+
+/// Connections stay within their material. USD demands that, and OpenUSD does not follow
+/// changes in what is outside.
+const LINKS: &[Idea] = &[
+    (
+        "color of the material",
+        &[
+            "color3f inputs:diffuseColor.connect = None",
+            "color3f inputs:diffuseColor.connect = </Looks/Cloth/Pattern.outputs:rgb>",
+            "color3f inputs:diffuseColor.connect = </Looks/Cloth/Pattern.outputs:nothing>",
+            "color3f inputs:diffuseColor.connect = </Looks/Cloth/Nowhere.outputs:rgb>",
+        ],
+    ),
+    (
+        "bumps",
+        &[
+            "normal3f inputs:normal.connect = None",
+            "normal3f inputs:normal.connect = </Looks/Cloth/Pattern.outputs:rgb>",
+        ],
+    ),
+    (
+        "roughness",
+        &["float inputs:roughness.connect = </Looks/Cloth/Pattern.outputs:g>"],
+    ),
+    (
+        "opacity",
+        &["float inputs:opacity.connect = </Looks/Cloth/Pattern.outputs:r>"],
+    ),
+];
+
+const PREVIEW: &[Idea] = &[
+    (
+        "color of the material",
+        &[
+            "color3f inputs:diffuseColor = (0.2, 0.4, 0.6)",
+            "color3f inputs:diffuseColor = (0.2, nan, 0.6)",
+        ],
+    ),
+    (
+        "roughness",
+        &["float inputs:roughness = 0", "float inputs:roughness = 0.3"],
+    ),
+    (
+        "opacity",
+        &[
+            "float inputs:opacity = 0.5",
+            "float inputs:opacity = 0.5\nfloat inputs:opacityThreshold = 0.6",
+        ],
+    ),
+    ("glow", &["color3f inputs:emissiveColor = (3, 2, 1)"]),
+    (
+        "shine",
+        &[
+            "int inputs:useSpecularWorkflow = 1\ncolor3f inputs:specularColor = (0.2, 0.1, 0)",
+            "float inputs:metallic = 1",
+            "float inputs:clearcoat = 0.5",
+        ],
+    ),
+    ("ior", &["float inputs:ior = 1.8", "float inputs:ior = inf"]),
+    (
+        "id",
+        &[
+            "uniform token info:id = \"UsdPreviewSurface\"",
+            "uniform token info:id = \"MyOwnSurface\"",
+            "uniform token info:id = \"ND_surface_unlit\"\ncolor3f inputs:emission_color = (0, 1, 0)",
+        ],
+    ),
+];
+
+const PLACES: &[Idea] = &[(
+    "name of the places",
+    &[
+        "string inputs:varname = \"uv\"",
+        "string inputs:varname = \"displayColor\"",
+        "string inputs:varname = \"nothing\"",
+        "token inputs:varname = \"st\"",
+    ],
+)];
+
+macro_rules! picture {
+    ($name:literal) => {
+        concat!(
+            "asset inputs:file = @",
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/usd/museum/materials/textures/textures/parts/textures/",
+            $name,
+            "@"
+        )
+    };
+}
+
+const PICTURE: &[Idea] = &[
+    (
+        "file",
+        &[
+            picture!("tiles.png"),
+            picture!("fmt_8bit.png"),
+            picture!("leaf_rgba.png"),
+            picture!("tile_normal.png"),
+            picture!("udim.<UDIM>.png"),
+            picture!("nowhere.png"),
+            "asset inputs:file = @@",
+        ],
+    ),
+    (
+        "meaning",
+        &[
+            "token inputs:sourceColorSpace = \"raw\"",
+            "token inputs:sourceColorSpace = \"sRGB\"",
+            "token inputs:sourceColorSpace = \"auto\"",
+        ],
+    ),
+    (
+        "wrap",
+        &[
+            "token inputs:wrapS = \"black\"",
+            "token inputs:wrapS = \"clamp\"\ntoken inputs:wrapT = \"mirror\"",
+        ],
+    ),
+    (
+        "scale",
+        &[
+            "float4 inputs:scale = (0.5, 0.5, 0.5, 1)",
+            "float4 inputs:bias = (0.1, 0, 0, 0)",
+        ],
+    ),
+    ("fallback", &["float4 inputs:fallback = (1, 0, 1, 1)"]),
+];
+
+const OPEN_PBR: &[Idea] = &[
+    (
+        "base",
+        &[
+            "color3f inputs:base_color = (0.1, 0.7, 0.2)\ncolor3f inputs:base_color.connect = None",
+            "color3f inputs:base_color.connect = </Looks/Stone/Dirt.outputs:out>",
+            "color3f inputs:base_color.connect = </Looks/Stone/Surface.outputs:out>",
+        ],
+    ),
+    (
+        "weights",
+        &[
+            "float inputs:base_metalness = 1",
+            "float inputs:coat_weight = 0.7",
+            "float inputs:transmission_weight = 1",
+            "float inputs:geometry_opacity = 0.3",
+        ],
+    ),
+    (
+        "id",
+        &[
+            "uniform token info:id = \"ND_standard_surface_surfaceshader\"",
+            "uniform token info:id = \"ND_surface_unlit\"",
+            "uniform token info:id = \"ND_nonsense\"",
+        ],
+    ),
+];
+
+const NAMED_VALUE: &[Idea] = &[
+    (
+        "name of the value",
+        &[
+            "string inputs:geomprop = \"displayColor\"",
+            "string inputs:geomprop = \"st\"",
+            "string inputs:geomprop = \"nothing\"",
+            "string inputs:geomprop = \"\"",
+        ],
+    ),
+    (
+        "without the value",
+        &["color3f inputs:default = (0.9, 0.9, 0.1)"],
+    ),
+    (
+        "id",
+        &[
+            "uniform token info:id = \"ND_geompropvalue_vector2\"",
+            "uniform token info:id = \"ND_constant_color3\"\ncolor3f inputs:value = (0, 1, 1)",
+        ],
+    ),
+];
+
+/// No link leads out of the material that it is in. USD does not allow that, and OpenUSD does not
+/// notice when something changes there.
+const MATERIAL: &[Idea] = &[
+    ("surface", &["token outputs:surface.connect = None"]),
+    (
+        "other surface",
+        &["token outputs:mtlx:surface.connect = None"],
+    ),
+    (
+        "displacement",
+        &[
+            "token outputs:displacement.connect = <Surface.outputs:displacement>",
+            "token outputs:mtlx:displacement.connect = <Surface.outputs:displacement>",
+        ],
+    ),
+    (KIND, &["def Material", "def Xform", "over"]),
+    ("active", &["active = false"]),
+];
+
+/// The same surface for other renderers.
+const CLOTH: &[Idea] = &[(
+    "other surface",
+    &[
+        "token outputs:mtlx:surface.connect = </Looks/Cloth/Surface.outputs:surface>",
+        "token outputs:mtlx:surface.connect = </Looks/Cloth/Pattern.outputs:rgb>",
+        "token outputs:surface.connect = None\ntoken outputs:ri:surface.connect = </Looks/Cloth/Surface.outputs:surface>",
+    ],
+)];
+
 const SETTINGS: &[Idea] = &[
     (
         "resolution",
@@ -324,41 +611,21 @@ fn ideas(kind: &str) -> &'static [Idea] {
         "instancer" => INSTANCER,
         "camera" => CAMERA,
         "renderSettings" => SETTINGS,
+        "geomSubset" => PART,
         "sphere" | "cube" | "cylinder" | "cone" | "capsule" | "plane" => SOLID,
         light if light.ends_with("Light") => LIGHT,
         _ => ANYTHING,
     }
 }
 
-/// Always the same numbers for the same start.
-struct Random(u64);
-
-impl Random {
-    /// SplitMix64, which is in the public domain.
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        mixed ^ (mixed >> 31)
-    }
-
-    fn below(&mut self, count: usize) -> usize {
-        (self.next() % count as u64) as usize
-    }
-
-    fn one_of<'a, T>(&mut self, list: &'a [T]) -> &'a T {
-        &list[self.below(list.len())]
-    }
-
-    fn place(&mut self) -> DAffine3 {
-        let mut number = || self.below(5) as f64 - 2.0;
-        let turn = DMat3::from_rotation_z(number()) * DMat3::from_rotation_x(number());
-        let size = DVec3::new(1.0, 0.5, number());
-        DAffine3::from_mat3_translation(
-            turn * DMat3::from_diagonal(size),
-            DVec3::new(number(), number(), number()),
-        )
-    }
+fn place(random: &mut Random) -> DAffine3 {
+    let mut number = || random.below(5) as f64 - 2.0;
+    let turn = DMat3::from_rotation_z(number()) * DMat3::from_rotation_x(number());
+    let size = DVec3::new(1.0, 0.5, number());
+    DAffine3::from_mat3_translation(
+        turn * DMat3::from_diagonal(size),
+        DVec3::new(number(), number(), number()),
+    )
 }
 
 /// A scene, and what else can be said about things in it. Some of these Hydra does not show,
@@ -422,7 +689,7 @@ impl Changes {
         let (path, kind) = random.one_of(&self.paths).clone();
         match random.below(20) {
             0..3 => stage.show_frame(*random.one_of(&[0.0, 1.0, 2.5, 7.0, 10.0, 24.0])),
-            3 | 4 => match stage.place(&path, random.place()) {
+            3 | 4 => match stage.place(&path, place(random)) {
                 Ok(()) | Err(Error::Place { .. }) => {}
                 Err(error) => panic!("{error}"),
             },
@@ -448,6 +715,8 @@ impl Changes {
 fn follow_a_row(start: &Start, seed: u64, turns_into_others: bool, steps: usize) {
     let mut live = Live::new((start.open)());
     let mut changes = Changes::new(start, seed, turns_into_others);
+    // Another row, so that the changes are the same with and without failures.
+    let mut failures = Random(!seed);
     for step in 1..=steps {
         let before = changes.text.clone();
         changes.make(&mut live.stage);
@@ -457,6 +726,12 @@ fn follow_a_row(start: &Start, seed: u64, turns_into_others: bool, steps: usize)
                 changes.text
             )
         };
+        if failures.below(10) == 0 {
+            // Wherever this stops, the next update repairs everything.
+            live.target.works_for = Some(failures.below(12));
+            let _ = live.follow();
+            live.target.works_for = None;
+        }
         if let Err(error) = live.follow() {
             stop(error.to_string());
         }
@@ -566,6 +841,44 @@ pub const ROOM: Start = Start {
     more: &[("/Shared/Box", ANYTHING), ("/Shared/Box/Mesh", MESH)],
 };
 
+/// Everything has a material, and all of them change.
+pub const LOOKS: Start = Start {
+    open: || Stage::open(MATERIALS).unwrap(),
+    more: &[
+        ("/Looks/Paint", MATERIAL),
+        ("/Looks/Paint/Surface", PREVIEW),
+        ("/Looks/Cloth", MATERIAL),
+        ("/Looks/Cloth", CLOTH),
+        ("/Looks/Cloth/Surface", PREVIEW),
+        ("/Looks/Cloth/Surface", LINKS),
+        ("/Looks/Cloth/Places", PLACES),
+        ("/Looks/Cloth/Pattern", PICTURE),
+        ("/Looks/Cloth/Bumps", PICTURE),
+        ("/Looks/Stone", MATERIAL),
+        ("/Looks/Stone/Surface", OPEN_PBR),
+        ("/Looks/Stone/Dirt", NAMED_VALUE),
+        ("/Looks/Colored/Color", PLACES),
+        ("/Room", BINDING),
+        ("/Room", VALUES),
+        ("/Room/Table", BINDING),
+        ("/Room/Table", VALUES),
+        ("/Room/Table", MESH),
+        ("/Room/Table/Left", BINDING),
+        ("/Room/Table/Left", PART),
+        ("/Room/Table/Right", BINDING),
+        ("/Room/Table/Right", PART),
+        ("/Room/Table/Center", BINDING),
+        ("/Room/Table/Center", PART),
+        ("/Room/Box", BINDING),
+        ("/Room/Ball", BINDING),
+        ("/Room/Ball", VALUES),
+        ("/Room/Napkins", INSTANCER),
+        ("/Room/Napkins/Square", BINDING),
+        ("/Room/Napkins/Square", VALUES),
+        ("/Room/Napkins/Bead", BINDING),
+    ],
+};
+
 #[test]
 fn copies_of_all_kinds() {
     run(&COPIES, 1, 200);
@@ -589,6 +902,39 @@ fn a_scene_in_which_everything_moves() {
 #[test]
 fn variants() {
     run(&VARIANTS, 5, 100);
+}
+
+#[test]
+fn materials() {
+    run(&LOOKS, 7, 300);
+}
+
+/// Many more rows than anybody wants to wait for each time:
+/// `N3_TEST_SEEDS=100..200 cargo test -p n3-hydra --release -- --ignored many_rows`
+#[test]
+#[ignore = "takes minutes"]
+fn many_rows() {
+    let all = [
+        &LOOKS,
+        &COPIES,
+        &LIGHTS,
+        &SHAPES,
+        &EVERYTHING_MOVES,
+        &VARIANTS,
+        &ROOM,
+    ];
+    for seed in seeds() {
+        for start in all {
+            run(start, seed, 60);
+        }
+    }
+}
+
+/// Where the rows of a long test start.
+pub fn seeds() -> Range<u64> {
+    let seeds = std::env::var("N3_TEST_SEEDS").unwrap_or_else(|_| "100..120".to_owned());
+    let (from, to) = seeds.split_once("..").expect("two numbers with .. between");
+    from.parse().unwrap()..to.parse().unwrap()
 }
 
 #[test]

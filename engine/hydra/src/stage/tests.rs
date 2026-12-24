@@ -134,7 +134,7 @@ fn the_room() {
         } else {
             Vec3::splat(0.7)
         };
-        assert_eq!((object.color, &shape.colors), (Some(color), &None));
+        assert_eq!((object.color, &shape.named[..]), (Some(color), &[][..]));
 
         // The walls face the middle of the room, the boxes face away from their own.
         for triangle in &shape.triangles {
@@ -675,7 +675,7 @@ fn what_is_not_shown_is_listed() {
     assert_eq!(
         stone
             .material
-            .map(|material| scene.materials[material as usize].as_str()),
+            .map(|material| scene.materials[material as usize].path.as_str()),
         Some("/Gray")
     );
     let missing = missing(&scene);
@@ -687,10 +687,7 @@ fn what_is_not_shown_is_listed() {
     let expected = [
         ("/Bulb", "It is a `pluginLight`, which is not shown yet."),
         ("/Glass", "It is partly see-through. It is shown solid."),
-        (
-            "/Gray",
-            "It is a material, which is not shown yet. Shapes have their own color instead.",
-        ),
+        ("/Gray", "It has no surface."),
         ("/Hair", "It is a `HermiteCurves`, which is not shown yet."),
         (
             "/Points",

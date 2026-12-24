@@ -10,13 +10,14 @@ publish.workspace = true
 [dependencies]
 bytemuck.workspace = true
 cxx.workspace = true
+exr.workspace = true
 glam.workspace = true
+image.workspace = true
 n3-render = { path = "../render" }
 roxmltree.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-exr.workspace = true
 lexopt.workspace = true
 pollster.workspace = true
 wgpu.workspace = true

@@ -1,0 +1,289 @@
+//! Turns the numbers of a picture into pixels for the graphics card.
+
+use exr::prelude::f16;
+use glam::UVec2;
+use n3_render::wgpu::TextureFormat;
+
+use super::file::{Numbers, Raw};
+use crate::color;
+
+/// A picture as the graphics card gets it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pixels {
+    pub size: UVec2,
+    /// Colors are linear Rec. 709, except that the card itself decodes sRGB with 8 bits.
+    pub format: TextureFormat,
+    /// Row by row from the top.
+    pub bytes: Vec<u8>,
+}
+
+/// What the numbers in a picture mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Meaning<'a> {
+    /// Nothing but numbers, or light that is ready to use.
+    Plain,
+    Srgb,
+    /// Another color space, by its name in OpenUSD.
+    Space(&'a str),
+}
+
+impl Raw {
+    /// Takes the last channel away when it says everywhere that the picture is solid. Many
+    /// files carry such a channel, and materials without see-through parts are drawn faster.
+    pub fn without_idle_alpha(self) -> Self {
+        fn is_solid<T: PartialEq>(numbers: &[T], channels: usize, one: T) -> bool {
+            let mut alphas = numbers.iter().skip(channels - 1).step_by(channels);
+            alphas.all(|alpha| *alpha == one)
+        }
+        fn less<T: Copy>(numbers: Vec<T>, channels: usize) -> Vec<T> {
+            let pixels = numbers.chunks_exact(channels);
+            pixels
+                .flat_map(|pixel| &pixel[..channels - 1])
+                .copied()
+                .collect()
+        }
+        let channels = self.channels;
+        if !matches!(channels, 2 | 4) {
+            return self;
+        }
+        let numbers = match self.numbers {
+            Numbers::Bytes(all) if is_solid(&all, channels, 255) => {
+                Numbers::Bytes(less(all, channels))
+            }
+            Numbers::Shorts(all) if is_solid(&all, channels, u16::MAX) => {
+                Numbers::Shorts(less(all, channels))
+            }
+            Numbers::Floats(all) if is_solid(&all, channels, 1.0) => {
+                Numbers::Floats(less(all, channels))
+            }
+            numbers => return Self { numbers, ..self },
+        };
+        Self {
+            numbers,
+            channels: channels - 1,
+            ..self
+        }
+    }
+
+    /// The pixels for the graphics card. Says so when the color space is unknown.
+    pub fn pixels(self, meaning: Meaning) -> (Pixels, Result<(), String>) {
+        let (size, channels) = (self.size, self.channels);
+        let has_color = channels >= 3;
+        let (format, bytes) = match (self.numbers, meaning) {
+            (Numbers::Bytes(bytes), Meaning::Plain) if channels == 1 => {
+                (TextureFormat::R8Unorm, bytes)
+            }
+            (Numbers::Bytes(bytes), Meaning::Plain) if channels == 2 => {
+                (TextureFormat::Rg8Unorm, bytes)
+            }
+            (Numbers::Bytes(bytes), Meaning::Plain) => {
+                (TextureFormat::Rgba8Unorm, four_each(bytes, channels, 255))
+            }
+            // There is no such format with fewer channels.
+            (Numbers::Bytes(bytes), Meaning::Srgb) if has_color => (
+                TextureFormat::Rgba8UnormSrgb,
+                four_each(bytes, channels, 255),
+            ),
+            (numbers, meaning) => {
+                let mut floats = numbers.floats();
+                let known = make_linear(&mut floats, channels, meaning);
+                let (format, bytes) = as_floats(floats, channels);
+                let pixels = Pixels {
+                    size,
+                    format,
+                    bytes,
+                };
+                return (pixels, known);
+            }
+        };
+        (
+            Pixels {
+                size,
+                format,
+                bytes,
+            },
+            Ok(()),
+        )
+    }
+
+    /// The same picture with another number of pixels, each the average of what it covers.
+    pub fn resized(self, size: UVec2, meaning: Meaning) -> Self {
+        if size == self.size {
+            return self;
+        }
+        let (channels, before) = (self.channels, self.size);
+        // Light adds up, numbers for screens do not.
+        let is_srgb = meaning == Meaning::Srgb;
+        let is_color = |place: usize| is_srgb && !is_alpha(place % channels, channels);
+        let each = |numbers: &mut [f32], change: fn(f32) -> f32| {
+            let colors = numbers.iter_mut().enumerate();
+            colors
+                .filter(|(place, _)| is_color(*place))
+                .for_each(|(_, number)| *number = change(*number));
+        };
+        let is_kind = |numbers: Vec<f32>| match &self.numbers {
+            Numbers::Bytes(_) => {
+                Numbers::Bytes(numbers.iter().map(|n| (n * 255.0).round() as u8).collect())
+            }
+            Numbers::Shorts(_) => Numbers::Shorts(
+                numbers
+                    .iter()
+                    .map(|n| (n * 65535.0).round() as u16)
+                    .collect(),
+            ),
+            Numbers::Floats(_) => Numbers::Floats(numbers),
+        };
+        let mut floats = self.numbers.clone().floats();
+        each(&mut floats, from_srgb);
+        // First along the rows, and then across them.
+        let row = before.x as usize * channels;
+        let narrow = averages(before.x, size.x);
+        let mut rows = Vec::with_capacity((size.x * before.y) as usize * channels);
+        for row in floats.chunks_exact(row) {
+            average(row, channels, &narrow, &mut rows);
+        }
+        let row = size.x as usize * channels;
+        let mut floats = Vec::with_capacity((size.x * size.y) as usize * channels);
+        average(&rows, row, &averages(before.y, size.y), &mut floats);
+        each(&mut floats, to_srgb);
+        Self {
+            size,
+            numbers: is_kind(floats),
+            ..self
+        }
+    }
+}
+
+/// For each new pixel, which of the old ones it covers and how much each of them counts.
+fn averages(before: u32, after: u32) -> Vec<(usize, Vec<f32>)> {
+    let step = f64::from(before) / f64::from(after);
+    let covered = |pixel: u32| {
+        let (from, to) = (f64::from(pixel) * step, f64::from(pixel + 1) * step);
+        let first = from.floor() as u32;
+        let last = (to.ceil() as u32).clamp(first + 1, before);
+        let shares = (first..last).map(|old| {
+            let share = to.min(f64::from(old + 1)) - from.max(f64::from(old));
+            (share / step) as f32
+        });
+        (first as usize, shares.collect())
+    };
+    (0..after).map(covered).collect()
+}
+
+/// Averages values with this many numbers each.
+fn average(values: &[f32], width: usize, shares: &[(usize, Vec<f32>)], out: &mut Vec<f32>) {
+    for (first, shares) in shares {
+        let start = out.len();
+        out.resize(start + width, 0.0);
+        for (value, share) in values[first * width..].chunks_exact(width).zip(shares) {
+            for (sum, number) in out[start..].iter_mut().zip(value) {
+                *sum += number * share;
+            }
+        }
+    }
+}
+
+impl Numbers {
+    pub fn floats(self) -> Vec<f32> {
+        match self {
+            Self::Bytes(all) => all.iter().map(|&n| f32::from(n) / 255.0).collect(),
+            Self::Shorts(all) => all.iter().map(|&n| f32::from(n) / 65535.0).collect(),
+            Self::Floats(all) => all,
+        }
+    }
+}
+
+fn is_alpha(channel: usize, channels: usize) -> bool {
+    matches!((channel, channels), (1, 2) | (3, 4))
+}
+
+/// Adds what is missing to colors. There are no formats with three channels.
+fn four_each<T: Copy>(numbers: Vec<T>, channels: usize, one: T) -> Vec<T> {
+    if channels == 4 {
+        return numbers;
+    }
+    let colors = numbers.as_chunks::<3>().0;
+    colors
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, one])
+        .collect()
+}
+
+fn make_linear(numbers: &mut [f32], channels: usize, meaning: Meaning) -> Result<(), String> {
+    let space = match meaning {
+        Meaning::Plain => return Ok(()),
+        Meaning::Srgb => {
+            for (place, number) in numbers.iter_mut().enumerate() {
+                if !is_alpha(place % channels, channels) {
+                    *number = from_srgb(*number);
+                }
+            }
+            return Ok(());
+        }
+        Meaning::Space(space) => space,
+    };
+    // Color spaces are about colors, so gray becomes one for a moment.
+    let has_color = channels >= 3;
+    let mut colors: Vec<[f32; 3]> = numbers
+        .chunks_exact(channels)
+        .map(|pixel| {
+            if has_color {
+                [pixel[0], pixel[1], pixel[2]]
+            } else {
+                [pixel[0]; 3]
+            }
+        })
+        .collect();
+    color::make_linear(colors.as_flattened_mut(), space)?;
+    for (pixel, color) in numbers.chunks_exact_mut(channels).zip(colors) {
+        let count = if has_color { 3 } else { 1 };
+        pixel[..count].copy_from_slice(&color[..count]);
+    }
+    Ok(())
+}
+
+/// Half precision has more than enough digits for light, and room for all but the strongest.
+fn as_floats(mut numbers: Vec<f32>, channels: usize) -> (TextureFormat, Vec<u8>) {
+    // One broken pixel would spread over everything that its light reaches.
+    for number in numbers.iter_mut().filter(|number| !number.is_finite()) {
+        *number = 0.0;
+    }
+    if channels == 3 {
+        numbers = four_each(numbers, 3, 1.0);
+    }
+    let largest = f16::MAX.to_f32();
+    if numbers.iter().any(|number| number.abs() > largest) {
+        let format = match channels {
+            1 => TextureFormat::R32Float,
+            2 => TextureFormat::Rg32Float,
+            _ => TextureFormat::Rgba32Float,
+        };
+        return (format, bytemuck::cast_slice(&numbers).to_vec());
+    }
+    let format = match channels {
+        1 => TextureFormat::R16Float,
+        2 => TextureFormat::Rg16Float,
+        _ => TextureFormat::Rgba16Float,
+    };
+    let halves = numbers.into_iter().map(f16::from_f32);
+    (format, halves.flat_map(f16::to_ne_bytes).collect())
+}
+
+pub fn from_srgb(number: f32) -> f32 {
+    if number <= 0.04045 {
+        number / 12.92
+    } else {
+        ((number + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn to_srgb(number: f32) -> f32 {
+    if number <= 0.003_130_8 {
+        number * 12.92
+    } else {
+        1.055 * number.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[cfg(test)]
+mod tests;

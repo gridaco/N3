@@ -22,6 +22,7 @@ namespace n3::hydra {
 struct Camera;
 struct Light;
 struct Mesh;
+struct Network;
 struct Prim;
 struct Prototype;
 struct RenderSettings;
@@ -34,11 +35,10 @@ class Watch;
 // Some of the primvars of a thing.
 class Primvars {
   public:
-    explicit Primvars(const pxr::HdContainerDataSourceHandle &thing);
+    Primvars(const pxr::HdContainerDataSourceHandle &thing, rust::Slice<const rust::Str> names);
 
     bool same(const Primvars &other, rust::Str name) const;
-    Values triples(rust::Str name) const;
-    Values singles(rust::Str name) const;
+    Values values(rust::Str name) const;
     rust::Vec<int32_t> indices(rust::Str name) const;
 
   private:
@@ -54,7 +54,6 @@ class Primvars {
     };
 
     const Primvar &named(rust::Str name) const;
-    template <class Element> pxr::VtArray<Element> list(const Primvar &primvar) const;
 
     std::vector<Primvar> all_;
 };
@@ -91,13 +90,15 @@ class Hydra {
     Prim prim(rust::Str path) const;
     Mesh mesh(rust::Str path) const;
     Solid solid(rust::Str path) const;
-    std::unique_ptr<Primvars> primvars(rust::Str path) const;
+    std::unique_ptr<Primvars> primvars(rust::Str path, rust::Slice<const rust::Str> names) const;
     Topology topology(rust::Str instancer) const;
     rust::Vec<bool> shown(rust::Str instancer) const;
     std::unique_ptr<Steps> steps(rust::Str instancer) const;
     Light light(rust::Str path) const;
     Camera camera(rust::Str path) const;
     RenderSettings render_settings() const;
+    rust::Vec<Network> networks(rust::Str material) const;
+    rust::Vec<int32_t> faces(rust::Str part) const;
 
   private:
     pxr::HdSceneIndexBaseRefPtr scene_;

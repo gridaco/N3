@@ -159,6 +159,7 @@ fn values(spread: &str, numbers: &[f32]) -> bridge::Values {
         numbers: numbers.to_vec(),
         spread: spread.to_owned(),
         color_space: "lin_rec709_scene".to_owned(),
+        ..Default::default()
     }
 }
 

@@ -1,0 +1,146 @@
+use glam::uvec2;
+
+use super::*;
+
+fn raw(channels: usize, numbers: Numbers) -> Raw {
+    let count = match &numbers {
+        Numbers::Bytes(all) => all.len(),
+        Numbers::Shorts(all) => all.len(),
+        Numbers::Floats(all) => all.len(),
+    };
+    Raw {
+        size: uvec2((count / channels) as u32, 1),
+        channels,
+        numbers,
+        is_srgb: None,
+    }
+}
+
+fn halves(pixels: &Pixels) -> Vec<f32> {
+    let halves = pixels.bytes.as_chunks().0;
+    halves
+        .iter()
+        .map(|&half| f16::from_ne_bytes(half).to_f32())
+        .collect()
+}
+
+fn assert_close(found: &[f32], expected: &[f32]) {
+    assert_eq!(found.len(), expected.len());
+    for (a, b) in found.iter().zip(expected) {
+        assert!((a - b).abs() < 1e-3, "{found:?} is not {expected:?}");
+    }
+}
+
+#[test]
+fn bytes_stay_bytes() {
+    let made = |channels, bytes: &[u8], meaning| {
+        let (pixels, known) = raw(channels, Numbers::Bytes(bytes.to_vec())).pixels(meaning);
+        known.unwrap();
+        (pixels.format, pixels.bytes)
+    };
+    let plain = Meaning::Plain;
+    assert_eq!(
+        made(1, &[1, 2], plain),
+        (TextureFormat::R8Unorm, vec![1, 2])
+    );
+    assert_eq!(
+        made(2, &[1, 2], plain),
+        (TextureFormat::Rg8Unorm, vec![1, 2])
+    );
+    let solid = vec![1, 2, 3, 255, 4, 5, 6, 255];
+    let colors = [1, 2, 3, 4, 5, 6];
+    assert_eq!(
+        made(3, &colors, plain),
+        (TextureFormat::Rgba8Unorm, solid.clone())
+    );
+    assert_eq!(
+        made(3, &colors, Meaning::Srgb),
+        (TextureFormat::Rgba8UnormSrgb, solid)
+    );
+    let clear = [1, 2, 3, 4];
+    assert_eq!(
+        made(4, &clear, Meaning::Srgb),
+        (TextureFormat::Rgba8UnormSrgb, clear.to_vec())
+    );
+}
+
+#[test]
+fn gray_for_screens_becomes_light() {
+    // Half of what a screen can take is 21% of its light.
+    let (pixels, known) = raw(2, Numbers::Bytes(vec![128, 128])).pixels(Meaning::Srgb);
+    known.unwrap();
+    assert_eq!(pixels.format, TextureFormat::Rg16Float);
+    assert_close(&halves(&pixels), &[0.2159, 0.502]);
+    let (pixels, _) = raw(1, Numbers::Shorts(vec![0, 32_768, 65_535])).pixels(Meaning::Srgb);
+    assert_eq!(pixels.format, TextureFormat::R16Float);
+    assert_close(&halves(&pixels), &[0.0, 0.2140, 1.0]);
+}
+
+#[test]
+fn other_color_spaces_become_ours() {
+    let space = Meaning::Space("lin_ap1_scene");
+    let (pixels, known) = raw(3, Numbers::Floats(vec![1.0, 0.0, 0.0])).pixels(space);
+    known.unwrap();
+    assert_eq!(pixels.format, TextureFormat::Rgba16Float);
+    // The primary red of ACEScg, from the matrix that the Academy publishes.
+    assert_close(&halves(&pixels), &[1.7051, -0.1302, -0.0240, 1.0]);
+    let (pixels, known) = raw(1, Numbers::Bytes(vec![255])).pixels(space);
+    known.unwrap();
+    assert_close(&halves(&pixels), &[1.0]);
+
+    let (pixels, known) = raw(1, Numbers::Bytes(vec![51])).pixels(Meaning::Space("my_space"));
+    assert!(known.unwrap_err().contains("my_space"));
+    assert_close(&halves(&pixels), &[0.2]);
+}
+
+#[test]
+fn numbers_that_are_too_large_keep_all_bits() {
+    let (pixels, _) = raw(1, Numbers::Floats(vec![1e6, f32::NAN])).pixels(Meaning::Plain);
+    assert_eq!(pixels.format, TextureFormat::R32Float);
+    assert_eq!(pixels.bytes, bytemuck::cast_slice::<f32, u8>(&[1e6, 0.0]));
+    let broken = vec![f32::INFINITY, f32::NAN, 2.0];
+    let (pixels, _) = raw(1, Numbers::Floats(broken)).pixels(Meaning::Plain);
+    assert_eq!(halves(&pixels), [0.0, 0.0, 2.0]);
+}
+
+#[test]
+fn alpha_that_says_nothing_is_left_out() {
+    let solid = raw(4, Numbers::Bytes(vec![1, 2, 3, 255, 4, 5, 6, 255])).without_idle_alpha();
+    assert_eq!(
+        (solid.channels, solid.numbers),
+        (3, Numbers::Bytes(vec![1, 2, 3, 4, 5, 6]))
+    );
+    let clear = raw(2, Numbers::Shorts(vec![1, 65_535, 1, 65_534]));
+    assert_eq!(clear.clone().without_idle_alpha(), clear);
+    let color = raw(3, Numbers::Floats(vec![1.0; 3]));
+    assert_eq!(color.clone().without_idle_alpha(), color);
+}
+
+#[test]
+fn a_smaller_picture_has_the_same_light() {
+    let board = Raw {
+        size: uvec2(2, 2),
+        channels: 2,
+        numbers: Numbers::Bytes(vec![0, 0, 255, 100, 255, 200, 0, 100]),
+        is_srgb: None,
+    };
+    let one = |meaning| board.clone().resized(UVec2::ONE, meaning).numbers;
+    assert_eq!(one(Meaning::Plain), Numbers::Bytes(vec![128, 100]));
+    // Half of the light is much more than half of the number for a screen.
+    assert_eq!(one(Meaning::Srgb), Numbers::Bytes(vec![188, 100]));
+}
+
+#[test]
+fn pixels_between_two_others_count_for_both() {
+    let row = raw(1, Numbers::Floats(vec![0.0, 3.0, 6.0]));
+    let two = row.resized(uvec2(2, 1), Meaning::Plain);
+    assert_eq!(two.size, uvec2(2, 1));
+    let Numbers::Floats(numbers) = two.numbers else {
+        panic!("{:?}", two.numbers);
+    };
+    assert_close(&numbers, &[1.0, 5.0]);
+    // It also works the other way.
+    let one = raw(1, Numbers::Shorts(vec![7]));
+    let four = one.resized(uvec2(2, 2), Meaning::Plain);
+    assert_eq!(four.numbers, Numbers::Shorts(vec![7; 4]));
+}

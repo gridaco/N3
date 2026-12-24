@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/cubeSchema.h>
 #include <pxr/imaging/hd/cylinderSchema.h>
 #include <pxr/imaging/hd/extComputationPrimvarsSchema.h>
+#include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/instancerTopologySchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
@@ -48,9 +49,11 @@ enum Topic : unsigned {
     LIGHT = 1 << 6,
     CAMERA = 1 << 7,
     SETTINGS = 1 << 8,
-    NEW = 1 << 9,
+    MATERIAL = 1 << 9,
+    FACES = 1 << 10,
+    NEW = 1 << 11,
     // A new thing has to be asked everything.
-    ALL = (1 << 10) - 1,
+    ALL = (1 << 12) - 1,
 };
 
 HdDataSourceLocator PrimvarAt(const TfToken &name) { return HdPrimvarsSchema::GetDefaultLocator().Append(name); }
@@ -99,6 +102,8 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
         {SETTINGS,
          {UsdImagingUsdRenderSettingsSchema::GetDefaultLocator(),
           HdSceneGlobalsSchema::GetActiveRenderSettingsPrimLocator()}},
+        {MATERIAL, {HdMaterialSchema::GetDefaultLocator()}},
+        {FACES, {HdGeomSubsetSchema::GetDefaultLocator()}},
     };
     unsigned topics = 0;
     for (const auto &[topic, locators] : table) {
@@ -125,7 +130,7 @@ Change Different(const SdfPath &path, unsigned topics) {
     const auto has = [&](Topic topic) { return (topics & topic) != 0; };
     return {Text(path), has(NEW),
             Topics{has(PRIM), has(SHAPE), has(PRIMVARS), has(TOPOLOGY), has(SHOWN), has(STEPS), has(LIGHT), has(CAMERA),
-                   has(SETTINGS)}};
+                   has(SETTINGS), has(MATERIAL), has(FACES)}};
 }
 
 // Knows what is part of a scene. When something becomes a material, OpenUSD says that everything

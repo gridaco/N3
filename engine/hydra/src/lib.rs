@@ -32,26 +32,32 @@ mod follow;
 mod follower;
 mod lamps;
 mod lights;
-#[expect(dead_code, reason = "nothing reads materials from files yet")]
 mod material;
+mod materials;
 mod mesh;
 mod name;
+mod networks;
+mod pictures;
 mod polygon;
 mod read;
 mod scene;
 mod shared;
 mod smooth;
 mod solids;
+mod split;
 mod stage;
 mod surfaces;
+mod tangents;
 mod target;
 #[cfg(test)]
 mod testing;
 mod things;
 mod units;
+mod values;
 
 pub use follower::Follower;
 pub use scene::{
-    Camera, DomeLight, Light, Missing, Object, Projection, Scene, Settings, Shape, Values,
+    Camera, DomeLight, Light, Material, Missing, NamedValues, Object, Projection, Scene, Settings,
+    Shape, Values,
 };
 pub use stage::{Error, Stage};
