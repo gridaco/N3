@@ -22,6 +22,7 @@ mod losses;
 mod materials;
 mod networks;
 mod numbers;
+mod openpbr;
 mod shadows;
 mod skies;
 mod surfaces;

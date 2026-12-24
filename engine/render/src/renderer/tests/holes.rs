@@ -28,7 +28,7 @@ fn glowing(color: Vec3, opacity: f32) -> Material {
 }
 
 /// Two by two meters, upright.
-fn sheet() -> Mesh {
+pub(super) fn sheet() -> Mesh {
     let points = vec![
         vec3(-1.0, -1.0, 0.0),
         vec3(1.0, -1.0, 0.0),

@@ -115,127 +115,24 @@ impl Tables {
 }
 
 #[cfg(test)]
+pub(crate) mod known;
+
+#[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::gpu::testing::{ask, test_gpu};
+    use std::array::from_fn;
 
-    /// What kinds of materials the cases are about, in this order.
-    const KINDS: [&str; 10] = [
-        "plastic",
-        "metal",
-        "coat",
-        "fuzz",
-        "glass",
-        "thin wall",
-        "thin film",
-        "dispersion",
-        "under the skin",
-        "everything",
-    ];
+    use glam::{Vec3, vec3};
 
-    #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-    #[repr(C)]
-    struct Case {
-        question: [f32; 65],
-        answer: Answer,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-    #[repr(C)]
-    struct Answer {
-        direction: [f32; 3],
-        weight: [f32; 3],
-        chance: f32,
-        elsewhere: [f32; 3],
-        chance_elsewhere: f32,
-        emission: [f32; 3],
-        extinction: [f32; 3],
-        albedo: [f32; 3],
-        anisotropy: f32,
-    }
-
-    impl Answer {
-        fn numbers(&self) -> [f32; 21] {
-            bytemuck::cast(*self)
-        }
-    }
-
-    const QUESTION: &str = "
-struct Question {
-    // A material, the direction of view, three random numbers and another direction.
-    numbers: array<f32, 65>,
-}
-struct Answer { numbers: array<f32, 21> }
-
-fn answer(question: Question) -> Answer {
-    var q = question.numbers;
-    var rows: array<vec4f, 14>;
-    for (var i = 0u; i < 56u; i++) {
-        rows[i / 4u][i % 4u] = q[i];
-    }
-    let settings = OpenPbr(
-        rows[0].xyz, rows[0].w, rows[1].xyz, rows[1].w, rows[2].xyz, rows[2].w,
-        rows[3].xyz, rows[3].w, rows[4].xyz, rows[4].w, rows[5].xyz, rows[5].w,
-        rows[6].xyz, rows[6].w, rows[7].xyz, rows[7].w, rows[8].xyz, rows[8].w,
-        rows[9].x, rows[9].y, rows[9].z, rows[9].w, rows[10].x, rows[10].y, rows[10].z, rows[10].w,
-        rows[11].x, rows[11].y, rows[11].z, rows[11].w, rows[12].x, rows[12].y, rows[12].z, rows[12].w,
-        rows[13].x, rows[13].y, rows[13].z, rows[13].w,
-    );
-    let axes = OpenPBR_Basis(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
-    let view = vec3f(q[56], q[57], q[58]);
-    let random = vec3f(q[59], q[60], q[61]);
-    let elsewhere = vec3f(q[62], q[63], q[64]);
-
-    let inputs = openpbr_inputs(settings, axes, axes);
-    let prepared = openpbr_prepare(inputs, vec3f(1.0), OpenPBR_BaseRgbWavelengths_nm, OpenPBR_VacuumIor, view);
-    var direction: vec3f;
-    var weight: OpenPBR_DiffuseSpecular;
-    var chance: f32;
-    var kind: u32;
-    openpbr_sample(prepared, random, &direction, &weight, &chance, &kind);
-    var w = weight.diffuse + weight.specular;
-    if chance == 0.0 {
-        direction = vec3f(0.0);
-        w = vec3f(0.0);
-    }
-    let there = openpbr_eval(prepared, elsewhere);
-    let e = there.diffuse + there.specular;
-    let inside = prepared.volume;
-    return Answer(array(
-        direction.x, direction.y, direction.z, w.x, w.y, w.z, chance,
-        e.x, e.y, e.z, openpbr_pdf(prepared, elsewhere),
-        prepared.emission.x, prepared.emission.y, prepared.emission.z,
-        inside.extinction_coefficient.x, inside.extinction_coefficient.y, inside.extinction_coefficient.z,
-        inside.albedo.x, inside.albedo.y, inside.albedo.z, inside.anisotropy,
-    ));
-}
-";
+    use super::known::{Case, Question, answers, cases};
+    use crate::OpenPbr;
 
     /// Adobe's code gives the same answers on the card as in C++ on the processor.
     #[test]
     fn the_card_agrees_with_the_processor() {
-        let cases: Vec<Case> = bytemuck::pod_collect_to_vec(include_bytes!("cases.bin"));
-        let questions: Vec<_> = cases.iter().map(|case| case.question).collect();
-        let gpu = test_gpu();
-        let tables = Tables::new(&gpu);
-        let layout = gpu
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: None,
-                entries: &Tables::layout_entries(),
-            });
-        let bound = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &layout,
-            entries: &tables.entries(),
-        });
-        let material = include_str!("../shaders/material.wgsl");
-        let shader = [SHADER, material, INPUTS_SHADER, QUESTION];
-        let groups = [None, Some((&layout, &bound)), None];
-        let answers: Vec<Answer> = ask(&gpu, &shader, groups, |_| {}, &questions);
-        let each = cases.len() / KINDS.len();
-        for (i, (case, answer)) in cases.iter().zip(&answers).enumerate() {
-            let (right, ours) = (case.answer.numbers(), answer.numbers());
+        let (kinds, cases): (Vec<_>, Vec<Case>) = cases().unzip();
+        let questions: Vec<Question> = cases.iter().map(|case| case.question).collect();
+        for (i, (case, answer)) in cases.iter().zip(answers(&questions)).enumerate() {
+            let [right, ours]: [[f32; 21]; 2] = [case.answer, answer].map(bytemuck::cast);
             for part in [
                 0..3,
                 3..6,
@@ -254,10 +151,124 @@ fn answer(question: Question) -> Answer {
                     part.clone()
                         .all(|n| (ours[n] - right[n]).abs() < 0.01 * size),
                     "{}, case {i}, numbers {part:?}: {answer:?}, not {:?}",
-                    KINDS[i / each],
+                    kinds[i],
                     case.answer
                 );
             }
+        }
+    }
+
+    /// Networks can come up with anything. What is beyond the smallest or the largest number that
+    /// a setting can have counts as that number.
+    #[test]
+    fn settings_stay_where_they_mean_something() {
+        const NO_END: f32 = f32::INFINITY;
+        let (share, any, ior) = ((0.0, 1.0), (0.0, NO_END), (1e-3, NO_END));
+        // In the order of `OpenPbr::numbers`: nine colors with the number behind them, and then
+        // single ones. The opacity and all behind it are not for this code.
+        let colors = [
+            [share, share],
+            [share, any],
+            [share, share],
+            [share, share],
+            [share, share],
+            [share, any],
+            [share, share],
+            [share, any],
+            [any, any],
+        ];
+        let single = [
+            share,
+            share,
+            share,
+            share,
+            ior,
+            share,
+            share,
+            ior,
+            share,
+            share,
+            (-1.0, 1.0),
+            (-1.0, 1.0),
+            share,
+            (1.0, NO_END),
+            share,
+            any,
+            ior,
+        ];
+        let each = |[color, number]: [(f32, f32); 2]| [color, color, color, number];
+        let ranges = colors.into_iter().flat_map(each).chain(single);
+
+        // A material that has some of everything, seen from both sides.
+        let rich = OpenPbr {
+            base_weight: 0.7,
+            base_color: vec3(0.8, 0.5, 0.3),
+            base_diffuse_roughness: 0.4,
+            base_metalness: 0.3,
+            specular_weight: 0.6,
+            specular_color: vec3(0.9, 0.7, 0.4),
+            specular_roughness: 0.5,
+            specular_roughness_anisotropy: 0.4,
+            transmission_weight: 0.4,
+            transmission_color: vec3(0.6, 0.7, 0.8),
+            transmission_depth: 0.7,
+            transmission_scatter: vec3(0.2, 0.1, 0.3),
+            transmission_scatter_anisotropy: 0.3,
+            transmission_dispersion_scale: 0.5,
+            subsurface_weight: 0.5,
+            subsurface_scatter_anisotropy: 0.2,
+            fuzz_weight: 0.3,
+            fuzz_color: vec3(0.5, 0.6, 0.7),
+            coat_weight: 0.6,
+            coat_color: vec3(0.7, 0.8, 0.6),
+            coat_roughness: 0.3,
+            coat_roughness_anisotropy: 0.5,
+            coat_darkening: 0.5,
+            thin_film_weight: 0.5,
+            emission_luminance: 2.0,
+            emission_color: vec3(0.5, 0.25, 0.75),
+            ..Default::default()
+        };
+        let view = vec3(0.4, 0.3, 0.8);
+        let seen = [view, -view].map(|view| Question {
+            settings: rich.numbers(),
+            view: view.normalize(),
+            random: Vec3::splat(0.5),
+            elsewhere: vec3(-0.5, 0.2, 0.7).normalize(),
+        });
+        let ranges: Vec<(f32, f32)> = ranges.collect();
+        // At its smallest and below, and at its largest and beyond, or twice somewhere far up.
+        let values = |(low, high): (f32, f32)| {
+            let [highest, beyond] = if high == NO_END {
+                [5.0, 9.0]
+            } else {
+                [high, high + 3.0]
+            };
+            [low, low - 3.0, highest, beyond]
+        };
+        let questions: Vec<Question> = (0..)
+            .zip(&ranges)
+            .flat_map(|(i, range)| values(*range).map(|value| (i, value)))
+            .flat_map(|(i, value): (usize, f32)| {
+                seen.map(|mut question| {
+                    question.settings[i] = value;
+                    question
+                })
+            })
+            .collect();
+        let answers = answers(&questions);
+        let (settings, _) = answers.as_chunks::<8>();
+        for (i, (settings, (low, high))) in settings.iter().zip(&ranges).enumerate() {
+            // Some of them are no numbers, and are not equal to themselves.
+            let [lowest, below, highest, beyond] =
+                from_fn(|at| [settings[2 * at], settings[2 * at + 1]].map(|a| format!("{a:?}")));
+            assert!(lowest != highest, "number {i} makes no difference");
+            assert_eq!(lowest, below, "number {i} is less than {low}");
+            assert_eq!(
+                highest == beyond,
+                *high != NO_END,
+                "number {i} ends at {high}"
+            );
         }
     }
 }
