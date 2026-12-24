@@ -1,10 +1,12 @@
-//! Coats, and what is below them.
+//! Coats and skins, and normals that lean.
+
+use std::f32::consts::PI;
 
 use super::floor::floor;
 use super::lights::unseen;
 use super::materials::{add, made_of};
 use super::*;
-use crate::{LightForm, OpenPbr, Setting, Step};
+use crate::{Light, LightForm, OpenPbr, Setting, Step};
 
 /// A direction above the floor. It leans towards +Z, where the camera is, by so many degrees.
 /// More than a right angle is below the floor.
@@ -31,6 +33,16 @@ fn white_scene(renderer: &Renderer, material: Material) -> Scene {
     scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
     add(&mut scene, &floor(), material, DAffine3::IDENTITY);
     scene
+}
+
+/// A round part of the sky, `width` radians wide. What faces it gets as much light as from a
+/// whole white sky.
+fn sun(towards: Vec3, width: f32) -> Light {
+    let form = LightForm::Sun {
+        direction: -towards,
+        angle: width,
+    };
+    unseen(form, Vec3::splat((width / 2.0).sin().powi(-2)))
 }
 
 /// A matte base with a coat over it. Each has its own normal.
@@ -181,17 +193,10 @@ fn a_leaf_glows_against_the_light() {
     let skin = 0.5 * leaf.subsurface_color;
     let front = 0.25 * leaf.base_color + 0.25 * skin;
     let behind = 0.75 * skin;
-    // As bright as an even white sky.
-    let angle = 0.1_f32;
-    let sun = LightForm::Sun {
-        direction: Vec3::NEG_Y,
-        angle,
-    };
-    let radiance = Vec3::splat((angle / 2.0).sin().powi(-2));
     let mut renderer = renderer(RaySearch::Software);
     let mut scene = white_scene(&renderer, made_of(leaf));
     scene.set_sky(Sky::default()).unwrap();
-    scene.add_light(unseen(sun, radiance)).unwrap();
+    scene.add_light(sun(Vec3::Y, 0.1)).unwrap();
     for (angle, right) in [
         (0.01, front),
         (30.0, front),
@@ -204,4 +209,67 @@ fn a_leaf_glows_against_the_light() {
             "from {angle}: {ours}, not {right}"
         );
     }
+}
+
+/// A floor in the dark that is not shiny, and whose normal comes from a network. Nothing but
+/// a trace of metal makes sure that it is left to Adobe's code.
+fn leaning_floor(renderer: &Renderer, color: Vec3, degrees: f32, metalness: f32) -> Scene {
+    let mut material = Material::matte(color);
+    material.settings.base_metalness = metalness;
+    let normal = material.network.add(Step::color(leaning(degrees)));
+    material.network.set(Setting::Normal, normal);
+    let mut scene = white_scene(renderer, material);
+    scene.set_sky(Sky::default()).unwrap();
+    scene
+}
+
+/// Networks have normals that point outside. A floor without an inside still looks the same from
+/// below, when the light comes from there as well.
+#[test]
+fn bumps_look_the_same_from_behind() {
+    let color = vec3(0.8, 0.5, 0.2);
+    let right = 20_f32.to_radians().cos() * color;
+    let mut renderer = renderer(RaySearch::Software);
+    for metalness in [0.0, 1e-6] {
+        let mut scene = leaning_floor(&renderer, color, 30.0, metalness);
+        let light = scene.add_light(sun(Vec3::Y, 0.1)).unwrap();
+        for (from, eye) in [(50.0, 10.0), (230.0, 190.0)] {
+            scene.set_light(light, sun(leaning(from), 0.1)).unwrap();
+            let ours = seen_from(eye, &mut renderer, &mut scene, 64);
+            assert!(
+                ours.abs_diff_eq(right, 0.002),
+                "from {eye}, {metalness}: {ours}, not {right}"
+            );
+        }
+    }
+}
+
+/// A normal can lean so far that a viewer sees the floor from behind it. It then turns back,
+/// until it is at a right angle to the view. Only matte things look the same from everywhere.
+#[test]
+fn normals_turn_back_into_view() {
+    let color = vec3(0.8, 0.5, 0.2);
+    let mut renderer = renderer(RaySearch::Software);
+    for (metalness, leans) in [(0.0, 45_f32), (1e-6, 10.0)] {
+        let mut scene = leaning_floor(&renderer, color, -45.0, metalness);
+        let light = scene.add_light(sun(Vec3::Y, PI)).unwrap();
+        let ours = seen_from(80.0, &mut renderer, &mut scene, 256);
+        // All light comes from above, and what leans gets less of it.
+        let right = (1.0 + leans.to_radians().cos()) / 2.0 * color;
+        assert!(
+            ours.abs_diff_eq(right, 0.002),
+            "{metalness}: {ours}, not {right}"
+        );
+        // The floor itself keeps light from below away.
+        scene.set_light(light, sun(Vec3::NEG_Y, PI)).unwrap();
+        let ours = seen_from(80.0, &mut renderer, &mut scene, 256);
+        assert_eq!(ours, Vec3::ZERO, "{metalness}");
+    }
+
+    // A coat turns back as well. Seen from the edge, lacquer mirrors everything, and what this
+    // one would show is below the floor.
+    let lacquer = (1.0, 0.0, leaning(-45.0));
+    let mut scene = white_scene(&renderer, coated(color, Vec3::Y, lacquer));
+    let ours = seen_from(80.0, &mut renderer, &mut scene, 64);
+    assert!(ours.max_element() < 0.01, "{ours}");
 }

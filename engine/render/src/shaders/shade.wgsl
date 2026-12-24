@@ -108,8 +108,11 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     }
     may_do(WORK / 2u, WORK);
     let surface = surface_at(ray, hit);
-    let look = look_at(surface);
-    let scattering = scattering_at(surface, look, -normalize(ray.direction), (*path).carries);
+    let viewer = -normalize(ray.direction);
+    var look = look_at(surface);
+    look.normal = in_view_of(viewer, look.normal);
+    look.coat_normal = in_view_of(viewer, look.coat_normal);
+    let scattering = scattering_at(surface, look, viewer, (*path).carries);
     (*path).carries *= left_after(surface, look, scattering, hit.distance * length(ray.direction));
     (*path).found += (*path).carries * scattering.glow;
     // The last stretch only picks up light.
@@ -145,6 +148,19 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     (*path).density = next.density;
     (*path).surfaces += 1u;
     return true;
+}
+
+// Smooth normals and normal maps can lean so far that the viewer would be behind the
+// surface. The normal then turns back until it is in view again. Only matte things, the first
+// kind, look the same from everywhere.
+const LEAST_IN_VIEW = 1e-3;
+
+fn in_view_of(viewer: vec3f, normal: vec3f) -> vec3f {
+    let in_view = dot(normal, viewer);
+    if in_view >= LEAST_IN_VIEW || KIND == 0u {
+        return normal;
+    }
+    return normalize(normal + (LEAST_IN_VIEW - in_view) * viewer);
 }
 
 // Where light goes on after a surface.

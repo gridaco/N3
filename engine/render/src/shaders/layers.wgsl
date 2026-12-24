@@ -22,8 +22,8 @@ fn scattering_at(surface: Surface, look: Look, view: vec3f, carries: vec3f) -> S
     // Glass has an inside, and the normal tells where that is. Everything else looks from
     // behind as it does from the front.
     let side = select(1.0, surface.side, has_inside(settings));
-    let normal = side * towards_view(look.normal, view);
-    let coat_normal = side * towards_view(look.coat_normal, view);
+    let normal = side * look.normal;
+    let coat_normal = side * look.coat_normal;
     let inputs = openpbr_inputs(settings, axes_around(normal, look.tangent), axes_around(coat_normal, look.tangent));
     let prepared = openpbr_prepare(inputs, carries, OpenPBR_BaseRgbWavelengths_nm, OpenPBR_VacuumIor, view);
     return Scattering(prepared.emission, prepared);
@@ -42,18 +42,6 @@ fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f3
     // Light that would go another way in there goes on straight.
     let inside = scattering.prepared.volume;
     return exp(-distance * inside.extinction_coefficient * (1.0 - inside.albedo));
-}
-
-// Smooth normals and normal maps can lean so far that the viewer would be behind the
-// surface. The normal then turns back until it is in view again.
-const LEAST_IN_VIEW = 1e-3;
-
-fn towards_view(normal: vec3f, view: vec3f) -> vec3f {
-    let in_view = dot(normal, view);
-    if in_view >= LEAST_IN_VIEW {
-        return normal;
-    }
-    return normalize(normal + (LEAST_IN_VIEW - in_view) * view);
 }
 
 fn axes_around(normal: vec3f, tangent: vec3f) -> OpenPBR_Basis {
