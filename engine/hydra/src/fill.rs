@@ -51,11 +51,14 @@ impl Scene {
             }
         }
         for light in &self.rect_lights {
-            let added = scene.add_light(render::RectangleLight {
-                center: light.center,
-                right: light.right,
-                up: light.up,
+            let added = scene.add_light(render::Light {
+                form: render::LightForm::Rectangle {
+                    center: light.center,
+                    right: light.right,
+                    up: light.up,
+                },
                 radiance: light.radiance,
+                beam: None,
                 seen_by_camera: light.seen_by_camera,
             });
             if let Err(reason) = added {

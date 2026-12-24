@@ -33,7 +33,8 @@ pub(crate) fn table() -> Vec<f32> {
     table
 }
 
-fn window(x: f64) -> f64 {
+/// How much a place counts that is `x` pixels from the middle.
+pub(crate) fn window(x: f64) -> f64 {
     let v = std::f64::consts::TAU * (x / (2.0 * REACH) + 0.5);
     0.35875 - 0.48829 * v.cos() + 0.14128 * (2.0 * v).cos() - 0.01168 * (3.0 * v).cos()
 }

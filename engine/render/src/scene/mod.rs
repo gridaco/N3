@@ -19,9 +19,10 @@ use crate::{Error, SceneError};
 
 pub use bounds::Bounds;
 pub(crate) use geometry::{Geometry, Stored};
-pub use light::RectangleLight;
+pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
-pub(crate) use light::tests::arriving;
+pub(crate) use light::known;
+pub use light::{Beam, Light, LightForm};
 pub use shape::{Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
@@ -29,7 +30,6 @@ use tables::{LightRow, MaterialRow, ObjectRow, ShapeRow, SurroundingsRow};
 
 /// The scene's part of every shader. Goes before everything that uses it.
 pub(crate) const SHADER: &str = concat!(
-    include_str!("../shaders/lights.wgsl"),
     include_str!("../shaders/scene.wgsl"),
     include_str!("../shaders/surface.wgsl"),
 );
@@ -138,7 +138,7 @@ pub struct Scene {
     shapes: Table<Shared<Stored>, ShapeRow>,
     materials: Table<Shared<Material>, MaterialRow>,
     objects: Table<Object, ObjectRow>,
-    lights: Slots<RectangleLight>,
+    lights: Slots<Light>,
     /// One for each light, without gaps, so that the card can pick one by its number.
     light_rows: GrowingBuffer<LightRow>,
     lights_changed: bool,
@@ -335,14 +335,14 @@ impl Scene {
         }
     }
 
-    pub fn add_light(&mut self, light: RectangleLight) -> Result<LightId, SceneError> {
+    pub fn add_light(&mut self, light: Light) -> Result<LightId, SceneError> {
         light.check()?;
         self.lights_changed = true;
         self.changed(true);
         Ok(LightId(self.lights.add(light)))
     }
 
-    pub fn set_light(&mut self, id: LightId, light: RectangleLight) -> Result<(), SceneError> {
+    pub fn set_light(&mut self, id: LightId, light: Light) -> Result<(), SceneError> {
         let known = self.lights.get_mut(id.0);
         let known = known.ok_or(SceneError::Unknown("light"))?;
         light.check()?;
@@ -354,7 +354,7 @@ impl Scene {
         Ok(())
     }
 
-    pub fn light(&self, id: LightId) -> Option<&RectangleLight> {
+    pub fn light(&self, id: LightId) -> Option<&Light> {
         self.lights.get(id.0)
     }
 

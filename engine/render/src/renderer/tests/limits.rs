@@ -3,8 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::lights::unseen;
 use super::*;
-use crate::{Error, SceneError};
+use crate::{Error, LightForm, SceneError};
 
 /// A white square under a white sky. Anything that looks at it is all white.
 fn white_scene(renderer: &Renderer) -> Scene {
@@ -166,13 +167,14 @@ fn seeds_in_a_row_are_unrelated() {
     let mut scene = white_scene(&renderer);
     scene.set_sky(Sky::default()).unwrap();
     // So large and so close that the square looks evenly lit, but with much noise.
-    let lamp = RectangleLight {
-        center: dvec3(0.0, 0.0, 6.0),
-        right: 6.0 * Vec3::X,
-        up: 6.0 * Vec3::Y,
-        radiance: Vec3::ONE,
-        seen_by_camera: false,
-    };
+    let lamp = unseen(
+        LightForm::Rectangle {
+            center: dvec3(0.0, 0.0, 6.0),
+            right: 6.0 * Vec3::X,
+            up: 6.0 * Vec3::Y,
+        },
+        Vec3::ONE,
+    );
     scene.add_light(lamp).unwrap();
     let size = uvec2(256, 64);
     let shot = Shot {

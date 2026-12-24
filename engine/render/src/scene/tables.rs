@@ -2,8 +2,9 @@
 
 use glam::{DVec3, Vec3};
 
+use super::light::cone_size;
 use super::shape::Values;
-use super::{BaseColor, Key, Material, RectangleLight};
+use super::{BaseColor, Key, Light, LightForm, Material};
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -86,33 +87,75 @@ impl MaterialRow {
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(super) struct LightRow {
-    corner: [f32; 3],
-    width: f32,
+    center: [f32; 3],
+    form: u32,
     right: [f32; 3],
-    height: f32,
+    width: f32,
     up: [f32; 3],
-    seen_by_camera: u32,
+    height: f32,
     radiance: [f32; 3],
+    radius: f32,
+    axis: [f32; 3],
+    focus: f32,
+    focus_tint: [f32; 3],
+    fades_from: f32,
+    ends_at: f32,
+    seen_by_camera: u32,
     index: u32,
     serial: u32,
-    padding: [u32; 3],
 }
 
 impl LightRow {
-    pub fn new(name: Key, light: &RectangleLight, origin: DVec3) -> Self {
-        let center = (light.center - origin).as_vec3();
-        Self {
-            corner: (center - 0.5 * (light.right + light.up)).into(),
-            width: light.right.length(),
-            right: light.right.normalize().into(),
-            height: light.up.length(),
-            up: light.up.normalize().into(),
-            seen_by_camera: light.seen_by_camera.into(),
+    pub fn new(name: Key, light: &Light, origin: DVec3) -> Self {
+        let mut row = Self {
+            // The numbers that `lights.wgsl` has for the forms.
+            form: match light.form {
+                LightForm::Rectangle { .. } => 0,
+                LightForm::Disk { .. } => 1,
+                LightForm::Ball { .. } => 2,
+                LightForm::Tube { .. } => 3,
+                LightForm::Sun { .. } => 4,
+            },
             radiance: light.radiance.into(),
+            seen_by_camera: light.seen_by_camera.into(),
             index: name.index,
             serial: name.serial,
-            padding: [0; 3],
+            ..bytemuck::Zeroable::zeroed()
+        };
+        let place = |center: DVec3| (center - origin).as_vec3().into();
+        let side = |side: Vec3| (side.normalize().into(), side.length());
+        match light.form {
+            LightForm::Rectangle { center, right, up } | LightForm::Disk { center, right, up } => {
+                row.center = place(center);
+                (row.right, row.width) = side(right);
+                (row.up, row.height) = side(up);
+            }
+            LightForm::Ball { center, radius } => {
+                row.center = place(center);
+                row.radius = radius;
+            }
+            LightForm::Tube {
+                center,
+                along,
+                radius,
+            } => {
+                row.center = place(center);
+                (row.right, row.width) = side(along);
+                row.radius = radius;
+            }
+            LightForm::Sun { direction, angle } => {
+                row.center = (-direction).normalize().into();
+                row.radius = cone_size(angle);
+            }
         }
+        if let Some(beam) = light.beam {
+            row.axis = beam.axis.normalize().into();
+            row.focus = beam.focus;
+            row.focus_tint = beam.focus_tint.into();
+            row.fades_from = beam.cone * (1.0 - beam.softness);
+            row.ends_at = beam.cone;
+        }
+        row
     }
 }
 

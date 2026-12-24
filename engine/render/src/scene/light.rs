@@ -1,30 +1,189 @@
+use std::f32::consts::{PI, TAU};
+
 use glam::{DVec3, Vec3};
 
 use crate::SceneError;
+use crate::range::all_fit;
 
-/// An even, one-sided glowing rectangle. To the camera it is a solid thing, as bright as
-/// `radiance` says. From behind it is not there, and it never casts a shadow.
+/// How shaders find the light of a light. Goes before everything that uses it.
+pub(crate) const SHADER: &str = concat!(
+    include_str!("../shaders/lights.wgsl"),
+    include_str!("../shaders/flat_lights.wgsl"),
+    include_str!("../shaders/round_lights.wgsl"),
+);
+
+/// Something that glows evenly all over. To the camera it is a solid thing, as bright as
+/// `radiance` says. It never casts a shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RectangleLight {
-    pub center: DVec3,
-    /// From the left edge to the right one.
-    pub right: Vec3,
-    /// From the bottom edge to the top one, at a right angle to `right`. The light
-    /// shines to the side of `up.cross(right)`.
-    pub up: Vec3,
-    /// Brightness seen from the front, whatever the size.
+pub struct Light {
+    pub form: LightForm,
+    /// How bright it looks, whatever its size. A larger light gives more light.
     pub radiance: Vec3,
+    /// `None` is equally bright in all directions.
+    pub beam: Option<Beam>,
     pub seen_by_camera: bool,
 }
 
-impl RectangleLight {
+/// Keeps the light of a lamp around an axis, by the rules of USD's `ShapingAPI`. From
+/// outside of the beam, the lamp looks dark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Beam {
+    /// Where the beam points to.
+    pub axis: Vec3,
+    /// No light leaves farther away from the axis than this, in radians, from 0 to half a
+    /// turn.
+    pub cone: f32,
+    /// How much of the cone fades out towards its edge, from 0 for a sharp edge to 1 for all
+    /// of it.
+    pub softness: f32,
+    /// Weakens light by the cosine of its angle to the axis, raised to this power. 0 leaves
+    /// it as it is, and more pulls it closer to the axis. Light backwards is weakened like
+    /// light forwards.
+    pub focus: f32,
+    /// How much of the light stays where `focus` takes all of it away, for red, green and
+    /// blue.
+    pub focus_tint: Vec3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightForm {
+    /// Shines to one side. From behind it is not there.
+    Rectangle {
+        center: DVec3,
+        /// From the left edge to the right one.
+        right: Vec3,
+        /// From the bottom edge to the top one, at a right angle to `right`. The light
+        /// shines to the side of `up.cross(right)`.
+        up: Vec3,
+    },
+    /// The largest disk in such a rectangle, which is an ellipse when the sides differ.
+    Disk {
+        center: DVec3,
+        right: Vec3,
+        up: Vec3,
+    },
+    /// Shines all around. From inside it is not there.
+    Ball { center: DVec3, radius: f32 },
+    /// The round side of a cylinder, which shines outward. Its ends are open, and give no
+    /// light.
+    Tube {
+        center: DVec3,
+        /// From one end to the other.
+        along: Vec3,
+        radius: f32,
+    },
+    /// So far away that its light comes from the same directions everywhere. The camera sees
+    /// it only where nothing else is, and its depth is [`f32::MAX`].
+    Sun {
+        /// The way its light travels.
+        direction: Vec3,
+        /// How wide it looks, in radians: half a degree for the real one, half a turn for
+        /// half of the sky, and at most a whole turn.
+        ///
+        /// Light always comes from more than one direction, but a very narrow sun is as good
+        /// as parallel light. A surface that faces it receives
+        /// `radiance * PI * (angle / 2.0).sin().powi(2)`.
+        angle: f32,
+    },
+}
+
+impl LightForm {
+    fn check(&self) -> Result<(), SceneError> {
+        let center = match *self {
+            Self::Rectangle { center, right, up } | Self::Disk { center, right, up } => {
+                let (width, height) = (right.length(), up.length());
+                // A hundredth of a degree or so: more than rounding, less than anyone means.
+                let upright = right.dot(up).abs() < 1e-4 * width * height;
+                if !is_length(width) || !is_length(height) || !upright {
+                    return Err(SceneError::NotARectangle);
+                }
+                center
+            }
+            Self::Ball { center, radius } => {
+                check_length(radius, "the radius of a ball")?;
+                center
+            }
+            Self::Tube {
+                center,
+                along,
+                radius,
+            } => {
+                check_length(along.length(), "the length of a tube")?;
+                check_length(radius, "the radius of a tube")?;
+                center
+            }
+            Self::Sun { direction, angle } => {
+                check_length(direction.length(), "the length of a sun's direction")?;
+                if !(angle > 0.0 && angle <= TAU && cone_size(angle).is_normal()) {
+                    return Err(SceneError::OutOfRange {
+                        what: "the angle of a sun",
+                        allowed: "above zero and at most a whole turn",
+                    });
+                }
+                DVec3::ZERO
+            }
+        };
+        if !all_fit(center.to_array()) {
+            return Err(SceneError::NotFinite {
+                what: "the light's coordinates",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Shaders multiply lengths with each other, and the results have to fit as well.
+fn is_length(length: f32) -> bool {
+    length > 0.0 && (length * length).is_normal()
+}
+
+fn check_length(length: f32, what: &'static str) -> Result<(), SceneError> {
+    if is_length(length) {
+        return Ok(());
+    }
+    Err(SceneError::OutOfRange {
+        what,
+        allowed: "above zero and finite",
+    })
+}
+
+/// How much of the sky a cone covers, from 0 to 2: 1 minus the cosine of half its angle. As
+/// a difference it would lose the digits of narrow cones.
+pub(super) fn cone_size(angle: f32) -> f32 {
+    (2.0 * (0.25 * f64::from(angle)).sin().powi(2)) as f32
+}
+
+impl Beam {
+    fn check(&self) -> Result<(), SceneError> {
+        check_length(self.axis.length(), "the length of a beam's axis")?;
+        for (what, value, most, allowed) in [
+            ("the cone of a beam", self.cone, PI, "from 0 to half a turn"),
+            ("the softness of a beam", self.softness, 1.0, "from 0 to 1"),
+            (
+                "the focus of a beam",
+                self.focus,
+                f32::MAX,
+                "finite and not below 0",
+            ),
+        ] {
+            if !(0.0..=most).contains(&value) {
+                return Err(SceneError::OutOfRange { what, allowed });
+            }
+        }
+        if !self.focus_tint.is_finite() {
+            return Err(SceneError::NotFinite {
+                what: "the beam's colors",
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Light {
     pub(super) fn check(&self) -> Result<(), SceneError> {
-        let (width, height) = (self.right.length(), self.up.length());
-        let lengths = width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0;
-        // A hundredth of a degree or so: more than rounding, less than anyone means.
-        let upright = self.right.dot(self.up).abs() < 1e-4 * width * height;
-        if !self.center.is_finite() || !lengths || !upright {
-            return Err(SceneError::NotARectangle);
+        self.form.check()?;
+        if let Some(beam) = &self.beam {
+            beam.check()?;
         }
         if !self.radiance.is_finite() {
             return Err(SceneError::NotFinite {
@@ -36,179 +195,6 @@ impl RectangleLight {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use glam::{Vec2, dvec3, vec2, vec3};
-
-    use super::*;
-    use crate::gpu::testing::{ask, test_gpu};
-    use crate::scene::{Key, tables::LightRow};
-
-    /// The light of radiance one that arrives at `point`: each direction the rectangle
-    /// covers, summed up. Its share along a normal is what a matte surface receives.
-    ///
-    /// Lambert's formula for polygons (1760): every edge adds half the angle it covers, along
-    /// the normal of the plane through the edge and the point.
-    pub(crate) fn arriving(light: &RectangleLight, point: DVec3) -> DVec3 {
-        let (right, up) = (0.5 * light.right.as_dvec3(), 0.5 * light.up.as_dvec3());
-        if (point - light.center).dot(up.cross(right)) <= 0.0 {
-            return DVec3::ZERO;
-        }
-        let corners = [-right - up, right - up, right + up, up - right]
-            .map(|corner| (light.center + corner - point).normalize());
-        let edges = (0..4).map(|i| (corners[i], corners[(i + 1) % 4]));
-        edges
-            .map(|(a, b)| 0.5 * a.angle_between(b) * a.cross(b).normalize())
-            .sum()
-    }
-
-    /// How much of the sphere of directions around `point` the light covers.
-    fn solid_angle(light: &RectangleLight, point: DVec3) -> f64 {
-        let (right, up) = (light.right.as_dvec3(), light.up.as_dvec3());
-        let to_center = light.center - point;
-        let height = -to_center.dot(up.cross(right).normalize());
-        if height <= 0.0 {
-            return 0.0;
-        }
-        let part = |x: f64, y: f64| {
-            let x = to_center.dot(right.normalize()) + x * right.length();
-            let y = to_center.dot(up.normalize()) + y * up.length();
-            (x * y).atan2(height * (x * x + y * y + height * height).sqrt())
-        };
-        part(0.5, 0.5) - part(-0.5, 0.5) - part(0.5, -0.5) + part(-0.5, -0.5)
-    }
-
-    /// Matches `Question` in the shader below.
-    #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-    #[repr(C)]
-    struct Question {
-        light: LightRow,
-        position: Vec3,
-        padding: u32,
-        u: Vec2,
-        padding_too: Vec2,
-    }
-
-    /// Matches `Answer` in the shader below.
-    #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-    #[repr(C)]
-    struct Answer {
-        direction: Vec3,
-        distance: f32,
-        density: f32,
-        density_again: f32,
-        crossed: f32,
-        padding: u32,
-    }
-
-    /// Any name will do here.
-    const NAME: Key = Key {
-        index: 0,
-        serial: 1,
-    };
-
-    const QUESTION: &str = "
-struct Question { light: Light, position: vec3f, padding: u32, u: vec2f, padding_too: vec2f }
-struct Answer { direction: vec3f, distance: f32, density: f32, density_again: f32, crossed: f32, padding: u32 }
-
-fn answer(q: Question) -> Answer {
-    let towards = point_on_light(q.light, q.position, q.u);
-    let crossed = cross_light(q.light, q.position, towards.direction);
-    let again = light_density(q.light, q.position, towards.direction, crossed);
-    return Answer(towards.direction, towards.distance, towards.density, again, crossed, 0u);
-}
-";
-
-    /// Points on a light must be spread the way their densities say. Then sums over them
-    /// give the known answers.
-    #[test]
-    fn points_on_a_light_are_spread_evenly() {
-        let light = |center, right, up| RectangleLight {
-            center,
-            right,
-            up,
-            radiance: Vec3::ONE,
-            seen_by_camera: true,
-        };
-        let table = light(dvec3(0.0, 0.5, 0.0), 1.5 * Vec3::Z, 2.0 * Vec3::X);
-        let leaning = light(dvec3(-1.0, 2.0, 0.0), Vec3::Z, vec3(1.0, 1.0, 0.0));
-        let cases = [
-            ("right below", table, dvec3(0.0, 0.0, 0.0)),
-            ("off to one side", table, dvec3(3.0, 0.1, -2.0)),
-            ("below an edge", table, dvec3(1.0, 0.0, 0.0)),
-            ("almost touching", table, dvec3(0.3, 0.499, 0.2)),
-            ("a leaning light", leaning, dvec3(0.5, 0.0, 0.7)),
-            (
-                "far and small",
-                light(dvec3(1.0, 40.0, 0.0), 0.1 * Vec3::Z, 0.1 * Vec3::X),
-                dvec3(0.0, 0.0, 3.0),
-            ),
-            (
-                "far and large",
-                light(dvec3(1.0, 40.0, 0.0), 3.0 * Vec3::Z, 2.0 * Vec3::X),
-                dvec3(0.0, 0.0, 3.0),
-            ),
-            (
-                "a thin strip",
-                light(dvec3(0.0, 1.0, 0.0), 0.001 * Vec3::Z, 2.0 * Vec3::X),
-                dvec3(0.2, 0.0, 0.1),
-            ),
-        ];
-        const SIDE: u32 = 64;
-        for (name, light, point) in cases {
-            let questions: Vec<Question> = (0..SIDE * SIDE)
-                .map(|i| Question {
-                    light: LightRow::new(NAME, &light, point),
-                    position: Vec3::ZERO,
-                    padding: 0,
-                    u: vec2((i % SIDE) as f32 + 0.5, (i / SIDE) as f32 + 0.5) / SIDE as f32,
-                    padding_too: Vec2::ZERO,
-                })
-                .collect();
-            let shader = [include_str!("../shaders/lights.wgsl"), QUESTION];
-            let answers: Vec<Answer> = ask(&test_gpu(), &shader, &[], |_| {}, &questions);
-            let mut covered = 0.0;
-            let mut arrived = DVec3::ZERO;
-            for answer in &answers {
-                let near = |a: f32, b: f32, share: f32| (a - b).abs() <= share * a.abs();
-                assert!(
-                    near(answer.distance, answer.crossed, 1e-3),
-                    "{name}: points beside the light: {answer:?}"
-                );
-                assert!(
-                    near(answer.density, answer.density_again, 1e-3),
-                    "{name}: two densities for one direction: {answer:?}"
-                );
-                let share = 1.0 / (f64::from(answer.density) * answers.len() as f64);
-                covered += share;
-                arrived += share * answer.direction.as_dvec3();
-            }
-            let right = solid_angle(&light, point);
-            let off = (covered / right - 1.0).abs();
-            assert!(off < 1e-3, "{name}: covers {covered} instead of {right}");
-            let right = arriving(&light, point);
-            let off = arrived.distance(right) / right.length();
-            assert!(off < 1e-3, "{name}: {arrived} arrives instead of {right}");
-        }
-    }
-
-    #[test]
-    fn a_light_gives_nothing_behind_it() {
-        let light = RectangleLight {
-            center: dvec3(0.0, 1.0, 0.0),
-            right: Vec3::Z,
-            up: Vec3::X,
-            radiance: Vec3::ONE,
-            seen_by_camera: true,
-        };
-        let question = Question {
-            light: LightRow::new(NAME, &light, DVec3::ZERO),
-            position: vec3(0.0, 2.0, 0.0),
-            padding: 0,
-            u: Vec2::splat(0.5),
-            padding_too: Vec2::ZERO,
-        };
-        let shader = [include_str!("../shaders/lights.wgsl"), QUESTION];
-        let answers: Vec<Answer> = ask(&test_gpu(), &shader, &[], |_| {}, &[question]);
-        assert_eq!(answers[0].density, 0.0);
-    }
-}
+pub(crate) mod known;
+#[cfg(test)]
+mod tests;

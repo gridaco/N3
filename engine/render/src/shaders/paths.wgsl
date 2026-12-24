@@ -88,8 +88,6 @@ struct Receipt {
     broken: atomic<u32>,
 }
 
-const FARTHEST = 3.4028234e38;
-
 @group(1) @binding(0) var<uniform> view: View;
 @group(1) @binding(1) var<uniform> slice: Slice;
 @group(1) @binding(2) var<storage, read> pixel_filter: array<f32>;

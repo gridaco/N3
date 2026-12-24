@@ -40,12 +40,15 @@ fn floor() -> Shape<'static> {
     }
 }
 
-fn lamp(at: DVec3, radiance: Vec3) -> RectangleLight {
-    RectangleLight {
-        center: at,
-        right: Vec3::Z,
-        up: Vec3::X,
+fn lamp(at: DVec3, radiance: Vec3) -> Light {
+    Light {
+        form: LightForm::Rectangle {
+            center: at,
+            right: Vec3::Z,
+            up: Vec3::X,
+        },
         radiance,
+        beam: None,
         seen_by_camera: true,
     }
 }

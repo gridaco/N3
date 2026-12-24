@@ -21,8 +21,8 @@ pub use live::LivePicture;
 pub use picture::{FirstHit, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
-    BaseColor, Bounds, LightId, Material, MaterialId, Object, ObjectId, RectangleLight, Scene,
-    Shape, ShapeId, Sky, Values,
+    BaseColor, Beam, Bounds, Light, LightForm, LightId, Material, MaterialId, Object, ObjectId,
+    Scene, Shape, ShapeId, Sky, Values,
 };
 pub use trace::RaySearch;
 // Their types are part of this interface, so callers need exactly these versions.

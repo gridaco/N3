@@ -1,6 +1,8 @@
 //! What becomes of a picture when something changes after it was drawn.
 
+use super::lights::seen;
 use super::*;
+use crate::LightForm;
 
 /// In a yard four kilometers wide, `x` meters off its middle.
 fn camera(x: f64) -> Camera {
@@ -15,13 +17,14 @@ fn open(renderer: &Renderer) -> (Scene, Picture) {
     yard.1.truncate(lid);
     let to_world = DAffine3::from_scale(DVec3::splat(4000.0));
     let mut scene = scene_with(renderer, &yard, None, Vec3::splat(0.5), to_world);
-    let lamp = RectangleLight {
-        center: dvec3(0.0, 1000.0, -500.0),
-        right: 1000.0 * Vec3::Z,
-        up: 1000.0 * Vec3::X,
-        radiance: Vec3::ONE,
-        seen_by_camera: true,
-    };
+    let lamp = seen(
+        LightForm::Rectangle {
+            center: dvec3(0.0, 1000.0, -500.0),
+            right: 1000.0 * Vec3::Z,
+            up: 1000.0 * Vec3::X,
+        },
+        Vec3::ONE,
+    );
     scene.add_light(lamp).unwrap();
     let picture = renderer.new_picture(uvec2(16, 16), camera(-1000.0));
     (scene, picture.unwrap())

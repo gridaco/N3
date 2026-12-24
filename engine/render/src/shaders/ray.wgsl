@@ -8,6 +8,9 @@ struct Ray {
     t_max: f32,
 }
 
+// As far as a ray can go.
+const FARTHEST = 3.4028234e38;
+
 struct Hit {
     // Distance along the ray in units of its direction. Negative: nothing was met.
     distance: f32,

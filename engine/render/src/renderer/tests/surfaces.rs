@@ -1,6 +1,9 @@
 //! What a surface is like where light meets it: its normal, its color and its two sides.
 
+use super::lights::unseen;
 use super::*;
+use crate::LightForm;
+use crate::scene::known::received;
 
 const TRIANGLES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
 
@@ -54,13 +57,14 @@ fn normals_and_colors_stay_where_they_were_put() {
         * DAffine3::from_scale(dvec3(-1.5, 3.0, 2.0))
         * DAffine3::from_translation(dvec3(-0.5, 0.0, 0.5));
     let to_card = to_world.inverse();
-    let lamp = RectangleLight {
-        center: dvec3(0.4, 1.5, -0.3),
-        right: 0.005 * Vec3::Z,
-        up: 0.005 * Vec3::X,
-        radiance: Vec3::splat(3e5),
-        seen_by_camera: false,
-    };
+    let lamp = unseen(
+        LightForm::Rectangle {
+            center: dvec3(0.4, 1.5, -0.3),
+            right: 0.005 * Vec3::Z,
+            up: 0.005 * Vec3::X,
+        },
+        Vec3::splat(3e5),
+    );
     let shot = Shot {
         eye: dvec3(0.0, 3.0, 1.0),
         target: DVec3::ZERO,
@@ -111,7 +115,7 @@ fn normals_and_colors_stay_where_they_were_put() {
             // What stands upright on a surface turns with the inverse transpose.
             let normal = blend(normals, triangle, weights).as_dvec3();
             let normal = (to_card.matrix3.transpose() * normal).normalize();
-            let light = arriving(&lamp, to_world.transform_point3(point)).dot(normal);
+            let light = received(&lamp.form, to_world.transform_point3(point), normal);
             let color = blend(colors, triangle, weights) * lamp.radiance / PI;
             (triangle, color * light.max(0.0) as f32)
         };
@@ -147,13 +151,14 @@ fn nothing_shines_through_a_sheet() {
     let leaning = Some(Values::Everywhere(vec3(lean.sin(), lean.cos(), 0.0)));
     let mut renderer = renderer(RaySearch::Software);
     let mut scene = scene_with(&renderer, &sheet, leaning, Vec3::ONE, DAffine3::IDENTITY);
-    let from_below = RectangleLight {
-        center: dvec3(60.0, -10.0, 0.0),
-        right: 5.0 * Vec3::X,
-        up: 5.0 * Vec3::Z,
-        radiance: Vec3::splat(1000.0),
-        seen_by_camera: false,
-    };
+    let from_below = unseen(
+        LightForm::Rectangle {
+            center: dvec3(60.0, -10.0, 0.0),
+            right: 5.0 * Vec3::X,
+            up: 5.0 * Vec3::Z,
+        },
+        Vec3::splat(1000.0),
+    );
     scene.add_light(from_below).unwrap();
     let shot = Shot {
         eye: dvec3(0.0, 1.0, 0.01),
