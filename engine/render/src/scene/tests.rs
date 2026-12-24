@@ -1,6 +1,6 @@
 //! Changes to a scene, seen in its pictures.
 
-use glam::{UVec2, dvec3, uvec2, vec3};
+use glam::{UVec2, Vec4, dvec3, uvec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{searches, test_gpu};
@@ -262,4 +262,48 @@ fn only_what_can_be_seen_is_a_change() {
         change(&mut scene, id, light_id);
         assert_ne!(scene.version(), before);
     }
+}
+
+#[test]
+fn the_last_texture_that_fits_shows() {
+    let gpu = test_gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
+    let mut scene = renderer.new_scene().unwrap();
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    let texture = |bytes| Texture {
+        size: UVec2::ONE,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        bytes,
+    };
+    let (red, green) = (texture(&[255, 0, 0, 255]), texture(&[0, 255, 0, 255]));
+    let first = scene.add_texture(&red).unwrap();
+    // The same one many times. That takes as many places, but much less time.
+    let view = scene.textures.get(first.0).unwrap().thing.clone();
+    for _ in 2..MOST_TEXTURES {
+        scene.textures.add(Shared::new(view.clone()));
+    }
+    let last = scene.add_texture(&green).unwrap();
+    let refused = scene.add_texture(&green);
+    assert!(
+        matches!(refused, Err(Error::Scene(SceneError::TooMany(_)))),
+        "{refused:?}"
+    );
+
+    let mut material = Material::matte(Vec3::ONE);
+    let place = material.network.add(Step::value(0.5));
+    let color = material.network.add(Step::Texture {
+        texture: last,
+        place,
+        beyond: [Beyond::Clamp; 2],
+        otherwise: Vec4::ZERO,
+    });
+    material.network.set(Setting::BaseColor, color);
+    let object = Object {
+        shape: scene.add_shape(&tent(&[])).unwrap(),
+        material: scene.add_material(material).unwrap(),
+        to_world: DAffine3::IDENTITY,
+    };
+    scene.add_object(object).unwrap();
+    let (colors, _) = draw(&mut renderer, &mut scene);
+    assert!(colors.contains(&Vec3::Y), "{colors:?}");
 }

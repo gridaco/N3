@@ -224,6 +224,18 @@ fn steps_that_mix_numbers() {
             |[a, b, c, d]| DVec4::select(a.cmpgt(b), c, d),
         ),
         (
+            "choose between equals",
+            |network, [a, b, c, _]| {
+                network.add(Step::Choose {
+                    this: a,
+                    that: a,
+                    then: b,
+                    otherwise: c,
+                })
+            },
+            |[_, _, c, _]| c,
+        ),
+        (
             "pick",
             |network, [_, b, ..]| network.add(Step::Pick(b, [2, 0, 3, 1])),
             |[_, b, ..]| dvec4(b.z, b.x, b.w, b.y),
@@ -509,13 +521,19 @@ fn places_and_normals_follow_the_object() {
             otherwise: Vec4::ZERO,
         })
     }
-    let steps: [fn(&mut Network) -> Wire; 6] = [
+    let steps: [fn(&mut Network) -> Wire; 7] = [
         |network| network.add(Step::Position(Space::Shape)),
         |network| network.add(Step::Position(Space::World)),
         |network| network.add(Step::Normal(Space::Shape)),
         |network| network.add(Step::Normal(Space::World)),
         |network| {
             let normal = network.add(Step::color(vec3(0.3, -0.5, 0.8)));
+            let tangent = tangents_of(network);
+            network.add(Step::Bend { normal, tangent })
+        },
+        // Pictures of normals that were made smaller can cancel out.
+        |network| {
+            let normal = network.add(Step::color(Vec3::ZERO));
             let tangent = tangents_of(network);
             network.add(Step::Bend { normal, tangent })
         },
@@ -542,6 +560,7 @@ fn places_and_normals_follow_the_object() {
         normal.normalize(),
         (to_world_normal * normal).normalize(),
         (to_world_normal * bent).normalize(),
+        (to_world_normal * normal).normalize(),
         to_world.matrix3 * tangent,
     ];
     let outside = (to_world_normal * DVec3::Y).normalize();

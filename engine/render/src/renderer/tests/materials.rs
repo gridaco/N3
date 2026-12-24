@@ -335,20 +335,22 @@ fn white_materials_keep_all_light() {
 }
 
 /// A floor made of all kinds of materials, with a lamp above it and one below it that only
-/// shines through glass. Returns how bright each tile is on average.
+/// shines through glass. The lamps have different colors, so that light which goes through
+/// cannot make up for light which is mirrored. Returns how bright each tile is on average.
 fn light_from_tiles(renderer: &mut Renderer, opacity: f32) -> Vec<Vec3> {
     let shot = Shot {
         eye: dvec3(0.0, 8.0, 0.001),
         target: DVec3::ZERO,
-        half_width: 0.4,
+        half_width: 0.38,
         size: uvec2(96, 64),
     };
     let tile = floor();
     let mut scene = renderer.new_scene().unwrap();
     let ids = one_of_each().into_iter().enumerate().map(|(i, settings)| {
         let place = dvec3((i % 3) as f64 - 1.0, 0.0, (i / 3) as f64 - 0.5);
+        // The gaps between them are two pixels wide, so no pixel shows more than one tile.
         let to_world =
-            DAffine3::from_translation(2.0 * place) * DAffine3::from_scale(DVec3::splat(0.0199));
+            DAffine3::from_translation(2.0 * place) * DAffine3::from_scale(DVec3::splat(0.0186));
         let settings = OpenPbr {
             geometry_opacity: opacity,
             ..settings
@@ -356,12 +358,17 @@ fn light_from_tiles(renderer: &mut Renderer, opacity: f32) -> Vec<Vec3> {
         add(&mut scene, &tile, made_of(settings), to_world)
     });
     let ids: Vec<_> = ids.collect();
-    for height in [1.5, -1.5] {
-        let lamp = LightForm::Ball {
-            center: dvec3(0.0, height, 0.0),
-            radius: 1.0,
-        };
-        scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+    let above = LightForm::Ball {
+        center: dvec3(0.0, 1.5, 0.0),
+        radius: 1.0,
+    };
+    let below = LightForm::Rectangle {
+        center: dvec3(0.0, -1.5, 1.0),
+        right: 8.0 * Vec3::X,
+        up: 3.0 * Vec3::Z,
+    };
+    for (lamp, color) in [(above, vec3(1.0, 0.2, 1.0)), (below, vec3(0.2, 1.0, 1.0))] {
+        scene.add_light(unseen(lamp, color)).unwrap();
     }
     let (colors, hits) = shot.draw(renderer, &mut scene, 0, 2048);
     let of_tile = |id| {

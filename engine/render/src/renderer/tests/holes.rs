@@ -82,7 +82,8 @@ fn veils_show_what_is_behind_them() {
     }
 }
 
-/// A black veil takes its share of the light, however the light is found.
+/// A black veil takes its share of the light, however the light is found. Networks can come up
+/// with any opacity, but nothing is less there than not at all.
 #[test]
 fn a_veil_dims_a_lamp() {
     let shot = Shot {
@@ -100,19 +101,25 @@ fn a_veil_dims_a_lamp() {
             let mut renderer = renderer_that_finds(way, search);
             let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
             scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
-            let mut light = || {
-                let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
+            let mut light = |scene: &mut Scene| {
+                let (colors, _) = shot.draw(&mut renderer, scene, 0, 256);
                 colors.iter().sum::<Vec3>().x
             };
-            let all = light();
-            let veil = glowing(Vec3::ZERO, 0.3);
-            add(&mut scene, &floor(), veil, to_world);
-            let mut light = || {
-                let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
-                colors.iter().sum::<Vec3>().x
-            };
-            let share = light() / all;
-            assert!((share - 0.7).abs() < 0.003, "{search:?}: {share}");
+            let all = light(&mut scene);
+            let black = || glowing(Vec3::ZERO, 1.0);
+            let veil = add(&mut scene, &floor(), black(), to_world);
+            let veil = scene.object(veil).unwrap().material;
+            for (opacity, left) in [(0.3, 0.7), (-1.0, 1.0), (2.0, 0.0)] {
+                let mut material = black();
+                let opacity = material.network.add(Step::value(opacity));
+                material.network.set(Setting::GeometryOpacity, opacity);
+                scene.set_material(veil, material).unwrap();
+                let share = light(&mut scene) / all;
+                assert!(
+                    (share - left).abs() < 0.003,
+                    "{search:?}: {share}, not {left}"
+                );
+            }
         }
     }
 }
