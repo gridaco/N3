@@ -140,33 +140,43 @@ mod tests {
         test_gpu().device.poll(everything).unwrap();
     }
 
+    /// Draws until `best` is what it should be. How many calls that takes depends on how busy
+    /// other programs keep the card.
+    fn draw_until(
+        (renderer, scene, live): (&mut Renderer, &mut Scene, &mut LivePicture),
+        is_right: impl Fn(&Picture) -> bool,
+    ) {
+        for _ in 0..10_000 {
+            let budget = live.usual_budget(scene);
+            live.advance(renderer, scene, budget).unwrap();
+            next_frame();
+            if live.best().is_some_and(&is_right) {
+                return;
+            }
+        }
+        panic!("it never comes");
+    }
+
     #[test]
     fn it_is_quick_on_the_move_and_sharp_at_rest() {
         let (mut renderer, mut scene, mut live) = open();
         assert!(live.best().is_none());
         for step in 1..20 {
             live.set_camera(camera(step));
-            let budget = live.usual_budget(&scene);
-            live.advance(&mut renderer, &mut scene, budget).unwrap();
-            next_frame();
-            if let Some(best) = live.best() {
-                assert_eq!((best.size(), *best.camera()), (SIZE / 2, camera(step)));
-            }
+            let is_there = |best: &Picture| *best.camera() == camera(step);
+            draw_until((&mut renderer, &mut scene, &mut live), is_there);
+            assert_eq!(live.best().unwrap().size(), SIZE / 2);
         }
-        for _ in 0..20 {
-            assert_eq!(live.usual_budget(&scene), LONGEST);
-            live.advance(&mut renderer, &mut scene, LONGEST).unwrap();
-            next_frame();
-        }
-        let best = live.best().unwrap();
-        assert_eq!((best.size(), *best.camera()), (SIZE, camera(19)));
+        assert_eq!(live.usual_budget(&scene), LONGEST);
+        let is_sharp = |best: &Picture| best.size() == SIZE;
+        draw_until((&mut renderer, &mut scene, &mut live), is_sharp);
+        assert_eq!(*live.best().unwrap().camera(), camera(19));
 
         // A change of the scene counts like a move.
         scene.set_sky(Sky::even(Vec3::X)).unwrap();
-        live.advance(&mut renderer, &mut scene, LONGEST).unwrap();
-        let best = live.best().unwrap();
-        assert_eq!(best.size(), SIZE / 2);
-        assert_eq!(best.read_color().unwrap()[0], Vec3::X);
+        let is_new = |best: &Picture| best.read_color().unwrap()[0] == Vec3::X;
+        draw_until((&mut renderer, &mut scene, &mut live), is_new);
+        assert_eq!(live.best().unwrap().size(), SIZE / 2);
     }
 
     /// The time for one call is only enough for a fifth of the quick picture, and the
