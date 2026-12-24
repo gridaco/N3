@@ -1,0 +1,30 @@
+#usda 1.0
+(
+    defaultPrim = "Room"
+    doc = """The room, while somebody pushes the small box in front of the tall one.
+
+Shows how fast a picture follows a change: open it at frame 1, go to frame 24 and look at the
+first moments.
+
+Look for: the box, its shadow and the red light on it, all in their new place at once."""
+    endTimeCode = 24
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    startTimeCode = 1
+    subLayers = [
+        @./room.usda@
+    ]
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+over "Room"
+{
+    over "ShortBox"
+    {
+        double3 xformOp:translate.timeSamples = {
+            1: (0.6, 0.3, 0.35),
+            24: (-0.2, 0.3, 0.4),
+        }
+    }
+}

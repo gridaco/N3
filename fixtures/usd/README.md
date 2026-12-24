@@ -24,6 +24,7 @@ text, and `/Render/Settings` names its camera and size. One unit is one meter.
 | ------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------- |
 | [White ball](n3/white-ball.usda)                  | No light is lost or made up                             | Every pixel is 0.5 and the ball cannot be seen                      |
 | [Room](n3/room.usda)                              | Soft shadows, light between surfaces, display colors    | It matches Cycles                                                   |
+| [Room, moving](n3/room-moves.usda)                | How fast a picture follows when one box moves           | Box, shadow and red light are in their new place at once            |
 | [Ball chart](n3/ball-chart.usda)                  | Plastic, metal and coat, from mirror to matte           | It matches Cycles                                                   |
 | [Ball chart, OpenPBR](n3/ball-chart-openpbr.usda) | The same materials through MaterialX                    | It matches the ball chart                                           |
 | [Ball chart, white](n3/ball-chart-white.usda)     | Rough surfaces keep their light                         | Every pixel is 0.5                                                  |
