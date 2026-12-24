@@ -1,0 +1,32 @@
+# Commands for the engine. From the repository's root: `just engine COMMAND`.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set positional-arguments := true
+
+export CARGO_HOME := env("CARGO_HOME", justfile_directory() / "../.cache/cargo")
+export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", justfile_directory() / "target")
+
+# List the commands.
+default:
+    @just --list
+
+# Everything a commit has to pass.
+verify: format-check lint docs test
+
+format:
+    cargo fmt --all
+
+format-check:
+    cargo fmt --all --check
+
+# Warnings count as errors. The renderer must not know the other parts.
+lint:
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    ! cargo tree --locked -p n3-render -e all --prefix none | grep -E '^n3-' | grep -v '^n3-render '
+
+docs:
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
+
+# Tests take turns, because they share one graphics card.
+test *args:
+    cargo test --locked --workspace "$@" -- --test-threads=1

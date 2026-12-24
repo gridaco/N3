@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["render"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+# Every library starts at its newest release and is pinned exactly. Moving one is
+# its own commit, with the comparison pictures checked before and after.
+[workspace.dependencies]
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+glam = { version = "=0.34.4", features = ["bytemuck"] }
+obvhs = { version = "=0.4.0", features = ["small_bvh2_node"] }
+pollster = "=1.0.3"
+thiserror = "=2.0.24"
+wgpu = { version = "=31.0.1", default-features = false, features = [
+  "metal",
+  "std",
+  "wgsl",
+] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

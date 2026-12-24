@@ -1,0 +1,316 @@
+//! A picture that gets better the longer it is drawn.
+
+mod pace;
+mod receipts;
+
+use std::time::Duration;
+
+use glam::{Affine3A, DVec3, UVec2, Vec3};
+
+use crate::gpu::Gpu;
+use crate::trace::rows;
+use crate::{Camera, Error, ObjectId};
+
+use pace::{MOST_PATHS, Pace};
+use receipts::{Receipts, Ticket};
+
+/// Two slices at a time keep the card busy while the processor prepares the next one.
+const SLICES_AT_ONCE: usize = 2;
+
+/// A picture of a scene, on the graphics card. Every sample makes it less noisy.
+///
+/// A changed camera, setting or scene starts it over.
+#[derive(Debug)]
+pub struct Picture {
+    gpu: Gpu,
+    size: UVec2,
+    camera: Camera,
+    bounces: u32,
+    seed: u32,
+
+    view: wgpu::Buffer,
+    slice: wgpu::Buffer,
+    film: wgpu::Buffer,
+    first_hits: wgpu::Buffer,
+
+    /// The scene's version the samples so far belong to.
+    scene: Option<u64>,
+    samples: u32,
+    next_cell: u32,
+
+    pace: Pace,
+    receipts: Receipts,
+}
+
+/// What the middle of a pixel shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FirstHit {
+    /// Meters straight ahead of the camera, not along the line of sight. [`f32::MAX`]
+    /// where nothing is met.
+    pub depth: f32,
+    pub object: Option<ObjectId>,
+}
+
+/// Matches `View` in `paths.wgsl`.
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct ViewRow {
+    to_world: [f32; 12],
+    window_low: [f32; 2],
+    window_high: [f32; 2],
+    size: [u32; 2],
+    near: f32,
+    far: f32,
+    max_bounces: u32,
+    seed: u32,
+    padding: [u32; 2],
+}
+
+/// Matches `Slice` in `paths.wgsl`.
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct SliceRow {
+    first_cell: u32,
+    count: u32,
+    sample: u32,
+    serial: u32,
+}
+
+/// One more sample for a part of the picture.
+#[derive(Debug)]
+pub(crate) struct Slice {
+    pub ticket: Ticket,
+    /// The picture begins from nothing.
+    pub starts_over: bool,
+    /// The first sample also notes what each pixel shows.
+    pub looks: bool,
+    pub bounces: u32,
+}
+
+impl Picture {
+    pub(crate) fn new(gpu: &Gpu, size: UVec2, camera: Camera) -> Result<Self, Error> {
+        assert!(size.min_element() > 0, "a picture needs at least one pixel");
+        let pixels = u64::from(size.x) * u64::from(size.y);
+        gpu.checked("the picture", || {
+            let uniform = |label, size| {
+                gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            let storage = |label, size| {
+                gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage: wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::COPY_SRC
+                        | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            Self {
+                gpu: gpu.clone(),
+                size,
+                camera,
+                bounces: 16,
+                seed: 0,
+                view: uniform("view", size_of::<ViewRow>() as u64),
+                slice: uniform("slice", size_of::<SliceRow>() as u64),
+                film: storage("film", 16 * pixels),
+                first_hits: storage("first hits", 8 * pixels),
+                scene: None,
+                samples: 0,
+                next_cell: 0,
+                pace: Pace::new(),
+                receipts: Receipts::new(gpu),
+            }
+        })
+    }
+
+    pub fn size(&self) -> UVec2 {
+        self.size
+    }
+
+    pub fn set_camera(&mut self, camera: Camera) {
+        if camera != self.camera {
+            self.camera = camera;
+            self.start_over();
+        }
+    }
+
+    /// How often light may bounce between surfaces before it is given up. Zero shows
+    /// only light that comes straight from lights and sky.
+    pub fn set_bounces(&mut self, bounces: u32) {
+        if bounces != self.bounces {
+            self.bounces = bounces;
+            self.start_over();
+        }
+    }
+
+    /// Another seed gives another pattern of noise around the same picture.
+    pub fn set_seed(&mut self, seed: u32) {
+        if seed != self.seed {
+            self.seed = seed;
+            self.start_over();
+        }
+    }
+
+    /// How many samples every pixel has. The pixels of the next sample may already be
+    /// partly drawn.
+    pub fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// Samples whose light came out as something that is not a number, since the picture
+    /// was made. They are left out. Anything but zero is a mistake in the renderer.
+    pub fn broken_samples(&self) -> u32 {
+        self.receipts.broken_samples()
+    }
+
+    fn start_over(&mut self) {
+        self.scene = None;
+        self.samples = 0;
+        self.next_cell = 0;
+    }
+
+    /// View, slice, film, first hits and receipt.
+    pub(crate) fn buffers(&self) -> [&wgpu::Buffer; 5] {
+        [
+            &self.view,
+            &self.slice,
+            &self.film,
+            &self.first_hits,
+            self.receipts.written(),
+        ]
+    }
+
+    /// Cells come in blocks of 8 by 8. The ones beyond the edge stay empty.
+    fn cells(&self) -> u32 {
+        let blocks = self.size.map(|side| side.div_ceil(8));
+        64 * blocks.x * blocks.y
+    }
+
+    /// The largest slice this picture will ever ask for.
+    pub(crate) fn most_paths(&self) -> u32 {
+        self.cells().min(MOST_PATHS)
+    }
+
+    /// Hands out the next slice, as long as `budget` and the card allow one, and the
+    /// picture has fewer than `samples`.
+    pub(crate) fn next_slice(
+        &mut self,
+        scene_version: u64,
+        budget: &mut Duration,
+        samples: u32,
+    ) -> Option<Slice> {
+        let starts_over = self.scene != Some(scene_version);
+        if starts_over {
+            self.start_over();
+        }
+        let busy = self.receipts.working() >= SLICES_AT_ONCE;
+        if busy || budget.is_zero() || self.samples >= samples {
+            return None;
+        }
+        self.scene = Some(scene_version);
+        let paths = self
+            .pace
+            .paths_within(*budget)
+            .min(self.cells() - self.next_cell);
+        *budget = budget.saturating_sub(self.pace.expected(paths).max(Duration::from_nanos(1)));
+        let ticket = self.receipts.next_ticket(&self.gpu, paths);
+        let row = SliceRow {
+            first_cell: self.next_cell,
+            count: paths,
+            sample: self.samples,
+            serial: ticket.serial,
+        };
+        self.gpu
+            .queue
+            .write_buffer(&self.slice, 0, bytemuck::bytes_of(&row));
+        self.next_cell += paths;
+        if self.next_cell == self.cells() {
+            self.next_cell = 0;
+            self.samples += 1;
+        }
+        Some(Slice {
+            ticket,
+            starts_over,
+            looks: row.sample == 0,
+            bounces: self.bounces,
+        })
+    }
+
+    pub(crate) fn film(&self) -> &wgpu::Buffer {
+        &self.film
+    }
+
+    /// Hands the slice to the card.
+    pub(crate) fn submit(
+        &mut self,
+        slice: Slice,
+        encoder: wgpu::CommandEncoder,
+    ) -> Result<(), Error> {
+        self.receipts.submit(&self.gpu, encoder, slice.ticket)
+    }
+
+    pub(crate) fn eye(&self) -> DVec3 {
+        self.camera.to_world.translation
+    }
+
+    /// Tells the card about the camera and the settings. `origin` is where the scene's
+    /// coordinates start.
+    pub(crate) fn write_view(&self, origin: DVec3) {
+        let mut to_world = self.camera.to_world;
+        to_world.translation -= origin;
+        let row = ViewRow {
+            to_world: rows(&Affine3A::from(to_world.as_affine3())),
+            window_low: self.camera.window_low.into(),
+            window_high: self.camera.window_high.into(),
+            size: self.size.into(),
+            near: self.camera.near,
+            far: self.camera.far,
+            max_bounces: self.bounces,
+            seed: self.seed,
+            padding: [0; 2],
+        };
+        self.gpu
+            .queue
+            .write_buffer(&self.view, 0, bytemuck::bytes_of(&row));
+    }
+
+    /// Takes in what the card has finished, and learns from it how fast it is.
+    pub(crate) fn collect(&mut self) -> Result<(), Error> {
+        for measured in self.receipts.collect(&self.gpu)? {
+            self.pace.measured(measured.paths, measured.took);
+        }
+        Ok(())
+    }
+
+    /// The oldest slice the card still works on.
+    pub(crate) fn oldest_slice(&self) -> Option<wgpu::SubmissionIndex> {
+        self.receipts.oldest()
+    }
+
+    /// The picture so far, as linear light. Rows start at the top.
+    pub fn read_color(&self) -> Result<Vec<Vec3>, Error> {
+        let film: Vec<[f32; 4]> = self.gpu.read(&self.film)?;
+        Ok(film
+            .iter()
+            .map(|&[r, g, b, samples]| Vec3::new(r, g, b) / samples.max(1.0))
+            .collect())
+    }
+
+    /// What each pixel shows. Known after the first sample.
+    pub fn read_first_hits(&self) -> Result<Vec<FirstHit>, Error> {
+        let rows: Vec<[u32; 2]> = self.gpu.read(&self.first_hits)?;
+        Ok(rows
+            .iter()
+            .map(|&[depth, object]| FirstHit {
+                depth: f32::from_bits(depth),
+                object: object.checked_sub(1).map(ObjectId),
+            })
+            .collect())
+    }
+}

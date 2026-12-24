@@ -13,6 +13,9 @@ export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", root / "target")
 default:
     @just --list
 
+# The renderer and its tools: a workspace of its own.
+mod engine
+
 # Install contributor tools and activate the repository's Git hook.
 setup: tools-install hooks-install
 

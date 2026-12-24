@@ -1,10 +1,13 @@
 # Working on N3
 
-These instructions apply throughout the repository. N3 is a minimal mesh editor
-built in Rust with wgpu, winit, and egui, starting with macOS. Keep the implemented
-scope small and understandable while preserving room to evolve the interaction
-design. Consult the current code and guide before treating an old proposal as a
-decision.
+N3 has two parts. `engine/` is a standalone renderer in a workspace of its own, with
+[its own instructions](engine/AGENTS.md); there, only the boundaries at the end of this
+file apply as well. Everything else is the editor, and these instructions are about it.
+
+The editor is a minimal mesh editor built in Rust with wgpu, winit, and egui, starting
+with macOS. Keep the implemented scope small and understandable while preserving room
+to evolve the interaction design. Consult the current code and guide before treating an
+old proposal as a decision.
 
 ## Product and interaction principles
 

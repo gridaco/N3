@@ -1,0 +1,119 @@
+// What the passes of one slice hand to each other.
+//
+// Light is followed backwards: from the camera into the scene, from surface to surface,
+// until a path finds where the light comes from. A slice is a group of paths, and it
+// goes through these passes:
+//
+//   begin                      every path starts at the camera
+//   search, shade, shadow      once for every surface a path may meet: what does it
+//                              meet, what happens there, and is anything between it
+//                              and the lamp it picked?
+//   finish                     what the paths found goes into the picture
+//
+// Searching is kept apart from shading. Both stay small, and rays go through memory in
+// between, where tests can look at them.
+
+struct View {
+    // Camera to world, three rows.
+    to_world: array<vec4f, 3>,
+    window_low: vec2f,
+    window_high: vec2f,
+    size: vec2u,
+    near: f32,
+    far: f32,
+    max_bounces: u32,
+    seed: u32,
+}
+
+// The part of the picture these passes work on.
+struct Slice {
+    first_cell: u32,
+    count: u32,
+    sample: u32,
+    serial: u32,
+}
+
+struct Path {
+    origin: vec3f,
+    // How many surfaces it has met, or one of the marks below.
+    surfaces: u32,
+    direction: vec3f,
+    // How likely this direction was, per solid angle.
+    density: f32,
+    // How much of the light it finds from here on reaches the camera.
+    carries: vec3f,
+    pixel: u32,
+    found: vec3f,
+    padding: u32,
+}
+
+// The path is done.
+const ENDED = 0xffffffffu;
+// Its cell lies beyond the edge of the picture.
+const OUTSIDE = 0xfffffffeu;
+// Something went wrong on the way. It does not count.
+const BROKEN = 0xfffffffdu;
+
+// Light that reaches a path from a lamp, unless something is in its way.
+struct ShadowRay {
+    origin: vec3f,
+    // Zero: there is no such light.
+    distance: f32,
+    direction: vec3f,
+    padding: u32,
+    light: vec3f,
+    padding_too: u32,
+}
+
+struct FirstHit {
+    // Straight ahead, not along the ray. FARTHEST when nothing is met.
+    depth: f32,
+    // Counted from one. Zero: nothing.
+    object: u32,
+}
+
+struct Receipt {
+    serial: u32,
+    broken: atomic<u32>,
+}
+
+const FARTHEST = 3.4028234e38;
+
+@group(1) @binding(0) var<uniform> view: View;
+@group(1) @binding(1) var<uniform> slice: Slice;
+@group(1) @binding(2) var<storage, read> pixel_filter: array<f32>;
+@group(1) @binding(3) var<storage, read_write> paths: array<Path>;
+@group(1) @binding(4) var<storage, read_write> hits: array<Hit>;
+@group(1) @binding(5) var<storage, read_write> shadow_rays: array<ShadowRay>;
+// The sum of all samples, and how many there are.
+@group(1) @binding(6) var<storage, read_write> film: array<vec4f>;
+@group(1) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
+@group(1) @binding(8) var<storage, read_write> receipt: Receipt;
+
+// Cells run through the picture in blocks of 8 by 8, so neighbors work together.
+fn pixel_of(cell: u32) -> vec2u {
+    let blocks = (view.size.x + 7u) / 8u;
+    let block = cell / 64u;
+    let inside = vec2u(cell % 8u, (cell / 8u) % 8u);
+    return 8u * vec2u(block % blocks, block / blocks) + inside;
+}
+
+fn eye() -> vec3f {
+    return vec3f(view.to_world[0].w, view.to_world[1].w, view.to_world[2].w);
+}
+
+// The direction in which the camera sees a place in the picture. One unit of it is one
+// meter straight ahead, which is what near, far and depth are measured in.
+fn seen_through(place: vec2f) -> vec3f {
+    let share = place / vec2f(view.size);
+    let window = mix(view.window_low, view.window_high, vec2f(share.x, 1.0 - share.y));
+    let d = vec4f(window, -1.0, 0.0);
+    return vec3f(dot(view.to_world[0], d), dot(view.to_world[1], d), dot(view.to_world[2], d));
+}
+
+fn ray_of(path: Path) -> Ray {
+    if path.surfaces == 0u {
+        return Ray(path.origin, view.near, path.direction, view.far);
+    }
+    return Ray(path.origin, 0.0, path.direction, FARTHEST);
+}

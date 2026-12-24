@@ -1,0 +1,117 @@
+//! The caller's graphics card, and the small helpers the rest is built on.
+
+use bytemuck::AnyBitPattern;
+
+use crate::Error;
+
+mod buffer;
+mod letter;
+mod needs;
+mod shader;
+mod stopwatch;
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub(crate) use buffer::GrowingBuffer;
+pub(crate) use letter::Letter;
+pub use needs::Needs;
+pub(crate) use shader::shader_module;
+pub(crate) use stopwatch::{Stopwatch, Times};
+
+/// The device and queue the caller opened. Both are cheap handles.
+#[derive(Debug, Clone)]
+pub(crate) struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+impl Gpu {
+    /// Runs `make`, and turns what the device says against it into an error. `what`
+    /// completes the sentence "no room for ...".
+    pub fn checked<T>(&self, what: &'static str, make: impl FnOnce() -> T) -> Result<T, Error> {
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let made = make();
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            return Err(Error::Device(error.to_string()));
+        }
+        if pollster::block_on(memory.pop()).is_some() {
+            return Err(Error::OutOfMemory { what });
+        }
+        Ok(made)
+    }
+
+    pub fn submit_and_wait(&self, encoder: wgpu::CommandEncoder) -> Result<(), Error> {
+        let submission = self.queue.submit([encoder.finish()]);
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission.ok_or(Error::LostWork)?),
+                timeout: None,
+            })
+            .map(drop)
+            .map_err(|error| Error::Device(error.to_string()))
+    }
+
+    /// Copies a whole buffer back. Waits until the card has finished everything.
+    pub fn read<T: AnyBitPattern>(&self, buffer: &wgpu::Buffer) -> Result<Vec<T>, Error> {
+        let readable = self.checked("a copy of the picture", || {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("copy to read"),
+                size: buffer.size(),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        })?;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(buffer, 0, &readable, 0, buffer.size());
+        // A failure shows as an error from `get_mapped_range` below.
+        encoder.map_buffer_on_submit(&readable, wgpu::MapMode::Read, .., |_| {});
+        self.submit_and_wait(encoder)?;
+        let bytes = readable.get_mapped_range(..).map_err(|_| Error::LostWork)?;
+        Ok(bytes
+            .chunks_exact(size_of::<T>())
+            .map(bytemuck::pod_read_unaligned)
+            .collect())
+    }
+
+    /// Binds whole buffers to the places 0, 1, 2 and so on.
+    pub fn bind_group(
+        &self,
+        label: &str,
+        layout: &wgpu::BindGroupLayout,
+        buffers: &[&wgpu::Buffer],
+    ) -> wgpu::BindGroup {
+        let entries: Vec<_> = buffers
+            .iter()
+            .enumerate()
+            .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding: binding as u32,
+                resource: buffer.as_entire_binding(),
+            })
+            .collect();
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout,
+            entries: &entries,
+        })
+    }
+}
+
+/// Layout entries for storage buffers that compute shaders use.
+pub(crate) fn storage_entries(
+    bindings: std::ops::Range<u32>,
+    read_only: bool,
+) -> Vec<wgpu::BindGroupLayoutEntry> {
+    bindings
+        .map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        })
+        .collect()
+}

@@ -1,0 +1,163 @@
+// The passes that start paths, decide what happens where they meet something, and add
+// up what they found.
+
+// What each roll of the dice decides.
+const ROLL_PLACE_IN_PIXEL = 0u;
+const ROLL_DIRECTION = 1u;
+const ROLL_PLACE_ON_LIGHT = 2u;
+const ROLL_LIGHT_AND_END = 3u;
+const ROLLS_PER_SURFACE = 3u;
+
+@compute @workgroup_size(64)
+fn begin(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= slice.count {
+        return;
+    }
+    shadow_rays[id.x].distance = 0.0;
+    var path: Path;
+    let pixel = pixel_of(slice.first_cell + id.x);
+    if any(pixel >= view.size) {
+        path.surfaces = OUTSIDE;
+        paths[id.x] = path;
+        return;
+    }
+    path.pixel = pixel.y * view.size.x + pixel.x;
+    let u = roll(dice_of(path.pixel), ROLL_PLACE_IN_PIXEL);
+    let place = vec2f(pixel) + 0.5 + vec2f(spread_by_filter(u.x), spread_by_filter(u.y));
+    path.origin = eye();
+    path.direction = seen_through(place);
+    path.carries = vec3f(1.0);
+    paths[id.x] = path;
+}
+
+fn dice_of(pixel: u32) -> Dice {
+    return Dice(slice.sample, mix_bits(pixel ^ view.seed));
+}
+
+fn spread_by_filter(u: f32) -> f32 {
+    let steps = f32(arrayLength(&pixel_filter) - 1u);
+    let at = u * steps;
+    let step = min(u32(at), arrayLength(&pixel_filter) - 2u);
+    return mix(pixel_filter[step], pixel_filter[step + 1u], at - f32(step));
+}
+
+@compute @workgroup_size(64)
+fn shade(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= slice.count || paths[id.x].surfaces >= BROKEN {
+        return;
+    }
+    var path = paths[id.x];
+    shadow_rays[id.x] = follow(&path, hits[id.x]);
+    paths[id.x] = path;
+}
+
+// Collects the light on the way to what the path met, and sends it on from there.
+// Returns the ray that has to reach a lamp.
+fn follow(path: ptr<function, Path>, hit: Hit) -> ShadowRay {
+    var to_light: ShadowRay;
+    let ray = ray_of(*path);
+    let reach = select(hit.distance, ray.t_max, hit.distance < 0.0);
+    let from_camera = (*path).surfaces == 0u;
+    (*path).found += (*path).carries * light_on_the_way(ray, reach, from_camera, (*path).density);
+    if hit.distance < 0.0 {
+        (*path).found += (*path).carries * surroundings.sky;
+        (*path).surfaces = ENDED;
+        return to_light;
+    }
+    // The last stretch only picks up light.
+    if (*path).surfaces > view.max_bounces {
+        (*path).surfaces = ENDED;
+        return to_light;
+    }
+
+    let surface = surface_at(ray, hit);
+    let dice = dice_of((*path).pixel);
+    let first_roll = ROLLS_PER_SURFACE * (*path).surfaces;
+    let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
+    to_light = light_from_lights(surface, choice.x, roll(dice, first_roll + ROLL_PLACE_ON_LIGHT));
+    to_light.light *= (*path).carries;
+
+    let next = on_matte_hemisphere(roll(dice, first_roll + ROLL_DIRECTION), surface.normal);
+    let cosine = dot(next, surface.normal);
+    if cosine <= 0.0 || dot(next, surface.facing) <= 0.0 {
+        (*path).surfaces = ENDED;
+        return to_light;
+    }
+    (*path).carries *= surface.base_color;
+    if !from_camera {
+        // Paths that carry little end early, and the ones that survive carry more. The
+        // square root matches how strongly the eye sees dark places.
+        let most = max((*path).carries.x, max((*path).carries.y, (*path).carries.z));
+        let survives = min(1.0, sqrt(most));
+        if choice.y >= survives {
+            (*path).surfaces = ENDED;
+            return to_light;
+        }
+        (*path).carries /= survives;
+    }
+    (*path).origin = leave(surface, next);
+    (*path).direction = next;
+    (*path).density = cosine / PI;
+    (*path).surfaces += 1u;
+    return to_light;
+}
+
+// Lights that the ray crosses before it reaches a surface. They do not stop it.
+fn light_on_the_way(ray: Ray, reach: f32, from_camera: bool, density: f32) -> vec3f {
+    var sum = vec3f(0.0);
+    for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+        let light = lights[i];
+        let distance = cross_light(light, ray.origin, ray.direction);
+        if distance < ray.t_min || distance >= reach {
+            continue;
+        }
+        if from_camera {
+            sum += f32(light.seen_by_camera) * light.radiance;
+            continue;
+        }
+        // `light_from_lights` could have found it as well.
+        let other = light_density(light, ray.origin, ray.direction, distance) / f32(surroundings.light_count);
+        sum += trust(density, other) * light.radiance;
+    }
+    return sum;
+}
+
+// Light that comes to a matte surface straight from one light, chosen by chance.
+fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
+    var ray: ShadowRay;
+    let count = surroundings.light_count;
+    if count == 0u {
+        return ray;
+    }
+    let light = lights[min(u32(choice * f32(count)), count - 1u)];
+    let towards = point_on_light(light, surface.position, place);
+    let cosine = dot(towards.direction, surface.normal);
+    if towards.density <= 0.0 || cosine <= 0.0 || dot(towards.direction, surface.facing) <= 0.0 {
+        return ray;
+    }
+    ray.origin = leave(surface, towards.direction);
+    ray.direction = towards.direction;
+    ray.distance = towards.distance;
+    let density = towards.density / f32(count);
+    // `light_on_the_way` could have found it as well.
+    ray.light = trust(density, cosine / PI) * surface.base_color * cosine / PI / density * light.radiance;
+    return ray;
+}
+
+@compute @workgroup_size(64)
+fn finish(@builtin(global_invocation_id) id: vec3u) {
+    if id.x == 0u {
+        receipt.serial = slice.serial;
+    }
+    if id.x >= slice.count || paths[id.x].surfaces == OUTSIDE {
+        return;
+    }
+    let found = paths[id.x].found;
+    // A value that is not a number would stay in the picture forever.
+    let is_number = all((bitcast<vec3u>(found) & vec3u(0x7f800000u)) != vec3u(0x7f800000u));
+    if paths[id.x].surfaces == BROKEN || !is_number {
+        atomicAdd(&receipt.broken, 1u);
+        return;
+    }
+    film[paths[id.x].pixel] += vec4f(found, 1.0);
+}

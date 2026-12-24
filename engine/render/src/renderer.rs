@@ -1,0 +1,350 @@
+use std::time::Duration;
+
+use glam::UVec2;
+
+use crate::gpu::{Gpu, shader_module, storage_entries};
+use crate::picture::Slice;
+use crate::scene::{self, Bound};
+use crate::trace::{RAY_SHADER, Search};
+use crate::{Camera, Error, Picture, RaySearch, Scene, filter};
+
+mod sampling;
+
+/// Draws scenes with the graphics device its caller opened.
+///
+/// The device must offer what [`crate::Needs`] lists.
+#[derive(Debug)]
+pub struct Renderer {
+    gpu: Gpu,
+    search: Search,
+    scene_layout: wgpu::BindGroupLayout,
+    path_layout: wgpu::BindGroupLayout,
+    steps: Steps,
+    filter: wgpu::Buffer,
+    waiting: Waiting,
+}
+
+impl Renderer {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        search: RaySearch,
+    ) -> Result<Self, Error> {
+        let gpu = Gpu {
+            device: device.clone(),
+            queue: queue.clone(),
+        };
+        gpu.checked("the renderer", || {
+            let search = Search::new(&gpu, search);
+            let scene_layout = scene::layout(&gpu);
+            let path_layout = path_layout(&gpu);
+            let table = filter::table();
+            let filter = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pixel filter"),
+                size: size_of_val(table.as_slice()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            gpu.queue
+                .write_buffer(&filter, 0, bytemuck::cast_slice(&table));
+            Self {
+                steps: Steps::new(&gpu, &search, &scene_layout, &path_layout),
+                waiting: Waiting::new(&gpu, 1),
+                gpu: gpu.clone(),
+                search,
+                scene_layout,
+                path_layout,
+                filter,
+            }
+        })
+    }
+
+    /// An empty scene for this renderer.
+    pub fn new_scene(&self) -> Scene {
+        Scene::new(&self.gpu, &self.search, &self.scene_layout)
+    }
+
+    /// A picture for this renderer. Nothing is drawn yet.
+    pub fn new_picture(&self, size: UVec2, camera: Camera) -> Result<Picture, Error> {
+        Picture::new(&self.gpu, size, camera)
+    }
+
+    /// Makes the picture better for about `budget` of the graphics card's time, and
+    /// returns without waiting for it. Meant to be called once per frame, forever.
+    pub fn advance(
+        &mut self,
+        scene: &mut Scene,
+        picture: &mut Picture,
+        budget: Duration,
+    ) -> Result<(), Error> {
+        self.poll(wgpu::PollType::Poll)?;
+        self.submit(scene, picture, budget, u32::MAX)
+    }
+
+    /// Draws until every pixel has `samples`, and waits for it.
+    pub fn finish(
+        &mut self,
+        scene: &mut Scene,
+        picture: &mut Picture,
+        samples: u32,
+    ) -> Result<(), Error> {
+        loop {
+            self.submit(scene, picture, Duration::MAX, samples)?;
+            let Some(oldest) = picture.oldest_slice() else {
+                return Ok(());
+            };
+            self.poll(wgpu::PollType::Wait {
+                submission_index: Some(oldest),
+                timeout: None,
+            })?;
+        }
+    }
+
+    fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {
+        self.gpu
+            .device
+            .poll(how)
+            .map(drop)
+            .map_err(|error| Error::Device(error.to_string()))
+    }
+
+    fn submit(
+        &mut self,
+        scene: &mut Scene,
+        picture: &mut Picture,
+        mut budget: Duration,
+        samples: u32,
+    ) -> Result<(), Error> {
+        picture.collect()?;
+        if self.waiting.room() < picture.most_paths() {
+            self.waiting = self.gpu.checked("the waiting paths", || {
+                Waiting::new(&self.gpu, picture.most_paths())
+            })?;
+        }
+        let version = scene.version();
+        let bound = scene.bind(picture.eye())?;
+        picture.write_view(bound.origin);
+        let picture_bound = self.bind_picture(picture);
+        while let Some(slice) = picture.next_slice(version, &mut budget, samples) {
+            let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+            if slice.starts_over {
+                encoder.clear_buffer(picture.film(), 0, None);
+            }
+            scene.record_changes(&mut encoder);
+            self.record(&mut encoder, &slice, &bound, &picture_bound);
+            picture.submit(slice, encoder)?;
+        }
+        Ok(())
+    }
+
+    /// In the order of the second bind group in `paths.wgsl`.
+    fn bind_picture(&self, picture: &Picture) -> wgpu::BindGroup {
+        let [view, slice, film, first_hits, receipt] = picture.buffers();
+        let Waiting {
+            paths,
+            hits,
+            shadow_rays,
+        } = &self.waiting;
+        let buffers = [
+            view,
+            slice,
+            &self.filter,
+            paths,
+            hits,
+            shadow_rays,
+            film,
+            first_hits,
+            receipt,
+        ];
+        self.gpu.bind_group("picture", &self.path_layout, &buffers)
+    }
+
+    /// Follows the slice's paths from the camera to their ends.
+    ///
+    /// One pass is enough: its dispatches run one after the other, and each sees what
+    /// the ones before it wrote.
+    fn record(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        slice: &Slice,
+        scene: &Bound,
+        picture: &wgpu::BindGroup,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("slice"),
+            timestamp_writes: slice.ticket.stopwatch.on_pass(),
+        });
+        pass.set_bind_group(1, picture, &[]);
+        let workgroups = slice.ticket.paths.div_ceil(64);
+        let mut run = |step: &wgpu::ComputePipeline, group: &wgpu::BindGroup| {
+            pass.set_pipeline(step);
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        };
+        let steps = &self.steps;
+        run(&steps.begin, &scene.tables);
+        if slice.looks {
+            run(&steps.look, &scene.search);
+        }
+        // The camera sees one surface, and every bounce leads to one more.
+        for _ in 0..=slice.bounces {
+            run(&steps.search, &scene.search);
+            run(&steps.shade, &scene.tables);
+            run(&steps.shadow, &scene.search);
+        }
+        // The last stretch only picks up light.
+        run(&steps.search, &scene.search);
+        run(&steps.shade, &scene.tables);
+        run(&steps.finish, &scene.tables);
+    }
+}
+
+/// What happens to paths, one small program for each step. `paths.wgsl` tells the story.
+#[derive(Debug)]
+struct Steps {
+    begin: wgpu::ComputePipeline,
+    look: wgpu::ComputePipeline,
+    search: wgpu::ComputePipeline,
+    shade: wgpu::ComputePipeline,
+    shadow: wgpu::ComputePipeline,
+    finish: wgpu::ComputePipeline,
+}
+
+impl Steps {
+    fn new(
+        gpu: &Gpu,
+        search: &Search,
+        scene_layout: &wgpu::BindGroupLayout,
+        path_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let paths = include_str!("shaders/paths.wgsl");
+        let (enables, search_shader) = search.shader();
+        let searching = Program::new(
+            gpu,
+            "search",
+            &[search.layout(), path_layout],
+            &[
+                enables,
+                RAY_SHADER,
+                search_shader,
+                paths,
+                include_str!("shaders/search.wgsl"),
+            ],
+        );
+        let shading = Program::new(
+            gpu,
+            "shade",
+            &[scene_layout, path_layout],
+            &[
+                RAY_SHADER,
+                scene::SHADER,
+                sampling::SHADER,
+                paths,
+                include_str!("shaders/shade.wgsl"),
+            ],
+        );
+        Self {
+            begin: shading.step(gpu, "begin"),
+            look: searching.step(gpu, "look"),
+            search: searching.step(gpu, "search"),
+            shade: shading.step(gpu, "shade"),
+            shadow: searching.step(gpu, "shadow"),
+            finish: shading.step(gpu, "finish"),
+        }
+    }
+}
+
+/// A shader module whose steps all use the same bind groups.
+struct Program {
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+}
+
+impl Program {
+    fn new(gpu: &Gpu, label: &str, groups: &[&wgpu::BindGroupLayout], parts: &[&str]) -> Self {
+        let groups: Vec<_> = groups.iter().map(|group| Some(*group)).collect();
+        Self {
+            module: shader_module(&gpu.device, label, parts),
+            layout: gpu
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(label),
+                    bind_group_layouts: &groups,
+                    immediate_size: 0,
+                }),
+        }
+    }
+
+    fn step(&self, gpu: &Gpu, entry: &str) -> wgpu::ComputePipeline {
+        gpu.device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&self.layout),
+                module: &self.module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+    }
+}
+
+/// What the steps of a slice leave for each other. All pictures take turns with it.
+#[derive(Debug)]
+struct Waiting {
+    paths: wgpu::Buffer,
+    hits: wgpu::Buffer,
+    shadow_rays: wgpu::Buffer,
+}
+
+impl Waiting {
+    /// The sizes of `Path`, `Hit` and `ShadowRay` in the shaders.
+    const PATH: u64 = 64;
+    const HIT: u64 = 24;
+    const SHADOW_RAY: u64 = 48;
+
+    fn new(gpu: &Gpu, paths: u32) -> Self {
+        let buffer = |label, size| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size * u64::from(paths),
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            paths: buffer("waiting paths", Self::PATH),
+            hits: buffer("waiting hits", Self::HIT),
+            shadow_rays: buffer("waiting shadow rays", Self::SHADOW_RAY),
+        }
+    }
+
+    /// For how many paths there is room.
+    fn room(&self) -> u32 {
+        (self.paths.size() / Self::PATH) as u32
+    }
+}
+
+/// Matches the second bind group in `paths.wgsl`.
+fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    let uniform = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let mut entries = vec![uniform(0), uniform(1)];
+    entries.extend(storage_entries(2..3, true));
+    entries.extend(storage_entries(3..9, false));
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("paths"),
+            entries: &entries,
+        })
+}
+
+#[cfg(test)]
+mod tests;
