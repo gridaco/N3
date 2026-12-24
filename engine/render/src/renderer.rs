@@ -6,7 +6,7 @@ use crate::gpu::Gpu;
 use crate::picture::{FULL_LOAD, Slice};
 use crate::scene::{Bound, Common};
 use crate::trace::Search;
-use crate::{Camera, Error, LivePicture, ObjectId, Picture, RaySearch, Scene, filter};
+use crate::{Camera, Error, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
 mod painter;
 mod sampling;
@@ -140,18 +140,18 @@ impl Renderer {
             .paint(&self.gpu, picture, encoder, target, format);
     }
 
-    /// Like [`Self::paint`], but paints ones where one of `objects` is the first thing that
-    /// the middle of a pixel shows, and zeros everywhere else.
+    /// Like [`Self::paint`], but paints ones where one of `things` is the first that the
+    /// middle of a pixel shows, and zeros everywhere else.
     pub fn paint_mask(
         &mut self,
         picture: &Picture,
-        objects: &[ObjectId],
+        things: &[Seen],
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
         self.painter
-            .mask(&self.gpu, picture, objects, encoder, target, format);
+            .mask(&self.gpu, picture, things, encoder, target, format);
     }
 
     fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {
