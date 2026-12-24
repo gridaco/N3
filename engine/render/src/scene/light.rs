@@ -27,7 +27,7 @@ impl RectangleLight {
             return Err(SceneError::NotARectangle);
         }
         if !self.radiance.is_finite() {
-            return Err(SceneError::NotANumber {
+            return Err(SceneError::NotFinite {
                 what: "the light's colors",
             });
         }

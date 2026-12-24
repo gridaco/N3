@@ -49,8 +49,13 @@ impl<T: NoUninit> GrowingBuffer<T> {
     pub fn resize(&mut self, gpu: &Gpu, len: usize) -> Result<(), Error> {
         let kept = (self.len.min(len) * Self::ITEM) as u64;
         if (len * Self::ITEM) as u64 > self.buffer.size() {
+            let most = gpu.largest_buffer() as usize / Self::ITEM;
+            if len > most {
+                return Err(Error::OutOfMemory { what: self.label });
+            }
+            let room = len.next_power_of_two().min(most);
             let larger = gpu.checked(self.label, || {
-                Self::allocate(gpu, self.label, self.usage, len.next_power_of_two())
+                Self::allocate(gpu, self.label, self.usage, room)
             })?;
             if kept > 0 {
                 let mut encoder = gpu.device.create_command_encoder(&Default::default());

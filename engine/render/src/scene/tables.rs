@@ -58,9 +58,9 @@ pub(super) struct ObjectRow {
     pub to_world: [f32; 12],
     pub shape: u32,
     pub material: u32,
-    pub handedness: f32,
     /// Together with the row's index, the object's name.
     pub serial: u32,
+    pub padding: u32,
 }
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

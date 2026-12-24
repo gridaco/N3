@@ -59,6 +59,14 @@ pub enum Seen {
     Light(LightId),
 }
 
+/// Light that bounced this often carries nothing any more, except between surfaces that
+/// swallow almost none. And every bounce takes the card some time, even when no path is
+/// left.
+const MOST_BOUNCES: u32 = 128;
+
+/// Beyond this, adding one more sample to the sum would round off too much of it.
+const MOST_SAMPLES: u32 = 1 << 16;
+
 pub(crate) const FIRST_HIT_SHADER: &str = include_str!("../shaders/first_hit.wgsl");
 
 impl FirstHit {
@@ -117,9 +125,17 @@ pub(crate) struct Slice {
 
 impl Picture {
     pub(crate) fn new(gpu: &Gpu, size: UVec2, camera: Camera) -> Result<Self, Error> {
-        assert!(size.min_element() > 0, "a picture needs at least one pixel");
+        /// The sum of all samples, and how many there are.
+        const FILM_BYTES: u64 = 16;
+        let what = "the picture";
+        if size.min_element() == 0 {
+            return Err(Error::NoPixels);
+        }
         let pixels = u64::from(size.x) * u64::from(size.y);
-        gpu.checked("the picture", || {
+        if pixels > gpu.largest_buffer() / FILM_BYTES.max(FirstHit::BYTES) {
+            return Err(Error::OutOfMemory { what });
+        }
+        gpu.checked(what, || {
             let uniform = |label, size| {
                 gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label),
@@ -149,7 +165,7 @@ impl Picture {
                 seed: 0,
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
-                film: storage("film", 16 * pixels),
+                film: storage("film", FILM_BYTES * pixels),
                 first_hits: storage("first hits", FirstHit::BYTES * pixels),
                 size_on_card,
                 scene: None,
@@ -177,8 +193,9 @@ impl Picture {
     }
 
     /// How often light may bounce between surfaces before it is given up. Zero shows
-    /// only light that comes straight from lights and sky.
+    /// only light that comes straight from lights and sky. More than 128 count as 128.
     pub fn set_bounces(&mut self, bounces: u32) {
+        let bounces = bounces.min(MOST_BOUNCES);
         if bounces != self.bounces {
             self.bounces = bounces;
             self.start_over();
@@ -193,14 +210,15 @@ impl Picture {
         }
     }
 
-    /// How many samples every pixel has. The pixels of the next sample may already be
-    /// partly drawn.
+    /// How many samples every pixel has, 65,536 at most. The pixels of the next sample may
+    /// already be partly drawn.
     pub fn samples(&self) -> u32 {
         self.samples
     }
 
-    /// Samples whose light came out as something that is not a number, since the picture
-    /// was made. They are left out. Anything but zero is a mistake in the renderer.
+    /// Samples that went wrong since the picture was made, so that their light is not a
+    /// number. They are left out. Anything but zero is a mistake in the renderer, or comes
+    /// from numbers in the scene that are too large to count with.
     pub fn broken_samples(&self) -> u32 {
         self.receipts.broken_samples()
     }
@@ -215,9 +233,10 @@ impl Picture {
         self.samples > 0 && self.camera == camera && self.scene == Some(scene_version)
     }
 
-    /// How long the card needs for one more sample of every pixel, as far as known.
-    pub(crate) fn time_for_a_sample(&self) -> Duration {
-        self.pace.time_for(self.cells())
+    /// How long the card needs for the first sample of every pixel after a change, as far
+    /// as known.
+    pub(crate) fn time_after_a_change(&self) -> Duration {
+        self.pace.time_after_a_change(self.cells())
     }
 
     /// Useful when `other` shows the same.
@@ -229,6 +248,14 @@ impl Picture {
         self.scene = None;
         self.samples = 0;
         self.next_cell = 0;
+        self.pace.changed();
+        self.receipts.outdate();
+    }
+
+    /// Starts over, whatever the card still does with it.
+    pub(crate) fn forget(&mut self) {
+        self.start_over();
+        self.receipts.forget();
     }
 
     /// View, slice, film, first hits and receipt.
@@ -264,7 +291,7 @@ impl Picture {
         if starts_over {
             self.start_over();
         }
-        if self.samples >= samples {
+        if self.samples >= samples.min(MOST_SAMPLES) {
             return None;
         }
         let paths = self.pace.next_slice(self.receipts.load(), budget)?;
@@ -329,8 +356,8 @@ impl Picture {
             window_low: self.camera.window_low.into(),
             window_high: self.camera.window_high.into(),
             size: self.size.into(),
-            near: self.camera.near,
-            far: self.camera.far,
+            near: self.camera.near.max(0.0),
+            far: self.camera.far.min(f32::MAX),
             max_bounces: self.bounces,
             seed: self.seed,
             parallel: (self.camera.projection == Projection::Parallel).into(),
@@ -344,7 +371,7 @@ impl Picture {
     /// Takes in what the card has finished, and learns from it how fast it is.
     pub(crate) fn collect(&mut self) -> Result<(), Error> {
         for measured in self.receipts.collect(&self.gpu)? {
-            self.pace.measured(measured.paths, measured.took);
+            self.pace.measured(measured);
         }
         Ok(())
     }

@@ -18,36 +18,59 @@ pub(crate) use letter::Letter;
 pub use needs::Needs;
 pub(crate) use pool::Pool;
 pub(crate) use shader::shader_module;
+use stopwatch::Stopwatches;
 pub(crate) use stopwatch::{Stopwatch, Times};
 
-/// The device and queue the caller opened. Both are cheap handles.
+/// The device and queue the caller opened. A copy of this is a cheap handle to the same.
 #[derive(Debug, Clone)]
 pub(crate) struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    stopwatches: Stopwatches,
 }
 
 impl Gpu {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self {
+            stopwatches: Stopwatches::new(device),
+            device: device.clone(),
+            queue: queue.clone(),
+        }
+    }
+
+    /// The most bytes one buffer can have that shaders use as a whole.
+    pub fn largest_buffer(&self) -> u64 {
+        let limits = self.device.limits();
+        limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size)
+    }
+
     /// Runs `make`, and turns what the device says against it into an error. `what`
     /// completes the sentence "no room for ...".
     pub fn checked<T>(&self, what: &'static str, make: impl FnOnce() -> T) -> Result<T, Error> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let made = make();
-        if let Some(error) = pollster::block_on(validation.pop()) {
-            return Err(Error::Device(error.to_string()));
+        let refused = pollster::block_on(validation.pop());
+        let is_full = pollster::block_on(memory.pop()).is_some();
+        // A device that is gone says nothing when it makes things that cannot be used. But
+        // it takes no more work, not even an empty list.
+        if self.queue.submit([]).is_none() {
+            return Err(Error::DeviceLost);
         }
-        if pollster::block_on(memory.pop()).is_some() {
-            return Err(Error::OutOfMemory { what });
+        match refused {
+            Some(error) => Err(Error::Device(error.to_string())),
+            None if is_full => Err(Error::OutOfMemory { what }),
+            None => Ok(made),
         }
-        Ok(made)
     }
 
     pub fn submit_and_wait(&self, encoder: wgpu::CommandEncoder) -> Result<(), Error> {
         let submission = self.queue.submit([encoder.finish()]);
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission.ok_or(Error::LostWork)?),
+                submission_index: Some(submission.ok_or(Error::DeviceLost)?),
                 timeout: None,
             })
             .map(drop)

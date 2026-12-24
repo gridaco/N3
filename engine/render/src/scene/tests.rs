@@ -84,9 +84,9 @@ fn only_the_result_of_changes_counts() {
         let striped = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE];
 
         // Every kind of change, with a picture after each so that the card has the old state.
-        let mut scene = renderer.new_scene();
-        let gray = scene.add_material(color(Vec3::splat(0.5)));
-        let wrong = scene.add_material(color(Vec3::X));
+        let mut scene = renderer.new_scene().unwrap();
+        let gray = scene.add_material(color(Vec3::splat(0.5))).unwrap();
+        let wrong = scene.add_material(color(Vec3::X)).unwrap();
         let ground = scene.add_shape(&tent(None)).unwrap();
         let object = |shape, material, to_world| Object {
             shape,
@@ -127,9 +127,9 @@ fn only_the_result_of_changes_counts() {
         scene.set_light(second.unwrap(), light).unwrap();
         let (colors, hits) = draw(&mut renderer, &mut scene);
 
-        let mut direct = renderer.new_scene();
-        let gray = direct.add_material(color(Vec3::splat(0.5)));
-        let own_color = direct.add_material(own_color);
+        let mut direct = renderer.new_scene().unwrap();
+        let gray = direct.add_material(color(Vec3::splat(0.5))).unwrap();
+        let own_color = direct.add_material(own_color).unwrap();
         let ground = direct.add_shape(&floor()).unwrap();
         let tent_shape = direct.add_shape(&tent(Some(Values::Triangles(&striped))));
         direct
@@ -162,9 +162,9 @@ fn only_the_result_of_changes_counts() {
 fn what_is_in_use_stays() {
     let gpu = test_gpu();
     let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
-    let mut scene = renderer.new_scene();
-    let material = scene.add_material(color(Vec3::ONE));
-    let other = scene.add_material(color(Vec3::X));
+    let mut scene = renderer.new_scene().unwrap();
+    let material = scene.add_material(color(Vec3::ONE)).unwrap();
+    let other = scene.add_material(color(Vec3::X)).unwrap();
     let shape = scene.add_shape(&tent(None)).unwrap();
     let mut object = Object {
         shape,
@@ -199,13 +199,13 @@ fn what_is_in_use_stays() {
 fn only_what_can_be_seen_is_a_change() {
     let gpu = test_gpu();
     let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
-    let mut scene = renderer.new_scene();
+    let mut scene = renderer.new_scene().unwrap();
     let before = scene.version();
     let shape = scene.add_shape(&tent(None)).unwrap();
-    let material = scene.add_material(color(Vec3::ONE));
+    let material = scene.add_material(color(Vec3::ONE)).unwrap();
     scene.set_shape(shape, &floor()).unwrap();
     scene.set_material(material, color(Vec3::X)).unwrap();
-    scene.set_sky(Sky::default());
+    scene.set_sky(Sky::default()).unwrap();
     assert_eq!(scene.version(), before);
 
     let object = Object {
@@ -233,7 +233,7 @@ fn only_what_can_be_seen_is_a_change() {
         },
         |scene, _, light| scene.remove_light(light).unwrap(),
         |scene, id, _| scene.remove_object(id).unwrap(),
-        |scene, _, _| scene.set_sky(Sky::even(Vec3::ONE)),
+        |scene, _, _| scene.set_sky(Sky::even(Vec3::ONE)).unwrap(),
     ];
     for change in changes {
         let before = scene.version();

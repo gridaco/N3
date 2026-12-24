@@ -56,7 +56,7 @@ impl LivePicture {
     /// known. With this much time for each call, every one shows a new picture.
     pub fn time_on_the_move(&self) -> Duration {
         // A small surprise should not cost a picture.
-        self.quick.time_for_a_sample().mul_f64(1.1)
+        self.quick.time_after_a_change().mul_f64(1.1)
     }
 
     /// Like [`Renderer::advance`].
@@ -118,8 +118,8 @@ mod tests {
     fn open() -> (Renderer, Scene, LivePicture) {
         let gpu = test_gpu();
         let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
-        let mut scene = renderer.new_scene();
-        scene.set_sky(Sky::even(Vec3::ONE));
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         let live = renderer.new_live_picture(SIZE, camera(0)).unwrap();
         (renderer, scene, live)
     }
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!((best.size(), *best.camera()), (SIZE, camera(19)));
 
         // A change of the scene counts like a move.
-        scene.set_sky(Sky::even(Vec3::X));
+        scene.set_sky(Sky::even(Vec3::X)).unwrap();
         live.advance(&mut renderer, &mut scene, FRAME).unwrap();
         let best = live.best().unwrap();
         assert_eq!(best.size(), SIZE / 2);
@@ -166,7 +166,7 @@ mod tests {
         for step in 1..=100 {
             live.set_camera(camera(step));
             if live.is_ready_for_changes() {
-                scene.set_sky(Sky::even(Vec3::splat(step as f32)));
+                scene.set_sky(Sky::even(Vec3::splat(step as f32))).unwrap();
             }
             live.advance(&mut renderer, &mut scene, Duration::from_nanos(1))
                 .unwrap();

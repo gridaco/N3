@@ -11,6 +11,9 @@ use crate::{
     BaseColor, FirstHit, Material, Object, Projection, RectangleLight, Seen, Shape, Sky, Values,
 };
 
+mod far;
+mod limits;
+
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();
     Renderer::new(&gpu.device, &gpu.queue, search).expect("no renderer")
@@ -72,7 +75,7 @@ fn scene_with(
     color: Vec3,
     to_world: DAffine3,
 ) -> Scene {
-    let mut scene = renderer.new_scene();
+    let mut scene = renderer.new_scene().unwrap();
     let shape = scene
         .add_shape(&Shape {
             points,
@@ -81,9 +84,11 @@ fn scene_with(
             colors: None,
         })
         .unwrap();
-    let material = scene.add_material(Material {
-        base_color: BaseColor::Value(color),
-    });
+    let material = scene
+        .add_material(Material {
+            base_color: BaseColor::Value(color),
+        })
+        .unwrap();
     scene
         .add_object(Object {
             shape,
@@ -168,7 +173,7 @@ fn a_white_ball_vanishes() {
             let mut renderer = renderer(search);
             let normals = smooth.then_some(Values::Points(&mesh.0));
             let mut scene = scene_with(&renderer, &mesh, normals, Vec3::ONE, DAffine3::IDENTITY);
-            scene.set_sky(Sky::even(Vec3::splat(0.5)));
+            scene.set_sky(Sky::even(Vec3::splat(0.5))).unwrap();
             let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 16);
             let on_ball = hits.iter().filter(|hit| hit.seen.is_some()).count();
             assert!(on_ball > 8_000, "the ball covers only {on_ball} pixels");
@@ -200,7 +205,7 @@ fn an_open_white_box_vanishes() {
     for search in searches() {
         let mut renderer = renderer(search);
         let mut scene = scene_with(&renderer, &mesh, None, Vec3::ONE, DAffine3::IDENTITY);
-        scene.set_sky(Sky::even(Vec3::splat(0.5)));
+        scene.set_sky(Sky::even(Vec3::splat(0.5))).unwrap();
         // At every surface about four of five paths stay inside.
         let (colors, _) = shot.draw(&mut renderer, &mut scene, 100, 16);
         let error = largest_error(&colors, Vec3::splat(0.5));
@@ -221,7 +226,7 @@ fn a_closed_box_is_dark() {
                 * turned
                 * DAffine3::from_scale(DVec3::splat(side));
             let mut scene = scene_with(&renderer, &mesh, None, Vec3::ONE, to_world);
-            scene.set_sky(Sky::even(Vec3::ONE));
+            scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
             let shot = Shot {
                 eye: center + side * dvec3(0.1, 0.05, 0.2),
                 target: center - side * DVec3::Z,
@@ -251,10 +256,12 @@ fn the_backdrop_is_only_for_the_camera() {
         let mut renderer = renderer(search);
         let mut scene = scene_with(&renderer, &ball(64), None, Vec3::ONE, DAffine3::IDENTITY);
         let backdrop = vec3(0.0, 0.1, 0.2);
-        scene.set_sky(Sky {
-            light: Vec3::splat(0.5),
-            backdrop,
-        });
+        scene
+            .set_sky(Sky {
+                light: Vec3::splat(0.5),
+                backdrop,
+            })
+            .unwrap();
         let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 4);
         assert_eq!((colors[0], hits[0].seen), (backdrop, None));
         let middle = 16 * 32 + 16;
@@ -283,8 +290,8 @@ fn a_lamp_is_as_bright_as_it_says_and_hides_what_is_behind() {
     let middle = 8 * 16 + 8;
     for search in searches() {
         let mut renderer = renderer(search);
-        let mut scene = renderer.new_scene();
-        scene.set_sky(Sky::even(Vec3::splat(5.0)));
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::splat(5.0))).unwrap();
         let small = scene.add_light(facing_us(-2.0, 1.0, 1.0, true)).unwrap();
         let large = scene.add_light(facing_us(-4.0, 10.0, 2.0, true)).unwrap();
         scene.add_light(facing_us(-1.0, 10.0, 9.0, false)).unwrap();
@@ -309,7 +316,7 @@ fn parallel_sight_keeps_sizes() {
             let mut renderer = renderer(search);
             let turned = DAffine3::from_rotation_y(0.8);
             let mut scene = scene_with(&renderer, &cube(), None, Vec3::ONE, turned);
-            scene.set_sky(Sky::even(Vec3::ONE));
+            scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
             let to_world = turned * DAffine3::from_translation(dvec3(0.0, 0.0, away));
             let camera = Camera::centered(to_world, Projection::Parallel, 2.0, 2.0);
             let mut picture = renderer.new_picture(size, camera).unwrap();
@@ -472,7 +479,8 @@ fn a_shape_that_does_not_fit_changes_nothing() {
         colors: None,
     };
     let refused = scene.add_shape(&too_large);
-    assert!(matches!(refused, Err(Error::Device(_))), "{refused:?}");
+    let refused_for_size = matches!(refused, Err(Error::OutOfMemory { .. }));
+    assert!(refused_for_size, "{refused:?}");
     assert_eq!(scene.version(), version);
 
     // The next shape still gets the right place.
@@ -485,9 +493,11 @@ fn a_shape_that_does_not_fit_changes_nothing() {
             colors: None,
         })
         .unwrap();
-    let material = scene.add_material(Material {
-        base_color: BaseColor::Value(Vec3::ONE),
-    });
+    let material = scene
+        .add_material(Material {
+            base_color: BaseColor::Value(Vec3::ONE),
+        })
+        .unwrap();
     let to_world = DAffine3::from_translation(dvec3(0.0, 0.0, 2.0));
     let ball = scene
         .add_object(Object {
@@ -496,7 +506,7 @@ fn a_shape_that_does_not_fit_changes_nothing() {
             to_world,
         })
         .unwrap();
-    scene.set_sky(Sky::even(Vec3::ONE));
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
     let shot = Shot {
         eye: dvec3(0.0, 0.0, 5.0),
         target: DVec3::ZERO,

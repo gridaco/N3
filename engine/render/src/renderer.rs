@@ -13,7 +13,8 @@ mod sampling;
 
 use painter::Painter;
 
-/// Draws scenes with the graphics device its caller opened.
+/// Draws scenes with the graphics device its caller opened. One for each device is enough
+/// for any number of scenes and pictures.
 ///
 /// The device must offer what [`crate::Needs`] lists.
 #[derive(Debug)]
@@ -34,10 +35,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         search: RaySearch,
     ) -> Result<Self, Error> {
-        let gpu = Gpu {
-            device: device.clone(),
-            queue: queue.clone(),
-        };
+        let gpu = Gpu::new(device, queue);
         gpu.checked("the renderer", || {
             let search = Search::new(&gpu, search);
             let scene_layout = scene::layout(&gpu);
@@ -65,8 +63,10 @@ impl Renderer {
     }
 
     /// An empty scene for this renderer.
-    pub fn new_scene(&self) -> Scene {
-        Scene::new(&self.gpu, &self.search, &self.scene_layout)
+    pub fn new_scene(&self) -> Result<Scene, Error> {
+        self.gpu.checked("the scene", || {
+            Scene::new(&self.gpu, &self.search, &self.scene_layout)
+        })
     }
 
     /// A picture for this renderer. Nothing is drawn yet.
@@ -82,7 +82,7 @@ impl Renderer {
     /// Gives the graphics card work on the picture for about `budget`, and returns without
     /// waiting for it. What is left from earlier calls counts, so a card that cannot keep
     /// up gets less. Meant to be called once per frame, for as long as the picture should
-    /// get better.
+    /// get better. See [`Picture::samples`] for the end of that.
     pub fn advance(
         &mut self,
         scene: &mut Scene,
@@ -157,7 +157,23 @@ impl Renderer {
         budget: Duration,
         samples: u32,
     ) -> Result<(), Error> {
+        let done = self.try_to_submit(scene, picture, budget, samples);
+        if done.is_err() {
+            // Nobody knows what is in it now.
+            picture.forget();
+        }
+        done
+    }
+
+    fn try_to_submit(
+        &mut self,
+        scene: &mut Scene,
+        picture: &mut Picture,
+        budget: Duration,
+        samples: u32,
+    ) -> Result<(), Error> {
         picture.collect()?;
+        picture.camera().check()?;
         if self.waiting.room() < picture.most_paths() {
             self.waiting = self.gpu.checked("the waiting paths", || {
                 Waiting::new(&self.gpu, picture.most_paths())

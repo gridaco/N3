@@ -1,8 +1,7 @@
 //! A path tracing renderer for creative tools.
 //!
-//! It knows shapes, materials, lights, cameras and textures, and draws with the
-//! graphics device its caller already opened. It knows nothing about files, windows,
-//! time or who is calling.
+//! It knows shapes, materials, lights and cameras, and draws with the graphics device its
+//! caller already opened. It knows nothing about files, windows, time or who is calling.
 
 mod camera;
 mod error;
@@ -25,3 +24,5 @@ pub use scene::{
     Shape, ShapeId, Sky, Values,
 };
 pub use trace::RaySearch;
+// Their types are part of this interface, so callers need exactly these versions.
+pub use {glam, wgpu};

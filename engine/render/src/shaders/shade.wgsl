@@ -50,8 +50,9 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path_goes_on(id.x);
 }
 
+// Mixing the pixel first makes seeds that follow each other as different as any others.
 fn dice_of(pixel: u32) -> Dice {
-    return Dice(slice.sample, mix_bits(pixel ^ view.seed));
+    return Dice(slice.sample, mix_bits(mix_bits(pixel) ^ view.seed));
 }
 
 fn spread_by_filter(u: f32) -> f32 {
@@ -122,7 +123,7 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
         // Paths that carry little end early, and the ones that survive carry more. The
         // square root matches how strongly the eye sees dark places.
         let most = max((*path).carries.x, max((*path).carries.y, (*path).carries.z));
-        let survives = min(1.0, sqrt(most));
+        let survives = min(1.0, sqrt(max(most, 0.0)));
         if choice.y >= survives {
             return false;
         }

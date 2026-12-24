@@ -1,5 +1,7 @@
 use glam::{DAffine3, UVec2, Vec2, vec2};
 
+use crate::Error;
+
 /// Where the picture is taken from. The camera looks along its own −Z, with Y up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -9,9 +11,10 @@ pub struct Camera {
     pub window_low: Vec2,
     /// The upper right corner on the same plane.
     pub window_high: Vec2,
-    /// Nothing closer than this is seen, measured straight ahead.
+    /// Nothing closer than this is seen, measured straight ahead. Nothing behind the camera
+    /// is ever seen, so less than zero counts as zero.
     pub near: f32,
-    /// Nothing farther away than this is seen, measured straight ahead.
+    /// Nothing farther away than this is seen, measured straight ahead. It may be infinite.
     pub far: f32,
 }
 
@@ -24,6 +27,19 @@ pub enum Projection {
 }
 
 impl Camera {
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        let is_sound = self.to_world.is_finite()
+            && self.window_low.is_finite()
+            && self.window_high.is_finite()
+            && self.near < f32::INFINITY
+            && !self.far.is_nan();
+        if is_sound {
+            Ok(())
+        } else {
+            Err(Error::NoCamera)
+        }
+    }
+
     /// A camera that sees equally far to both sides: `half_width` meters, one meter in
     /// front of it. `aspect` is the picture's width divided by its height.
     pub fn centered(

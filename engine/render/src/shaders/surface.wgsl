@@ -7,7 +7,12 @@ struct Surface {
     // The smooth normal the maker of the shape gave it, on the same side.
     normal: vec3f,
     base_color: vec3f,
+    // How far off `position` may be, in meters.
+    rounding: f32,
 }
+
+// How much a single rounding changes a number, at most.
+const ROUNDING = 1.1920929e-7;
 
 fn surface_at(ray: Ray, hit: Hit) -> Surface {
     let object = objects[hit.object];
@@ -25,6 +30,15 @@ fn surface_at(ray: Ray, hit: Hit) -> Surface {
     var surface: Surface;
     // Closer to the triangle than walking along the ray would be.
     surface.position = to_world_point(object, weights.x * a + weights.y * b + weights.z * c);
+    // Every coordinate is a sum. What counts is how large its parts are: far from the
+    // shape's own zero they can be huge, even when the sum is small.
+    let farthest = vec4f(max(abs(a), max(abs(b), abs(c))), 1.0);
+    let parts = vec3f(
+        dot(abs(object.to_world[0]), farthest),
+        dot(abs(object.to_world[1]), farthest),
+        dot(abs(object.to_world[2]), farthest),
+    );
+    surface.rounding = ROUNDING * max(parts.x, max(parts.y, parts.z));
     let outside = normalize(to_world_normal(object, cross(b - a, c - a)));
     let side = select(-1.0, 1.0, dot(outside, ray.direction) < 0.0);
     surface.facing = side * outside;
@@ -89,13 +103,10 @@ fn direction_from(word: u32) -> vec3f {
 }
 
 // A start for the next ray that is clear of the triangle it leaves, on the side of
-// `direction`. After Wächter and Binder, "A Fast and Robust Method for Avoiding
-// Self-Intersection" (Ray Tracing Gems, 2019): far from the origin it moves by a few
-// steps of the number format, near the origin by a fixed small length.
+// `direction`.
 fn leave(surface: Surface, direction: vec3f) -> vec3f {
     let away = select(-surface.facing, surface.facing, dot(direction, surface.facing) > 0.0);
-    let steps = vec3i(256.0 * away);
-    let p = surface.position;
-    let stepped = bitcast<vec3f>(bitcast<vec3i>(p) + select(steps, -steps, p < vec3f(0.0)));
-    return select(stepped, p + away / 65536.0, abs(p) < vec3f(1.0 / 32.0));
+    // The search rounds about as often as `surface_at`, and also turns the ray into the
+    // shape's own space. A micrometer is enough where all numbers are small.
+    return surface.position + max(16.0 * surface.rounding, 1e-6) * away;
 }

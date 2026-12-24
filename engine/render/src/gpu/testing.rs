@@ -50,7 +50,7 @@ pub(crate) fn open_gpu(change: impl FnOnce(wgpu::Limits) -> wgpu::Limits) -> Gpu
         ..Default::default()
     }))
     .expect("the graphics card refused what the renderer needs");
-    Gpu { device, queue }
+    Gpu::new(&device, &queue)
 }
 
 /// Asks the function `answer(question: Question) -> Answer` in `shader` every question.

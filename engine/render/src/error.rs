@@ -3,13 +3,22 @@
 pub enum Error {
     #[error(transparent)]
     Scene(#[from] SceneError),
-    /// The scene or the picture does not fit into the graphics card's memory.
+    #[error("a picture needs at least one pixel")]
+    NoPixels,
+    #[error("the camera has a value that is infinite or not a number")]
+    NoCamera,
+    /// The scene or the picture does not fit into the graphics card's memory, or is
+    /// larger than what the device was opened for.
     #[error("the graphics card has no room for {what}")]
     OutOfMemory { what: &'static str },
-    /// The graphics card dropped work it had accepted. The picture is not finished, and
-    /// what it shows cannot be trusted.
+    /// The graphics card dropped work it had accepted, for example because it was
+    /// restarted. The picture starts over when it is drawn again.
     #[error("the graphics card lost work it had accepted")]
     LostWork,
+    /// The caller closed the device, or the card failed for good. Open another one and
+    /// make everything again.
+    #[error("the graphics device is gone")]
+    DeviceLost,
     /// The device cannot run the renderer, or the renderer has a mistake.
     #[error("the graphics device refused: {0}")]
     Device(String),
@@ -28,8 +37,8 @@ pub enum SceneError {
         expected: usize,
         found: usize,
     },
-    #[error("{what} contain a value that is not a number")]
-    NotANumber { what: &'static str },
+    #[error("{what} contain a value that is infinite or not a number")]
+    NotFinite { what: &'static str },
     #[error("the transform squeezes the object flat, or is not finite")]
     Flattened,
     #[error("the light's sides do not stand at a right angle, or have no length")]

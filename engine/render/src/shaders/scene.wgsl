@@ -5,10 +5,9 @@ struct PlacedObject {
     to_world: array<vec4f, 3>,
     shape: u32,
     material: u32,
-    // 1 or -1. Negative for a mirrored copy, whose outside stays outside.
-    handedness: f32,
     // Together with the place in this table, the object's name.
     serial: u32,
+    padding: u32,
 }
 
 struct Shape {
@@ -60,10 +59,11 @@ fn to_world_point(object: PlacedObject, p: vec3f) -> vec3f {
 }
 
 // Turns a direction that stands upright on a surface. That needs the matrix of
-// cofactors, which is the inverse transpose without the division.
+// cofactors, which is the inverse transpose without the division. In a mirrored copy it
+// comes out on the other side of the surface.
 fn to_world_normal(object: PlacedObject, n: vec3f) -> vec3f {
     let x = object.to_world[0].xyz;
     let y = object.to_world[1].xyz;
     let z = object.to_world[2].xyz;
-    return object.handedness * vec3f(dot(cross(y, z), n), dot(cross(z, x), n), dot(cross(x, y), n));
+    return vec3f(dot(cross(y, z), n), dot(cross(z, x), n), dot(cross(x, y), n));
 }

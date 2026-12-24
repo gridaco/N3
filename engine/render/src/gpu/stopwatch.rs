@@ -1,6 +1,42 @@
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::{Gpu, Letter};
+
+/// Gives out stopwatches. They all share one set of queries, because a Metal device has
+/// room for about thirty sets and is lost when somebody asks for more.
+#[derive(Debug, Clone)]
+pub(crate) struct Stopwatches(Arc<Places>);
+
+#[derive(Debug)]
+struct Places {
+    /// None when the card has no timer.
+    queries: Option<wgpu::QuerySet>,
+    /// The places in the set that nobody uses.
+    free: Mutex<Vec<Place>>,
+}
+
+/// Where the set has two queries for one stopwatch.
+type Place = u32;
+
+/// Enough for hundreds of pictures that are drawn at the same time.
+const PLACES: Place = 1 << 10;
+
+impl Stopwatches {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let offered = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        Self(Arc::new(Places {
+            queries: offered.then(|| {
+                device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("stopwatches"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: 2 * PLACES,
+                })
+            }),
+            free: Mutex::new((0..PLACES).collect()),
+        }))
+    }
+}
 
 /// Measures how long the graphics card is busy with one pass.
 ///
@@ -9,8 +45,9 @@ use super::{Gpu, Letter};
 /// (gfx-rs/wgpu#9414).
 #[derive(Debug)]
 pub(crate) struct Stopwatch {
-    /// None when the card has no timer.
-    queries: Option<wgpu::QuerySet>,
+    shared: Arc<Places>,
+    /// None when all places are taken. Then the time stays unknown.
+    place: Option<Place>,
     times: wgpu::Buffer,
 }
 
@@ -19,18 +56,11 @@ pub(crate) type Times = [u64; 2];
 
 impl Stopwatch {
     pub fn new(gpu: &Gpu) -> Self {
-        let offered = gpu
-            .device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY);
+        let shared = gpu.stopwatches.0.clone();
+        let place = shared.free().pop();
         Self {
-            queries: offered.then(|| {
-                gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("stopwatch"),
-                    ty: wgpu::QueryType::Timestamp,
-                    count: 2,
-                })
-            }),
+            shared,
+            place,
             times: gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("stopwatch"),
                 size: size_of::<Times>() as u64,
@@ -40,22 +70,26 @@ impl Stopwatch {
         }
     }
 
+    /// The set, and the first of this stopwatch's two queries in it.
+    fn queries(&self) -> Option<(&wgpu::QuerySet, u32)> {
+        Some((self.shared.queries.as_ref()?, 2 * self.place?))
+    }
+
     /// Belongs into the descriptor of the pass to measure.
     pub fn on_pass(&self) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
-        self.queries
-            .as_ref()
-            .map(|query_set| wgpu::ComputePassTimestampWrites {
-                query_set,
-                beginning_of_pass_write_index: Some(0),
-                end_of_pass_write_index: Some(1),
-            })
+        let (query_set, first) = self.queries()?;
+        Some(wgpu::ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(first),
+            end_of_pass_write_index: Some(first + 1),
+        })
     }
 
     /// Asks for the times. The pass must be done, not just submitted.
     pub fn read(&self, gpu: &Gpu) -> Option<Letter<Times>> {
-        let queries = self.queries.as_ref()?;
+        let (queries, first) = self.queries()?;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.resolve_query_set(queries, 0..2, &self.times, 0);
+        encoder.resolve_query_set(queries, first..first + 2, &self.times, 0);
         let letter = Letter::send(gpu, &mut encoder, &self.times);
         // When this is lost as well, the letter never arrives and the time stays unknown.
         gpu.queue.submit([encoder.finish()]);
@@ -69,6 +103,19 @@ impl Stopwatch {
         }
         let nanoseconds = (end - start) as f64 * f64::from(gpu.queue.get_timestamp_period());
         Some(Duration::from_secs_f64(nanoseconds * 1e-9))
+    }
+}
+
+impl Drop for Stopwatch {
+    fn drop(&mut self) {
+        self.shared.free().extend(self.place);
+    }
+}
+
+impl Places {
+    fn free(&self) -> std::sync::MutexGuard<'_, Vec<Place>> {
+        // Whoever panicked in between left the list whole.
+        self.free.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -139,5 +186,18 @@ fn busy(@builtin(global_invocation_id) id: vec3u) {
             let took = Stopwatch::between(&gpu, times).expect("the time came out as zero");
             assert!(took <= waited, "{took:?} of work within {waited:?}");
         }
+    }
+
+    /// Slices beyond that are still drawn, only nobody knows how long they took.
+    #[test]
+    fn places_run_out_and_come_back() {
+        let shared = test_gpu();
+        let gpu = Gpu::new(&shared.device, &shared.queue);
+        let mut all: Vec<_> = (0..PLACES).map(|_| Stopwatch::new(&gpu)).collect();
+        assert!(all.iter().all(|stopwatch| stopwatch.on_pass().is_some()));
+        let one_more = Stopwatch::new(&gpu);
+        assert!(one_more.on_pass().is_none() && one_more.read(&gpu).is_none());
+        all.pop();
+        assert!(Stopwatch::new(&gpu).on_pass().is_some());
     }
 }

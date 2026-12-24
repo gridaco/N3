@@ -42,6 +42,7 @@ struct Working {
 #[derive(Debug)]
 struct Timing {
     paths: u32,
+    is_outdated: bool,
     /// From handing it in until it was done, including the wait for earlier work.
     at_most: Duration,
     stopwatch: Stopwatch,
@@ -54,6 +55,8 @@ pub(crate) struct Ticket {
     pub serial: u32,
     pub paths: u32,
     pub stopwatch: Stopwatch,
+    /// The picture shows something else by now.
+    is_outdated: bool,
 }
 
 /// How long the card was busy with how many paths.
@@ -61,6 +64,8 @@ pub(crate) struct Ticket {
 pub(super) struct Measured {
     pub paths: u32,
     pub took: Duration,
+    /// The picture shows something else by now.
+    pub is_outdated: bool,
 }
 
 impl Receipts {
@@ -106,7 +111,24 @@ impl Receipts {
             serial: self.serial,
             paths,
             stopwatch: self.idle.pop().unwrap_or_else(|| Stopwatch::new(gpu)),
+            is_outdated: false,
         }
+    }
+
+    /// Something else is drawn from now on.
+    pub fn outdate(&mut self) {
+        for slice in &mut self.working {
+            slice.ticket.is_outdated = true;
+        }
+        for slice in &mut self.timing {
+            slice.is_outdated = true;
+        }
+    }
+
+    /// Stops waiting for anything.
+    pub fn forget(&mut self) {
+        self.working.clear();
+        self.timing.clear();
     }
 
     /// Ends the slice's command list, hands it in and starts waiting for its receipt.
@@ -120,7 +142,7 @@ impl Receipts {
         let submission = gpu
             .queue
             .submit([encoder.finish()])
-            .ok_or(Error::LostWork)?;
+            .ok_or(Error::DeviceLost)?;
         self.working.push_back(Working {
             ticket,
             submission,
@@ -142,10 +164,14 @@ impl Receipts {
             }
             self.broken = written.broken;
             let Ticket {
-                paths, stopwatch, ..
+                paths,
+                stopwatch,
+                is_outdated,
+                ..
             } = done.ticket;
             self.timing.push_back(Timing {
                 paths,
+                is_outdated,
                 at_most: done.submitted.elapsed(),
                 times: stopwatch.read(gpu),
                 stopwatch,
@@ -166,9 +192,34 @@ impl Receipts {
                 // Without a time from the card, the longest it can have been. That errs
                 // on the careful side: slices stay smaller than they could be.
                 took: took.map_or(timing.at_most, |took| took.min(timing.at_most)),
+                is_outdated: timing.is_outdated,
             });
             self.idle.push(timing.stopwatch);
         }
         Ok(measured)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::testing::test_gpu;
+
+    /// The last pass of a slice writes its number down. Here nothing does, as if the card
+    /// had dropped the work.
+    #[test]
+    fn lost_work_is_noticed_and_then_forgotten() {
+        let gpu = test_gpu();
+        let mut receipts = Receipts::new(&gpu);
+        let encoder = gpu.device.create_command_encoder(&Default::default());
+        let ticket = receipts.next_ticket(&gpu, 64);
+        receipts.submit(&gpu, encoder, ticket).unwrap();
+        assert_eq!(receipts.load().paths, 64);
+        let everything = wgpu::PollType::wait_indefinitely();
+        gpu.device.poll(everything).unwrap();
+        assert!(matches!(receipts.collect(&gpu), Err(Error::LostWork)));
+        receipts.forget();
+        assert_eq!(receipts.load(), Load::default());
+        assert_eq!(receipts.collect(&gpu).unwrap(), []);
     }
 }

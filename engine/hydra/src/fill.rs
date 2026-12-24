@@ -34,7 +34,7 @@ impl Scene {
         // Objects of one color share a material.
         let mut materials = Materials::default();
         for (index, object) in self.objects.iter().enumerate() {
-            let material = materials.of_color(object.color, scene);
+            let material = materials.of_color(object.color, scene)?;
             let placed = shapes[object.shape as usize].clone().and_then(|shape| {
                 scene.add_object(render::Object {
                     shape,
@@ -72,7 +72,7 @@ impl Scene {
                 .filter(|dome| dome.seen_by_camera)
                 .map(|dome| dome.radiance)
                 .sum(),
-        });
+        })?;
         Ok(filled)
     }
 }
@@ -94,30 +94,25 @@ impl Camera {
     }
 }
 
-/// The materials so far, one for each color.
+/// The materials so far, one for each color. Without a color, it is the shape's own.
 #[derive(Default)]
-struct Materials {
-    of_shapes: Option<render::MaterialId>,
-    by_color: HashMap<[u32; 3], render::MaterialId>,
-}
+struct Materials(HashMap<Option<[u32; 3]>, render::MaterialId>);
 
 impl Materials {
-    fn of_color(&mut self, color: Option<Vec3>, scene: &mut render::Scene) -> render::MaterialId {
-        match color {
-            Some(color) => *self
-                .by_color
-                .entry(color.to_array().map(f32::to_bits))
-                .or_insert_with(|| {
-                    scene.add_material(render::Material {
-                        base_color: render::BaseColor::Value(color),
-                    })
-                }),
-            None => *self.of_shapes.get_or_insert_with(|| {
-                scene.add_material(render::Material {
-                    base_color: render::BaseColor::Shape,
-                })
-            }),
+    fn of_color(
+        &mut self,
+        color: Option<Vec3>,
+        scene: &mut render::Scene,
+    ) -> Result<render::MaterialId, render::SceneError> {
+        let key = color.map(|color| color.to_array().map(f32::to_bits));
+        if let Some(known) = self.0.get(&key) {
+            return Ok(*known);
         }
+        let material = scene.add_material(render::Material {
+            base_color: color.map_or(render::BaseColor::Shape, render::BaseColor::Value),
+        })?;
+        self.0.insert(key, material);
+        Ok(material)
     }
 }
 

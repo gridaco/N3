@@ -8,6 +8,7 @@ mod slots;
 mod tables;
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Affine3A, DAffine3, DVec3, Vec3};
 
@@ -49,8 +50,9 @@ pub struct ObjectId(pub(crate) Key);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LightId(pub(crate) Key);
 
-/// How a surface takes light in and gives it back.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How a surface takes light in and gives it back. Matte and light gray, unless you say
+/// otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Material {
     pub base_color: BaseColor,
 }
@@ -63,12 +65,29 @@ pub enum BaseColor {
     Shape,
 }
 
+impl Default for BaseColor {
+    fn default() -> Self {
+        Self::Value(Vec3::splat(0.8))
+    }
+}
+
+impl Material {
+    fn check(&self) -> Result<(), SceneError> {
+        match self.base_color {
+            BaseColor::Value(color) if !color.is_finite() => Err(SceneError::NotFinite {
+                what: "the material's colors",
+            }),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// A shape placed in the world. Placing one shape many times costs almost nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Object {
     pub shape: ShapeId,
     pub material: MaterialId,
-    /// A mirrored copy keeps its outside outside.
+    /// It may turn, stretch and mirror the shape, but not squeeze it flat.
     pub to_world: DAffine3,
 }
 
@@ -103,6 +122,9 @@ impl Sky {
 /// Places in the world have double precision. The graphics card only has single
 /// precision, which is too coarse far from zero: a kilometer away, light would slip
 /// through the edges of a room. So the card counts from an origin near the camera.
+/// Moving it updates every object. That is why drawing two pictures in turns takes extra
+/// time, when their cameras are more than a hundred meters apart and there are many
+/// thousand objects.
 #[derive(Debug)]
 pub struct Scene {
     gpu: Gpu,
@@ -135,8 +157,8 @@ struct Shared<T> {
 }
 
 /// How far the camera may move away from the origin before the scene is moved to it.
-/// Moving costs an update of every object, and at this distance the card still tells
-/// apart places a hundredth of a millimeter from each other.
+/// Moving costs an update of every object. At this distance rays start a fifth of a
+/// millimeter off the surface they leave, to be sure to be clear of it.
 const FARTHEST_ORIGIN: f64 = 100.0;
 
 /// The scene as the shaders see it.
@@ -171,7 +193,7 @@ impl Scene {
             }),
             layout: layout.clone(),
             bound: None,
-            version: 0,
+            version: new_version(),
         }
     }
 
@@ -223,15 +245,17 @@ impl Scene {
         Ok(stored)
     }
 
-    pub fn add_material(&mut self, material: Material) -> MaterialId {
+    pub fn add_material(&mut self, material: Material) -> Result<MaterialId, SceneError> {
+        material.check()?;
         self.changed(false);
-        MaterialId(self.materials.add(Shared::new(material)))
+        Ok(MaterialId(self.materials.add(Shared::new(material))))
     }
 
     /// Changes the material of every object that has it.
     pub fn set_material(&mut self, id: MaterialId, material: Material) -> Result<(), SceneError> {
-        let before = self.material(id).ok_or(SceneError::Unknown("material"))?;
-        if *before != material {
+        let before = *self.material(id).ok_or(SceneError::Unknown("material"))?;
+        material.check()?;
+        if before != material {
             let shared = self.materials.change(id.0).expect("it was just there");
             shared.thing = material;
             let used = shared.users > 0;
@@ -344,21 +368,30 @@ impl Scene {
     }
 
     /// Without one it is black.
-    pub fn set_sky(&mut self, sky: Sky) {
+    pub fn set_sky(&mut self, sky: Sky) -> Result<(), SceneError> {
+        if !sky.light.is_finite() || !sky.backdrop.is_finite() {
+            return Err(SceneError::NotFinite {
+                what: "the colors of the sky",
+            });
+        }
         if self.sky != sky {
             self.sky = sky;
             self.changed(true);
         }
+        Ok(())
     }
 
-    /// Different after every change that can be seen, so pictures know when to start over.
+    /// Different after every change that can be seen, and in every scene. So pictures
+    /// know when to start over.
     pub(crate) fn version(&self) -> u64 {
         self.version
     }
 
     /// Things can be prepared unseen, as long as no object uses them.
     fn changed(&mut self, seen: bool) {
-        self.version += u64::from(seen);
+        if seen {
+            self.version = new_version();
+        }
         self.bound = None;
     }
 
@@ -403,8 +436,8 @@ impl Scene {
                 to_world: rows(&to_world),
                 shape: object.shape.0.index,
                 material: object.material.0.index,
-                handedness: to_world.matrix3.determinant().signum(),
                 serial: key.serial,
+                padding: 0,
             }
         })?;
         if self.lights_changed {
@@ -446,6 +479,12 @@ impl Scene {
     pub(crate) fn record_changes(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.tracer.record_changes(encoder);
     }
+}
+
+/// A number no scene had before.
+fn new_version() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The bind group layout every scene shares.

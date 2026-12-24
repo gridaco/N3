@@ -192,7 +192,7 @@ mod tests {
     fn open() -> (Renderer, Scene) {
         let gpu = test_gpu();
         let renderer = Renderer::new(&gpu.device, &gpu.queue, RaySearch::Software).unwrap();
-        let scene = renderer.new_scene();
+        let scene = renderer.new_scene().unwrap();
         (renderer, scene)
     }
 
@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn paint_covers_targets_of_every_size() {
         let (mut renderer, mut scene) = open();
-        scene.set_sky(Sky::even(SKY));
+        scene.set_sky(Sky::even(SKY)).unwrap();
         let picture = picture(&mut renderer, &mut scene, 3);
         for size in [uvec2(8, 4), uvec2(16, 8), uvec2(37, 5), uvec2(1, 1)] {
             let pixels = covered(size, |encoder, target| {
@@ -304,9 +304,11 @@ mod tests {
             colors: None,
         };
         let shape = scene.add_shape(&shape).unwrap();
-        let material = scene.add_material(Material {
-            base_color: BaseColor::Value(Vec3::ONE),
-        });
+        let material = scene
+            .add_material(Material {
+                base_color: BaseColor::Value(Vec3::ONE),
+            })
+            .unwrap();
         let [left, right] = [0.0, 1.0].map(|x| {
             let object = Object {
                 shape,

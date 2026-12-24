@@ -76,7 +76,7 @@ fn check_finite(what: &'static str, values: &[Vec3]) -> Result<(), SceneError> {
     if values.iter().all(|v| v.is_finite()) {
         Ok(())
     } else {
-        Err(SceneError::NotANumber { what })
+        Err(SceneError::NotFinite { what })
     }
 }
 
@@ -118,9 +118,6 @@ mod tests {
 
         shape = triangle();
         shape.colors = Some(Values::Everywhere(Vec3::NAN));
-        assert_eq!(
-            shape.check(),
-            Err(SceneError::NotANumber { what: "colors" })
-        );
+        assert_eq!(shape.check(), Err(SceneError::NotFinite { what: "colors" }));
     }
 }
