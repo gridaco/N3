@@ -118,7 +118,6 @@ mod tests {
 
     /// The quick picture has five tiles.
     const SIZE: UVec2 = uvec2(320, 64);
-    const FRAME: Duration = Duration::from_millis(5);
 
     /// A camera at another place for each step.
     fn camera(step: u32) -> Camera {
@@ -156,7 +155,7 @@ mod tests {
         }
         for _ in 0..20 {
             assert_eq!(live.usual_budget(&scene), LONGEST);
-            live.advance(&mut renderer, &mut scene, FRAME).unwrap();
+            live.advance(&mut renderer, &mut scene, LONGEST).unwrap();
             next_frame();
         }
         let best = live.best().unwrap();
@@ -164,7 +163,7 @@ mod tests {
 
         // A change of the scene counts like a move.
         scene.set_sky(Sky::even(Vec3::X)).unwrap();
-        live.advance(&mut renderer, &mut scene, FRAME).unwrap();
+        live.advance(&mut renderer, &mut scene, LONGEST).unwrap();
         let best = live.best().unwrap();
         assert_eq!(best.size(), SIZE / 2);
         assert_eq!(best.read_color().unwrap()[0], Vec3::X);

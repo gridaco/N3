@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::Error;
-use crate::gpu::{Gpu, Letter, Stopwatch, Times};
+use crate::gpu::{Gpu, Letter, Lost, Stopwatch, Times};
 
 use super::pace::Load;
 
@@ -155,12 +155,14 @@ impl Receipts {
     /// Takes in everything that has arrived, and returns the times that are now known.
     pub fn collect(&mut self, gpu: &Gpu) -> Result<Vec<Measured>, Error> {
         while let Some(oldest) = self.working.front() {
-            let Some(written) = oldest.receipt.open()? else {
-                break;
+            let written = match oldest.receipt.open() {
+                Ok(Some(written)) => written,
+                Ok(None) => break,
+                Err(Lost) => return Err(gpu.why_work_is_lost()),
             };
             let done = self.working.pop_front().expect("there is an oldest one");
             if written.serial != done.ticket.serial {
-                return Err(Error::LostWork);
+                return Err(gpu.why_work_is_lost());
             }
             self.broken = written.broken;
             let Ticket {
@@ -179,12 +181,11 @@ impl Receipts {
         }
         let mut measured = Vec::new();
         while let Some(oldest) = self.timing.front() {
-            let took = match &oldest.times {
-                None => None,
-                Some(letter) => match letter.open()? {
-                    None => break,
-                    Some(times) => Stopwatch::between(gpu, times),
-                },
+            let took = match oldest.times.as_ref().map(Letter::open) {
+                Some(Ok(Some(times))) => Stopwatch::between(gpu, times),
+                Some(Ok(None)) => break,
+                // The slice itself is done, so nothing is wrong with the picture.
+                Some(Err(Lost)) | None => None,
             };
             let timing = self.timing.pop_front().expect("there is an oldest one");
             measured.push(Measured {

@@ -14,7 +14,7 @@ mod stopwatch;
 pub(crate) mod testing;
 
 pub(crate) use buffer::GrowingBuffer;
-pub(crate) use letter::Letter;
+pub(crate) use letter::{Letter, Lost};
 pub use needs::Needs;
 pub(crate) use pool::Pool;
 pub(crate) use shader::shader_module;
@@ -66,6 +66,14 @@ impl Gpu {
         }
     }
 
+    /// Why the card did not do work that it had accepted.
+    pub fn why_work_is_lost(&self) -> Error {
+        match self.queue.submit([]) {
+            None => Error::DeviceLost,
+            Some(_) => Error::LostWork,
+        }
+    }
+
     pub fn submit_and_wait(&self, encoder: wgpu::CommandEncoder) -> Result<(), Error> {
         let submission = self.queue.submit([encoder.finish()]);
         self.device
@@ -102,7 +110,9 @@ impl Gpu {
         // A failure shows as an error from `get_mapped_range` below.
         encoder.map_buffer_on_submit(&readable, wgpu::MapMode::Read, .., |_| {});
         self.submit_and_wait(encoder)?;
-        let bytes = readable.get_mapped_range(..).map_err(|_| Error::LostWork)?;
+        let bytes = readable
+            .get_mapped_range(..)
+            .map_err(|_| self.why_work_is_lost())?;
         Ok(bytes
             .chunks_exact(size_of::<T>())
             .map(bytemuck::pod_read_unaligned)

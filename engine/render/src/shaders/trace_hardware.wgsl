@@ -3,16 +3,8 @@
 
 @group(0) @binding(0) var placed_objects: acceleration_structure;
 
-fn closest_hit(ray: Ray) -> Hit {
-    return ask_hardware(ray, RAY_FLAG_FORCE_OPAQUE);
-}
-
-// The first thing found in the ray's way, not necessarily the closest.
-fn any_hit(ray: Ray) -> Hit {
-    return ask_hardware(ray, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT);
-}
-
-fn ask_hardware(ray: Ray, flags: u32) -> Hit {
+fn search_scene(ray: Ray, any: bool) -> Hit {
+    let flags = RAY_FLAG_FORCE_OPAQUE | select(0u, RAY_FLAG_TERMINATE_ON_FIRST_HIT, any);
     var query: ray_query;
     rayQueryInitialize(&query, placed_objects, RayDesc(flags, 0xffu, ray.t_min, ray.t_max, ray.origin, ray.direction));
     // Everything is opaque, so the hardware never stops to ask and is done in one go.

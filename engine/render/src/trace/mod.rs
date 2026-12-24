@@ -55,10 +55,19 @@ impl Search {
     /// What goes at the very top of a module, and the search functions themselves.
     pub fn shader(&self) -> (&'static str, &'static str) {
         match self.how {
-            RaySearch::Software => ("", include_str!("../shaders/trace_software.wgsl")),
+            RaySearch::Software => (
+                "",
+                concat!(
+                    include_str!("../shaders/trace.wgsl"),
+                    include_str!("../shaders/trace_software.wgsl")
+                ),
+            ),
             RaySearch::Hardware => (
                 "enable wgpu_ray_query;",
-                include_str!("../shaders/trace_hardware.wgsl"),
+                concat!(
+                    include_str!("../shaders/trace.wgsl"),
+                    include_str!("../shaders/trace_hardware.wgsl")
+                ),
             ),
         }
     }

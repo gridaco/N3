@@ -5,7 +5,7 @@ pub enum Error {
     Scene(#[from] SceneError),
     #[error("a picture needs at least one pixel")]
     NoPixels,
-    #[error("the camera has a value that is infinite or not a number")]
+    #[error("the camera is squeezed flat, or has a number that is not finite or too large")]
     NoCamera,
     /// The scene or the picture does not fit into the graphics card's memory, or is
     /// larger than what the device was opened for.
@@ -37,9 +37,11 @@ pub enum SceneError {
         expected: usize,
         found: usize,
     },
-    #[error("{what} contain a value that is infinite or not a number")]
+    #[error("{what} contain a number that is not finite or too large")]
     NotFinite { what: &'static str },
-    #[error("the transform squeezes the object flat, or is not finite")]
+    #[error(
+        "the transform squeezes the object flat, or has a number that is not finite or too large"
+    )]
     Flattened,
     #[error("the light's sides do not stand at a right angle, or have no length")]
     NotARectangle,

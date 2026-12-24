@@ -200,6 +200,10 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
     return ray;
 }
 
+// The bits of 2 to the power of 111. As many samples as a picture may have, all just below
+// it, are together still a number.
+const TOO_BRIGHT = 0x77000000u;
+
 @compute @workgroup_size(64)
 fn finish(@builtin(global_invocation_id) id: vec3u) {
     if id.x == 0u {
@@ -209,9 +213,10 @@ fn finish(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let found = paths[id.x].found;
-    // A value that is not a number would stay in the picture forever.
-    let is_number = all((bitcast<vec3u>(found) & vec3u(0x7f800000u)) != vec3u(0x7f800000u));
-    if paths[id.x].surfaces == BROKEN || !is_number {
+    // The bits of larger numbers are larger, and those of anything that is not a number
+    // even more so. That would stay in the picture forever.
+    let is_usable = all((bitcast<vec3u>(found) & vec3u(0x7fffffffu)) < vec3u(TOO_BRIGHT));
+    if paths[id.x].surfaces == BROKEN || !is_usable {
         atomicAdd(&receipt.broken, 1u);
         return;
     }

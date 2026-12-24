@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use glam::{Affine3A, DAffine3, DVec3, Vec3};
 
 use crate::gpu::{Gpu, GrowingBuffer, storage_entries, uniform_entry};
+use crate::range::is_usable;
 use crate::trace::{Placement, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
@@ -316,9 +317,7 @@ impl Scene {
         if self.materials.things.get(object.material.0).is_none() {
             return Err(SceneError::Unknown("material"));
         }
-        // In the precision the card works with.
-        let volume = object.to_world.matrix3.as_mat3().determinant();
-        if !object.to_world.is_finite() || !volume.is_normal() {
+        if !is_usable(&object.to_world) {
             return Err(SceneError::Flattened);
         }
         Ok(())

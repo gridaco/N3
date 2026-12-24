@@ -1,6 +1,7 @@
 use glam::{DAffine3, UVec2, Vec2, vec2};
 
 use crate::Error;
+use crate::range::{all_fit, is_usable};
 
 /// Where the picture is taken from. The camera looks along its own −Z, with Y up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,9 +29,9 @@ pub enum Projection {
 
 impl Camera {
     pub(crate) fn check(&self) -> Result<(), Error> {
-        let is_sound = self.to_world.is_finite()
-            && self.window_low.is_finite()
-            && self.window_high.is_finite()
+        let window = [self.window_low, self.window_high].map(|corner| corner.as_dvec2());
+        let is_sound = is_usable(&self.to_world)
+            && all_fit(window.into_iter().flat_map(|corner| corner.to_array()))
             && self.near < f32::INFINITY
             && !self.far.is_nan();
         if is_sound {

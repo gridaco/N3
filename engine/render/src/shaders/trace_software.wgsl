@@ -46,16 +46,7 @@ const MOST_STEPS = 65536u;
 const LEAF = 8u;
 const MISSED = 3.4028234e38;
 
-fn closest_hit(ray: Ray) -> Hit {
-    return search_trees(ray, false);
-}
-
-// The first thing found in the ray's way, not necessarily the closest.
-fn any_hit(ray: Ray) -> Hit {
-    return search_trees(ray, true);
-}
-
-fn search_trees(ray: Ray, any: bool) -> Hit {
+fn search_scene(ray: Ray, any: bool) -> Hit {
     var best = NOTHING_MET;
     var t_max = ray.t_max;
     var node = object_tree[0];

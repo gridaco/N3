@@ -1,6 +1,7 @@
 use glam::Vec3;
 
 use crate::SceneError;
+use crate::range::all_fit;
 
 /// A shape made of triangles, in its own space.
 #[derive(Debug, Clone, Copy)]
@@ -49,7 +50,7 @@ impl Shape<'_> {
         if let Some(triangle) = self.triangles.iter().position(names_a_missing_point) {
             return Err(SceneError::NoSuchPoint { triangle });
         }
-        check_finite("the points", self.points)?;
+        check_numbers("the points", self.points)?;
         for (what, values) in [("normals", self.normals), ("colors", self.colors)] {
             let Some(values) = values else { continue };
             let expected = match values {
@@ -66,14 +67,14 @@ impl Shape<'_> {
                     found,
                 });
             }
-            check_finite(what, values.as_slice())?;
+            check_numbers(what, values.as_slice())?;
         }
         Ok(())
     }
 }
 
-fn check_finite(what: &'static str, values: &[Vec3]) -> Result<(), SceneError> {
-    if values.iter().all(|v| v.is_finite()) {
+fn check_numbers(what: &'static str, values: &[Vec3]) -> Result<(), SceneError> {
+    if all_fit(values.iter().flat_map(|value| value.as_dvec3().to_array())) {
         Ok(())
     } else {
         Err(SceneError::NotFinite { what })
@@ -116,8 +117,16 @@ mod tests {
         };
         assert_eq!(shape.check(), Err(wrong));
 
-        shape = triangle();
-        shape.colors = Some(Values::Everywhere(Vec3::NAN));
-        assert_eq!(shape.check(), Err(SceneError::NotFinite { what: "colors" }));
+        for wrong in [f32::NAN, f32::INFINITY, -1e13] {
+            let points = [Vec3::ZERO, Vec3::X, wrong * Vec3::Y];
+            shape = triangle();
+            shape.points = &points;
+            let what = "the points";
+            assert_eq!(shape.check(), Err(SceneError::NotFinite { what }));
+
+            shape = triangle();
+            shape.colors = Some(Values::Everywhere(Vec3::splat(wrong)));
+            assert_eq!(shape.check(), Err(SceneError::NotFinite { what: "colors" }));
+        }
     }
 }

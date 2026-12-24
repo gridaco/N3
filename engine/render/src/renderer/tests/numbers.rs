@@ -38,29 +38,27 @@ fn samples_that_break_are_left_out() {
     let on_card = (samples as f32 * found.x / 2.0).round() as u32;
     assert_eq!(picture.broken_samples(), 0);
 
-    // Twice as much as this is no number any more.
-    let too_bright = Sky {
-        light: Vec3::splat(3e38),
-        backdrop: Vec3::ONE,
-    };
-    scene.set_sky(too_bright).unwrap();
-    let colors = draw(&mut scene, &mut picture);
-    assert_eq!(picture.broken_samples(), on_card);
-    assert_eq!((colors[0], colors[7]), (Vec3::ZERO, Vec3::ONE));
-    let nothing_between = |color: &Vec3| *color == Vec3::ZERO || *color == Vec3::ONE;
-    assert!(colors.iter().all(nothing_between), "{colors:?}");
+    // Twice as much as the first is no number any more. Twice as much as the second still
+    // is one, but the sum of all samples that a picture may have would not be.
+    for (times, light) in [3e38, 4e33].into_iter().enumerate() {
+        let too_bright = Sky {
+            light: Vec3::splat(light),
+            backdrop: Vec3::ONE,
+        };
+        scene.set_sky(too_bright).unwrap();
+        let colors = draw(&mut scene, &mut picture);
+        assert_eq!(picture.broken_samples(), (times as u32 + 1) * on_card);
+        assert_eq!((colors[0], colors[7]), (Vec3::ZERO, Vec3::ONE));
+        let nothing_between = |color: &Vec3| *color == Vec3::ZERO || *color == Vec3::ONE;
+        assert!(colors.iter().all(nothing_between), "{colors:?}");
+    }
 
-    // And these lines of sight are too long to have a direction.
-    picture.set_camera(Camera {
-        to_world: DAffine3::from_scale(DVec3::splat(1e30)),
-        window_low: Vec2::splat(-1e30),
-        window_high: Vec2::splat(1e30),
-        ..shot.camera()
-    });
+    // This is about as bright as it gets.
+    let light = Vec3::splat(1e33);
+    scene.set_sky(Sky::even(light)).unwrap();
     let colors = draw(&mut scene, &mut picture);
-    let all = samples * shot.size.element_product();
-    assert_eq!(picture.broken_samples(), on_card + all);
-    assert_eq!(largest_error(&colors, Vec3::ZERO), 0.0);
+    assert_eq!(picture.broken_samples(), 2 * on_card);
+    assert_eq!((colors[0], colors[7]), (2.0 * light, light));
 }
 
 /// Rays are turned into the space of an object's shape, and no way leads into a flat one.
@@ -82,8 +80,7 @@ fn flat_objects_are_refused() {
     };
     let id = scene.add_object(sound).unwrap();
     let version = scene.version();
-    // The second one has a volume, but none that the card can count with.
-    for size in [dvec3(1.0, 0.0, 1.0), DVec3::splat(1e-13), DVec3::NAN] {
+    for size in [dvec3(1.0, 0.0, 1.0), DVec3::splat(1e13), DVec3::NAN] {
         let flat = Object {
             to_world: DAffine3::from_scale(size),
             ..sound

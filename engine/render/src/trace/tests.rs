@@ -36,7 +36,8 @@ struct Answer { closest: Hit, blocked: u32, padding: u32 }
 fn answer(ray: Ray) -> Answer {
     var closest = closest_hit(ray);
     let any = any_hit(ray);
-    closest.gave_up |= any.gave_up;
+    // Not one, but both of them.
+    closest.gave_up += any.gave_up;
     return Answer(closest, u32(any.distance >= 0.0), 0u);
 }
 ";
@@ -96,17 +97,21 @@ impl World {
     }
 
     fn ask(&mut self, rays: &[Ray]) -> Vec<Answer> {
+        let answers = self.try_to_ask(rays);
+        assert!(answers.iter().all(|answer| answer.gave_up == 0));
+        answers
+    }
+
+    fn try_to_ask(&mut self, rays: &[Ray]) -> Vec<Answer> {
         let (enables, functions) = self.search.shader();
         let bound = self.tracer.bind_group(&self.gpu);
-        let answers: Vec<Answer> = ask(
+        ask(
             &self.gpu,
             &[enables, RAY_SHADER, functions, ANSWER],
             &[(self.search.layout(), &bound)],
             |encoder| self.tracer.record_changes(encoder),
             rays,
-        );
-        assert!(answers.iter().all(|answer| answer.gave_up == 0));
-        answers
+        )
     }
 }
 
@@ -220,6 +225,32 @@ fn nine_rays_with_known_answers() {
         expect_hit(answers[6], 1, half_diagonal);
         expect_hit(answers[7], 1, 1.8 - half_diagonal);
         expect_hit(answers[8], 0, 1.0);
+    }
+}
+
+/// Nobody knows what the card's hardware does with such rays, so they never get there.
+#[test]
+fn rays_that_lead_nowhere_are_not_searched() {
+    let sound = ray(Vec3::Z, -Vec3::Z);
+    let mut rays = vec![ray(Vec3::Z, Vec3::ZERO)];
+    for wrong in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for axis in Vec3::AXES {
+            rays.push(ray(wrong * axis, -Vec3::Z));
+            rays.push(ray(Vec3::Z, wrong * axis));
+        }
+        let t_min = wrong;
+        rays.push(Ray { t_min, ..sound });
+        let t_max = wrong;
+        rays.push(Ray { t_max, ..sound });
+    }
+    for search in searches() {
+        let mut world = World::new(search, &[card()]);
+        world.place(&[(0, Affine3A::IDENTITY)]);
+        expect_hit(world.ask(&[sound])[0], 0, 1.0);
+        for (ray, answer) in rays.iter().zip(world.try_to_ask(&rays)) {
+            assert_eq!(answer.gave_up, 2, "{search:?} {ray:?}");
+            expect_nothing(answer);
+        }
     }
 }
 

@@ -72,15 +72,22 @@ fn cameras_need_numbers_but_no_ends() {
             ..SHOT.camera()
         };
         let nowhere = DAffine3::from_translation(dvec3(f64::NAN, 0.0, 0.0));
+        let flat = DAffine3::from_scale(dvec3(1.0, 1.0, 0.0));
+        let window = |edge| Camera {
+            window_low: vec2(edge, 0.0),
+            ..sound
+        };
         for broken in [
             Camera {
                 to_world: nowhere,
                 ..sound
             },
             Camera {
-                window_low: vec2(f32::INFINITY, 0.0),
+                to_world: flat,
                 ..sound
             },
+            window(f32::INFINITY),
+            window(-1e13),
             Camera {
                 near: f32::NAN,
                 ..sound

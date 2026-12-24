@@ -9,6 +9,7 @@ mod filter;
 mod gpu;
 mod live;
 mod picture;
+mod range;
 mod renderer;
 mod scene;
 mod trace;

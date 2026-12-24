@@ -3,8 +3,6 @@ use std::sync::{Arc, OnceLock};
 
 use bytemuck::AnyBitPattern;
 
-use crate::Error;
-
 use super::Gpu;
 
 /// A small value on its way from the graphics card to the processor.
@@ -14,6 +12,10 @@ pub(crate) struct Letter<T> {
     arrived: Arc<OnceLock<bool>>,
     content: PhantomData<T>,
 }
+
+/// The letter will never arrive.
+#[derive(Debug)]
+pub(crate) struct Lost;
 
 impl<T: AnyBitPattern> Letter<T> {
     /// Copies the start of `from` at this point of `encoder`, once it is submitted.
@@ -41,15 +43,12 @@ impl<T: AnyBitPattern> Letter<T> {
 
     /// The value, or `None` while it is still on its way. It can only arrive while the
     /// device is polled.
-    pub fn open(&self) -> Result<Option<T>, Error> {
+    pub fn open(&self) -> Result<Option<T>, Lost> {
         match self.arrived.get() {
             None => Ok(None),
-            Some(false) => Err(Error::LostWork),
+            Some(false) => Err(Lost),
             Some(true) => {
-                let bytes = self
-                    .readable
-                    .get_mapped_range(..)
-                    .map_err(|_| Error::LostWork)?;
+                let bytes = self.readable.get_mapped_range(..).map_err(|_| Lost)?;
                 Ok(Some(bytemuck::pod_read_unaligned(&bytes)))
             }
         }
