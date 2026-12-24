@@ -32,6 +32,7 @@ For a sheet:
 For a drawing:
   --seed NUMBER              other random numbers (0)
   --artist                   Blender's usual settings instead of exact ones
+  --draft                    EEVEE, Blender's fast renderer, instead of Cycles
 ";
 
 fn main() -> ExitCode {
@@ -65,6 +66,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Long("value") => value = Some(arguments.value()?.parse()?),
             Long("seed") => seed = arguments.value()?.parse()?,
             Long("artist") => look = Look::Artist,
+            Long("draft") => look = Look::Draft,
             Long("help") | Short('h') => {
                 print!("{HELP}");
                 return Ok(());

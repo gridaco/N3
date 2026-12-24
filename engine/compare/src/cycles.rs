@@ -133,7 +133,7 @@ impl How {
             seed,
             look,
             filter: Filter::BlackmanHarris,
-            lights_in_view: true,
+            lights_in_view: look != Look::Draft,
         }
     }
 }
@@ -145,6 +145,9 @@ pub enum Look {
     Fair,
     /// Blender's usual settings: noise removed, very bright light cut, few bounces.
     Artist,
+    /// Not Cycles but EEVEE, Blender's fast renderer. It guesses light instead of
+    /// following it, and it would count a light twice that the camera sees.
+    Draft,
 }
 
 /// How the light around a pixel's middle is weighed.
@@ -300,12 +303,13 @@ impl Cycles {
         let key = &hex(&Sha256::digest(&request))[..16];
         let folder = self.cache.join(format!("cycles/{}-{key}", view.name));
         if !folder.exists() {
-            let look = match how.look {
-                Look::Fair => "",
-                Look::Artist => ", Blender's usual settings",
+            let (who, look) = match how.look {
+                Look::Fair => ("Cycles", ""),
+                Look::Artist => ("Cycles", ", Blender's usual settings"),
+                Look::Draft => ("EEVEE", ""),
             };
             (self.on_wait)(&format!(
-                "Cycles draws {}: {} samples, seed {}{look} ...",
+                "{who} draws {}: {} samples, seed {}{look} ...",
                 view.name, view.samples, how.seed
             ));
             let unfinished = self.run_blender(&request, &folder)?;

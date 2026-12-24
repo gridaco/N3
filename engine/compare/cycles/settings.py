@@ -1,4 +1,5 @@
-"""How Cycles draws: without the shortcuts that bend the light, or the way an artist finds it."""
+"""How the picture is drawn: by Cycles without the shortcuts that bend the light, by Cycles the way an artist finds it, or by
+Blender's fast renderer."""
 
 import bpy
 
@@ -21,6 +22,15 @@ def fair(samples, seed, bounces, pixel_filter):
 def artist(samples, seed, pixel_filter):
     """Blender's defaults: noise is removed, rare bright light is clamped, and light stops after a few bounces."""
     common(samples, seed, pixel_filter)
+
+
+def draft(samples):
+    """EEVEE, which guesses light instead of following it, set up for its best look. Artists work with it while Cycles is
+    too slow. It has no choice of random numbers."""
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.eevee.taa_render_samples = samples
+    scene.eevee.use_raytracing = True  # reflections, and light from one surface to the next
 
 
 def common(samples, seed, pixel_filter):

@@ -2,9 +2,9 @@
 
     Blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 1 -P draw.py -- request.json folder
 
-The request holds "scene", "frame", "camera", "size", "samples", "seed", "look" ("fair" or
-"artist"), "bounces" (for the fair look), "filter" ("blackman-harris" or "box") and
-"lights_in_view". The folder gets `picture.exr` and `picture.json`; see `output.py`.
+The request holds "scene", "frame", "camera", "size", "samples", "seed", "look" ("fair",
+"artist" or "draft"), "bounces" (for the fair look), "filter" ("blackman-harris" or "box")
+and "lights_in_view". The folder gets `picture.exr` and `picture.json`; see `output.py`.
 """
 
 import json
@@ -27,8 +27,10 @@ def draw(request, folder):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if request["look"] == "fair":
         settings.fair(request["samples"], request["seed"], request["bounces"], request["filter"])
-    else:
+    elif request["look"] == "artist":
         settings.artist(request["samples"], request["seed"], request["filter"])
+    else:
+        settings.draft(request["samples"])
     scene = Scene(request["scene"], request["frame"], request["lights_in_view"])
     scene.read()
     exposure = camera.add(scene, scene.stage.GetPrimAtPath(request["camera"]), request["size"])
