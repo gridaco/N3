@@ -812,10 +812,13 @@ dependencies = [
  "bytemuck",
  "cxx",
  "cxx-build",
+ "exr",
  "glam",
  "lexopt",
  "n3-render",
+ "pollster",
  "thiserror",
+ "wgpu",
 ]
 
 [[package]]
