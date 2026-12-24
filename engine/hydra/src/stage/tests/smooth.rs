@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::scene::{Shape, Values};
+use crate::testing::distance;
 
 /// A cube from -1 to 1, with something more about it. Its last four points are the top.
 fn cube(more: &str) -> String {
@@ -174,4 +175,39 @@ fn what_cannot_be_smoothed_says_why() {
     assert_eq!(scene.objects, []);
     let expected = "Its face 6 is a hole, but it has only 6. It is left out.";
     assert_eq!(missing(&scene), [("/Stone".into(), expected.into())]);
+}
+
+#[test]
+fn rocks_are_like_their_twins_in_the_museum() {
+    // Three cages with different rules, one of them with a sharp corner and a sharp ridge. Next
+    // to each stands its smooth surface, which another program has worked out.
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/usd/museum/geometry/meshes/subdivision/subdivision.usda"
+    );
+    let scene = Stage::open(file).unwrap().read().unwrap();
+    let rock = |path: String| {
+        let all = objects(&scene);
+        let (_, object) = all.iter().find(|(found, _)| *found == path).unwrap();
+        let shape = &scene.shapes[object.shape as usize];
+        let points = shape.points.iter();
+        let points = points.map(|p| object.to_world.transform_point3(p.as_dvec3()).as_vec3());
+        (
+            points.collect::<Vec<_>>(),
+            &shape.triangles,
+            box_of(&scene, object),
+        )
+    };
+    for (piece, aside) in [("CatmullClark", 0.94), ("Loop", 0.52), ("Bilinear", 0.52)] {
+        let (points, triangles, _) = rock(format!("/subdivision/Pieces/{piece}/Live/Body/Rock"));
+        let (twin, _, [low, high]) = rock(format!("/subdivision/Pieces/{piece}/Reference/Rock"));
+        let size = low.distance(high) as f32;
+        for point in twin.iter().step_by(17) {
+            let point = point - vec3(aside, 0.04, 0.0);
+            let triangles = triangles.iter();
+            let distances = triangles.map(|t| distance(point, t.map(|i| points[i as usize])));
+            let off = distances.reduce(f32::min).unwrap();
+            assert!(off < size / 4000.0, "{piece}: {off} at {point}");
+        }
+    }
 }

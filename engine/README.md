@@ -19,7 +19,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - **Materials.** Metal, plastic, glass, coats and cloth, as [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/)
   describes them, with textures, patterns, fine relief and holes.
 - **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
-  changes while it draws: meshes, copies, cameras, lamps, and what moves over time.
+  changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, copies,
+  cameras, lamps, and what moves over time.
 - **Live pictures.** While something moves, the picture has half the width and height. As soon as
   it stands still, it becomes sharp.
 - **The viewer.** Look around, select things, move them and undo it. The file is never changed.
@@ -30,7 +31,7 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 
 - Materials and skies from USD files. The renderer knows them, but the reader only hands over
   plain colors so far.
-- Smooth surfaces from coarse meshes, curves, points and volumes.
+- Curves, points and volumes.
 - Noise removal. Until then a picture needs some seconds to look clean.
 - Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet.
 

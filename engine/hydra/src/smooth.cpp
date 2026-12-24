@@ -30,8 +30,10 @@ using Surfaces = Bfr::RefinerSurfaceFactory<>;
 
 // Where many faces or few meet in a point, the surface is made of ever smaller pieces.
 // OpenSubdiv stops after so many halvings and closes the gap with a piece that is nearly
-// right. With fewer than two to this power cuts, no point is on it. Only the normal in the
-// middle is, and with four halvings it is off by less than a tenth of a degree.
+// right. With fewer than two to this power cuts, no point is on it. Only the one in the middle
+// is. With four halvings, its normal is off by less than a tenth of a degree. Its place is
+// exact, except where a single sharp edge ends: there it can be off by a thousandth of the
+// size of the faces around it.
 constexpr int LEAST_HALVINGS = 4;
 
 // No edge is cut more often. A cage would have to be all bends to want that.
