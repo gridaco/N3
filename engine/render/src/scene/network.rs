@@ -72,6 +72,10 @@ pub enum Step {
         normal: Wire,
         tangent: Wire,
     },
+    /// Takes a direction along the surface from the shape's own space to the world, turned and
+    /// stretched like the object: a tangent of the shape, for [`Setting::Tangent`]. MaterialX
+    /// calls this `transformvector`.
+    ToWorld(Wire),
     /// `from` where `share` is 0, and `to` where it is 1.
     Mix {
         from: Wire,
@@ -227,7 +231,8 @@ pub enum Setting {
     /// The normal of everything below the coat, in the world, pointing outside.
     Normal,
     CoatNormal,
-    /// The direction in which a brushed surface was brushed, in the world.
+    /// The direction in which a brushed surface was brushed, in the world. [`Step::ToWorld`]
+    /// takes it there from the shape.
     Tangent,
 }
 
@@ -268,7 +273,9 @@ impl Step {
                 diminish,
                 ..
             } => vec![place, lacunarity, diminish],
-            Self::Pick(a, _) | Self::Transform(a, _) | Self::Unary(_, a) => vec![a],
+            Self::ToWorld(a) | Self::Pick(a, _) | Self::Transform(a, _) | Self::Unary(_, a) => {
+                vec![a]
+            }
             Self::Binary(_, a, b) => vec![a, b],
         }
     }
@@ -309,6 +316,7 @@ impl Step {
             Self::Combine(_) => [10, 0, 0],
             Self::Transform(..) => [11, 0, 0],
             Self::Noise { octaves, .. } => [12, *octaves, 0],
+            Self::ToWorld(_) => [13, 0, 0],
             Self::Unary(unary, _) => [32 + *unary as u32, 0, 0],
             Self::Binary(binary, ..) => [64 + *binary as u32, 0, 0],
         }

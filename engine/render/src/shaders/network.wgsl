@@ -29,6 +29,7 @@ const STEP_PICK = 9u;
 const STEP_COMBINE = 10u;
 const STEP_TRANSFORM = 11u;
 const STEP_NOISE = 12u;
+const STEP_TO_WORLD = 13u;
 
 // The steps with one input, in the order of `Unary`.
 const STEP_ABSOLUTE = 32u;
@@ -122,6 +123,10 @@ fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Loo
             }
             case STEP_NOISE: {
                 result = vec4f(fractal_noise(a.xyz, small, b.x, c.x));
+            }
+            case STEP_TO_WORLD: {
+                let to_world = objects[surface.object].to_world;
+                result = vec4f(dot(to_world[0].xyz, a.xyz), dot(to_world[1].xyz, a.xyz), dot(to_world[2].xyz, a.xyz), 1.0);
             }
             default: {
                 if (step.x & 0xffu) < STEP_ADD {

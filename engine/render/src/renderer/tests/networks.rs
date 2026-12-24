@@ -503,18 +503,25 @@ fn places_and_normals_follow_the_object() {
     let renderer = renderer(RaySearch::Software);
     let mut scene = renderer.new_scene().unwrap();
     let shape = scene.add_shape(&shape).unwrap();
-    let steps: [fn(&mut Network) -> Wire; 5] = [
+    fn tangents_of(network: &mut Network) -> Wire {
+        network.add(Step::Named {
+            name: "tangents".into(),
+            otherwise: Vec4::ZERO,
+        })
+    }
+    let steps: [fn(&mut Network) -> Wire; 6] = [
         |network| network.add(Step::Position(Space::Shape)),
         |network| network.add(Step::Position(Space::World)),
         |network| network.add(Step::Normal(Space::Shape)),
         |network| network.add(Step::Normal(Space::World)),
         |network| {
             let normal = network.add(Step::color(vec3(0.3, -0.5, 0.8)));
-            let tangent = network.add(Step::Named {
-                name: "tangents".into(),
-                otherwise: Vec4::ZERO,
-            });
+            let tangent = tangents_of(network);
             network.add(Step::Bend { normal, tangent })
+        },
+        |network| {
+            let tangent = tangents_of(network);
+            network.add(Step::ToWorld(tangent))
         },
     ];
     let weights = [0.5, 0.2, 0.3];
@@ -535,6 +542,7 @@ fn places_and_normals_follow_the_object() {
         normal.normalize(),
         (to_world_normal * normal).normalize(),
         (to_world_normal * bent).normalize(),
+        to_world.matrix3 * tangent,
     ];
     let outside = (to_world_normal * DVec3::Y).normalize();
     let mut places = Vec::new();
