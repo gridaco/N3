@@ -108,11 +108,17 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     }
     may_do(WORK / 2u, WORK);
     let surface = surface_at(ray, hit);
-    let viewer = -normalize(ray.direction);
+    // Never quite along the surface, where rounding would decide what is in front of it.
+    let back = -normalize(ray.direction);
+    let viewer = normalize(back + max(1e-3 - dot(back, surface.facing), 0.0) * surface.facing);
     var look = look_at(surface);
-    look.normal = in_view_of(viewer, look.normal);
-    look.coat_normal = in_view_of(viewer, look.coat_normal);
-    let scattering = scattering_at(surface, look, viewer, (*path).carries);
+    let matte_normal = look.normal;
+    // Matte things, the first kind, mirror nothing.
+    if KIND != 0u {
+        look.normal = lifted(look.normal, viewer, surface.facing);
+        look.coat_normal = lifted(look.coat_normal, viewer, surface.facing);
+    }
+    let scattering = scattering_at(surface, look, matte_normal, viewer, (*path).carries);
     (*path).carries *= left_after(surface, look, scattering, hit.distance * length(ray.direction));
     (*path).found += (*path).carries * scattering.glow;
     // The last stretch only picks up light.
@@ -150,17 +156,26 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     return true;
 }
 
-// Smooth normals and normal maps can lean so far that the viewer would be behind the
-// surface. The normal then turns back until it is in view again. Only matte things, the first
-// kind, look the same from everywhere.
-const LEAST_IN_VIEW = 1e-3;
-
-fn in_view_of(viewer: vec3f, normal: vec3f) -> vec3f {
-    let in_view = dot(normal, viewer);
-    if in_view >= LEAST_IN_VIEW || KIND == 0u {
+// Smooth normals and bumps can lean so far that the surface would mirror what is below it, and
+// from there no light can come. The normal then turns towards the upright one, just until what
+// is mirrored is a little above the surface. That is the rule of Cycles, with its numbers, in
+// `ensure_valid_specular_reflection`.
+fn lifted(given: vec3f, viewer: vec3f, facing: vec3f) -> vec3f {
+    // A mirror is the same from both sides, and some files have normals on the wrong one.
+    let is_behind = dot(given, viewer) < 0.0 && dot(given, facing) < 0.0;
+    let normal = select(given, -given, is_behind);
+    let height = dot(viewer, facing);
+    // From a flat angle, even a flat mirror shows what is hardly above it.
+    let least = min(0.9 * height, 0.01);
+    if dot(reflect(-viewer, normal), facing) >= least {
         return normal;
     }
-    return normalize(normal + (LEAST_IN_VIEW - in_view) * viewer);
+    // In the plane of both normals, the view and what is mirrored are equally long, and the
+    // new normal is half way between them.
+    let across = normalize(normal - dot(normal, facing) * facing);
+    let seen = dot(viewer, across);
+    let mirrored = sqrt(seen * seen + height * height - least * least);
+    return normalize((seen + mirrored) * across + (height + least) * facing);
 }
 
 // Where light goes on after a surface.
@@ -175,7 +190,9 @@ struct Scattered {
 // The smooth normal and the triangle itself have to agree on which side a direction is.
 // Otherwise light would leak through at the edges of what looks round. A coat can have a normal
 // of its own: what is above either of them comes from there, and only what is below both has
-// gone through.
+// gone through. The matte part has one as well, and `layers.wgsl` looks after that. It leans
+// the same way as the lifted one, but further. Whatever is above it and the triangle is above
+// the lifted one, too. Only if it is on the wrong side, the matte part gets no light.
 fn can_go(surface: Surface, look: Look, direction: vec3f) -> bool {
     var above = dot(direction, look.normal);
     if look.settings.coat_weight > 0.0 {

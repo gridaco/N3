@@ -10,11 +10,11 @@ struct Scattering {
 }
 
 // Prepares the questions below, for one place and one direction of view.
-fn scattering_at(surface: Surface, look: Look, view: vec3f, carries: vec3f) -> Scattering {
+fn scattering_at(surface: Surface, look: Look, matte_normal: vec3f, view: vec3f, carries: vec3f) -> Scattering {
     let settings = look.settings;
     let color = saturate(settings.base_weight) * saturate(settings.base_color);
     let glow = max(settings.emission_luminance * settings.emission_color, vec3f(0.0));
-    return Scattering(glow, look.normal, color);
+    return Scattering(glow, matte_normal, color);
 }
 
 // What is left of light that has come this far through the inside of something.

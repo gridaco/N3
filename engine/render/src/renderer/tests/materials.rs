@@ -128,7 +128,7 @@ fn answer(q: Question) -> Answer {
     surface.facing = vec3f(0.0, surface.side, 0.0);
     surface.normal = surface.facing;
     let look = Look(q.settings, surface.normal, surface.normal, vec3f(0.0));
-    let scattering = scattering_at(surface, look, q.view, vec3f(1.0));
+    let scattering = scattering_at(surface, look, surface.normal, q.view, vec3f(1.0));
     var sum: Answer;
     for (var i = 0u; i < COUNT; i++) {
         let dice = Dice(q.first + i, q.seed);
