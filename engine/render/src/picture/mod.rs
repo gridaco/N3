@@ -263,6 +263,11 @@ impl Picture {
         self.has_begun() && self.samples() == 0
     }
 
+    /// Whether the samples belong to this version of the scene.
+    pub(crate) fn draws(&self, scene_version: u64) -> bool {
+        self.scene == Some(scene_version)
+    }
+
     /// Whether every pixel shows this state of the world.
     pub(crate) fn shows(&self, (camera, scene_version): (Camera, u64)) -> bool {
         self.samples() > 0 && self.camera == camera && self.scene == Some(scene_version)

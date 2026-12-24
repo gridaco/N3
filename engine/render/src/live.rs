@@ -91,7 +91,9 @@ impl LivePicture {
             }
             return renderer.advance(scene, &mut self.full, budget);
         }
-        if !self.quick.is_underway() {
+        // What is half drawn is finished, unless the world has changed. Then it starts over
+        // anyway, and must not show the new world through an old camera.
+        if !self.quick.is_underway() || !self.quick.draws(scene.version()) {
             self.quick.set_camera(self.camera);
         }
         renderer.advance(scene, &mut self.quick, budget)
@@ -180,6 +182,65 @@ mod tests {
         let is_new = |best: &Picture| best.read_color().unwrap()[0] == Vec3::X;
         draw_until((&mut renderer, &mut scene, &mut live), is_new);
         assert_eq!(live.best().unwrap().size(), SIZE / 2);
+    }
+
+    /// Somebody walks and the camera walks along. Some steps come while the picture of the one
+    /// before is still being drawn.
+    #[test]
+    fn a_camera_stays_with_what_it_follows() {
+        let (mut renderer, mut scene, mut live) = open();
+        live.set_camera(camera(1));
+        let mut shown = Vec::new();
+        for call in 1..=100 {
+            if call % 9 == 0 || call % 9 == 2 {
+                live.set_camera(camera(call));
+                scene.set_sky(Sky::even(Vec3::splat(call as f32))).unwrap();
+            }
+            // One slice for each call, and a picture needs five.
+            live.advance(&mut renderer, &mut scene, Duration::from_nanos(1))
+                .unwrap();
+            next_frame();
+            if let Some(best) = live.best() {
+                let world = best.read_color().unwrap()[0].x;
+                shown.push((world, best.camera().to_world.translation.x as f32));
+            }
+        }
+        assert!(shown.len() > 20, "{shown:?}");
+        assert!(shown.iter().all(|(world, eye)| world == eye), "{shown:?}");
+    }
+
+    #[test]
+    fn a_sharp_picture_takes_over_at_once() {
+        let (mut renderer, mut scene, mut live) = open();
+        // Nobody knows yet how heavy the scene is. Most are light.
+        assert_eq!(live.usual_budget(&scene), SMOOTH);
+        // One slice for each call.
+        let mut advance = |live: &mut LivePicture| {
+            let budget = Duration::from_nanos(1);
+            live.advance(&mut renderer, &mut scene, budget).unwrap();
+        };
+        // News from the card comes a little later than its pictures.
+        for step in 1..=5 {
+            live.set_camera(camera(step));
+            while live
+                .best()
+                .is_none_or(|best| *best.camera() != camera(step))
+            {
+                next_frame();
+                advance(&mut live);
+            }
+        }
+        advance(&mut live);
+        // The sharp picture begins with what the quick one has found out about the scene.
+        let [quick, full] = [&live.quick, &live.full].map(Picture::time_after_a_change);
+        let has_learned = Duration::ZERO < quick && quick <= full;
+        assert!(has_learned, "{quick:?}, {full:?}");
+        // With a single sample it is as good, and larger.
+        while live.best().unwrap().size() != SIZE {
+            next_frame();
+            advance(&mut live);
+        }
+        assert_eq!(live.best().unwrap().samples(), 1);
     }
 
     /// The time for one call is only enough for a fifth of the quick picture, and the
