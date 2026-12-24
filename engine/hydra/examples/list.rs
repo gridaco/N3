@@ -1,0 +1,257 @@
+//! Prints what is in a USD file, the way a renderer gets it. One line for each thing, in
+//! columns with tabs in between.
+//!
+//!     cargo run --release -p n3-hydra --example list -- FILE [--frame N]
+//!
+//! `proof/list_usd.py` prints the same without Hydra and without this crate, and
+//! `proof/compare.py` compares the two.
+
+use std::collections::BTreeSet;
+use std::io::{self, BufWriter, Write};
+use std::process::ExitCode;
+
+use glam::{DAffine3, DVec3, Vec3};
+use n3_hydra::{Projection, Scene, Shape, Stage, Values};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut file = None;
+    let mut frame = None;
+    let mut arguments = lexopt::Parser::from_env();
+    while let Some(argument) = arguments.next()? {
+        match argument {
+            lexopt::Arg::Value(value) if file.is_none() => file = Some(value),
+            lexopt::Arg::Long("frame") => {
+                frame = Some(arguments.value()?.to_string_lossy().parse()?)
+            }
+            _ => return Err(argument.unexpected().into()),
+        }
+    }
+    let mut stage = Stage::open(file.ok_or("Which file? Name one USD file.")?)?;
+    if let Some(frame) = frame {
+        stage.show_frame(frame);
+    }
+    print(&stage.read()?, &mut BufWriter::new(io::stdout().lock()))?;
+    Ok(())
+}
+
+fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
+    writeln!(
+        out,
+        "# object\tpath\ttriangles\tlowest corner\thighest corner\tmirrored\tarea\tvolume\tnormals\tcolors\tmaterial"
+    )?;
+    let facts: Vec<Facts> = scene.shapes.iter().map(Facts::new).collect();
+    for (index, object) in scene.objects.iter().enumerate() {
+        let facts = &facts[object.shape as usize];
+        let [low, high] = world_box(&facts.points, object.to_world);
+        writeln!(
+            out,
+            "object\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            scene.object_path(index),
+            scene.shapes[object.shape as usize].triangles.len(),
+            numbers(low),
+            numbers(high),
+            object.mirrored,
+            number(facts.area),
+            number(facts.volume),
+            facts.normals,
+            object
+                .color
+                .map_or_else(|| facts.colors.clone(), everywhere),
+            object
+                .material
+                .map_or("-", |material| &scene.materials[material as usize]),
+        )?;
+    }
+
+    writeln!(
+        out,
+        "# rectangle\tpath\tcenter\tright\tup\tradiance\tseen by camera"
+    )?;
+    for light in &scene.rect_lights {
+        let [right, up, radiance] =
+            [light.right, light.up, light.radiance].map(|v| numbers(v.as_dvec3()));
+        writeln!(
+            out,
+            "rectangle\t{}\t{}\t{right}\t{up}\t{radiance}\t{}",
+            light.path,
+            numbers(light.center),
+            light.seen_by_camera
+        )?;
+    }
+    writeln!(
+        out,
+        "# dome\tpath\tX axis\tY axis\tradiance\tseen by camera"
+    )?;
+    for dome in &scene.dome_lights {
+        let [x, y] = [dome.to_world.matrix3.x_axis, dome.to_world.matrix3.y_axis]
+            .map(|axis| numbers(axis.normalize()));
+        writeln!(
+            out,
+            "dome\t{}\t{x}\t{y}\t{}\t{}",
+            dome.path,
+            numbers(dome.radiance.as_dvec3()),
+            dome.seen_by_camera
+        )?;
+    }
+    writeln!(
+        out,
+        "# camera\tpath\tcenter\tX axis\tY axis\tprojection\tlower left\tupper right\tnear\tfar\texposure"
+    )?;
+    for camera in &scene.cameras {
+        let [x, y] = [
+            camera.to_world.matrix3.x_axis,
+            camera.to_world.matrix3.y_axis,
+        ]
+        .map(numbers);
+        let [low, high] = [camera.window_low, camera.window_high]
+            .map(|v| format!("{} {}", number(v.x.into()), number(v.y.into())));
+        let projection = match camera.projection {
+            Projection::Perspective => "perspective",
+            Projection::Orthographic => "orthographic",
+        };
+        let [near, far, exposure] =
+            [camera.near, camera.far, camera.exposure].map(|v| number(v.into()));
+        let center = numbers(camera.to_world.translation);
+        writeln!(
+            out,
+            "camera\t{}\t{center}\t{x}\t{y}\t{projection}\t{low}\t{high}\t{near}\t{far}\t{exposure}",
+            camera.path
+        )?;
+    }
+    writeln!(out, "# picture\tsettings\tcamera\twidth\theight")?;
+    if let Some(settings) = &scene.settings {
+        let camera = settings
+            .camera
+            .map_or("-", |camera| &scene.cameras[camera].path);
+        writeln!(
+            out,
+            "picture\t{}\t{camera}\t{}\t{}",
+            settings.path, settings.picture.x, settings.picture.y
+        )?;
+    }
+    writeln!(out, "# missing\tpath\twhat")?;
+    for missing in &scene.missing {
+        writeln!(
+            out,
+            "missing\t{}\t{}",
+            missing.path,
+            missing.what.replace(['\n', '\t'], " ")
+        )?;
+    }
+    out.flush()
+}
+
+/// What can be said about a shape without knowing how its polygons were cut.
+struct Facts {
+    /// Only the points that its triangles use.
+    points: Vec<DVec3>,
+    /// In the shape's own unit.
+    area: f64,
+    /// How much it encloses in its own unit. Positive when the outside is outside. For an
+    /// open surface, what lies between it and the middle of its box.
+    volume: f64,
+    normals: String,
+    colors: String,
+}
+
+impl Facts {
+    fn new(shape: &Shape) -> Self {
+        let used: BTreeSet<u32> = shape.triangles.iter().flatten().copied().collect();
+        let points: Vec<DVec3> = used
+            .iter()
+            .map(|&point| shape.points[point as usize].as_dvec3())
+            .collect();
+        let [low, high] = world_box(&points, DAffine3::IDENTITY);
+        let middle = (low + high) / 2.0;
+        let (mut area, mut volume) = (0.0, 0.0);
+        for triangle in &shape.triangles {
+            let [a, b, c] = triangle.map(|point| shape.points[point as usize].as_dvec3() - middle);
+            let across = (b - a).cross(c - a);
+            area += across.length() / 2.0;
+            volume += across.dot(a) / 6.0;
+        }
+        // Points as seen from the middle, at most one away from it.
+        let largest = (high - middle).max_element();
+        let place = |point: u32| (shape.points[point as usize].as_dvec3() - middle) / largest;
+        let [normals, colors] =
+            [&shape.normals, &shape.colors].map(|values| summary(&shape.triangles, values, place));
+        Self {
+            area,
+            volume,
+            normals,
+            colors,
+            points,
+        }
+    }
+}
+
+/// Sums up which values belong to which points. A value counts once for each point that
+/// has it, however many triangles meet there.
+fn summary(
+    triangles: &[[u32; 3]],
+    values: &Option<Values>,
+    place: impl Fn(u32) -> DVec3,
+) -> String {
+    let mut pairs = BTreeSet::new();
+    for (index, triangle) in triangles.iter().enumerate() {
+        for (corner, &point) in triangle.iter().enumerate() {
+            let value = match values {
+                None => return "-".into(),
+                Some(Values::Everywhere(value)) => return everywhere(*value),
+                Some(Values::Triangles(values)) => values[index],
+                Some(Values::Points(values)) => values[point as usize],
+                Some(Values::Corners(values)) => values[index][corner],
+            };
+            pairs.insert((point, value.to_array().map(f32::to_bits)));
+        }
+    }
+    let (mut sum, mut twist) = (DVec3::ZERO, DVec3::ZERO);
+    for &(point, value) in &pairs {
+        let value = Vec3::from_array(value.map(f32::from_bits)).as_dvec3();
+        sum += value;
+        twist += place(point).cross(value);
+    }
+    format!("{} {} {}", pairs.len(), numbers(sum), numbers(twist))
+}
+
+fn everywhere(value: Vec3) -> String {
+    format!("all {}", numbers(value.as_dvec3()))
+}
+
+fn world_box(points: &[DVec3], to_world: DAffine3) -> [DVec3; 2] {
+    points
+        .iter()
+        .map(|&point| to_world.transform_point3(point))
+        .fold(
+            [DVec3::INFINITY, DVec3::NEG_INFINITY],
+            |[low, high], point| [low.min(point), high.max(point)],
+        )
+}
+
+fn numbers(vector: DVec3) -> String {
+    vector.to_array().map(number).join(" ")
+}
+
+/// Nine digits, which is more than single precision has.
+fn number(value: f64) -> String {
+    if value.abs() < 1e-12 {
+        return "0".into();
+    }
+    let decimals = (8 - value.abs().log10().floor() as i32).max(0) as usize;
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').into()
+    } else {
+        text
+    }
+}

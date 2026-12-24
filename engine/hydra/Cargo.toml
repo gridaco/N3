@@ -1,0 +1,21 @@
+[package]
+name = "n3-hydra"
+description = "Reads a Hydra scene, from a USD file or a live host, and hands it to the renderer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cxx.workspace = true
+glam.workspace = true
+n3-render = { path = "../render" }
+thiserror.workspace = true
+
+[dev-dependencies]
+lexopt.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true

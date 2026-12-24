@@ -1,0 +1,177 @@
+#usda 1.0
+(
+    doc = "Shapes whose faces, values, axes or color spaces are out of the ordinary."
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+def "Render"
+{
+    def RenderSettings "Settings"
+    {
+        uniform token aspectRatioConformPolicy = "cropAperture"
+        rel camera = </Nowhere>
+        uniform token[] includedPurposes = ["default", "proxy"]
+        uniform float pixelAspectRatio = 2
+        uniform token renderingColorSpace = "lin_ap1_scene"
+        uniform int2 resolution = (320, 200)
+    }
+}
+
+# Colors in here are ACEScg unless they say something else.
+def Xform "A" (
+    prepend apiSchemas = ["ColorSpaceAPI"]
+)
+{
+    uniform token colorSpace:name = "lin_ap1_scene"
+
+    # A concave face, a hole and another face, all turned around, with values at the
+    # corners that come from a list. One normal has no direction.
+    def Mesh "Turned"
+    {
+        uniform token orientation = "leftHanded"
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [6, 3, 5]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 0, 1, 6, 1, 2, 3, 4, 6]
+        int[] holeIndices = [1]
+        point3f[] points = [(0, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0), (1, 2, 0), (0, 2, 0), (3, 3, 0)]
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:displayColor:indices = [0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1]
+        normal3f[] primvars:normals = [(0, 0, 2), (0, 0, 0), (0, 3, 4)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:normals:indices = [0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1]
+    }
+
+    # Two bent quads. The second is concave, so it is cut the other way.
+    def Mesh "PerFace"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 1, 2, 3, 0]
+        normal3f[] normals = [(0, 0, 1), (0, 1, 0)] (
+            interpolation = "uniform"
+        )
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0.1, 0.1, 0.3), (0, 2, 0)]
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+            colorSpace = "srgb_rec709_scene"
+            interpolation = "uniform"
+        )
+    }
+
+    def Mesh "WrongCounts"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        normal3f[] normals = [(0, 0, 1), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 2, 0)]
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+    }
+
+    def Mesh "PointThatIsNotThere"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 5]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 2, 0)]
+    }
+
+    def Sphere "Striped"
+    {
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+    }
+
+    def Capsule "NoSide"
+    {
+        double height = 0
+    }
+
+    def Capsule_1 "Drop"
+    {
+        uniform token axis = "X"
+        double height = 2
+        double radiusBottom = 0.9
+        double radiusTop = 0.3
+    }
+
+    def Cylinder_1 "Bucket"
+    {
+        uniform token axis = "Y"
+        double height = 2
+        double radiusBottom = 0.3
+        double radiusTop = 0.9
+    }
+
+    def Plane "WallX"
+    {
+        uniform token axis = "X"
+        double length = 5
+        double width = 3
+    }
+
+    def Plane "WallY"
+    {
+        uniform token axis = "Y"
+        double length = 5
+        double width = 3
+    }
+
+    def Xform "FarAway"
+    {
+        double3 xformOp:translate = (100, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cube "BackAgain"
+        {
+            double3 xformOp:translate = (0, 7, 0)
+            uniform token[] xformOpOrder = ["!resetXformStack!", "xformOp:translate"]
+        }
+    }
+
+    # Three without anything to see, and a cylinder that is still a disc.
+    def Sphere "Dot"
+    {
+        double radius = 0
+    }
+
+    def Cube "Speck"
+    {
+        double size = 0
+    }
+
+    def Plane "Line"
+    {
+        double width = 0
+    }
+
+    def Cylinder "Coin"
+    {
+        double height = 0
+    }
+
+    # A ball cannot be red everywhere and green everywhere.
+    def Sphere "TwoColors"
+    {
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)]
+    }
+
+    def Cube "NoColors"
+    {
+        color3f[] primvars:displayColor = []
+    }
+
+    # Its axes are not at right angles.
+    def Cube "Skewed"
+    {
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0.5, 1, 0, 0), (0, 0.25, 2, 0), (3, 2, 1, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

@@ -1,0 +1,683 @@
+//! Whole scenes, read the way a program would. The numbers are worked out by hand.
+
+use glam::{DVec3, UVec2, Vec3, dvec3, vec2, vec3};
+
+use super::*;
+use crate::scene::{Object, Projection, Values};
+
+/// Reads a scene that is written down in a test.
+fn read_text(name: &str, text: &str) -> Scene {
+    open_text(name, text).read().unwrap()
+}
+
+fn open_text(name: &str, text: &str) -> Stage {
+    try_to_open_text(name, text).unwrap()
+}
+
+fn try_to_open_text(name: &str, text: &str) -> Result<Stage, Error> {
+    let path = std::env::temp_dir().join(format!("n3-hydra-{}-{name}.usda", std::process::id()));
+    std::fs::write(&path, format!("#usda 1.0\n{text}")).unwrap();
+    let stage = Stage::open(&path);
+    std::fs::remove_file(&path).unwrap();
+    stage
+}
+
+/// Every object with its path, in alphabetical order.
+fn objects(scene: &Scene) -> Vec<(String, Object)> {
+    let mut found: Vec<_> = scene
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(i, object)| (scene.object_path(i), *object))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn paths(scene: &Scene) -> Vec<String> {
+    objects(scene).into_iter().map(|(path, _)| path).collect()
+}
+
+/// Everything that is missing and why, in alphabetical order.
+fn missing(scene: &Scene) -> Vec<(String, String)> {
+    let mut found: Vec<_> = scene
+        .missing
+        .iter()
+        .map(|missing| (missing.path.clone(), missing.what.clone()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The corners of the box around an object, in the world.
+fn box_of(scene: &Scene, object: &Object) -> [DVec3; 2] {
+    let points = scene.shapes[object.shape as usize]
+        .points
+        .iter()
+        .map(|p| object.to_world.transform_point3(p.as_dvec3()));
+    [
+        points.clone().reduce(DVec3::min).unwrap(),
+        points.reduce(DVec3::max).unwrap(),
+    ]
+}
+
+#[track_caller]
+fn assert_close(found: [DVec3; 2], expected: [DVec3; 2]) {
+    let same = found
+        .iter()
+        .zip(&expected)
+        .all(|(a, b)| a.abs_diff_eq(*b, 1e-6));
+    assert!(same, "{found:?} instead of {expected:?}");
+}
+
+#[test]
+fn the_room() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/usd/n3/room.usda"
+    );
+    let scene = Stage::open(file).unwrap().read().unwrap();
+    assert_eq!(scene.missing, []);
+
+    // A box with sides of 0.6 that is turned by 17 degrees reaches this far from its middle.
+    let (sine, cosine) = 17f64.to_radians().sin_cos();
+    let reach = 0.3 * (sine + cosine);
+    let expected = [
+        (
+            "/Room/ShortBox/Mesh",
+            dvec3(0.6 - reach, 0.0, 0.35 - reach),
+            dvec3(0.6 + reach, 0.6, 0.35 + reach),
+        ),
+        (
+            "/Room/TallBox/Mesh",
+            dvec3(-0.6 - reach, 0.0, -0.35 - reach),
+            dvec3(-0.6 + reach, 1.2, -0.35 + reach),
+        ),
+        (
+            "/Room/Walls/Back",
+            dvec3(-1.8, 0.0, -1.2),
+            dvec3(1.8, 2.0, -1.2),
+        ),
+        (
+            "/Room/Walls/Ceiling",
+            dvec3(-1.8, 2.0, -1.2),
+            dvec3(1.8, 2.0, 1.2),
+        ),
+        (
+            "/Room/Walls/Floor",
+            dvec3(-1.8, 0.0, -1.2),
+            dvec3(1.8, 0.0, 1.2),
+        ),
+        (
+            "/Room/Walls/Left",
+            dvec3(-1.8, 0.0, -1.2),
+            dvec3(-1.8, 2.0, 1.2),
+        ),
+        (
+            "/Room/Walls/Right",
+            dvec3(1.8, 0.0, -1.2),
+            dvec3(1.8, 2.0, 1.2),
+        ),
+    ];
+    let found = objects(&scene);
+    assert_eq!(found.len(), expected.len());
+    for ((path, object), (name, low, high)) in found.iter().zip(expected) {
+        assert_eq!(path, name);
+        assert_close(box_of(&scene, object), [low, high]);
+        let shape = &scene.shapes[object.shape as usize];
+        assert_eq!(
+            shape.triangles.len(),
+            if path.contains("Box") { 12 } else { 2 }
+        );
+        assert_eq!(
+            (object.mirrored, object.material, &shape.normals),
+            (false, None, &None)
+        );
+        let color = if path.ends_with("Left") {
+            vec3(0.6, 0.06, 0.05)
+        } else {
+            Vec3::splat(0.7)
+        };
+        assert_eq!(shape.colors, Some(Values::Everywhere(color)));
+
+        // The walls face the middle of the room, the boxes face away from their own.
+        for triangle in &shape.triangles {
+            let [a, b, c] = triangle.map(|point| {
+                object
+                    .to_world
+                    .transform_point3(shape.points[point as usize].as_dvec3())
+            });
+            let out = if path.contains("Box") {
+                a - (low + high) / 2.0
+            } else {
+                dvec3(0.0, 1.0, 0.0) - a
+            };
+            assert!((b - a).cross(c - a).dot(out) > 0.0, "{path}");
+        }
+    }
+    // Two kinds of walls by color, and one box that is there twice.
+    assert_eq!(scene.shapes.len(), 3);
+
+    let [light] = &scene.rect_lights[..] else {
+        panic!("{:?}", scene.rect_lights)
+    };
+    assert_eq!(
+        (light.path.as_str(), light.seen_by_camera),
+        ("/Room/Light", true)
+    );
+    assert_eq!(
+        (light.center, light.radiance),
+        (dvec3(0.0, 1.99, 0.0), Vec3::splat(16.0))
+    );
+    assert!(light.right.abs_diff_eq(vec3(0.6, 0.0, 0.0), 1e-6));
+    assert!(light.up.abs_diff_eq(vec3(0.0, 0.0, -0.6), 1e-6));
+    assert!(
+        light
+            .up
+            .cross(light.right)
+            .normalize()
+            .abs_diff_eq(Vec3::NEG_Y, 1e-6)
+    );
+    assert_eq!(scene.dome_lights, []);
+
+    let [camera] = &scene.cameras[..] else {
+        panic!("{:?}", scene.cameras)
+    };
+    assert_eq!(
+        (camera.path.as_str(), camera.projection),
+        ("/Room/Camera", Projection::Perspective)
+    );
+    assert_eq!(
+        camera.to_world,
+        glam::DAffine3::from_translation(dvec3(0.0, 1.0, 4.2))
+    );
+    let corner = vec2(0.36, 0.2025) / 2.0 / 0.35;
+    assert!(
+        camera.window_high.abs_diff_eq(corner, 1e-6)
+            && camera.window_low.abs_diff_eq(-corner, 1e-6)
+    );
+    assert_eq!(
+        (camera.near, camera.far, camera.exposure),
+        (0.01, 100.0, 1.0)
+    );
+
+    let settings = scene.settings.unwrap();
+    assert_eq!(
+        (settings.path.as_str(), settings.camera),
+        ("/Render/Settings", Some(0))
+    );
+    assert_eq!(settings.picture, UVec2::new(960, 540));
+}
+
+#[test]
+fn copies_of_copies_are_where_they_belong() {
+    let scene = read_text(
+        "copies",
+        r#"(
+            metersPerUnit = 0.01
+            upAxis = "Z"
+        )
+        def PointInstancer "Street"
+        {
+            rel prototypes = </Street/House>
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(100, 0, 0), (200, 0, 0)]
+            float3[] scales = [(1, 1, 1), (-1, 1, 1)]
+
+            def "House" (
+                instanceable = true
+                references = </Shared>
+            )
+            {
+            }
+        }
+        class "Shared"
+        {
+            def PointInstancer "Windows"
+            {
+                rel prototypes = </Shared/Windows/Pane>
+                int[] protoIndices = [0, 0, 0]
+                point3f[] positions = [(10, 0, 0), (10, 0, 20), (10, 0, 40)]
+                int64[] invisibleIds = [1]
+
+                def Cube "Pane"
+                {
+                }
+            }
+
+            def Xform "Door"
+            {
+                double3 xformOp:translate = (0, 5, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                def Cube "Leaf"
+                {
+                }
+            }
+        }"#,
+    );
+    assert_eq!(scene.missing, []);
+    // In meters with Y up. In the second house, the mirror puts the windows on the other side.
+    let expected = [
+        ("/Street[0]/Door/Leaf", dvec3(1.0, 0.0, -0.05), false),
+        ("/Street[0]/Windows[0]", dvec3(1.1, 0.0, 0.0), false),
+        ("/Street[0]/Windows[2]", dvec3(1.1, 0.4, 0.0), false),
+        ("/Street[1]/Door/Leaf", dvec3(2.0, 0.0, -0.05), true),
+        ("/Street[1]/Windows[0]", dvec3(1.9, 0.0, 0.0), true),
+        ("/Street[1]/Windows[2]", dvec3(1.9, 0.4, 0.0), true),
+    ];
+    let found = objects(&scene);
+    assert_eq!(found.len(), expected.len());
+    for ((path, object), (name, middle, mirrored)) in found.iter().zip(expected) {
+        assert_eq!((path.as_str(), object.mirrored), (name, mirrored));
+        // A cube has sides of two units if nobody says otherwise.
+        assert_close(box_of(&scene, object), [middle - 0.01, middle + 0.01]);
+    }
+    assert_eq!(scene.shapes.len(), 1, "all are the same cube");
+}
+
+#[test]
+fn the_closest_color_wins() {
+    let scene = read_text(
+        "colors",
+        r#"def PointInstancer "Points"
+        {
+            rel prototypes = </Points/Tree>
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+            color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+                interpolation = "vertex"
+            )
+
+            def Xform "Tree"
+            {
+                def Sphere "Crown"
+                {
+                }
+
+                def Cube "Trunk"
+                {
+                    color3f[] primvars:displayColor = [(0, 0, 1)]
+                }
+            }
+        }
+        def Cube "Plain"
+        {
+        }"#,
+    );
+    let found: Vec<_> = objects(&scene)
+        .into_iter()
+        .map(|(path, object)| {
+            (
+                path,
+                object.color,
+                scene.shapes[object.shape as usize].colors.clone(),
+            )
+        })
+        .collect();
+    let blue = Some(Values::Everywhere(Vec3::Z));
+    let expected = [
+        ("/Plain", None, None),
+        ("/Points[0]/Crown", Some(Vec3::X), None),
+        ("/Points[0]/Trunk", None, blue.clone()),
+        ("/Points[1]/Crown", Some(Vec3::Y), None),
+        ("/Points[1]/Trunk", None, blue),
+    ];
+    assert_eq!(
+        found,
+        expected.map(|(path, color, colors)| (path.to_owned(), color, colors))
+    );
+}
+
+#[test]
+fn only_what_is_visible_and_meant_for_pictures_is_read() {
+    let scene = read_text(
+        "purposes",
+        r#"def Xform "Hidden"
+        {
+            token visibility = "invisible"
+            def Cube "Child"
+            {
+            }
+        }
+        def Xform "Proxy"
+        {
+            uniform token purpose = "proxy"
+            def Cube "Child"
+            {
+            }
+            def Cube "Fine"
+            {
+                uniform token purpose = "render"
+            }
+        }
+        def Cube "Guide"
+        {
+            uniform token purpose = "guide"
+        }
+        def Cube "Plain"
+        {
+        }
+        def Cube "Odd"
+        {
+            uniform token purpose = "decoration"
+        }"#,
+    );
+    assert_eq!(paths(&scene), ["/Plain", "/Proxy/Fine"]);
+    let [missing] = &scene.missing[..] else {
+        panic!("{:?}", scene.missing)
+    };
+    assert_eq!(missing.path, "/Odd");
+    assert_eq!(
+        missing.what,
+        "Its purpose `decoration` is unknown to USD. It is left out."
+    );
+}
+
+#[test]
+fn what_is_not_shown_is_listed() {
+    let scene = read_text(
+        "missing",
+        r#"def SphereLight "Bulb"
+        {
+        }
+        def Mesh "Stone" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            rel material:binding = </Gray>
+        }
+        def Material "Gray"
+        {
+        }
+        def Material "Unused"
+        {
+        }
+        def "Broken" (
+            references = @nowhere.usda@
+        )
+        {
+        }
+        def PointInstancer "Points"
+        {
+            rel prototypes = </Points/Prototypes/A>
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+            class "Prototypes"
+            {
+                def Cube "A"
+                {
+                }
+            }
+        }"#,
+    );
+    assert_eq!(paths(&scene), ["/Stone"]);
+    assert_eq!(
+        scene.objects[0]
+            .material
+            .map(|material| scene.materials[material as usize].as_str()),
+        Some("/Gray")
+    );
+    let missing = missing(&scene);
+    let (broken, rest) = missing.split_first().unwrap();
+    assert!(
+        broken.0 == "/Broken" && broken.1.contains("nowhere.usda"),
+        "{broken:?}"
+    );
+    let expected = [
+        ("/Bulb", "It is a `sphereLight`, which is not shown yet."),
+        (
+            "/Gray",
+            "It is a material, which is not shown yet. Shapes have their own color instead.",
+        ),
+        (
+            "/Points",
+            "Hydra has nothing at /Points/Prototypes/A, and skips what is in a `class`. Copies left out: 2.",
+        ),
+        (
+            "/Stone",
+            "It is to be smoothed (`catmullClark`). The cage that controls it is shown.",
+        ),
+    ];
+    assert_eq!(
+        rest,
+        expected.map(|(path, what)| (path.to_owned(), what.to_owned()))
+    );
+}
+
+#[test]
+fn the_frame_can_be_chosen() {
+    let mut stage = open_text(
+        "frames",
+        r#"(
+            metersPerUnit = 1
+            startTimeCode = 2
+        )
+        def Cube "Box"
+        {
+            double3 xformOp:translate.timeSamples = {
+                1: (0, 0, 0),
+                3: (4, 0, 0),
+            }
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }"#,
+    );
+    let middle = |stage: &Stage| stage.read().unwrap().objects[0].to_world.translation;
+    assert_eq!(middle(&stage), dvec3(2.0, 0.0, 0.0));
+    stage.show_frame(3.0);
+    assert_eq!(middle(&stage), dvec3(4.0, 0.0, 0.0));
+}
+
+#[test]
+fn files_that_cannot_be_opened_say_why() {
+    let error = Stage::open("nowhere.usda").unwrap_err();
+    assert!(
+        matches!(&error, Error::Open { path, reason } if path == "nowhere.usda" && !reason.is_empty()),
+        "{error}"
+    );
+
+    let unit = |length: &str| {
+        let error = try_to_open_text("unit", &format!("(\n    metersPerUnit = {length}\n)"));
+        error.unwrap_err().to_string()
+    };
+    assert!(unit("0").ends_with(".usda: its unit is 0 meters long"));
+    assert!(unit("-1").ends_with(".usda: its unit is -1 meters long"));
+    assert!(unit("nan").ends_with(".usda: its unit is NaN meters long"));
+}
+
+#[test]
+fn a_broken_part_does_not_stop_the_rest() {
+    let stage = open_text(
+        "broken",
+        r#"(
+            renderSettingsPrimPath = "/Nowhere"
+        )
+        def Cube "Good"
+        {
+        }
+        def Xform "Flat"
+        {
+            matrix4d xformOp:transform = ( (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+            uniform token[] xformOpOrder = ["!invert!xformOp:transform"]
+            def Cube "Inside"
+            {
+            }
+        }
+        class Xform "Chair"
+        {
+            def Cube "Seat"
+            {
+            }
+        }
+        def Xform "First" (
+            instanceable = true
+            references = </Chair>
+        )
+        {
+        }
+        def Xform "Second" (
+            instanceable = true
+            references = </Chair>
+        )
+        {
+            matrix4d xformOp:transform = ( (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+            uniform token[] xformOpOrder = ["!invert!xformOp:transform"]
+        }"#,
+    );
+    let why = "Cannot invert singular transform op with value ( (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )";
+    // OpenUSD keeps what it worked out the first time, and would not complain again by itself.
+    for _ in 0..2 {
+        let scene = stage.read().unwrap();
+        assert_eq!(paths(&scene), ["/First/Seat", "/Good"]);
+        assert_eq!(
+            missing(&scene),
+            [
+                (
+                    "/".into(),
+                    "Its render settings cannot be read: Hydra has nothing at /Nowhere.".into()
+                ),
+                (
+                    "/Flat/Inside".into(),
+                    format!("It cannot be read and is left out: {why}.")
+                ),
+                (
+                    "/Second".into(),
+                    format!("It cannot be read: {why}. Copies left out, with this one: 1.")
+                ),
+            ]
+        );
+    }
+}
+
+#[test]
+fn instancers_say_what_they_lack() {
+    let scene = read_text(
+        "lacking",
+        r#"def PointInstancer "Colors"
+        {
+            rel prototypes = </Colors/A>
+            int[] protoIndices = [0, 0, 0]
+            point3f[] positions = [(0, 0, 0), (5, 0, 0), (9, 0, 0)]
+            color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+                interpolation = "vertex"
+            )
+            def Cube "A"
+            {
+            }
+        }
+        def PointInstancer "Places"
+        {
+            rel prototypes = </Places/A>
+            int[] protoIndices = [0, 0, 0]
+            def Cube "A"
+            {
+            }
+        }
+        def Xform "Loop"
+        {
+            def PointInstancer "Points"
+            {
+                rel prototypes = </Loop>
+                int[] protoIndices = [0]
+                point3f[] positions = [(0, 0, 0)]
+            }
+        }
+        def PointInstancer "Nothing"
+        {
+        }"#,
+    );
+    assert_eq!(paths(&scene), ["/Colors[0]", "/Colors[1]", "/Colors[2]"]);
+    assert!(scene.objects.iter().all(|object| object.color.is_none()));
+    let expected = [
+        (
+            "/Colors",
+            "It has 2 colors, but needs 3. They are not used.",
+        ),
+        (
+            "/Loop/Points",
+            "It has places for copies, but Hydra finds nothing to copy.",
+        ),
+        (
+            "/Places[0]",
+            "Nothing says where its copies are. Copies left out, with this one: 3.",
+        ),
+    ];
+    assert_eq!(
+        missing(&scene),
+        expected.map(|(path, what)| (path.into(), what.into()))
+    );
+}
+
+#[test]
+fn what_is_not_a_number_is_named() {
+    let scene = read_text(
+        "numbers",
+        r#"def Cube "Color"
+        {
+            color3f[] primvars:displayColor = [(nan, 0, 0)]
+        }
+        def Sphere "Size"
+        {
+            double radius = nan
+        }
+        def Mesh "Points"
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, inf), (0, 1, 0)]
+        }
+        def Cube "Place"
+        {
+            double3 xformOp:translate = (nan, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def RectLight "Rectangle"
+        {
+            float inputs:intensity = inf
+        }
+        def DomeLight "Dome"
+        {
+            float inputs:exposure = nan
+        }
+        def Camera "Camera"
+        {
+            float horizontalApertureOffset = nan
+        }"#,
+    );
+    assert_eq!(paths(&scene), ["/Color"]);
+    let expected = [
+        (
+            "/Camera",
+            "Something about it is not a number. It is left out.",
+        ),
+        (
+            "/Color",
+            "Some of its colors are not numbers. They are not used.",
+        ),
+        (
+            "/Dome",
+            "Its brightness or size is not a number. It is left out.",
+        ),
+        (
+            "/Place",
+            "Its transform holds something that is not a number. It is left out.",
+        ),
+        (
+            "/Points",
+            "Some of its points are not numbers. It is left out.",
+        ),
+        (
+            "/Rectangle",
+            "Its brightness or size is not a number. It is left out.",
+        ),
+        ("/Size", "One of its sizes is not a length. It is left out."),
+    ];
+    assert_eq!(
+        missing(&scene),
+        expected.map(|(path, what)| (path.into(), what.into()))
+    );
+}

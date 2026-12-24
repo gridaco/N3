@@ -1,0 +1,147 @@
+#usda 1.0
+(
+    doc = "Lights and cameras that are copied, stretched, mirrored or set up in unusual ways."
+    metersPerUnit = 0.5
+    upAxis = "Z"
+)
+
+def "Stretched" (
+    instanceable = true
+    references = </Lamp>
+)
+{
+    double3 xformOp:translate = (1, 2, 3)
+    float3 xformOp:rotateXYZ = (10, 20, 30)
+    float3 xformOp:scale = (2, 3, 4)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+}
+
+def "Mirrored" (
+    instanceable = true
+    references = </Lamp>
+)
+{
+    float3 xformOp:scale = (-1, 1, 1)
+    uniform token[] xformOpOrder = ["xformOp:scale"]
+}
+
+class Xform "Lamp"
+{
+    def RectLight "Light"
+    {
+        color3f inputs:color = (1, 0.5, 0.25) (
+            colorSpace = "srgb_rec709_scene"
+        )
+        float inputs:colorTemperature = 2700
+        bool inputs:enableColorTemperature = 1
+        float inputs:exposure = 1.5
+        float inputs:height = 0.25
+        float inputs:intensity = 7
+        bool inputs:normalize = 1
+        float inputs:width = 3
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalApertureOffset = 2
+        float verticalApertureOffset = -1
+    }
+
+    def Camera "FlatCamera"
+    {
+        float horizontalApertureOffset = 2
+        token projection = "orthographic"
+    }
+}
+
+def PointInstancer "Points"
+{
+    rel prototypes = [</Points/Rectangle>, </Points/Dome>, </Points/Sphere>]
+    int[] protoIndices = [0, 1, 0, 2]
+    point3f[] positions = [(0, 0, 0), (5, 0, 0), (0, 5, 0), (0, 0, 1)]
+    quath[] orientations = [(1, 0, 0, 0), (0.7071, 0.7071, 0, 0), (0.7071, 0, 0.7071, 0), (1, 0, 0, 0)]
+    float3[] scales = [(1, 1, 1), (2, 2, 2), (3, 1, 1), (1, 1, 1)]
+
+    def RectLight "Rectangle"
+    {
+        bool inputs:normalize = 1
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 0.5
+        bool inputs:normalize = 1
+        asset inputs:texture:file = @sky.exr@
+    }
+
+    def SphereLight "Sphere"
+    {
+    }
+}
+
+# Which way is up on a dome: always Y, what the file says, or what the light says.
+def DomeLight "OldDome"
+{
+    float xformOp:rotateX = 90
+    uniform token[] xformOpOrder = ["xformOp:rotateX"]
+}
+
+def DomeLight_1 "SceneDome"
+{
+}
+
+def DomeLight_1 "YDome"
+{
+    uniform token poleAxis = "Y"
+}
+
+def DomeLight_1 "ZDome"
+{
+    uniform token poleAxis = "Z"
+}
+
+# What is not shown yet.
+def RectLight "Special" (
+    prepend apiSchemas = ["ShapingAPI", "ShadowAPI", "CollectionAPI:lightLink"]
+)
+{
+    prepend rel collection:lightLink:excludes = </Glow>
+    float inputs:diffuse = 0.5
+    color3f inputs:shadow:color = (0, 0, 1)
+    bool inputs:shadow:enable = 0
+    float inputs:shaping:cone:softness = 0.5
+    asset inputs:shaping:ies:file = @profile.ies@
+}
+
+def Mesh "Glow" (
+    prepend apiSchemas = ["MeshLightAPI"]
+)
+{
+    uniform token subdivisionScheme = "none"
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 2, 0)]
+}
+
+def RectLight "Hidden"
+{
+    token visibility = "invisible"
+}
+
+def RectLight "Guide"
+{
+    uniform token purpose = "guide"
+}
+
+# Takes pictures all the same.
+def Camera "HiddenCamera"
+{
+    float4[] clippingPlanes = [(1, 0, 0, 0)]
+    float exposure = 1
+    float focusDistance = 3
+    float fStop = 2.8
+    token visibility = "invisible"
+}

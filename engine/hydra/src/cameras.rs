@@ -1,0 +1,240 @@
+//! Where a camera is, and what is in its picture.
+
+use glam::{DAffine3, dvec2};
+
+use crate::bridge;
+use crate::scene::{Camera, Projection};
+use crate::units::Frame;
+
+/// `to_world` leads from the file's unit to meters. A camera that is stretched sees more:
+/// USD gives all its lengths in its own space.
+pub fn camera(
+    path: String,
+    camera: &bridge::Camera,
+    to_world: DAffine3,
+) -> Result<Camera, &'static str> {
+    let lens = if camera.orthographic {
+        1.0
+    } else {
+        camera.focal_length
+    };
+    if [camera.horizontal_aperture, camera.vertical_aperture, lens]
+        .iter()
+        .any(|&length| length <= 0.0)
+    {
+        return Err("It has no opening or no focal length, so it has no picture.");
+    }
+    let frame = Frame::new(to_world);
+    let half = dvec2(
+        camera.horizontal_aperture.into(),
+        camera.vertical_aperture.into(),
+    ) / 2.0;
+    let center = dvec2(
+        camera.horizontal_offset.into(),
+        camera.vertical_offset.into(),
+    );
+    let (projection, stretch) = if camera.orthographic {
+        (Projection::Orthographic, frame.stretch.truncate())
+    } else {
+        (
+            Projection::Perspective,
+            frame.stretch.truncate() / (frame.stretch.z * f64::from(camera.focal_length)),
+        )
+    };
+    let window_low = ((center - half) * stretch).as_vec2();
+    let window_high = ((center + half) * stretch).as_vec2();
+    let near = (f64::from(camera.near) * frame.stretch.z) as f32;
+    let far = (f64::from(camera.far) * frame.stretch.z) as f32;
+    if !(window_low.is_finite()
+        && window_high.is_finite()
+        && near.is_finite()
+        && !far.is_nan()
+        && camera.exposure.is_finite())
+    {
+        return Err("Something about it is not a number.");
+    }
+    Ok(Camera {
+        path,
+        to_world: frame.to_world,
+        projection,
+        window_low,
+        window_high,
+        near,
+        // Files may say that there is no end.
+        far: far.min(f32::MAX),
+        exposure: camera.exposure,
+    })
+}
+
+/// What a camera has that is not handed over.
+pub fn missing(camera: &bridge::Camera, to_world: DAffine3) -> Vec<&'static str> {
+    [
+        (
+            Frame::new(to_world).skewed,
+            "It is skewed, which is not shown.",
+        ),
+        (
+            camera.f_stop > 0.0,
+            "It blurs what is out of focus. Everything is sharp instead.",
+        ),
+        (
+            camera.shutter > 0.0,
+            "Its shutter stays open, which blurs what moves. Everything is sharp instead.",
+        ),
+        (
+            camera.clipping_planes > 0,
+            "It has clipping planes, which are not used.",
+        ),
+        (
+            !matches!(camera.lens_distortion.as_str(), "" | "standard"),
+            "Its lens distorts, which is not shown.",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(found, what)| found.then_some(what))
+    .collect()
+}
+
+/// What the scene's render settings ask for that is not handed over.
+pub fn missing_settings(settings: &bridge::RenderSettings) -> Vec<&'static str> {
+    [
+        (
+            settings.conform != "expandAperture",
+            "It asks for another way to fit the camera to the picture, which is not used.",
+        ),
+        (
+            settings.pixel_aspect_ratio != 1.0,
+            "It asks for pixels that are not square, which is not done.",
+        ),
+        (
+            settings.data_window != [0.0, 0.0, 1.0, 1.0],
+            "It asks for a part of the picture. All of it is shown.",
+        ),
+        (
+            settings.products > 0,
+            "It lists what to save, which is not used.",
+        ),
+        (
+            settings.purposes != ["default", "render"],
+            "It asks for other purposes than `default` and `render`, which are shown.",
+        ),
+        (
+            settings.material_purposes != ["full", ""],
+            "It prefers other materials than the full ones, which are used.",
+        ),
+        (
+            !matches!(settings.color_space.as_str(), "" | "lin_rec709_scene"),
+            "It asks for calculations in another color space.",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(found, what)| found.then_some(what))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{DQuat, DVec3, dvec3, vec2};
+
+    use super::*;
+
+    /// A common lens on a full frame, in a file whose unit is a meter.
+    fn lens() -> bridge::Camera {
+        bridge::Camera {
+            horizontal_aperture: 0.036,
+            vertical_aperture: 0.024,
+            focal_length: 0.05,
+            near: 0.1,
+            far: 100.0,
+            exposure: 1.0,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_window_is_the_aperture_by_the_focal_length() {
+        let place =
+            DAffine3::from_rotation_translation(DQuat::from_rotation_y(1.0), dvec3(1.0, 2.0, 3.0));
+        let mut lens = lens();
+        lens.horizontal_offset = 0.01;
+        let seen = camera("/Camera".into(), &lens, place).unwrap();
+        assert!(seen.to_world.abs_diff_eq(place, 1e-12));
+        assert!(seen.window_low.abs_diff_eq(vec2(0.2 - 0.36, -0.24), 1e-6));
+        assert!(seen.window_high.abs_diff_eq(vec2(0.2 + 0.36, 0.24), 1e-6));
+        assert_eq!((seen.near, seen.far), (0.1, 100.0));
+    }
+
+    #[test]
+    fn the_unit_only_changes_distances() {
+        let centimeters = bridge::Camera {
+            horizontal_aperture: 3.6,
+            vertical_aperture: 2.4,
+            focal_length: 5.0,
+            near: 10.0,
+            far: 10000.0,
+            ..lens()
+        };
+        let seen = camera(
+            "/Camera".into(),
+            &centimeters,
+            DAffine3::from_scale(DVec3::splat(0.01)),
+        )
+        .unwrap();
+        let same = camera("/Camera".into(), &lens(), DAffine3::IDENTITY).unwrap();
+        assert_eq!(seen.to_world, same.to_world);
+        assert!(seen.window_high.abs_diff_eq(same.window_high, 1e-6));
+        assert!((seen.near - same.near).abs() < 1e-7 && (seen.far - same.far).abs() < 1e-4);
+    }
+
+    #[test]
+    fn an_orthographic_window_is_in_meters() {
+        let flat = bridge::Camera {
+            orthographic: true,
+            horizontal_aperture: 200.0,
+            vertical_aperture: 100.0,
+            ..lens()
+        };
+        let seen = camera(
+            "/Camera".into(),
+            &flat,
+            DAffine3::from_scale(DVec3::splat(0.01)),
+        )
+        .unwrap();
+        assert_eq!(
+            (seen.window_low, seen.window_high),
+            (vec2(-1.0, -0.5), vec2(1.0, 0.5))
+        );
+    }
+
+    #[test]
+    fn a_camera_needs_a_lens_and_an_opening() {
+        let with = |change: fn(&mut bridge::Camera)| {
+            let mut lens = lens();
+            change(&mut lens);
+            camera("/Camera".into(), &lens, DAffine3::IDENTITY)
+        };
+        let blind = Err("It has no opening or no focal length, so it has no picture.");
+        assert_eq!(with(|lens| lens.vertical_aperture = 0.0), blind);
+        assert_eq!(with(|lens| lens.focal_length = 0.0), blind);
+        let flat = with(|lens| (lens.focal_length, lens.orthographic) = (0.0, true));
+        assert!(flat.is_ok(), "it needs no lens");
+        assert_eq!(
+            with(|lens| lens.focal_length = f32::NAN),
+            Err("Something about it is not a number.")
+        );
+        let endless = with(|lens| lens.far = f32::INFINITY).unwrap();
+        assert_eq!(endless.far, f32::MAX);
+    }
+
+    #[test]
+    fn a_mirrored_camera_swaps_left_and_right() {
+        let seen = camera(
+            "/Camera".into(),
+            &lens(),
+            DAffine3::from_scale(dvec3(-1.0, 1.0, 1.0)),
+        )
+        .unwrap();
+        assert!(seen.window_low.abs_diff_eq(vec2(0.36, -0.24), 1e-6));
+        assert!(seen.window_high.abs_diff_eq(vec2(-0.36, 0.24), 1e-6));
+    }
+}

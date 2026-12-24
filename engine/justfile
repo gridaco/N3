@@ -10,6 +10,10 @@ export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", justfile_directory() / "targe
 default:
     @just --list
 
+# Build OpenUSD into ../.cache/engine. Takes about 20 minutes, once.
+setup:
+    python3 hydra/openusd.py
+
 # Everything a commit has to pass.
 verify: format-check lint docs test
 
@@ -30,3 +34,8 @@ docs:
 # Tests take turns, because they share one graphics card.
 test *args:
     cargo test --locked --workspace "$@" -- --test-threads=1
+    python3 -B -m unittest hydra/test_openusd.py
+
+# Check what we read from USD files against OpenUSD itself. All fixtures take two minutes.
+proof *files:
+    python3 -B hydra/proof/compare.py "$@"
