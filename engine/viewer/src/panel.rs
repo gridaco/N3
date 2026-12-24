@@ -5,7 +5,8 @@ use egui::{
     Slider, SliderClamping, Ui, vec2,
 };
 
-use crate::app::{App, ENOUGH, Problem};
+use crate::app::{App, Problem};
+use crate::canvas::{Canvas, ENOUGH};
 use crate::theme::{self, title};
 use crate::world::World;
 
@@ -106,11 +107,11 @@ impl App {
                 self.fit_exposure();
             }
         });
-        let samples = self.canvas.as_ref().map_or(0, |canvas| canvas.samples());
-        let text = if samples < ENOUGH {
-            format!("{samples} of {ENOUGH} samples")
-        } else {
+        let samples = self.canvas.as_ref().map_or(0, Canvas::samples);
+        let text = if self.canvas.as_ref().is_some_and(Canvas::is_finished) {
             "Finished".to_owned()
+        } else {
+            format!("{samples} of {ENOUGH} samples")
         };
         let progress = ProgressBar::new(samples as f32 / ENOUGH as f32)
             .desired_height(18.0)

@@ -2,6 +2,7 @@ use egui::{Event, pos2, vec2};
 use glam::{DVec3, uvec2};
 
 use super::*;
+use crate::canvas::ENOUGH;
 use crate::testing::{SIZE, TestWindow, fixture};
 use crate::theme::BACKGROUND;
 

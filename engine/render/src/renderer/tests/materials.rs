@@ -649,18 +649,28 @@ fn programs_come_later(settings: OpenPbr) {
     let mut live = renderer.new_live_picture(size, camera).unwrap();
     let mut shown = Vec::new();
     let start = std::time::Instant::now();
-    while shown.last().is_none_or(|color: &Vec3| color.y < 0.5) {
+    while shown
+        .last()
+        .is_none_or(|(_, is_provisional)| *is_provisional)
+    {
         assert!(start.elapsed().as_secs() < 60, "{shown:?}");
         let budget = live.usual_budget(&scene);
         live.advance(&mut renderer, &mut scene, budget).unwrap();
         let everything = wgpu::PollType::wait_indefinitely();
         test_gpu().device.poll(everything).unwrap();
-        shown.extend(live.best().map(average));
+        shown.extend(
+            live.best()
+                .map(|best| (average(best), best.is_provisional())),
+        );
     }
-    assert!(shown[0].abs_diff_eq(Vec3::X, 0.01), "{shown:?}");
+    // It is red for as long as the picture says that it may be, and no longer.
+    let ((last, _), provisional) = shown.split_last().unwrap();
+    let is_red = |(color, _): &(Vec3, bool)| color.abs_diff_eq(Vec3::X, 0.01);
+    assert!(provisional.iter().all(is_red), "{provisional:?}");
+    assert!(!provisional.is_empty() && last.y > 0.9, "{last}");
 
     let (mut renderer, mut scene) = open();
     let mut picture = renderer.new_picture(size, camera).unwrap();
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
-    assert!(average(&picture).y > 0.9);
+    assert!(!picture.is_provisional() && average(&picture).y > 0.9);
 }

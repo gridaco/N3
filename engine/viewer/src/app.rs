@@ -22,9 +22,6 @@ use crate::theme;
 use crate::view::View;
 use crate::world::World;
 
-/// With this many samples a picture is finished, and the card can rest.
-pub const ENOUGH: u32 = 1024;
-
 /// Radians for each point a hand moves.
 const TURN: f64 = 0.007;
 
@@ -330,11 +327,8 @@ impl App {
 
     /// The picture still gets better.
     fn is_drawing(&self) -> bool {
-        let unfinished = self
-            .canvas
-            .as_ref()
-            .is_none_or(|canvas| canvas.samples() < ENOUGH);
-        self.world.is_some() && unfinished && !matches!(self.problem, Some(Problem::Drawing(_)))
+        let is_finished = self.canvas.as_ref().is_some_and(Canvas::is_finished);
+        self.world.is_some() && !is_finished && !matches!(self.problem, Some(Problem::Drawing(_)))
     }
 
     /// Lets the renderer go on with the picture.
@@ -368,7 +362,7 @@ impl App {
         let asked = (self.view.camera(canvas.size()), world.scene.version());
         let moves = self.asked != Some(asked);
         self.asked = Some(asked);
-        if moves || canvas.samples() < ENOUGH {
+        if moves || !canvas.is_finished() {
             canvas.draw(&mut self.renderer, &mut world.scene, asked.0)?;
         }
         if !canvas.shows(&asked.0) {

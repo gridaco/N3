@@ -4,6 +4,9 @@ use glam::{DAffine3, DVec2, UVec2, Vec3};
 use n3_render::{Camera, Error, FirstHit, LivePicture, Projection, Renderer, Scene, Seen};
 use wgpu::util::DeviceExt;
 
+/// With this many samples a picture is finished, and the card can rest.
+pub const ENOUGH: u32 = 1024;
+
 /// A live picture, and a copy of the last whole one it had.
 #[derive(Debug)]
 pub struct Canvas {
@@ -96,6 +99,12 @@ impl Canvas {
         self.live.best().map_or(0, |picture| picture.samples())
     }
 
+    /// Whether the picture has so many samples, and all materials look the way they should.
+    pub fn is_finished(&self) -> bool {
+        let best = self.live.best();
+        best.is_some_and(|picture| picture.samples() >= ENOUGH && !picture.is_provisional())
+    }
+
     /// Whether the picture is one through this camera, not an earlier one.
     pub fn shows(&self, camera: &Camera) -> bool {
         let best = self.live.best();
@@ -107,7 +116,8 @@ impl Canvas {
     #[cfg(test)]
     pub fn is_sharp(&self) -> bool {
         let best = self.live.best();
-        best.is_some_and(|picture| picture.size() == self.live.size())
+        let size = self.live.size();
+        best.is_some_and(|picture| picture.size() == size && !picture.is_provisional())
     }
 
     /// See [`LivePicture::advance`].

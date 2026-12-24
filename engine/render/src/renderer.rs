@@ -94,7 +94,8 @@ impl Renderer {
     /// Gives the graphics card work on the picture for about `budget`, and returns without
     /// waiting for it. What is left from earlier calls counts, so a card that cannot keep
     /// up gets less. Meant to be called once per frame, for as long as the picture should
-    /// get better. See [`Picture::samples`] for the end of that.
+    /// get better: until it has enough [samples](Picture::samples), and is not
+    /// [provisional](Picture::is_provisional) any more.
     pub fn advance(
         &mut self,
         scene: &mut Scene,
@@ -207,7 +208,10 @@ impl Renderer {
                 Waiting::new(&self.gpu, &self.count_layout, picture.most_paths())
             })?;
         }
-        let ready = self.steps.prepare(scene.demands(), wait)?;
+        let demands = scene.demands();
+        let ready = self.steps.prepare(demands, wait)?;
+        // When more gets ready, the scene has a new version, and the picture starts over.
+        picture.set_provisional(demands.and(ready) != demands);
         let bound = scene.bind(picture.eye(), ready)?;
         let version = scene.version();
         let picture_bound = self.bind_picture(picture);

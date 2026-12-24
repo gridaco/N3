@@ -49,6 +49,9 @@ pub struct Picture {
 
     pace: Pace,
     receipts: Receipts,
+
+    /// Not all programs that its materials need were ready when it was last drawn.
+    is_provisional: bool,
 }
 
 /// What the middle of a pixel shows. What is only partly there counts when it hides more than
@@ -200,6 +203,7 @@ impl Picture {
                 again: VecDeque::new(),
                 pace: Pace::new(),
                 receipts: Receipts::new(gpu),
+                is_provisional: false,
             }
         })
     }
@@ -238,13 +242,31 @@ impl Picture {
     }
 
     /// How many samples every pixel has, 65,536 at most, as soon as the card is done with what
-    /// it was given. Some pixels may already have more.
+    /// it was given. Some pixels may already have more. However many there are, the picture is
+    /// not finished while it [is provisional](Self::is_provisional).
     ///
     /// Now and then, after a change that makes the scene much heavier, this goes back a
     /// little: the card gives up work that takes too long, and gets it again in smaller parts.
     pub fn samples(&self) -> u32 {
         let again = self.again.iter().map(|part| part.sample);
         again.fold(self.handed_in, u32::min)
+    }
+
+    /// Whether some materials still look simpler than they are: matte, or without their holes.
+    ///
+    /// The programs for them take about a second to make, and [`Renderer::advance`] does not
+    /// wait for that. The picture starts over by itself when they are ready, but only if
+    /// somebody still calls `advance`. [`Renderer::finish`] waits, so its pictures never are
+    /// provisional.
+    ///
+    /// [`Renderer::advance`]: crate::Renderer::advance
+    /// [`Renderer::finish`]: crate::Renderer::finish
+    pub fn is_provisional(&self) -> bool {
+        self.is_provisional
+    }
+
+    pub(crate) fn set_provisional(&mut self, is_provisional: bool) {
+        self.is_provisional = is_provisional;
     }
 
     /// Samples that went wrong since the picture was made, so that their light is not a
