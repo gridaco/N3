@@ -6,10 +6,9 @@ use glam::{DAffine3, DVec3, UVec2, Vec2, Vec3, dvec3, uvec2, vec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
-use crate::scene::known::received;
-use crate::{
-    BaseColor, FirstHit, Light, LightForm, Material, Object, Projection, Seen, Shape, Sky, Values,
-};
+use crate::{BaseColor, FirstHit, Material, Object, Projection, Seen, Shape, Sky, Values};
+
+mod lights;
 
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();
@@ -264,45 +263,6 @@ fn the_backdrop_is_only_for_the_camera() {
 }
 
 /// Side by side lines of sight show everything in its true size, however far away it is.
-/// USD promises that a light of one nit gives a pixel value of one.
-#[test]
-fn a_lamp_is_as_bright_as_it_says_and_hides_what_is_behind() {
-    let facing_us = |z: f64, size: f32, radiance: f32, seen_by_camera| Light {
-        form: LightForm::Rectangle {
-            center: dvec3(0.0, 0.0, z),
-            right: -size * Vec3::X,
-            up: size * Vec3::Y,
-        },
-        radiance: Vec3::splat(radiance),
-        seen_by_camera,
-    };
-    let shot = |eye: f64| Shot {
-        eye: dvec3(0.0, 0.0, eye),
-        target: dvec3(0.0, 0.0, -5.0),
-        half_width: 1.0,
-        size: uvec2(16, 16),
-    };
-    let middle = 8 * 16 + 8;
-    for search in searches() {
-        let mut renderer = renderer(search);
-        let mut scene = renderer.new_scene();
-        scene.set_sky(Sky::even(Vec3::splat(5.0)));
-        let small = scene.add_light(facing_us(-2.0, 1.0, 1.0, true)).unwrap();
-        let large = scene.add_light(facing_us(-4.0, 10.0, 2.0, true)).unwrap();
-        scene.add_light(facing_us(-1.0, 10.0, 9.0, false)).unwrap();
-        let (colors, hits) = shot(0.0).draw(&mut renderer, &mut scene, 2, 4);
-        assert_eq!((colors[middle], colors[0]), (Vec3::ONE, Vec3::splat(2.0)));
-        let seen = |hit: &FirstHit| (hit.seen, hit.depth);
-        assert_eq!(seen(&hits[middle]), (Some(Seen::Light(small)), 2.0));
-        assert_eq!(seen(&hits[0]), (Some(Seen::Light(large)), 4.0));
-
-        // From behind there is only the sky.
-        let (colors, hits) = shot(-10.0).draw(&mut renderer, &mut scene, 2, 4);
-        assert!(colors.iter().all(|&color| color == Vec3::splat(5.0)));
-        assert!(hits.iter().all(|hit| hit.seen.is_none()));
-    }
-}
-
 #[test]
 fn parallel_sight_keeps_sizes() {
     let size = uvec2(64, 32);
@@ -326,133 +286,6 @@ fn parallel_sight_keeps_sizes() {
                     assert!((hit.depth - right).abs() < 1e-4 * right, "{hit:?}");
                 }
             }
-        }
-    }
-}
-
-/// A matte floor below a glowing rectangle has a known brightness at every point.
-#[test]
-fn a_floor_below_a_lamp() {
-    let floor = (
-        vec![
-            vec3(-50.0, 0.0, -50.0),
-            vec3(-50.0, 0.0, 50.0),
-            vec3(50.0, 0.0, 50.0),
-            vec3(50.0, 0.0, -50.0),
-        ],
-        vec![[0, 1, 2], [0, 2, 3]],
-    );
-    // One near and large, one far and tiny, one leaning.
-    let lamps = [
-        (dvec3(0.0, 0.5, 0.0), Vec3::Z * 1.5, Vec3::X * 2.0),
-        (dvec3(1.0, 40.0, 0.0), Vec3::Z * 0.1, Vec3::X * 0.1),
-        (dvec3(-1.0, 2.0, 0.0), Vec3::Z, vec3(1.0, 1.0, 0.0)),
-    ];
-    let shot = Shot {
-        eye: dvec3(0.0, 6.0, 8.0),
-        target: DVec3::ZERO,
-        half_width: 0.4,
-        size: uvec2(96, 64),
-    };
-    let color = vec3(0.8, 0.5, 0.2);
-    // Samples land in and around a pixel, as the filter says.
-    let steps = filter::table();
-    let spread: Vec<f32> = steps.iter().skip(64).step_by(128).copied().collect();
-    for search in searches() {
-        for (center, right, up) in lamps {
-            let form = LightForm::Rectangle { center, right, up };
-            let light = Light {
-                form,
-                radiance: Vec3::splat(3.0),
-                seen_by_camera: false,
-            };
-            let mut renderer = renderer(search);
-            let mut scene = scene_with(&renderer, &floor, None, color, DAffine3::IDENTITY);
-            scene.add_light(light).unwrap();
-            let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 256);
-
-            let depth_at = |place: Vec2| -shot.eye.y / shot.ahead(place).y;
-            let light_at = |place: Vec2| {
-                let point = shot.eye + depth_at(place) * shot.ahead(place);
-                color / PI * 3.0 * received(&form, point, DVec3::Y) as f32
-            };
-            let (mut ours, mut right) = (Vec3::ZERO, Vec3::ZERO);
-            let (mut worst, mut squares) = (0.0f32, 0.0);
-            for (i, (color, hit)) in colors.iter().zip(&hits).enumerate() {
-                let middle = shot.middle_of(i);
-                let depth = depth_at(middle) as f32;
-                assert!((hit.depth / depth - 1.0).abs() < 1e-5, "pixel {i}: {hit:?}");
-                let around = spread
-                    .iter()
-                    .flat_map(|&x| spread.iter().map(move |&y| middle + vec2(x, y)));
-                let expected =
-                    around.map(light_at).sum::<Vec3>() / (spread.len() * spread.len()) as f32;
-                ours += color;
-                right += expected;
-                let off = (color - expected).abs().max_element();
-                let off = off / expected.max_element().max(0.01);
-                worst = worst.max(off);
-                squares += off * off;
-            }
-            let total = (ours / right - 1.0).abs().max_element();
-            let typical = (squares / colors.len() as f32).sqrt();
-            // The whole picture is right, and single pixels only have the noise that 256
-            // samples leave.
-            assert!(
-                total < 0.0005 && typical < 0.005 && worst < 0.05,
-                "{search:?}, lamp at {center}: {total} in total, {typical}, {worst}"
-            );
-        }
-    }
-}
-
-/// Inside a matte ball, light that left any place reaches all others evenly. So after the
-/// first surface every bounce adds the same everywhere: the average of what the lamp gives,
-/// times the ball's color once more.
-#[test]
-fn a_lamp_in_a_ball() {
-    let mesh = ball(256);
-    let color = vec3(0.8, 0.5, 0.2);
-    let form = LightForm::Rectangle {
-        center: dvec3(0.1, 0.3, -0.2),
-        right: 0.4 * Vec3::X,
-        up: 0.3 * Vec3::Z,
-    };
-    let light = Light {
-        form,
-        radiance: Vec3::splat(10.0),
-        seen_by_camera: false,
-    };
-    // All light that leaves the lamp, spread over the ball.
-    let average = 10.0 * PI * 0.4 * 0.3 / (4.0 * PI);
-    let shot = Shot {
-        eye: dvec3(0.0, 0.2, 0.6),
-        target: dvec3(0.0, -0.3, -1.0),
-        half_width: 0.8,
-        size: uvec2(64, 64),
-    };
-    for search in searches() {
-        for bounces in [0, 1, 3, 12] {
-            let mut renderer = renderer(search);
-            let mut scene = scene_with(&renderer, &mesh, None, color, DAffine3::IDENTITY);
-            scene.add_light(light).unwrap();
-            let (colors, hits) = shot.draw(&mut renderer, &mut scene, bounces, 256);
-
-            let bounced: Vec3 = (1..=bounces).map(|k| average * color.powf(k as f32)).sum();
-            let (mut ours, mut right) = (Vec3::ZERO, Vec3::ZERO);
-            for (i, (seen, hit)) in colors.iter().zip(&hits).enumerate() {
-                let place = shot.eye + f64::from(hit.depth) * shot.ahead(shot.middle_of(i));
-                assert!(
-                    (place.length() - 1.0).abs() < 1e-3,
-                    "{place} is not on the ball"
-                );
-                let straight = 10.0 * received(&form, place, -place.normalize()) as f32;
-                ours += seen;
-                right += color / PI * (straight + bounced);
-            }
-            // The ball is made of flat triangles, which leaves a little.
-            let off = (ours / right - 1.0).abs().max_element();
-            assert!(off < 0.0015, "{search:?}, {bounces} bounces: off by {off}");
         }
     }
 }

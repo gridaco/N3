@@ -1,9 +1,12 @@
+use std::f64::consts::{PI, TAU};
+
 use glam::{Vec2, dvec3, vec2, vec3};
 
-use super::known::{arriving, outline, solid_angle};
+use super::known::{arriving, outline, received, solid_angle, spots};
 use super::*;
 use crate::gpu::testing::{ask, test_gpu};
 use crate::scene::{Key, tables::LightRow};
+use crate::trace::RAY_SHADER;
 
 /// Matches `Question` in the shader below.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -34,7 +37,7 @@ struct Answer { direction: vec3f, distance: f32, density: f32, density_again: f3
 
 fn answer(q: Question) -> Answer {
     let towards = point_on_light(q.light, q.position, q.u);
-    let crossed = cross_light(q.light, q.position, towards.direction);
+    let crossed = cross_light(q.light, Ray(q.position, 0.0, towards.direction, 3e38));
     let again = light_density(q.light, q.position, towards.direction, crossed);
     return Answer(towards.direction, towards.distance, towards.density, again, crossed, 0u);
 }
@@ -62,12 +65,29 @@ fn directions_to(form: LightForm, point: DVec3, side: u32) -> Vec<Answer> {
             padding_too: Vec2::ZERO,
         })
         .collect();
-    let shader = [include_str!("../../shaders/lights.wgsl"), QUESTION];
+    let sampling = include_str!("../../shaders/sampling.wgsl");
+    let shader = [RAY_SHADER, sampling, SHADER, QUESTION];
     ask(&test_gpu(), &shader, &[], |_| {}, &questions)
 }
 
 fn rectangle(center: DVec3, right: Vec3, up: Vec3) -> LightForm {
     LightForm::Rectangle { center, right, up }
+}
+
+fn disk(center: DVec3, right: Vec3, up: Vec3) -> LightForm {
+    LightForm::Disk { center, right, up }
+}
+
+fn ball(center: DVec3, radius: f32) -> LightForm {
+    LightForm::Ball { center, radius }
+}
+
+fn tube(center: DVec3, along: Vec3, radius: f32) -> LightForm {
+    LightForm::Tube {
+        center,
+        along,
+        radius,
+    }
 }
 
 /// Points on a light must be spread the way their densities say. Then sums over them give
@@ -97,9 +117,74 @@ fn points_on_a_light_are_spread_evenly() {
             rectangle(dvec3(0.0, 1.0, 0.0), 0.001 * Vec3::Z, 2.0 * Vec3::X),
             dvec3(0.2, 0.0, 0.1),
         ),
+        (
+            "below a disk",
+            disk(dvec3(0.0, 1.0, 0.0), Vec3::Z, Vec3::X),
+            dvec3(0.0, 0.0, 0.0),
+        ),
+        (
+            "beside an ellipse",
+            disk(dvec3(-1.0, 2.0, 0.0), 2.0 * Vec3::Z, vec3(1.0, 1.0, 0.0)),
+            dvec3(0.5, 0.0, 0.7),
+        ),
+        (
+            "a tiny disk",
+            disk(dvec3(1.0, 40.0, 0.0), 1e-3 * Vec3::Z, 1e-3 * Vec3::X),
+            dvec3(0.0, 0.0, 3.0),
+        ),
+        (
+            "a ball",
+            ball(dvec3(0.3, 2.0, -1.0), 0.7),
+            dvec3(0.0, 0.0, 0.0),
+        ),
+        (
+            "a ball that almost touches",
+            ball(dvec3(0.3, 2.0, -1.0), 0.7),
+            dvec3(0.3, 1.299, -1.0),
+        ),
+        (
+            "a tiny ball",
+            ball(dvec3(0.5, 0.2, 3.0), 1e-4),
+            dvec3(0.0, 0.0, 3.0),
+        ),
+        (
+            "a ball far away",
+            ball(dvec3(100.0, 20.0, 0.0), 0.01),
+            dvec3(0.0, 0.0, 3.0),
+        ),
+        (
+            "a huge ball",
+            ball(dvec3(1e6, 0.0, 0.0), 1e6 - 10.0),
+            dvec3(0.0, 0.0, 3.0),
+        ),
+        (
+            "a tube",
+            tube(dvec3(0.3, 2.0, -1.0), vec3(1.0, 0.5, 0.2), 0.3),
+            dvec3(0.0, 0.0, 0.0),
+        ),
+        (
+            "a tube that almost touches",
+            tube(dvec3(0.0, 0.501, 0.0), 2.0 * Vec3::Z, 0.5),
+            dvec3(0.0, 0.0, 0.2),
+        ),
+        (
+            "beyond the end of a tube",
+            tube(dvec3(0.0, 0.5, 0.0), 2.0 * Vec3::Z, 0.3),
+            dvec3(0.1, 0.0, 1.7),
+        ),
+        (
+            "a thin tube",
+            tube(dvec3(0.0, 1.0, 0.0), 2.0 * Vec3::X, 1e-4),
+            dvec3(0.2, 0.0, 0.1),
+        ),
+        (
+            "a tube far away",
+            tube(dvec3(100.0, 20.0, 0.0), 0.03 * Vec3::Y, 0.01),
+            dvec3(0.0, 0.0, 3.0),
+        ),
     ];
     for (name, form, point) in cases {
-        let answers = directions_to(form, point, 64);
+        let answers = directions_to(form, point, 128);
         let mut covered = 0.0;
         let mut arrived = DVec3::ZERO;
         for answer in &answers {
@@ -126,9 +211,82 @@ fn points_on_a_light_are_spread_evenly() {
     }
 }
 
+/// Two ways to work out the known answers agree, and so do the formulas for single forms.
 #[test]
-fn a_light_gives_nothing_behind_it() {
-    let form = rectangle(dvec3(0.0, 1.0, 0.0), Vec3::Z, Vec3::X);
-    let answers = directions_to(form, dvec3(0.0, 2.0, 0.0), 1);
-    assert_eq!(answers[0].density, 0.0);
+fn the_known_answers_are_right() {
+    let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 2e-4, "{a} instead of {b}");
+    let point = dvec3(0.5, -1.0, 0.25);
+
+    let above_point = disk(point + 1.5 * DVec3::Y, 2.0 * Vec3::Z, 2.0 * Vec3::X);
+    near(received(&above_point, point, DVec3::Y), PI / 3.25);
+    let covered = solid_angle(&outline(&above_point, point));
+    near(covered, TAU * (1.0 - 1.5 / 3.25f64.sqrt()));
+    let to_center = dvec3(1.0, 2.0, 2.0);
+    let above_point = ball(point + to_center, 1.8);
+    near(received(&above_point, point, to_center / 3.0), PI * 0.36);
+    let covered = solid_angle(&outline(&above_point, point));
+    near(covered, TAU * (1.0 - (1.0 - 0.36f64).sqrt()));
+
+    let center = point + to_center;
+    let forms = [
+        rectangle(center, 1.5 * Vec3::Z, vec3(1.0, 1.0, 0.0)),
+        disk(center, 1.5 * Vec3::Z, vec3(1.0, 1.0, 0.0)),
+        ball(center, 1.8),
+        tube(center, vec3(1.0, 0.5, 0.2), 0.8),
+    ];
+    for form in forms {
+        let spots = spots(&form, 500);
+        // Seen from the last one, the horizon cuts through the middle of the light.
+        let normals = [DVec3::Y, to_center / 3.0, dvec3(2.0, -1.0, 0.0).normalize()];
+        for normal in normals {
+            let sum: f64 = spots.iter().map(|spot| spot.gives(point, normal)).sum();
+            near(received(&form, point, normal), sum);
+        }
+    }
+}
+
+#[test]
+fn from_behind_or_inside_there_is_no_light() {
+    let center = dvec3(0.0, 1.0, 0.0);
+    let behind = center + 0.5 * DVec3::Y;
+    let cases = [
+        (rectangle(center, Vec3::Z, Vec3::X), behind),
+        (disk(center, Vec3::Z, Vec3::X), behind),
+        (ball(center, 0.51), behind),
+        (tube(center, Vec3::X, 0.51), behind),
+        // In front of the open end.
+        (tube(center, 0.5 * Vec3::Y, 0.1), behind),
+    ];
+    for (form, point) in cases {
+        assert!(outline(&form, point).is_empty());
+        for answer in directions_to(form, point, 4) {
+            assert_eq!(answer.density, 0.0, "{form:?}");
+        }
+    }
+}
+
+#[test]
+fn what_has_no_size_is_refused() {
+    let center = dvec3(0.0, 1.0, 0.0);
+    let not_a_number = dvec3(0.0, f64::NAN, 0.0);
+    let cases = [
+        (rectangle(center, Vec3::X, Vec3::ZERO), "no length"),
+        (disk(center, Vec3::X, vec3(0.1, 1.0, 0.0)), "right angle"),
+        (rectangle(not_a_number, Vec3::X, Vec3::Y), "not a number"),
+        (ball(center, 0.0), "radius of a ball"),
+        (ball(center, f32::NAN), "radius of a ball"),
+        (ball(not_a_number, 1.0), "not a number"),
+        (tube(center, Vec3::ZERO, 0.1), "length of a tube"),
+        (tube(center, Vec3::X, -0.1), "radius of a tube"),
+        (tube(center, Vec3::X, f32::INFINITY), "radius of a tube"),
+    ];
+    for (form, why) in cases {
+        let light = Light {
+            form,
+            radiance: Vec3::ONE,
+            seen_by_camera: true,
+        };
+        let refusal = light.check().expect_err(why).to_string();
+        assert!(refusal.contains(why), "{form:?}: {refusal}");
+    }
 }

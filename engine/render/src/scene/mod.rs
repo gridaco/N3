@@ -15,6 +15,7 @@ use crate::trace::{Placement, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
 pub(crate) use geometry::{Geometry, Stored};
+pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
 pub use light::{Light, LightForm};
@@ -25,7 +26,6 @@ use tables::{LightRow, MaterialRow, ObjectRow, ShapeRow, SurroundingsRow};
 
 /// The scene's part of every shader. Goes before everything that uses it.
 pub(crate) const SHADER: &str = concat!(
-    include_str!("../shaders/lights.wgsl"),
     include_str!("../shaders/scene.wgsl"),
     include_str!("../shaders/surface.wgsl"),
 );

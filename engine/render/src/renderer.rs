@@ -301,8 +301,9 @@ impl Steps {
             &[scene_layout, path_layout],
             &[
                 RAY_SHADER,
-                scene::SHADER,
                 sampling::SHADER,
+                scene::LIGHT_SHADER,
+                scene::SHADER,
                 paths,
                 include_str!("shaders/shade.wgsl"),
             ],

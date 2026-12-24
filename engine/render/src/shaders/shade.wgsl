@@ -152,8 +152,8 @@ struct LightInSight {
 fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
     var closest = LightInSight(reach, NO_LIGHT);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
-        let distance = cross_light(lights[i], ray.origin, ray.direction);
-        if lights[i].seen_by_camera == 1u && distance >= ray.t_min && distance < closest.distance {
+        let distance = cross_light(lights[i], ray);
+        if lights[i].seen_by_camera == 1u && distance >= 0.0 && distance < closest.distance {
             closest = LightInSight(distance, i);
         }
     }
@@ -166,8 +166,8 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
     var sum = vec3f(0.0);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
         let light = lights[i];
-        let distance = cross_light(light, ray.origin, ray.direction);
-        if distance < ray.t_min || distance >= reach {
+        let distance = cross_light(light, ray);
+        if distance < 0.0 || distance >= reach {
             continue;
         }
         // `light_from_lights` could have found it as well.

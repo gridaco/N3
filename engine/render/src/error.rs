@@ -34,6 +34,11 @@ pub enum SceneError {
     Flattened,
     #[error("the light's sides do not stand at a right angle, or have no length")]
     NotARectangle,
+    #[error("{what} has to be {allowed}")]
+    OutOfRange {
+        what: &'static str,
+        allowed: &'static str,
+    },
     #[error("the scene has no such {0}, or not any more")]
     Unknown(&'static str),
     #[error("objects still use the {0}")]
