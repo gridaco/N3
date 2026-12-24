@@ -13,6 +13,10 @@ pub fn to_meters_y_up(meters_per_unit: f64, up_axis: &str) -> DAffine3 {
 }
 
 const NOT_NUMBERS: &str = "Its transform holds something that is not a number.";
+/// What may be left in the last column of a matrix. Programs invert matrices, for example to
+/// aim a camera, and that leaves a few times 1e-16. A real perspective this weak would change
+/// something a thousand units long by a millionth, which is all that single precision holds.
+const ROUNDING: f64 = 1e-9;
 
 /// Reads a matrix the way USD writes it: row by row, for row vectors.
 pub fn affine(rows: &[f64; 16]) -> Result<DAffine3, &'static str> {
@@ -21,9 +25,14 @@ pub fn affine(rows: &[f64; 16]) -> Result<DAffine3, &'static str> {
         return Err(NOT_NUMBERS);
     }
     let [x, y, z, origin] = [0, 4, 8, 12].map(|start| DVec3::from_slice(&rows[start..]));
-    if [rows[3], rows[7], rows[11], rows[15]] != [0.0, 0.0, 0.0, 1.0] {
+    let (last, scale) = (DVec3::new(rows[3], rows[7], rows[11]), rows[15]);
+    // How large it makes things.
+    let size = x.abs().max(y.abs()).max(z.abs()).max_element();
+    if last.abs().max_element() > ROUNDING * size || (scale - 1.0).abs() > ROUNDING {
         return Err("Its transform adds a perspective.");
     }
+    // The last number divides all the others, so this moves nothing.
+    let [x, y, z, origin] = [x, y, z, origin].map(|row| row / scale);
     usable(DAffine3::from_cols(x, y, z, origin))
 }
 
@@ -128,6 +137,31 @@ mod tests {
         assert_eq!(refused(3, 0.1), "Its transform adds a perspective.");
         assert_eq!(refused(0, f64::NAN), NOT_NUMBERS);
         assert_eq!(refused(3, f64::NAN), NOT_NUMBERS);
+    }
+
+    /// This is what OpenUSD itself gives for a camera that looks at something.
+    #[test]
+    fn rounding_is_no_perspective() {
+        let last = 0.9999999999999998;
+        let mut rows = [
+            0.8, 0.0, -0.6, 0.0, -0.24, 0.915, -0.322, 0.0, 0.549, 0.402, 0.732, -0.0, 13.7, 10.07,
+            18.3, last,
+        ];
+        let read = affine(&rows).unwrap();
+        assert_eq!(read.translation, dvec3(13.7, 10.07, 18.3) / last);
+        assert_eq!(read.matrix3.x_axis, dvec3(0.8, 0.0, -0.6) / last);
+
+        rows[7] = 1e-10;
+        assert!(affine(&rows).is_ok());
+        for (place, value) in [(7, 1e-6), (11, -1e-6), (15, 0.999), (15, 0.0), (15, -1.0)] {
+            let mut rows = rows;
+            rows[place] = value;
+            assert!(affine(&rows).is_err(), "{value}");
+        }
+        // The same small number counts for more when everything else is small, too.
+        let mut tiny = rows.map(|number| number * 1e-3);
+        (tiny[7], tiny[15]) = (1e-10, 1.0);
+        assert!(affine(&tiny).is_err());
     }
 
     #[test]
