@@ -39,6 +39,7 @@ class Primvars {
     bool same(const Primvars &other, rust::Str name) const;
     Values triples(rust::Str name) const;
     Values singles(rust::Str name) const;
+    rust::Vec<int32_t> indices(rust::Str name) const;
 
   private:
     struct Primvar {
@@ -81,7 +82,8 @@ class Steps {
 
 class Hydra {
   public:
-    explicit Hydra(const pxr::HdSceneIndexBaseRefPtr &scene) : scene_(scene) {}
+    // Meshes that are to be smoothed can be shown as the cages they are in the file.
+    Hydra(const pxr::HdSceneIndexBaseRefPtr &scene, bool shows_cages) : scene_(scene), shows_cages_(shows_cages) {}
 
     std::unique_ptr<Watch> watch() const;
     bool is_same(const Hydra &other) const { return scene_ == other.scene_; }
@@ -99,6 +101,7 @@ class Hydra {
 
   private:
     pxr::HdSceneIndexBaseRefPtr scene_;
+    bool shows_cages_;
 };
 
 std::array<float, 3> color_of_temperature(float kelvin);

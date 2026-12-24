@@ -37,7 +37,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(argument.unexpected().into()),
         }
     }
-    let mut stage = Stage::open(file.ok_or("Which file? Name one USD file.")?)?;
+    // The other program does not smooth.
+    let mut stage = Stage::open(file.ok_or("Which file? Name one USD file.")?)?.with_cages();
     if let Some(frame) = frame {
         stage.show_frame(frame);
     }

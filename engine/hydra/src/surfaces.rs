@@ -12,6 +12,7 @@ use crate::copies::{Place, Spot};
 use crate::mesh::Cut;
 use crate::scene::{Shape, Values};
 use crate::shared::Shared;
+use crate::smooth::{self, Given};
 use crate::target::{Placed, Target, refused};
 use crate::things::Visit;
 use crate::{color, solids};
@@ -445,7 +446,7 @@ impl<T: Target> Surface<T> {
 
         self.shape_missing.clear();
         let shape = if is_mesh {
-            self.mesh(&hydra.mesh(&prim.path)?, has_colors.then_some(&colors))?
+            self.mesh(hydra.mesh(&prim.path)?, has_colors.then_some(colors))?
         } else {
             self.solid(&prim.kind, &hydra.solid(&prim.path)?)
         };
@@ -457,8 +458,8 @@ impl<T: Target> Surface<T> {
 
     fn mesh(
         &mut self,
-        mesh: &bridge::Mesh,
-        colors: Option<&bridge::Values>,
+        mut mesh: bridge::Mesh,
+        mut colors: Option<bridge::Values>,
     ) -> Result<Option<Shape>, cxx::Exception> {
         let primvars = self.primvars.as_ref().expect("they were just read");
         let missing = &mut self.shape_missing;
@@ -468,8 +469,29 @@ impl<T: Target> Surface<T> {
             );
             return Ok(None);
         }
-        let points = bytemuck::cast_slice(&primvars.triples("points")?.numbers).to_vec();
-        let cut = match Cut::new(mesh, &points) {
+        let mut points = bytemuck::cast_slice(&primvars.triples("points")?.numbers).to_vec();
+        let (mut normals, mut why_not) = (None, String::new());
+        if mesh.smoothing != "none" && !mesh.shows_cage {
+            let indices = primvars.indices("displayColor");
+            let given = colors.as_ref().map(|values| Given {
+                name: "colors",
+                width: 3,
+                values,
+                indices: &indices,
+            });
+            match smooth::smooth(&mesh, &points, given.as_slice()) {
+                // From here on it is a mesh like any other.
+                Ok(mut smooth) => {
+                    (mesh, points) = (smooth.mesh, smooth.points);
+                    normals = Some(Values::Points(smooth.normals));
+                    let new = smooth.values.pop();
+                    colors = new.and_then(|new| fitting(new.map(Some), &mut self.color_missing));
+                    missing.append(&mut smooth.missing);
+                }
+                Err(what) => why_not = format!(", but {what}"),
+            }
+        }
+        let cut = match Cut::new(&mesh, &points) {
             Ok(cut) => cut,
             Err(what) => {
                 missing.push(format!("{what} It is left out."));
@@ -480,7 +502,9 @@ impl<T: Target> Surface<T> {
             // Without faces there is nothing to see, so nothing is missing.
             return Ok(None);
         }
-        let normals = if mesh.smoothing == "none" {
+        let normals = if normals.is_some() {
+            normals
+        } else if mesh.smoothing == "none" {
             let mut normals = primvars.triples("normals")?;
             for normal in bytemuck::cast_slice_mut::<f32, Vec3>(&mut normals.numbers) {
                 *normal = normal.normalize_or_zero();
@@ -489,12 +513,12 @@ impl<T: Target> Surface<T> {
         } else {
             // Smoothing gives the surface its normals. USD ignores all others.
             missing.push(format!(
-                "It is to be smoothed (`{}`). The cage that controls it is shown.",
+                "It is to be smoothed (`{}`){why_not}. The cage that controls it is shown.",
                 mesh.smoothing
             ));
             None
         };
-        let colors = colors.map(|colors| cut.spread("colors", colors));
+        let colors = colors.map(|colors| cut.spread("colors", &colors));
         let colors = colors.and_then(|colors| fitting(colors, &mut self.color_missing));
         Ok(Some(Shape {
             points,
@@ -516,7 +540,7 @@ impl<T: Target> Surface<T> {
 }
 
 /// Values that do not fit are listed and not used.
-fn fitting(values: Result<Option<Values>, String>, missing: &mut Vec<String>) -> Option<Values> {
+fn fitting<T>(values: Result<Option<T>, String>, missing: &mut Vec<String>) -> Option<T> {
     values.unwrap_or_else(|what| {
         missing.push(what);
         None

@@ -41,6 +41,13 @@ impl Stage {
         }
     }
 
+    /// Shows the cages of smooth meshes, and not the surfaces that they stand for. That is
+    /// how a file looks to programs that do not smooth.
+    pub fn with_cages(mut self) -> Self {
+        self.stage.pin_mut().show_cages();
+        self
+    }
+
     /// Goes to another frame of the animation, or between two.
     pub fn show_frame(&mut self, frame: f64) {
         self.stage.pin_mut().show_frame(frame);

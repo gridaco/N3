@@ -74,7 +74,7 @@ template <class Change> void Stage::try_on_hydra(Change change) {
     }
 }
 
-std::unique_ptr<Hydra> Stage::hydra() const { return std::make_unique<Hydra>(hydra_); }
+std::unique_ptr<Hydra> Stage::hydra() const { return std::make_unique<Hydra>(hydra_, shows_cages_); }
 
 double Stage::meters_per_unit() const { return UsdGeomGetStageMetersPerUnit(stage_); }
 
@@ -182,6 +182,7 @@ std::unique_ptr<Stage> Stage::again() const {
     return OrThrow([&] {
         auto stage = std::make_unique<Stage>(UsdStage::Open(stage_->GetRootLayer(), stage_->GetSessionLayer()));
         stage->show_frame(frame_.GetValue());
+        stage->shows_cages_ = shows_cages_;
         return stage;
     });
 }

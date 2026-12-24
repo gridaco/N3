@@ -1,6 +1,7 @@
 //! Whole scenes, read the way a program would. The numbers are worked out by hand.
 
 mod places;
+mod smooth;
 
 use std::f32::consts::PI;
 
@@ -557,10 +558,6 @@ fn what_is_not_shown_is_listed() {
         (
             "/Points",
             "Hydra has nothing at /Points/Prototypes/A, and skips what is in a `class`. Copies left out: 2.",
-        ),
-        (
-            "/Stone",
-            "It is to be smoothed (`catmullClark`). The cage that controls it is shown.",
         ),
     ];
     assert_eq!(

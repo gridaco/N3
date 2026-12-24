@@ -103,8 +103,97 @@ mod ffi {
         left_handed: bool,
         /// How the faces are smoothed: `none`, `catmullClark`, `loop` or `bilinear`.
         smoothing: String,
+        rules: Rules,
+        /// Somebody wants to see the cage, and not the smooth surface it stands for.
+        shows_cage: bool,
         /// The points come out of a calculation, such as a skeleton's.
         points_are_computed: bool,
+    }
+
+    /// The finer points of smoothing, for meshes that are smoothed.
+    #[derive(Debug, Clone, Default)]
+    struct Rules {
+        /// What happens at the outline of an open mesh: `none`, `edgeOnly` or
+        /// `edgeAndCorner`.
+        boundary: String,
+        /// Where `faceVarying` values are not smoothed: `none`, `cornersOnly`,
+        /// `cornersPlus1`, `cornersPlus2`, `boundaries` or `all`.
+        face_varying: String,
+        /// How triangles become smooth among other faces: `catmullClark` or `smooth`.
+        triangles: String,
+        /// Points that stay sharp, and how much. Ten is sharp for good.
+        corners: Vec<i32>,
+        corner_sharpness: Vec<f32>,
+        /// Edges that stay sharp, as chains of points, one after the other.
+        creases: Vec<i32>,
+        /// How many points each chain has.
+        crease_lengths: Vec<i32>,
+        /// One number for each chain, or one for each edge.
+        crease_sharpness: Vec<f32>,
+    }
+
+    /// A mesh that is only the cage of a smooth surface. OpenSubdiv trusts it, so all lists
+    /// have to fit each other.
+    struct Cage<'a> {
+        /// Three or more for every face.
+        counts: &'a [i32],
+        corners: &'a [i32],
+        holes: &'a [i32],
+        left_handed: bool,
+        /// USD's words, from [`Mesh::smoothing`] and [`Rules`].
+        scheme: &'a str,
+        boundary: &'a str,
+        face_varying: &'a str,
+        triangles: &'a str,
+        sharp_points: &'a [i32],
+        point_sharpness: &'a [f32],
+        /// Two points each.
+        sharp_edges: &'a [i32],
+        edge_sharpness: &'a [f32],
+        /// For each point of the cage, `smooth_width` numbers that become a smooth surface.
+        /// The first three are its place.
+        smooth: &'a [f32],
+        smooth_width: usize,
+        /// The same for numbers that stay linear on each face.
+        linear: &'a [f32],
+        linear_width: usize,
+        by_corner: Vec<ByCorner>,
+        /// How far the triangles may be from the surface, in the unit of the points.
+        off: f64,
+        /// How often each edge is cut at least.
+        least: i32,
+        /// How many triangles it may become, unless the least is more already.
+        most: usize,
+    }
+
+    /// Numbers that belong to the corners of faces.
+    #[derive(Debug, Clone, Default)]
+    struct ByCorner {
+        /// How many numbers make one value.
+        width: usize,
+        /// For each corner of the cage, which value it has. Neighbors that share a value are
+        /// smooth across their edge. Empty when there is one value for each corner.
+        places: Vec<i32>,
+        numbers: Vec<f32>,
+    }
+
+    /// Triangles on a smooth surface.
+    #[derive(Debug, Clone, Default)]
+    struct Finer {
+        /// The point at each corner, three for each triangle.
+        corners: Vec<i32>,
+        /// For each triangle the face of the cage that it is a part of.
+        faces: Vec<u32>,
+        /// Like [`Cage::smooth`] and [`Cage::linear`], for the new points. Where the surface
+        /// is sharp there is one point for each side.
+        smooth: Vec<f32>,
+        linear: Vec<f32>,
+        /// Three numbers for each point: a direction of length one, or zero where there is
+        /// none.
+        normals: Vec<f32>,
+        by_corner: Vec<ByCorner>,
+        /// So many of [`Cage::sharp_edges`] are not edges of a face.
+        lost_edges: usize,
     }
 
     /// The numbers of a sphere, cube, cylinder, cone, capsule or plane. Those that the
@@ -242,6 +331,7 @@ mod ffi {
 
     unsafe extern "C++" {
         include!("n3-hydra/src/hydra.h");
+        include!("n3-hydra/src/smooth.h");
         include!("n3-hydra/src/watch.h");
         include!("n3-hydra/src/stage.h");
 
@@ -283,6 +373,8 @@ mod ffi {
         fn triples(&self, name: &str) -> Result<Values>;
         /// Values with one number each.
         fn singles(&self, name: &str) -> Result<Values>;
+        /// Which of the values in the file each of these is. Empty when the file does not say.
+        fn indices(&self, name: &str) -> Vec<i32>;
     }
 
     unsafe extern "C++" {
@@ -318,6 +410,8 @@ mod ffi {
 
         /// Shows the scene at a frame of its animation. At first that is the file's first one.
         fn show_frame(self: Pin<&mut Stage>, frame: f64);
+        /// For every [`Hydra`] from now on.
+        fn show_cages(self: Pin<&mut Stage>);
         /// Tells Hydra what was changed about the file since the last time. OpenUSD can lose
         /// track of it. Then this makes a new Hydra scene.
         fn hand_on_changes(self: Pin<&mut Stage>) -> Result<()>;
@@ -338,6 +432,11 @@ mod ffi {
         /// The same file with the same changes, opened as if for the first time, for tests.
         #[allow(dead_code)]
         fn again(&self) -> Result<UniquePtr<Stage>>;
+    }
+
+    unsafe extern "C++" {
+        /// Works out the smooth surface.
+        fn smooth(cage: &Cage) -> Result<Finer>;
     }
 
     unsafe extern "C++" {

@@ -148,6 +148,42 @@ fn colors_and_points_are_sent_alone() {
 
 /// Here OpenUSD tells the instancer only that it has sizes, not that its color is gone. The
 /// book would have the instancer's old one.
+/// Nothing takes more time than smoothing a mesh.
+#[test]
+fn a_smooth_mesh_is_smoothed_again_when_its_shape_changes() {
+    let mut live = follow_text(
+        "stone",
+        r#"def Mesh "Stone"
+        {
+            int[] faceVertexCounts = [3, 3, 3, 3]
+            int[] faceVertexIndices = [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+            float[] creaseSharpnesses = [10]
+        }"#,
+    );
+    let mut read_again = |more: &str| {
+        let over = format!("over \"Stone\"\n{{\n{more}\n}}");
+        live.stage.overlay(&over);
+        let work = live.update();
+        assert_eq!(work.shapes_read, work.sent.shapes);
+        work.shapes_read
+    };
+    let moved = "double3 xformOp:translate = (0, 1, 0)\nuniform token[] xformOpOrder = [\"xformOp:translate\"]";
+    assert_eq!(read_again(moved), 0);
+    assert_eq!(
+        read_again("color3f[] primvars:displayColor = [(1, 0, 0)]"),
+        0
+    );
+    assert_eq!(
+        read_again("point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 9)]"),
+        1
+    );
+    assert_eq!(
+        read_again("int[] creaseIndices = [0, 1]\nint[] creaseLengths = [2]"),
+        1
+    );
+}
+
 #[test]
 fn a_color_from_above_changes_together_with_something_else() {
     let text = |color: &str, sizes: &str| {

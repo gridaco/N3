@@ -49,6 +49,7 @@ class Stage {
     rust::Vec<Problem> problems() const;
 
     void show_frame(double frame);
+    void show_cages() { shows_cages_ = true; }
     void hand_on_changes();
 
     std::array<double, 16> to_world(rust::Str path) const;
@@ -72,6 +73,7 @@ class Stage {
     // OpenUSD has lost track of what Hydra has to know.
     bool is_lost_ = false;
     pxr::UsdTimeCode frame_;
+    bool shows_cages_ = false;
     pxr::SdfLayerRefPtr overlay_;
 };
 

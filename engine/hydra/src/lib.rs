@@ -38,6 +38,7 @@ mod polygon;
 mod read;
 mod scene;
 mod shared;
+mod smooth;
 mod solids;
 mod stage;
 mod surfaces;

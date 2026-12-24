@@ -77,7 +77,9 @@ template <class Source> rust::Vec<rust::String> Words(const Source &source) {
 }
 
 // A list as Rust can look at it, where it is.
-rust::Slice<const int32_t> View(const VtIntArray &values) { return {values.cdata(), values.size()}; }
+template <class Number> rust::Slice<const Number> View(const VtArray<Number> &values) {
+    return {values.cdata(), values.size()};
+}
 
 rust::Slice<const float> Numbers(const VtVec3fArray &values) {
     return values.empty() ? rust::Slice<const float>()
@@ -87,6 +89,8 @@ rust::Slice<const float> Numbers(const VtVec3fArray &values) {
 rust::Vec<int32_t> Ints(const VtIntArray &values) { return ints(View(values)); }
 
 rust::Vec<float> Floats(const VtVec3fArray &values) { return floats(Numbers(values)); }
+
+rust::Vec<float> Floats(const VtFloatArray &values) { return floats(View(values)); }
 
 HdContainerDataSourceHandle DataAt(const HdSceneIndexBase &scene, const SdfPath &path) {
     const HdSceneIndexPrim prim = scene.GetPrim(path);
@@ -174,6 +178,19 @@ Mesh Hydra::mesh(rust::Str path) const {
         out.holes = Ints(ValueOr(topology.GetHoleIndices(), VtIntArray()));
         out.left_handed = ValueOr(topology.GetOrientation(), HdTokens->rightHanded) == HdTokens->leftHanded;
         out.smoothing = Text(ValueOr(mesh.GetSubdivisionScheme(), TfToken("none")).GetString());
+        out.shows_cage = shows_cages_;
+        const auto rules = mesh.GetSubdivisionTags();
+        const auto word = [](const HdTokenDataSourceHandle &source, const char *otherwise) {
+            return Text(ValueOr(source, TfToken(otherwise)).GetString());
+        };
+        out.rules.boundary = word(rules.GetInterpolateBoundary(), "edgeAndCorner");
+        out.rules.face_varying = word(rules.GetFaceVaryingLinearInterpolation(), "cornersPlus1");
+        out.rules.triangles = word(rules.GetTriangleSubdivisionRule(), "catmullClark");
+        out.rules.corners = Ints(ValueOr(rules.GetCornerIndices(), VtIntArray()));
+        out.rules.corner_sharpness = Floats(ValueOr(rules.GetCornerSharpnesses(), VtFloatArray()));
+        out.rules.creases = Ints(ValueOr(rules.GetCreaseIndices(), VtIntArray()));
+        out.rules.crease_lengths = Ints(ValueOr(rules.GetCreaseLengths(), VtIntArray()));
+        out.rules.crease_sharpness = Floats(ValueOr(rules.GetCreaseSharpnesses(), VtFloatArray()));
         out.points_are_computed =
             HdExtComputationPrimvarsSchema::GetFromParent(data).GetExtComputationPrimvar(HdTokens->points).IsDefined();
         return out;
@@ -230,7 +247,7 @@ Primvars::Primvars(const HdContainerDataSourceHandle &thing) {
         }
         Primvar one;
         one.name = name;
-        if (primvar.GetPrimvarValue()) {
+        if (!primvar.IsIndexed()) {
             one.value = values->GetValue(0.0f);
         } else {
             // Spreading them out takes time, so that waits until somebody wants them.
@@ -288,6 +305,8 @@ Values Primvars::singles(rust::Str name) const {
                       Text(primvar.color_space.GetString())};
     });
 }
+
+rust::Vec<int32_t> Primvars::indices(rust::Str name) const { return Ints(named(name).indices); }
 
 Topology Hydra::topology(rust::Str instancer) const {
     return OrThrow([&] {

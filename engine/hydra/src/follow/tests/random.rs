@@ -108,6 +108,15 @@ const MESH: &[Idea] = &[
         &[
             "uniform token subdivisionScheme = \"none\"",
             "uniform token subdivisionScheme = \"catmullClark\"",
+            "uniform token subdivisionScheme = \"loop\"",
+        ],
+    ),
+    (
+        "creases",
+        &[
+            "int[] creaseIndices = [0, 1, 2]\nint[] creaseLengths = [3]\nfloat[] creaseSharpnesses = [10]",
+            "int[] creaseIndices = [0, 1, 2]\nint[] creaseLengths = [3]\nfloat[] creaseSharpnesses = [2]",
+            "int[] creaseIndices = [0, 1, 2]\nint[] creaseLengths = [9]\nfloat[] creaseSharpnesses = [2]",
         ],
     ),
     (

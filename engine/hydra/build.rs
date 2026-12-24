@@ -6,10 +6,15 @@ const OPENUSD: &str = "../../.cache/engine/openusd/26.11.1";
 
 fn main() {
     println!("cargo::rerun-if-changed=src/bridge.rs");
-    for header in ["ask.h", "hydra.h", "stage.h", "watch.h"] {
+    for header in ["ask.h", "hydra.h", "smooth.h", "stage.h", "watch.h"] {
         println!("cargo::rerun-if-changed=src/{header}");
     }
-    let sources = ["src/hydra.cpp", "src/stage.cpp", "src/watch.cpp"];
+    let sources = [
+        "src/hydra.cpp",
+        "src/smooth.cpp",
+        "src/stage.cpp",
+        "src/watch.cpp",
+    ];
     for source in sources {
         println!("cargo::rerun-if-changed={source}");
     }
@@ -31,6 +36,15 @@ fn main() {
         .flag("-isystem")
         .flag(openusd.join("include").to_str().expect("a path in UTF-8"))
         .compile("n3-hydra");
+
+    // OpenSubdiv becomes a part of our programs. The shared one is next to OpenUSD, where only
+    // OpenUSD finds it. The linker prefers it to a static one in the same folder, so that one
+    // is copied to a folder that comes first.
+    let ours = std::env::var("OUT_DIR").expect("cargo sets it");
+    let opensubdiv = Path::new(&ours).join("libosdCPU.a");
+    std::fs::copy(openusd.join("lib/libosdCPU.a"), opensubdiv).expect("a copy of OpenSubdiv");
+    println!("cargo::rustc-link-search=native={ours}");
+    println!("cargo::rustc-link-lib=static=osdCPU");
 
     println!("cargo::rustc-link-search=native={}/lib", openusd.display());
     println!("cargo::rustc-link-lib=dylib=usd_ms");
