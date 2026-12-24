@@ -52,7 +52,7 @@ void BelowMaterials::PrimsRenamed(const HdSceneIndexBase &sender, const RenamedP
     ConvertPrimsRenamedToRemovedAndAdded(sender, entries, this);
 }
 
-Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage), frame_(stage->GetStartTimeCode()) {
+Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage), loops_(stage), frame_(stage->GetStartTimeCode()) {
     TfNotice::Register(TfCreateWeakPtr(this), &Stage::look_for_ids, UsdStageWeakPtr(stage_));
     make_hydra();
 }
@@ -120,9 +120,12 @@ void Stage::show_frame(double frame) {
 
 void Stage::hand_on_changes() {
     try_on_hydra([&] {
-        hydra_->ApplyPendingUpdates();
-        mended_->say_the_rest();
-        is_lost_ |= below_materials_->is_something_new();
+        is_lost_ |= loops_.is_in_the_way();
+        if (!is_lost_) {
+            hydra_->ApplyPendingUpdates();
+            mended_->say_the_rest();
+            is_lost_ = below_materials_->is_something_new();
+        }
     });
     if (is_lost_) {
         make_hydra();

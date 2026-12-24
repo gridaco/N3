@@ -12,6 +12,7 @@
 #include <pxr/usdImaging/usdImaging/sceneIndex.h>
 
 #include "n3-hydra/src/hydra.h"
+#include "n3-hydra/src/loops.h"
 #include "n3-hydra/src/mended.h"
 #include "rust/cxx.h"
 
@@ -72,6 +73,7 @@ class Stage : public pxr::TfWeakBase {
     pxr::UsdPrim movable(rust::Str path) const;
 
     pxr::UsdStageRefPtr stage_;
+    Loops loops_;
     pxr::UsdImagingSceneIndexRefPtr hydra_;
     pxr::TfRefPtr<Mended> mended_;
     std::unique_ptr<BelowMaterials> below_materials_;

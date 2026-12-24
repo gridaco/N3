@@ -11,6 +11,7 @@ fn main() {
         "completed.h",
         "files.h",
         "hydra.h",
+        "loops.h",
         "mended.h",
         "smooth.h",
         "stage.h",
@@ -19,7 +20,15 @@ fn main() {
         println!("cargo::rerun-if-changed=src/{header}");
     }
     let sources = [
-        "completed", "files", "hydra", "mended", "networks", "smooth", "stage", "watch",
+        "completed",
+        "files",
+        "hydra",
+        "loops",
+        "mended",
+        "networks",
+        "smooth",
+        "stage",
+        "watch",
     ]
     .map(|name| format!("src/{name}.cpp"));
     for source in &sources {

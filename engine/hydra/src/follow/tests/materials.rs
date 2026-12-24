@@ -476,6 +476,71 @@ fn hiding_keeps_materials() {
     assert_eq!(look.settings.base_color, Vec3::X);
 }
 
+/// By itself, OpenUSD follows links like these until its stack is full.
+#[test]
+fn links_in_a_circle_end_nothing() {
+    let stone = |rest: &str| format!("over \"Stone\"\n{{\n{rest}\n}}\n");
+    // Nothing waits for itself here: the graph is only gone through twice.
+    let twice = r#"
+over "Surface"
+{
+    color3f inputs:base_color.connect = </Looks/Stone/Graph.outputs:last>
+}
+def NodeGraph "Graph"
+{
+    color3f inputs:in.connect = </Looks/Stone/Between.outputs:out>
+    color3f outputs:first.connect = </Looks/Stone/Graph/First.outputs:out>
+    color3f outputs:last.connect = </Looks/Stone/Graph/Last.outputs:out>
+    def Shader "First"
+    {
+        uniform token info:id = "ND_constant_color3"
+        color3f inputs:value = (0.25, 0.5, 0.75)
+        color3f outputs:out
+    }
+    def Shader "Last"
+    {
+        uniform token info:id = "ND_multiply_color3"
+        color3f inputs:in1.connect = </Looks/Stone/Graph.inputs:in>
+        color3f inputs:in2 = (0.5, 0.5, 0.5)
+        color3f outputs:out
+    }
+}
+def Shader "Between"
+{
+    uniform token info:id = "ND_add_color3"
+    color3f inputs:in1.connect = </Looks/Stone/Graph.outputs:first>
+    color3f inputs:in2 = (0.25, 0.25, 0.25)
+    color3f outputs:out
+}
+"#;
+    let itself = r#"
+over "Surface"
+{
+    color3f inputs:base_color.connect = </Looks/Stone/Surface.outputs:out>
+}
+"#;
+    for (links, color, missing) in [
+        (twice, Vec3::new(0.25, 0.375, 0.5), 0),
+        (itself, Vec3::splat(0.8), 1),
+    ] {
+        let mut live = live();
+        for more in [
+            "",
+            "token visibility = \"inherited\"",
+            "token outputs:other",
+        ] {
+            say(&mut live, "/Looks", &stone(&format!("{more}\n{links}")));
+            live.update();
+        }
+        let scene = live.scene();
+        assert_eq!(scene.missing.len(), missing, "{:?}", scene.missing);
+        let mut materials = scene.materials.iter();
+        let stone = materials.find(|material| material.path.ends_with("Stone"));
+        let (look, _) = stone.unwrap().look.as_ref().unwrap();
+        assert_eq!(look.settings.base_color, color);
+    }
+}
+
 /// By itself, OpenUSD neither tells about this nor forgets what was connected.
 #[test]
 fn a_material_can_lose_an_output() {
