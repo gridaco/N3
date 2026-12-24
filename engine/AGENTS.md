@@ -6,11 +6,14 @@ section, about the repository's boundaries, applies here.
 
 ## Parts, and what each must not know
 
-| Folder     | Owns                                                                                  | Must not know                                           |
-| ---------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `render/`  | Shapes, objects, materials, lights, cameras, textures, following light, color, depth  | USD, Hydra, files, windows, time, undo, who is calling  |
-| `hydra/`   | Reading a Hydra scene and its changes, units and axes, a list of what it cannot show  | How light is computed, the viewer                       |
-| `compare/` | Drawing the same USD file with Cycles, measuring the difference, making the sheets    | Anything inside `render/`; it uses the public door only |
+| Folder     | Owns                                                                                 | Must not know                                           |
+| ---------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| `render/`  | Shapes, objects, materials, lights, cameras, textures, following light, color, depth | USD, Hydra, files, windows, time, undo, who is calling  |
+| `hydra/`   | Reading a Hydra scene and its changes, units and axes, a list of what it cannot show | How light is computed, the viewer                       |
+| `compare/` | Drawing the same USD file with Cycles, measuring the difference, making the sheets   | Anything inside `render/`; it uses the public door only |
+
+`openpbr/` is no part of any program. It turns Adobe's code for materials into files of
+`render/`.
 
 ## Conventions
 

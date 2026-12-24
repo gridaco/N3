@@ -1,0 +1,149 @@
+"""Turn Adobe's OpenPBR code into files for the renderer, in engine/render/src/openpbr/.
+
+    python3 engine/openpbr/make.py [--check]
+
+- openpbr.wgsl   the code itself, translated for the graphics card
+- tables.bin     its lookup tables, as half floats
+- cases.bin      materials, and what Adobe's code finds for them on the processor
+
+The files are in the repository, so nobody needs this to build the renderer. It has to run
+again after a change to surface.glsl or truth.cpp, or for a newer version of Adobe's code.
+With --check it changes nothing and says whether the files are what it would write.
+
+Needs macOS with Xcode's command line tools. Sources and the translator go to .cache/engine/.
+"""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+DESTINATION = HERE.parent / "render/src/openpbr"
+CACHE = HERE.parents[1] / ".cache/engine"
+
+COMMIT = "38f6f0dbb012a09e7778ff133bdafbb38aac127c"
+ADOBE = (
+    f"https://codeload.github.com/adobe/openpbr-bsdf/tar.gz/{COMMIT}",
+    "8049940b4318cb4609823d952f981fabff2412f8aa2f9bb81065b61423b6d721",
+    CACHE / f"src/openpbr-bsdf-{COMMIT[:12]}",
+)
+# Vectors for C++. Only the processor's side needs them.
+GLM = (
+    "https://github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz",
+    "6775e47231a446fd086d660ecc18bcd076531cfedd912fbd66e576b118607001",
+    CACHE / "src/glm-1.0.3",
+)
+# The translator. The one inside wgpu has the same version.
+NAGA_VERSION = "31.0.1"
+NAGA = CACHE / f"tools/naga-{NAGA_VERSION}"
+
+NOTICE = f"""\
+// Adobe's OpenPBR BSDF as WGSL. Written by engine/openpbr/make.py; do not edit.
+//
+// From https://github.com/adobe/openpbr-bsdf, commit {COMMIT[:12]}.
+// Copyright 2026 Adobe. Licensed under the Apache License, Version 2.0; the license is in
+// the file LICENSE beside this one. Changed: preprocessed, translated from GLSL by naga
+// {NAGA_VERSION}, and without the functions that the renderer does not call.
+
+"""
+
+
+def run(*command, **options):
+    return subprocess.run([str(part) for part in command], check=True, **options)
+
+
+def fetch(url, expected, folder):
+    """Download an archive that holds one folder, check it and unpack it."""
+    if folder.exists():
+        return
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".unfinished-") as scratch:
+        archive = Path(scratch) / "archive.tar.gz"
+        run("curl", "--fail", "--silent", "--show-error", "--location", "--output", archive, url)
+        found = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if found != expected:
+            raise ValueError(f"{url} is not the recorded file: its SHA-256 is {found}")
+        unpacked = Path(scratch) / "unpacked"
+        unpacked.mkdir()
+        run("tar", "-xzf", archive, "-C", unpacked)
+        (only,) = unpacked.iterdir()
+        only.rename(folder)
+
+
+def install_naga():
+    if not (NAGA / "bin/naga").exists():
+        environment = {**os.environ, "CARGO_TARGET_DIR": str(CACHE / "build/naga")}
+        command = ("cargo", "install", "--locked", "--root", NAGA, f"naga-cli@{NAGA_VERSION}")
+        run(*command, cwd=HERE, env=environment)
+
+
+def translate(scratch):
+    """The functions of surface.glsl in WGSL."""
+    # `#version` has to be the first line, and would mean something to the preprocessor.
+    glsl = run(
+        *("clang", "-E", "-P", "-x", "c", "-undef", "-Wno-everything", "-I", ADOBE[2], HERE / "surface.glsl"),
+        capture_output=True,
+        text=True,
+    ).stdout
+    before, after = scratch / "surface.comp", scratch / "surface.wgsl"
+    before.write_text("#version 460 core\n" + glsl)
+    options = ("--input-kind", "glsl", "--shader-stage", "compute", "--compact")
+    run(NAGA / "bin/naga", *options, before, after, stdout=subprocess.DEVNULL)
+    text = after.read_text()
+    # The entry point was only there to call the rest.
+    text, found = re.subn(r"fn main_1\(\) \{.*", "", text, flags=re.DOTALL)
+    if found != 1:
+        raise ValueError("naga writes entry points differently now")
+    # Names tell more than numbers when a program chooses its parts.
+    text = re.sub(r"^@id\(\d\) override", "override", text, flags=re.MULTILINE)
+    return (NOTICE + text.rstrip() + "\n").encode()
+
+
+def calculate(scratch):
+    """The lookup tables and the cases."""
+    program, tables, cases = scratch / "truth", scratch / "tables.bin", scratch / "cases.bin"
+    includes = ("-isystem", GLM[2], "-isystem", ADOBE[2])
+    run("clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", *includes, HERE / "truth.cpp", "-o", program)
+    run(program, tables, cases)
+    return tables.read_bytes(), cases.read_bytes()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--check", action="store_true", help="only compare the files with what this would write")
+    arguments = parser.parse_args()
+    fetch(*ADOBE)
+    fetch(*GLM)
+    install_naga()
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        tables, cases = calculate(scratch)
+        files = {
+            "openpbr.wgsl": translate(scratch),
+            "tables.bin": tables,
+            "cases.bin": cases,
+            "LICENSE": (ADOBE[2] / "LICENSE").read_bytes(),
+        }
+    if not arguments.check:
+        DESTINATION.mkdir(parents=True, exist_ok=True)
+        for name, content in files.items():
+            (DESTINATION / name).write_bytes(content)
+        return 0
+    different = [
+        name
+        for name, content in files.items()
+        if not (DESTINATION / name).exists() or (DESTINATION / name).read_bytes() != content
+    ]
+    for name in different:
+        print(f"{DESTINATION / name} is not what make.py writes", file=sys.stderr)
+    return 1 if different else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
