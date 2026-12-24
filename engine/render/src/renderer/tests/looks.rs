@@ -84,7 +84,6 @@ pub fn looks(renderer: &Renderer, scene: &mut Scene, eye: DVec3, places: &[Place
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
         sampling::SHADER,
-        scene::LIGHT_SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
         scene::LOOK_SHADER,

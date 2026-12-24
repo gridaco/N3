@@ -1,7 +1,9 @@
 use std::num::NonZeroU32;
+use std::sync::{Arc, OnceLock};
 
 use glam::UVec2;
 
+use super::chances::Chances;
 use super::texture::Texture;
 use crate::Error;
 use crate::gpu::{Gpu, storage_entries};
@@ -18,6 +20,8 @@ pub(crate) struct Common {
     tables: Tables,
     /// Goes where a texture was removed, because the list on the card has no gaps.
     no_texture: wgpu::TextureView,
+    /// Made for the first sky with a picture.
+    chances: Arc<OnceLock<Chances>>,
 }
 
 impl Common {
@@ -50,6 +54,19 @@ impl Common {
             layout,
             tables: Tables::new(gpu),
             no_texture: black.upload(gpu)?,
+            chances: Arc::default(),
+        })
+    }
+
+    /// The table that says which directions to choose of a sky with this picture.
+    pub fn chances_of(
+        &self,
+        gpu: &Gpu,
+        picture: &wgpu::TextureView,
+    ) -> Result<wgpu::TextureView, Error> {
+        gpu.checked("the light of the sky", || {
+            let chances = self.chances.get_or_init(|| Chances::new(gpu));
+            chances.of(gpu, picture)
         })
     }
 

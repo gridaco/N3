@@ -123,6 +123,10 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
                 "sun",
                 format!("{}\t{}", vector(direction), number(angle.into())),
             ),
+            LightForm::Dome { to_world, .. } => {
+                let axes = [to_world.x_axis, to_world.y_axis, to_world.z_axis];
+                ("dome", axes.map(vector).join("\t"))
+            }
         };
         let beam = light.beam.map_or("-\t-\t-\t-\t-".into(), |beam| {
             let [cone, softness, focus] =

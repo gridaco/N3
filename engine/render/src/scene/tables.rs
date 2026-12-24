@@ -84,10 +84,14 @@ pub(super) struct LightRow {
     seen_by_camera: u32,
     index: u32,
     serial: u32,
+    picture: u32,
+    chances: u32,
+    padding: [u32; 2],
 }
 
 impl LightRow {
-    pub fn new(name: Key, light: &Light, origin: DVec3) -> Self {
+    /// `chances` names the table for a dome.
+    pub fn new(name: Key, light: &Light, chances: Option<Key>, origin: DVec3) -> Self {
         let mut row = Self {
             // The numbers that `lights.wgsl` has for the forms.
             form: match light.form {
@@ -96,6 +100,7 @@ impl LightRow {
                 LightForm::Ball { .. } => 2,
                 LightForm::Tube { .. } => 3,
                 LightForm::Sun { .. } => 4,
+                LightForm::Dome { .. } => 5,
             },
             radiance: light.radiance.into(),
             seen_by_camera: light.seen_by_camera.into(),
@@ -127,6 +132,13 @@ impl LightRow {
             LightForm::Sun { direction, angle } => {
                 row.center = (-direction).normalize().into();
                 row.radius = cone_size(angle);
+            }
+            LightForm::Dome { picture, to_world } => {
+                row.right = to_world.x_axis.normalize().into();
+                row.up = to_world.y_axis.normalize().into();
+                row.center = to_world.z_axis.normalize().into();
+                row.picture = picture.0.index;
+                row.chances = chances.map_or(0, |chances| chances.index);
             }
         }
         if let Some(beam) = light.beam {

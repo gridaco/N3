@@ -80,16 +80,20 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     let from_camera = (*path).surfaces == 0u;
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
-        if in_sight.light != NO_LIGHT {
+        if in_sight.distance < FARTHEST {
             (*path).found += radiance_against(lights[in_sight.light], ray.direction);
+            return false;
+        }
+        if hit.distance < 0.0 {
+            (*path).found += sky_in_sight(ray);
             return false;
         }
     } else {
         (*path).found += (*path).carries * light_on_the_way(ray, reach_of(hit), (*path).density);
-    }
-    if hit.distance < 0.0 {
-        (*path).found += (*path).carries * select(surroundings.sky, surroundings.backdrop, from_camera);
-        return false;
+        if hit.distance < 0.0 {
+            (*path).found += (*path).carries * surroundings.sky;
+            return false;
+        }
     }
     let surface = surface_at(ray, hit);
     let look = look_at(surface);
@@ -170,17 +174,32 @@ fn cross_in_reach(light: Light, ray: Ray, reach: f32) -> f32 {
 }
 
 // The closest light on a line of sight. To the camera, lights are solid. A sun is behind
-// everything else.
+// everything else, and a dome is not a thing that somebody could point at.
 fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
     var closest = LightInSight(FARTHEST, NO_LIGHT);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+        if lights[i].seen_by_camera == 0u || lights[i].form == DOME {
+            continue;
+        }
         let distance = cross_in_reach(lights[i], ray, reach);
         let is_closest = closest.light == NO_LIGHT || distance < closest.distance;
-        if lights[i].seen_by_camera == 1u && distance >= 0.0 && is_closest {
+        if distance >= 0.0 && is_closest {
             closest = LightInSight(distance, i);
         }
     }
     return closest;
+}
+
+// What the camera sees where nothing is in the way. Whatever is infinitely far away adds up.
+fn sky_in_sight(ray: Ray) -> vec3f {
+    var sum = surroundings.backdrop;
+    for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+        let light = lights[i];
+        if light.seen_by_camera == 1u && light.form >= SUN && cross_light(light, ray) >= 0.0 {
+            sum += radiance_against(light, ray.direction);
+        }
+    }
+    return sum;
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
@@ -219,7 +238,7 @@ fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, choic
     ray.origin = leave(surface, towards.direction);
     ray.direction = towards.direction;
     ray.distance = towards.distance;
-    if light.form != SUN {
+    if light.form < SUN {
         // From there, the same point on the light is in a slightly different direction.
         let way = surface.position - ray.origin + towards.distance * towards.direction;
         ray.direction = normalize(way);

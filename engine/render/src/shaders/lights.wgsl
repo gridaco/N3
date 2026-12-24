@@ -4,40 +4,6 @@
 // is in sight, and by following a ray that happens to cross a light. Both have to agree
 // for every form.
 
-struct Light {
-    // Of a sun: the unit direction to it.
-    center: vec3f,
-    // One of the forms below.
-    form: u32,
-    // Flat lights: unit directions of the sides, and how long they are. The light shines to
-    // the side of cross(up, right). A tube runs along `right`, and `width` is its length.
-    right: vec3f,
-    width: f32,
-    up: vec3f,
-    height: f32,
-    radiance: vec3f,
-    // Of a ball or a tube. Of a sun: the size of the cone it covers.
-    radius: f32,
-    // Where a beam points to, or zero for light that is the same in all directions.
-    axis: vec3f,
-    focus: f32,
-    focus_tint: vec3f,
-    // Angles between the axis and the light that leaves: the beam begins to fade here,
-    fades_from: f32,
-    // and ends here.
-    ends_at: f32,
-    seen_by_camera: u32,
-    // The light's name, in two parts.
-    index: u32,
-    serial: u32,
-}
-
-const RECTANGLE = 0u;
-const DISK = 1u;
-const BALL = 2u;
-const TUBE = 3u;
-const SUN = 4u;
-
 struct Towards {
     direction: vec3f,
     distance: f32,
@@ -63,6 +29,9 @@ fn point_on_light(light: Light, position: vec3f, u: vec2f) -> Towards {
         case SUN: {
             return point_on_sun(light, u);
         }
+        case DOME: {
+            return point_on_dome(light, u);
+        }
         default: {
             return point_on_rectangle(light, position, u);
         }
@@ -70,7 +39,7 @@ fn point_on_light(light: Light, position: vec3f, u: vec2f) -> Towards {
 }
 
 // How far along a ray it crosses the light, coming from where the light shines. Negative
-// when it does not. A sun is FARTHEST away, beyond all limits of the ray.
+// when it does not. Suns and domes are FARTHEST away, beyond all limits of the ray.
 fn cross_light(light: Light, ray: Ray) -> f32 {
     var distance = -1.0;
     switch light.form {
@@ -82,6 +51,9 @@ fn cross_light(light: Light, ray: Ray) -> f32 {
         }
         case SUN: {
             return cross_sun(light, ray);
+        }
+        case DOME: {
+            return FARTHEST;
         }
         default: {
             distance = cross_flat(light, ray);
@@ -105,6 +77,9 @@ fn light_density(light: Light, position: vec3f, direction: vec3f, distance: f32)
         case SUN: {
             return cone_density(light.radius);
         }
+        case DOME: {
+            return dome_density(light, direction);
+        }
         default: {
             return rectangle_density(light, position, direction, distance);
         }
@@ -114,8 +89,12 @@ fn light_density(light: Light, position: vec3f, direction: vec3f, distance: f32)
 // How bright a light looks to a ray that arrives on it in this direction. The rules are
 // those of USD's `ShapingAPI`.
 fn radiance_against(light: Light, direction: vec3f) -> vec3f {
+    var radiance = light.radiance;
+    if light.form == DOME {
+        radiance *= color_of_dome(light, direction);
+    }
     if all(light.axis == vec3f(0.0)) {
-        return light.radiance;
+        return radiance;
     }
     // Light travels against the ray.
     let along = -dot(direction, light.axis);
@@ -123,7 +102,6 @@ fn radiance_against(light: Light, direction: vec3f) -> vec3f {
     if off_axis > light.ends_at {
         return vec3f(0.0);
     }
-    var radiance = light.radiance;
     if off_axis > light.fades_from {
         radiance *= 1.0 - smoothstep(light.fades_from, light.ends_at, off_axis);
     }

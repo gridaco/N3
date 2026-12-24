@@ -1,12 +1,46 @@
 use std::f64::consts::{PI, TAU};
 
+use bytemuck::{AnyBitPattern, NoUninit};
 use glam::{Vec2, dvec3, vec2, vec3};
 
 use super::known::{arriving, outline, received, shaped, solid_angle, spots};
 use super::*;
 use crate::gpu::testing::{ask, test_gpu};
-use crate::scene::{Key, tables::LightRow};
-use crate::trace::RAY_SHADER;
+use crate::scene::{
+    Common, Demands, ENABLE_TEXTURES, Key, LOOK_SHADER, SURFACE_SHADER, Scene, TABLES_SHADER,
+    tables::LightRow,
+};
+use crate::trace::{RAY_SHADER, Search};
+use crate::{RaySearch, Texture};
+
+mod domes;
+
+fn empty_scene() -> Scene {
+    let gpu = test_gpu();
+    let search = Search::new(&gpu, RaySearch::Software);
+    Scene::new(&gpu, &search, &Common::new(&gpu).unwrap())
+}
+
+/// Asks a shader that can use everything there is about lights.
+fn ask_about<Q: NoUninit, A: AnyBitPattern>(
+    scene: &mut Scene,
+    question: &str,
+    questions: &[Q],
+) -> Vec<A> {
+    let bound = scene.bind(DVec3::ZERO, Demands::default()).unwrap();
+    let shader = [
+        ENABLE_TEXTURES,
+        RAY_SHADER,
+        include_str!("../../shaders/sampling.wgsl"),
+        TABLES_SHADER,
+        SURFACE_SHADER,
+        LOOK_SHADER,
+        SHADER,
+        question,
+    ];
+    let groups = [None, Some((&scene.common.layout, &bound.tables)), None];
+    ask(&scene.gpu, &shader, groups, |_| {}, questions)
+}
 
 /// Matches `Question` in the shader below.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -59,16 +93,14 @@ fn directions_to(form: LightForm, point: DVec3, side: u32) -> Vec<Answer> {
     };
     let questions: Vec<Question> = (0..side * side)
         .map(|i| Question {
-            light: LightRow::new(name, &light, point),
+            light: LightRow::new(name, &light, None, point),
             position: Vec3::ZERO,
             padding: 0,
             u: vec2((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / side as f32,
             padding_too: Vec2::ZERO,
         })
         .collect();
-    let sampling = include_str!("../../shaders/sampling.wgsl");
-    let shader = [RAY_SHADER, sampling, SHADER, QUESTION];
-    ask(&test_gpu(), &shader, [None; 3], |_| {}, &questions)
+    ask_about(&mut empty_scene(), QUESTION, &questions)
 }
 
 fn rectangle(center: DVec3, right: Vec3, up: Vec3) -> LightForm {
@@ -306,6 +338,14 @@ fn from_behind_or_inside_there_is_no_light() {
 
 #[test]
 fn what_has_no_size_is_refused() {
+    let some = Key {
+        index: 0,
+        serial: 1,
+    };
+    let dome = |to_world| LightForm::Dome {
+        picture: TextureId(some),
+        to_world,
+    };
     let center = dvec3(0.0, 1.0, 0.0);
     let not_a_number = dvec3(0.0, f64::NAN, 0.0);
     let cases = [
@@ -324,6 +364,12 @@ fn what_has_no_size_is_refused() {
         (sun(Vec3::ZERO, 1.0), "length of a sun's direction"),
         (sun(Vec3::Y, 0.0), "angle of a sun"),
         (sun(Vec3::Y, 361.0), "angle of a sun"),
+        (dome(Mat3::ZERO), "transform of a dome"),
+        (dome(Mat3::NAN), "transform of a dome"),
+        (
+            dome(Mat3::from_cols(Vec3::X, vec3(0.1, 1.0, 0.0), Vec3::Z)),
+            "transform of a dome",
+        ),
     ];
     for (form, why) in cases {
         let light = Light {
@@ -491,7 +537,7 @@ fn a_beam_follows_the_rules() {
             index: 0,
             serial: 1,
         };
-        let row = LightRow::new(key, &light, DVec3::ZERO);
+        let row = LightRow::new(key, &light, None, DVec3::ZERO);
         let questions: Vec<Sight> = travels
             .iter()
             .map(|&direction| Sight {
@@ -500,9 +546,7 @@ fn a_beam_follows_the_rules() {
                 padding: 0,
             })
             .collect();
-        let sampling = include_str!("../../shaders/sampling.wgsl");
-        let shader = [RAY_SHADER, sampling, SHADER, SIGHT];
-        let answers: Vec<[f32; 4]> = ask(&test_gpu(), &shader, [None; 3], |_| {}, &questions);
+        let answers: Vec<[f32; 4]> = ask_about(&mut empty_scene(), SIGHT, &questions);
         let mut bright = 0;
         for (travels, [r, g, b, _]) in travels.iter().zip(answers) {
             let travels = travels.as_dvec3();

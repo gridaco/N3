@@ -197,6 +197,7 @@ fn it_shines_along_minus_z_even_in_a_mirror() {
                 LightForm::Sun { direction, .. } => direction,
                 // Only their beam has a direction.
                 LightForm::Ball { .. } | LightForm::Tube { .. } => shines_to,
+                LightForm::Dome { .. } => unreachable!(),
             };
             assert!(forward.abs_diff_eq(shines_to, 1e-6), "{mirror}, {light:?}");
             let axis = light.beam.unwrap().axis;
@@ -257,7 +258,7 @@ fn normalize_gives_light_to_what_has_no_size() {
             LightForm::Disk { right, up, .. } => right.length() * up.length() * PI as f32 / 4.0,
             LightForm::Ball { radius, .. } => 4.0 * PI as f32 * radius * radius,
             LightForm::Tube { along, radius, .. } => TAU as f32 * radius * along.length(),
-            LightForm::Sun { .. } => unreachable!(),
+            LightForm::Sun { .. } | LightForm::Dome { .. } => unreachable!(),
         };
         light.radiance.x * area
     };

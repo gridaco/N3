@@ -98,6 +98,11 @@ impl<T> Slots<T> {
         let places = self.places.iter().flatten();
         places.map(|(key, thing)| (*key, thing))
     }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Key, &mut T)> {
+        let places = self.places.iter_mut().flatten();
+        places.map(|(key, thing)| (*key, thing))
+    }
 }
 
 #[cfg(test)]

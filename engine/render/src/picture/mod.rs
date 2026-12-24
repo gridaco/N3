@@ -48,8 +48,8 @@ pub struct Picture {
 /// half of what is behind it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FirstHit {
-    /// Meters straight ahead of the camera, not along the line of sight. [`f32::MAX`]
-    /// where nothing is met.
+    /// Meters straight ahead of the camera, not along the line of sight. [`f32::MAX`] for a
+    /// sun, and where nothing is met.
     pub depth: f32,
     pub seen: Option<Seen>,
 }

@@ -1,6 +1,7 @@
 //! What there is to draw.
 
 mod bounds;
+mod chances;
 mod common;
 mod geometry;
 mod light;
@@ -42,7 +43,7 @@ use tables::{LightRow, MaterialRow, ObjectRow, ShapeRow, SurroundingsRow};
 pub use tangents::tangents;
 pub use texture::Texture;
 
-/// The scene's tables. Goes behind [`LIGHT_SHADER`] and before everything that uses them.
+/// The scene's tables. Goes before everything that uses them.
 pub(crate) const TABLES_SHADER: &str = concat!(
     include_str!("../shaders/material.wgsl"),
     include_str!("../shaders/scene.wgsl"),
@@ -96,7 +97,8 @@ pub struct Object {
     pub to_world: DAffine3,
 }
 
-/// What there is where nothing else is. The same in every direction.
+/// What there is where nothing else is. The same in every direction: [`LightForm::Dome`] is a
+/// sky with a picture, and adds to this one.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Sky {
     /// What it gives to surfaces.
@@ -149,7 +151,7 @@ pub struct Scene {
     /// What can be drawn as it is. Materials of other kinds look matte, and holes solid.
     ready: Demands,
     objects: Table<Object, ObjectRow>,
-    lights: Slots<Light>,
+    lights: Slots<StoredLight>,
     /// One for each light, without gaps, so that the card can pick one by its number.
     light_rows: GrowingBuffer<LightRow>,
     lights_changed: bool,
@@ -168,6 +170,14 @@ struct StoredMaterial {
     steps: Range<usize>,
     /// How many of the last steps are for the opacity.
     hole_steps: usize,
+}
+
+#[derive(Debug)]
+struct StoredLight {
+    light: Light,
+    /// Of a dome: the table among the textures that says which directions to choose. It is
+    /// made when somebody looks.
+    chances: Option<Key>,
 }
 
 /// How far the camera may move away from the origin before the scene is moved to it.
@@ -270,24 +280,29 @@ impl Scene {
     /// Takes a copy of the texture, for materials to use. When this fails, the scene stays
     /// as it was.
     pub fn add_texture(&mut self, texture: &Texture) -> Result<TextureId, Error> {
-        if self.textures.next_index() >= MOST_TEXTURES {
-            return Err(SceneError::TooMany("16,384 textures").into());
-        }
+        check_room(&self.textures)?;
         let view = texture.upload(&self.gpu)?;
         self.changed(false);
         Ok(TextureId(self.textures.add(Shared::new(view))))
     }
 
-    /// Changes the texture for every material that uses it. When this fails, the scene stays
-    /// as it was.
+    /// Changes the texture for everything that uses it. When this fails, the scene stays as
+    /// it was.
     pub fn set_texture(&mut self, id: TextureId, texture: &Texture) -> Result<(), Error> {
         let shared = self.textures.get_mut(id.0);
         let shared = shared.ok_or(SceneError::Unknown("texture"))?;
         shared.thing = texture.upload(&self.gpu)?;
-        let used = self.materials.things.iter().any(|(_, shared)| {
+        let mut used = self.materials.things.iter().any(|(_, shared)| {
             let network = &shared.thing.material.network;
             shared.users > 0 && network.textures().any(|texture| texture == id)
         });
+        for (_, stored) in self.lights.iter_mut() {
+            if stored.light.picture() == Some(id) {
+                stored.forget_chances(&mut self.textures);
+                self.lights_changed = true;
+                used = true;
+            }
+        }
         self.changed(used);
         Ok(())
     }
@@ -416,18 +431,28 @@ impl Scene {
     }
 
     pub fn add_light(&mut self, light: Light) -> Result<LightId, SceneError> {
-        light.check()?;
+        self.check_light(&light)?;
+        self.count_light(&light, 1);
+        let stored = StoredLight {
+            light,
+            chances: None,
+        };
         self.lights_changed = true;
         self.changed(true);
-        Ok(LightId(self.lights.add(light)))
+        Ok(LightId(self.lights.add(stored)))
     }
 
     pub fn set_light(&mut self, id: LightId, light: Light) -> Result<(), SceneError> {
-        let known = self.lights.get_mut(id.0);
-        let known = known.ok_or(SceneError::Unknown("light"))?;
-        light.check()?;
-        if *known != light {
-            *known = light;
+        let before = *self.light(id).ok_or(SceneError::Unknown("light"))?;
+        self.check_light(&light)?;
+        if before != light {
+            self.count_light(&light, 1);
+            self.count_light(&before, -1);
+            let stored = self.lights.get_mut(id.0).expect("it was just there");
+            stored.light = light;
+            if before.picture() != light.picture() {
+                stored.forget_chances(&mut self.textures);
+            }
             self.lights_changed = true;
             self.changed(true);
         }
@@ -435,14 +460,49 @@ impl Scene {
     }
 
     pub fn light(&self, id: LightId) -> Option<&Light> {
-        self.lights.get(id.0)
+        Some(&self.lights.get(id.0)?.light)
     }
 
     pub fn remove_light(&mut self, id: LightId) -> Result<(), SceneError> {
         let gone = self.lights.remove(id.0);
-        gone.ok_or(SceneError::Unknown("light"))?;
+        let mut stored = gone.ok_or(SceneError::Unknown("light"))?;
+        stored.forget_chances(&mut self.textures);
+        self.count_light(&stored.light, -1);
         self.lights_changed = true;
         self.changed(true);
+        Ok(())
+    }
+
+    fn check_light(&self, light: &Light) -> Result<(), SceneError> {
+        light.check()?;
+        match light.picture() {
+            Some(picture) if self.textures.get(picture.0).is_none() => {
+                Err(SceneError::Unknown("texture"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn count_light(&mut self, light: &Light, by: isize) {
+        if let Some(picture) = light.picture() {
+            self.textures.count_users(picture.0, by);
+        }
+    }
+
+    /// Tells every dome which of its directions to choose.
+    fn weigh_domes(&mut self) -> Result<(), Error> {
+        for (_, stored) in self.lights.iter_mut() {
+            let Some(picture) = stored.light.picture() else {
+                continue;
+            };
+            if stored.chances.is_none() {
+                check_room(&self.textures)?;
+                let picture = self.textures.get(picture.0);
+                let picture = picture.expect("what a light uses stays in the scene");
+                let chances = self.common.chances_of(&self.gpu, &picture.thing)?;
+                stored.chances = Some(self.textures.add(Shared::new(chances)));
+            }
+        }
         Ok(())
     }
 
@@ -513,6 +573,7 @@ impl Scene {
         if let Some(bound) = &self.bound {
             return Ok(bound.clone());
         }
+        self.weigh_domes()?;
         let gpu = &self.gpu;
         let to_world = |object: &Object| {
             let mut moved = object.to_world;
@@ -552,7 +613,7 @@ impl Scene {
         if self.lights_changed {
             let lights = self.lights.iter();
             let rows: Vec<_> = lights
-                .map(|(key, light)| LightRow::new(key, light, origin))
+                .map(|(key, stored)| LightRow::new(key, &stored.light, stored.chances, origin))
                 .collect();
             self.light_rows.replace(gpu, &rows)?;
             self.lights_changed = false;
@@ -600,6 +661,22 @@ impl Scene {
     pub(crate) fn record_changes(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.tracer.record_changes(encoder);
     }
+}
+
+impl StoredLight {
+    fn forget_chances(&mut self, textures: &mut Slots<Shared<wgpu::TextureView>>) {
+        if let Some(chances) = self.chances.take() {
+            textures.remove(chances);
+        }
+    }
+}
+
+/// Whether there is room for one more texture.
+fn check_room(textures: &Slots<Shared<wgpu::TextureView>>) -> Result<(), SceneError> {
+    if textures.next_index() >= MOST_TEXTURES {
+        return Err(SceneError::TooMany("16,384 textures"));
+    }
+    Ok(())
 }
 
 /// A number no scene had before.

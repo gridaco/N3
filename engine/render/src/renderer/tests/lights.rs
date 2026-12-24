@@ -61,7 +61,7 @@ fn a_lamp_is_as_bright_as_it_says_and_hides_what_is_behind() {
     }
 }
 
-/// The camera sees all of a light that shines towards it, and nothing else of it.
+/// The camera sees all of a light that shines towards it, and nothing else there.
 #[test]
 fn lights_are_solid_to_the_camera() {
     let center = dvec3(0.2, 0.1, -0.3);
@@ -116,6 +116,9 @@ fn lights_are_solid_to_the_camera() {
                 let shot = shot(eye);
                 let (colors, hits) = shot.draw(&mut renderer, &mut scene, 0, 4);
                 let outline = outline(&form, eye, 1000);
+                // A sun is as far away as the sky, so both are there.
+                let is_far = matches!(form, LightForm::Sun { .. });
+                let right = if is_far { Vec3::X + Vec3::Z } else { Vec3::X };
                 for (i, (color, hit)) in colors.iter().zip(&hits).enumerate() {
                     let middle = shot.middle_of(i);
                     let ahead = shot.ahead(middle);
@@ -133,7 +136,7 @@ fn lights_are_solid_to_the_camera() {
                         .iter()
                         .all(|&(x, y)| covers(&outline, shot.ahead(middle + vec2(x, y))));
                     if all_of_it {
-                        assert_eq!(*color, Vec3::X, "{name}");
+                        assert_eq!(*color, right, "{name}");
                     }
                     if outline.is_empty() {
                         assert_eq!(*color, Vec3::Z, "{name}");

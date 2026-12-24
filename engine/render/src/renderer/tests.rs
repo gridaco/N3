@@ -20,6 +20,7 @@ mod materials;
 mod networks;
 mod numbers;
 mod shadows;
+mod skies;
 mod surfaces;
 mod textures;
 

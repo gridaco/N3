@@ -6,9 +6,9 @@
 
 use std::f64::consts::{PI, TAU};
 
-use glam::{DVec2, DVec3, Vec3};
+use glam::{DMat3, DQuat, DVec2, DVec3, UVec2, Vec3, dvec2, dvec3, vec3};
 
-use crate::{Beam, LightForm};
+use crate::{Beam, Light, LightForm, Scene, Texture};
 
 /// The light of radiance one that a surface at `point` receives from what it can see of
 /// the light. That is the part above the plane through the point.
@@ -149,6 +149,7 @@ pub(crate) fn outline(form: &LightForm, point: DVec3, round: u32) -> Vec<DVec3> 
             let up = ahead.cross(right);
             ring(cosine * ahead, sine * right, sine * up, round)
         }
+        LightForm::Dome { .. } => panic!("the whole sky has no outline"),
     }
 }
 
@@ -175,7 +176,7 @@ pub(crate) fn distance_to(form: &LightForm, start: DVec3, direction: DVec3) -> f
             let flat = |v: DVec3| v.reject_from(along.as_dvec3());
             round(flat(center - start), flat(direction), radius)
         }
-        LightForm::Sun { .. } => f32::MAX.into(),
+        LightForm::Sun { .. } | LightForm::Dome { .. } => f32::MAX.into(),
     }
 }
 
@@ -297,6 +298,7 @@ pub(crate) fn spots(form: &LightForm, steps: u32) -> Vec<Spot> {
                 area: PI * radius * radius,
             }
         }
+        LightForm::Dome { .. } => panic!("the whole sky has no surface"),
     };
     let middle = |step: u32| (f64::from(step) + 0.5) / f64::from(steps);
     let pieces = f64::from(steps * steps);
@@ -316,5 +318,107 @@ impl Spot {
         let leaves = way.dot(self.facing).max(0.0);
         let arrives = (-way.dot(normal)).max(0.0);
         self.area * leaves * arrives / way.length_squared().powi(2)
+    }
+}
+
+/// A sky with a picture.
+#[derive(Debug, Clone)]
+pub(crate) struct KnownDome {
+    pub size: UVec2,
+    /// Row by row from the top.
+    pub colors: Vec<Vec3>,
+    pub to_world: DMat3,
+}
+
+impl KnownDome {
+    /// A picture whose pixels are given by their column and row.
+    pub fn new(size: UVec2, color: impl Fn(u32, u32) -> Vec3) -> Self {
+        let pixels = (0..size.y).flat_map(|y| (0..size.x).map(move |x| (x, y)));
+        Self {
+            size,
+            colors: pixels.map(|(x, y)| color(x, y)).collect(),
+            to_world: DMat3::IDENTITY,
+        }
+    }
+
+    /// Colors that look random.
+    pub fn colorful(size: UVec2) -> Self {
+        let dice = |x: u32, y: u32| {
+            let mixed = x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b);
+            (mixed.wrapping_mul(0xc2b2_ae35) >> 12) as f32 / (1 << 20) as f32
+        };
+        Self::new(size, |x, y| {
+            vec3(dice(x, y), dice(x + 1000, y), dice(x, y + 1000))
+        })
+    }
+
+    /// The same with one very bright pixel in its upper half.
+    pub fn sunny(size: UVec2, sun: Vec3) -> Self {
+        let mut dome = Self::colorful(size);
+        dome.colors[(size.y / 4 * size.x + size.x / 3) as usize] = sun;
+        dome
+    }
+
+    /// Turned around an axis that is none of its own.
+    pub fn turned(self, angle: f64) -> Self {
+        let axis = dvec3(1.0, 2.0, -0.5).normalize();
+        Self {
+            to_world: DMat3::from_quat(DQuat::from_axis_angle(axis, angle)) * self.to_world,
+            ..self
+        }
+    }
+
+    /// Hands the picture to a scene, for a light that gives it as it is.
+    pub fn light(&self, scene: &mut Scene) -> Light {
+        let pixels: Vec<[f32; 4]> = self.colors.iter().map(|c| c.extend(1.0).into()).collect();
+        let texture = Texture {
+            size: self.size,
+            format: wgpu::TextureFormat::Rgba32Float,
+            bytes: bytemuck::cast_slice(&pixels),
+        };
+        Light {
+            form: LightForm::Dome {
+                picture: scene.add_texture(&texture).unwrap(),
+                to_world: self.to_world.as_mat3(),
+            },
+            radiance: Vec3::ONE,
+            beam: None,
+            seen_by_camera: true,
+        }
+    }
+
+    /// The color seen in a direction, blended between the four closest pixels.
+    pub fn color(&self, direction: DVec3) -> DVec3 {
+        let local = self.to_world.inverse() * direction.normalize();
+        let longitude = local.x.atan2(local.z);
+        let from_top = local.y.clamp(-1.0, 1.0).acos();
+        let place = dvec2(0.5 - longitude / TAU, from_top / PI);
+        let at = place * self.size.as_dvec2() - 0.5;
+        let (low, share) = (at.floor(), at - at.floor());
+        let pixel = |x: i64, y: i64| {
+            let x = (low.x as i64 + x).rem_euclid(self.size.x.into());
+            let y = (low.y as i64 + y).clamp(0, i64::from(self.size.y) - 1);
+            self.colors[(y * i64::from(self.size.x) + x) as usize].as_dvec3()
+        };
+        let row = |y| pixel(0, y).lerp(pixel(1, y), share.x);
+        row(0).lerp(row(1), share.y)
+    }
+
+    /// The light from everywhere, each direction multiplied by its `share` of it.
+    pub fn sum(&self, share: impl Fn(DVec3) -> f64) -> DVec3 {
+        // The middle of a pixel, where the blend changes, lies between two steps.
+        let steps = self.size * 2 * (UVec2::splat(256) / self.size).max(UVec2::ONE);
+        let step = dvec2(TAU, PI) / steps.as_dvec2();
+        let mut sum = DVec3::ZERO;
+        for y in 0..steps.y {
+            let (sine, cosine) = ((f64::from(y) + 0.5) * step.y).sin_cos();
+            for x in 0..steps.x {
+                let around = DVec2::from_angle((f64::from(x) + 0.5) * step.x);
+                let local = dvec3(sine * around.x, cosine, sine * around.y);
+                let direction = self.to_world * local;
+                sum += share(direction) * sine * self.color(direction);
+            }
+        }
+        sum * step.element_product()
     }
 }

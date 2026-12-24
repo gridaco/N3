@@ -1,23 +1,27 @@
 use std::f32::consts::{PI, TAU};
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Mat3, Vec3};
 
+use super::TextureId;
 use crate::SceneError;
 use crate::range::all_fit;
 
-/// How shaders find the light of a light. Goes before everything that uses it.
+/// How shaders find the light of a light. Goes behind [`super::SURFACE_SHADER`], because some
+/// lights have pictures.
 pub(crate) const SHADER: &str = concat!(
     include_str!("../shaders/lights.wgsl"),
     include_str!("../shaders/flat_lights.wgsl"),
     include_str!("../shaders/round_lights.wgsl"),
+    include_str!("../shaders/dome.wgsl"),
 );
 
-/// Something that glows evenly all over. To the camera it is a solid thing, as bright as
-/// `radiance` says. It never casts a shadow.
+/// Something that glows. To the camera it is a solid thing, as bright as `radiance` says. It
+/// never casts a shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
     pub form: LightForm,
-    /// How bright it looks, in nits, whatever its size. A larger light gives more light.
+    /// How bright it looks, in nits, whatever its size. A larger light gives more light. The
+    /// colors of a picture are multiplied by this.
     pub radiance: Vec3,
     /// `None` is equally bright in all directions.
     pub beam: Option<Beam>,
@@ -73,7 +77,8 @@ pub enum LightForm {
         radius: f32,
     },
     /// So far away that its light comes from the same directions everywhere. The camera sees
-    /// it only where nothing else is, and its depth is [`f32::MAX`].
+    /// it only where nothing else is, and its depth is [`f32::MAX`]. There it adds to the sky
+    /// and to all other suns.
     Sun {
         /// The way its light travels.
         direction: Vec3,
@@ -85,16 +90,24 @@ pub enum LightForm {
         /// `radiance * PI * (angle / 2.0).sin().powi(2)`.
         angle: f32,
     },
+    /// The whole sky, as a picture shows it. It is as far away as a sun and adds to
+    /// everything else there, but to the camera it is not a thing: where only the sky is,
+    /// nothing is seen.
+    Dome {
+        /// All directions, laid out like a map of the world. The middle is seen along +Z, the
+        /// middle of the left half along +X, and the whole upper edge along +Y.
+        picture: TextureId,
+        /// Turns the picture, and may mirror it. The columns stand at right angles, and their
+        /// lengths make no difference.
+        to_world: Mat3,
+    },
 }
 
 impl LightForm {
     fn check(&self) -> Result<(), SceneError> {
         let center = match *self {
             Self::Rectangle { center, right, up } | Self::Disk { center, right, up } => {
-                let (width, height) = (right.length(), up.length());
-                // A hundredth of a degree or so: more than rounding, less than anyone means.
-                let upright = right.dot(up).abs() < 1e-4 * width * height;
-                if !is_length(width) || !is_length(height) || !upright {
+                if !are_upright((right, up)) {
                     return Err(SceneError::NotARectangle);
                 }
                 center
@@ -122,6 +135,16 @@ impl LightForm {
                 }
                 DVec3::ZERO
             }
+            Self::Dome { to_world, .. } => {
+                let [x, y, z] = [to_world.x_axis, to_world.y_axis, to_world.z_axis];
+                if ![(x, y), (y, z), (z, x)].into_iter().all(are_upright) {
+                    return Err(SceneError::OutOfRange {
+                        what: "the transform of a dome",
+                        allowed: "made of three directions at right angles",
+                    });
+                }
+                DVec3::ZERO
+            }
         };
         if !all_fit(center.to_array()) {
             return Err(SceneError::NotFinite {
@@ -130,6 +153,14 @@ impl LightForm {
         }
         Ok(())
     }
+}
+
+/// Whether two sides have a length and stand at a right angle. They may be off by a hundredth
+/// of a degree or so: more than rounding, and less than anyone means.
+fn are_upright((a, b): (Vec3, Vec3)) -> bool {
+    let lengths = (a.length(), b.length());
+    let upright = a.dot(b).abs() < 1e-4 * lengths.0 * lengths.1;
+    is_length(lengths.0) && is_length(lengths.1) && upright
 }
 
 /// Shaders multiply lengths with each other, and the results have to fit as well.
@@ -180,6 +211,13 @@ impl Beam {
 }
 
 impl Light {
+    pub(super) fn picture(&self) -> Option<TextureId> {
+        match self.form {
+            LightForm::Dome { picture, .. } => Some(picture),
+            _ => None,
+        }
+    }
+
     pub(super) fn check(&self) -> Result<(), SceneError> {
         self.form.check()?;
         if let Some(beam) = &self.beam {

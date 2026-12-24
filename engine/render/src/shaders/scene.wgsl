@@ -43,6 +43,49 @@ struct Material {
     hole_step_count: u32,
 }
 
+struct Light {
+    // Of a sun: the unit direction to it. Of a dome: that to the middle of its picture.
+    center: vec3f,
+    // One of the forms below.
+    form: u32,
+    // Flat lights: unit directions of the sides, and how long they are. The light shines to
+    // the side of cross(up, right). A tube runs along `right`, and `width` is its length. The
+    // picture of a dome has the direction `right` in the middle of its left half, and `up` at
+    // its upper edge.
+    right: vec3f,
+    width: f32,
+    up: vec3f,
+    height: f32,
+    radiance: vec3f,
+    // Of a ball or a tube. Of a sun: the size of the cone it covers.
+    radius: f32,
+    // Where a beam points to, or zero for light that is the same in all directions.
+    axis: vec3f,
+    focus: f32,
+    focus_tint: vec3f,
+    // Angles between the axis and the light that leaves: the beam begins to fade here,
+    fades_from: f32,
+    // and ends here.
+    ends_at: f32,
+    seen_by_camera: u32,
+    // The light's name, in two parts.
+    index: u32,
+    serial: u32,
+    // Of a dome, in the list of textures: its picture, and which directions to choose.
+    picture: u32,
+    chances: u32,
+    padding: vec2u,
+}
+
+// Forms.
+const RECTANGLE = 0u;
+const DISK = 1u;
+const BALL = 2u;
+const TUBE = 3u;
+// From here on they are infinitely far away.
+const SUN = 4u;
+const DOME = 5u;
+
 struct Surroundings {
     // Light from everywhere that nothing else covers.
     sky: vec3f,

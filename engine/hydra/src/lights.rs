@@ -241,6 +241,7 @@ fn is_finite(light: &render::Light) -> bool {
         LightForm::Ball { radius, .. } => radius.is_finite(),
         LightForm::Tube { along, radius, .. } => along.is_finite() && radius.is_finite(),
         LightForm::Sun { angle, .. } => angle.is_finite(),
+        LightForm::Dome { .. } => true,
     };
     let has_beam = light.beam.is_none_or(|beam| {
         let numbers = [beam.cone, beam.softness, beam.focus];

@@ -237,7 +237,7 @@ fn in_copy(form: LightForm, middle: DVec3, side: f32) -> LightForm {
             along: side * along,
             radius: side * radius,
         },
-        LightForm::Sun { .. } => form,
+        LightForm::Sun { .. } | LightForm::Dome { .. } => form,
     }
 }
 

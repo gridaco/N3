@@ -35,6 +35,7 @@ impl Needs {
             // Eight for the paths, nine for the scene, and four for the search.
             max_storage_buffers_per_shader_stage: 21,
             max_binding_array_elements_per_shader_stage: MOST_TEXTURES,
+            max_texture_dimension_2d: most.max_texture_dimension_2d,
             ..Default::default()
         };
         if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {

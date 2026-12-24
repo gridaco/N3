@@ -152,7 +152,6 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
         sampling::SHADER,
-        scene::LIGHT_SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
         scene::LOOK_SHADER,
