@@ -39,7 +39,8 @@ struct Material {
     step_count: u32,
     // Which shading program knows how to deal with it: a `Kind` in `scene/material.rs`.
     kind: u32,
-    padding: u32,
+    // How many more steps follow for the opacity, which `holes.wgsl` needs without the rest.
+    hole_step_count: u32,
 }
 
 struct Surroundings {

@@ -44,7 +44,8 @@ pub struct Picture {
     receipts: Receipts,
 }
 
-/// What the middle of a pixel shows.
+/// What the middle of a pixel shows. What is only partly there counts when it hides more than
+/// half of what is behind it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FirstHit {
     /// Meters straight ahead of the camera, not along the line of sight. [`f32::MAX`]

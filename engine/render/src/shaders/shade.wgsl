@@ -1,14 +1,6 @@
 // The passes that start paths, decide what happens where they meet something, and add
 // up what they found.
 
-// What each roll of the dice decides.
-const ROLL_PLACE_IN_PIXEL = 0u;
-const ROLL_DIRECTION = 1u;
-const ROLL_PLACE_ON_LIGHT = 2u;
-const ROLL_LIGHT_AND_END = 3u;
-const ROLL_WAY_THROUGH = 4u;
-const ROLLS_PER_SURFACE = 4u;
-
 // There is a program for each kind of material that knows no more than it needs, because
 // more would take more time.
 override KIND: u32 = 0u;
@@ -53,11 +45,6 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path.carries = vec3f(1.0);
     paths[id.x] = path;
     path_goes_on(id.x);
-}
-
-// Mixing the pixel first makes seeds that follow each other as different as any others.
-fn dice_of(pixel: u32) -> Dice {
-    return Dice(slice.sample, mix_bits(mix_bits(pixel) ^ view.seed));
 }
 
 fn spread_by_filter(u: f32) -> f32 {

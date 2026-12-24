@@ -1,4 +1,4 @@
-// The passes that ask what rays meet.
+// The passes that ask what rays meet. `solid.wgsl` or `holes.wgsl` says what stops them.
 
 // Looks through the middle of each pixel. `note` writes down what is there.
 @compute @workgroup_size(64)
@@ -7,7 +7,7 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count || any(pixel >= view.size) {
         return;
     }
-    hits[id.x] = closest_hit(middle_ray(pixel));
+    hits[id.x] = seen_along(middle_ray(pixel));
 }
 
 @compute @workgroup_size(64)
@@ -19,7 +19,7 @@ fn search(@builtin(global_invocation_id) id: vec3u) {
     if paths[path].surfaces == BROKEN {
         return;
     }
-    let hit = closest_hit(ray_of(paths[path]));
+    let hit = next_stop(paths[path]);
     hits[id.x] = hit;
     if hit.gave_up == 1u {
         paths[path].surfaces = BROKEN;
@@ -40,10 +40,10 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let to_light = shadow_rays[id.x];
-    let hit = any_hit(Ray(to_light.origin, 0.0, to_light.direction, to_light.distance));
-    if hit.gave_up == 1u {
+    let share = share_through(Ray(to_light.origin, 0.0, to_light.direction, to_light.distance));
+    if share < 0.0 {
         paths[to_light.path].surfaces = BROKEN;
-    } else if hit.distance < 0.0 {
-        paths[to_light.path].found += to_light.light;
+    } else if share > 0.0 {
+        paths[to_light.path].found += share * to_light.light;
     }
 }

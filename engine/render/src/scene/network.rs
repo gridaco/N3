@@ -187,7 +187,7 @@ pub enum Binary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Setting {
-    // The numbers are those of `put` in `material.wgsl`.
+    // The numbers are those of `put` in `look.wgsl`.
     BaseColor,
     BaseWeight,
     SpecularColor,
@@ -315,6 +315,15 @@ impl Step {
     }
 }
 
+/// The rows that `network.wgsl` runs.
+#[derive(Debug)]
+pub(super) struct Rows {
+    /// For all settings but the opacity.
+    pub look: Vec<[u32; 4]>,
+    /// For the opacity alone. Whoever asks whether something is in the way needs no more.
+    pub holes: Vec<[u32; 4]>,
+}
+
 impl Network {
     /// Adds a step that uses what earlier ones made, and returns what it makes.
     pub fn add(&mut self, step: Step) -> Wire {
@@ -368,15 +377,25 @@ impl Network {
         self.rows(|_| 0).map(drop)
     }
 
-    /// The rows that `network.wgsl` runs, for a network without mistakes. `number_of` knows
-    /// the numbers of names.
-    pub(super) fn rows(
+    /// For a network without mistakes. `number_of` knows the numbers of names.
+    pub(super) fn rows(&self, mut number_of: impl FnMut(&str) -> u32) -> Result<Rows, SceneError> {
+        let is_opacity = |(setting, _): &&(Setting, Wire)| *setting == Setting::GeometryOpacity;
+        let (holes, look): (Vec<_>, Vec<_>) = self.settings.iter().partition(is_opacity);
+        Ok(Rows {
+            look: self.rows_for(&look, &mut number_of)?,
+            holes: self.rows_for(&holes, &mut number_of)?,
+        })
+    }
+
+    /// The rows for some of the settings, without the steps that these do not need.
+    fn rows_for(
         &self,
-        mut number_of: impl FnMut(&str) -> u32,
+        settings: &[(Setting, Wire)],
+        number_of: &mut impl FnMut(&str) -> u32,
     ) -> Result<Vec<[u32; 4]>, SceneError> {
         // The last step that needs what each one makes. None: nobody does.
         let mut last_use: Vec<Option<usize>> = vec![None; self.steps.len()];
-        for (_, wire) in &self.settings {
+        for (_, wire) in settings {
             let i = wire.0 as usize;
             last_use[i] = Some(i);
         }
@@ -413,7 +432,7 @@ impl Network {
             free &= !(1 << place);
             place_of[i] = place;
 
-            let [order, small, large] = step.order(&mut number_of);
+            let [order, small, large] = step.order(&mut *number_of);
             let [a, b, c, d] = places;
             rows.push([
                 order | place << 8 | a << 16 | b << 24,
@@ -426,11 +445,7 @@ impl Network {
                     .iter()
                     .map(|v| v.to_array().map(f32::to_bits)),
             );
-            for (setting, _) in self
-                .settings
-                .iter()
-                .filter(|(_, wire)| wire.0 as usize == i)
-            {
+            for (setting, _) in settings.iter().filter(|(_, wire)| wire.0 as usize == i) {
                 rows.push([place << 16, 0, *setting as u32, 0]);
             }
             if last == i {

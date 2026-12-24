@@ -1,0 +1,262 @@
+//! Surfaces with holes, and surfaces that are only partly there.
+
+use glam::{Vec4, vec4};
+use wgpu::TextureFormat;
+
+use super::floor::{floor, floor_shot};
+use super::lights::{Way, renderer_that_finds, unseen};
+use super::materials::add;
+use super::*;
+use crate::{Beyond, LightForm, ObjectId, OpenPbr, Setting, Space, Step, Texture};
+
+/// So many surfaces a ray can go through: `MOST_HOLES` in `holes.wgsl`.
+const MOST_HOLES: usize = 64;
+
+/// Glows, and gives no other light back.
+fn glowing(color: Vec3, opacity: f32) -> Material {
+    Material {
+        settings: OpenPbr {
+            base_weight: 0.0,
+            specular_weight: 0.0,
+            emission_luminance: 1.0,
+            emission_color: color,
+            geometry_opacity: opacity,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// Two by two meters, upright.
+fn sheet() -> Mesh {
+    let points = vec![
+        vec3(-1.0, -1.0, 0.0),
+        vec3(1.0, -1.0, 0.0),
+        vec3(1.0, 1.0, 0.0),
+        vec3(-1.0, 1.0, 0.0),
+    ];
+    (points, vec![[0, 1, 2], [0, 2, 3]])
+}
+
+/// Hangs up sheets behind each other, one millimeter apart, the first one in front.
+fn hang(scene: &mut Scene, materials: impl IntoIterator<Item = Material>) -> Vec<ObjectId> {
+    let place = |i: usize| DAffine3::from_translation(dvec3(0.0, 0.0, -0.001 * i as f64));
+    let materials = materials.into_iter().enumerate();
+    materials
+        .map(|(i, material)| add(scene, &sheet(), material, place(i)))
+        .collect()
+}
+
+/// Sees the middle of a sheet and nothing beyond its edges.
+const SHOT: Shot = Shot {
+    eye: dvec3(0.0, 0.0, 2.0),
+    target: DVec3::ZERO,
+    half_width: 0.4,
+    size: uvec2(16, 16),
+};
+
+#[test]
+fn veils_show_what_is_behind_them() {
+    let veils = [(Vec3::X, 0.25), (Vec3::Y, 0.5), (Vec3::Z, 0.8)];
+    let backdrop = vec3(0.3, 0.6, 0.9);
+    let (mut right, mut left) = (Vec3::ZERO, 1.0);
+    for (color, opacity) in veils {
+        right += left * opacity * color;
+        left *= 1.0 - opacity;
+    }
+    right += left * backdrop;
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(backdrop)).unwrap();
+        let ids = hang(
+            &mut scene,
+            veils.map(|(color, there)| glowing(color, there)),
+        );
+        let (colors, hits) = SHOT.draw(&mut renderer, &mut scene, 0, 1024);
+        let error = largest_error(&colors, right);
+        assert!(error < 0.005, "{search:?}: off by {error}");
+        // The first one lets three quarters through, and both together three eighths.
+        let second = Some(Seen::Object(ids[1]));
+        assert!(hits.iter().all(|hit| hit.seen == second), "{search:?}");
+    }
+}
+
+/// A black veil takes its share of the light, however the light is found.
+#[test]
+fn a_veil_dims_a_lamp() {
+    let shot = Shot {
+        size: uvec2(48, 32),
+        ..floor_shot()
+    };
+    let lamp = LightForm::Ball {
+        center: 12.0 * DVec3::Y,
+        radius: 4.0,
+    };
+    // Above the camera.
+    let to_world = DAffine3::from_translation(7.0 * DVec3::Y);
+    for search in searches() {
+        for way in [Way::Both, Way::Chosen, Way::Met] {
+            let mut renderer = renderer_that_finds(way, search);
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+            let mut light = || {
+                let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
+                colors.iter().sum::<Vec3>().x
+            };
+            let all = light();
+            let veil = glowing(Vec3::ZERO, 0.3);
+            add(&mut scene, &floor(), veil, to_world);
+            let mut light = || {
+                let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
+                colors.iter().sum::<Vec3>().x
+            };
+            let share = light() / all;
+            assert!((share - 0.7).abs() < 0.003, "{search:?}: {share}");
+        }
+    }
+}
+
+/// One picture says where a sheet is and how it glows there.
+#[test]
+fn a_picture_cuts_holes() {
+    // Four by four squares. Every other one is a hole.
+    let is_there = |x: i32, y: i32| (x + y).rem_euclid(2) == 0;
+    let pixel = |i: i32| [255, 0, 0, if is_there(i % 4, i / 4) { 255 } else { 0 }];
+    let bytes: Vec<u8> = (0..16).flat_map(pixel).collect();
+    let texture = Texture {
+        size: uvec2(4, 4),
+        format: TextureFormat::Rgba8Unorm,
+        bytes: &bytes,
+    };
+    // How much of the sheet is there, a few squares to the right of its corner and below it.
+    let there = |at: Vec2| {
+        let (low, share) = ((at - 0.5).floor(), (at - 0.5).fract_gl());
+        let corner = |x: i32, y: i32| {
+            let is_there = is_there(low.x as i32 + x, low.y as i32 + y);
+            f32::from(u8::from(is_there))
+        };
+        let row = |y| corner(0, y) + share.x * (corner(1, y) - corner(0, y));
+        row(0) + share.y * (row(1) - row(0))
+    };
+
+    let size = uvec2(64, 64);
+    let to_world = DAffine3::from_translation(DVec3::Z);
+    // The middle of the sheet, three by three squares.
+    let camera = Camera::centered(to_world, Projection::Parallel, 0.75, 1.0);
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        let texture = scene.add_texture(&texture).unwrap();
+        let mut material = glowing(Vec3::ONE, 1.0);
+        let network = &mut material.network;
+        let position = network.add(Step::Position(Space::Shape));
+        let half = [
+            vec4(0.5, 0.0, 0.0, 0.5),
+            vec4(0.0, 0.5, 0.0, 0.5),
+            Vec4::ZERO,
+        ];
+        let picture = Step::Texture {
+            texture,
+            place: network.add(Step::Transform(position, half)),
+            beyond: [Beyond::Repeat; 2],
+            otherwise: Vec4::ZERO,
+        };
+        let picture = network.add(picture);
+        let opacity = network.add(Step::Pick(picture, [3; 4]));
+        network.set(Setting::EmissionColor, picture);
+        network.set(Setting::GeometryOpacity, opacity);
+        let ids = hang(&mut scene, [material, glowing(Vec3::Y, 1.0)]);
+
+        let mut picture = renderer.new_picture(size, camera).unwrap();
+        renderer.finish(&mut scene, &mut picture, 256).unwrap();
+        let hits = picture.read_first_hits().unwrap();
+        for (i, color) in picture.read_color().unwrap().into_iter().enumerate() {
+            let place = uvec2(i as u32 % 64, i as u32 / 64).as_vec2() + 0.5;
+            let there = there(0.5 + 3.0 / 64.0 * place);
+            let seen = Some(Seen::Object(ids[usize::from(there < 0.5)]));
+            // On the way from one square to the next, half is a matter of rounding.
+            if (there - 0.5).abs() > 1e-3 {
+                assert_eq!(hits[i].seen, seen, "{search:?}, pixel {i}: {there}");
+            }
+            let right = vec3(there, 1.0 - there, 0.0);
+            let error = (color - right).abs().max_element();
+            // Where squares meet, the change is not even across a pixel.
+            assert!(error < 0.05, "{search:?}, pixel {i}: {color}, not {right}");
+        }
+    }
+}
+
+/// Sheets that are not there hide nothing and take no light away, up to a number that keeps
+/// the card from looking on for too long.
+#[test]
+fn rays_go_through_many_holes_but_not_endlessly() {
+    let shot = Shot {
+        size: uvec2(16, 16),
+        ..floor_shot()
+    };
+    let lamp = LightForm::Ball {
+        center: 12.0 * DVec3::Y,
+        radius: 4.0,
+    };
+    for search in searches() {
+        for (sheets, are_gone) in [(MOST_HOLES, true), (MOST_HOLES + 1, false)] {
+            let nothing = || std::iter::repeat_n(glowing(Vec3::X, 0.0), sheets);
+            let mut renderer = renderer(search);
+            let mut scene = renderer.new_scene().unwrap();
+            scene.set_sky(Sky::even(Vec3::Y)).unwrap();
+            hang(&mut scene, nothing());
+            let (colors, hits) = SHOT.draw(&mut renderer, &mut scene, 0, 1);
+            let right = if are_gone { Vec3::Y } else { Vec3::X };
+            let error = largest_error(&colors, right);
+            assert_eq!(error, 0.0, "{search:?}, {sheets} sheets");
+            assert!(hits.iter().all(|hit| hit.seen.is_none() == are_gone));
+
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+            let (all, _) = shot.draw(&mut renderer, &mut scene, 0, 16);
+            for (i, material) in nothing().enumerate() {
+                let height = 7.0 + 0.01 * i as f64;
+                let to_world = DAffine3::from_translation(height * DVec3::Y);
+                add(&mut scene, &floor(), material, to_world);
+            }
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 16);
+            for (ours, all) in colors.into_iter().zip(all) {
+                let is_right = if are_gone {
+                    ours.abs_diff_eq(all, 1e-6)
+                } else {
+                    // The last sheet glows, but only what is found by chance reaches it.
+                    ours.y == 0.0
+                };
+                assert!(is_right, "{search:?}, {sheets} sheets: {ours} of {all}");
+            }
+        }
+    }
+}
+
+/// Looking for holes takes time, so it is only done where there could be some.
+#[test]
+fn only_scenes_with_holes_look_for_them() {
+    let renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let veil = scene.add_material(glowing(Vec3::X, 0.5)).unwrap();
+    let [id] = hang(&mut scene, [glowing(Vec3::X, 1.0)])[..] else {
+        panic!("there is one sheet");
+    };
+    assert!(!scene.demands().holes, "nothing has the veil");
+    let object = *scene.object(id).unwrap();
+    let veiled = Object {
+        material: veil,
+        ..object
+    };
+    scene.set_object(id, veiled).unwrap();
+    assert!(scene.demands().holes);
+    scene.set_material(veil, glowing(Vec3::X, 1.0)).unwrap();
+    assert!(!scene.demands().holes, "it is solid now");
+    // Nobody knows what comes out of a network.
+    let mut material = glowing(Vec3::X, 1.0);
+    let opacity = material.network.add(Step::value(1.0));
+    material.network.set(Setting::GeometryOpacity, opacity);
+    scene.set_material(veil, material).unwrap();
+    assert!(scene.demands().holes);
+}

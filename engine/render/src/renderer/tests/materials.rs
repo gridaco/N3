@@ -4,7 +4,7 @@ use super::floor::{floor, floor_shot};
 use super::lights::{Way, renderer_that_finds, unseen};
 use super::*;
 use crate::gpu::testing::ask;
-use crate::scene::{self, Kind, Kinds};
+use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
 use crate::{LightForm, ObjectId, OpenPbr, openpbr};
 
@@ -15,7 +15,7 @@ fn made_of(settings: OpenPbr) -> Material {
     }
 }
 
-fn add(
+pub(super) fn add(
     scene: &mut Scene,
     (points, triangles): &Mesh,
     material: Material,
@@ -147,7 +147,7 @@ fn answer(q: Question) -> Answer {
 fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> {
     let renderer = renderer(RaySearch::Software);
     let mut scene = renderer.new_scene().unwrap();
-    let bound = scene.bind(DVec3::ZERO, Kinds::default()).unwrap();
+    let bound = scene.bind(DVec3::ZERO, Demands::default()).unwrap();
     let mut shader = vec![
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
@@ -155,6 +155,7 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
         scene::LIGHT_SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
+        scene::LOOK_SHADER,
     ];
     shader.extend(if is_matte {
         vec![include_str!("../../shaders/matte.wgsl")]
@@ -307,9 +308,8 @@ fn white_materials_keep_all_light() {
 }
 
 /// A floor made of all kinds of materials, with a lamp above it and one below it that only
-/// shines through glass.
-#[test]
-fn three_ways_to_find_light_agree_for_every_kind() {
+/// shines through glass. Returns how bright each tile is on average.
+fn light_from_tiles(renderer: &mut Renderer, opacity: f32) -> Vec<Vec3> {
     let shot = Shot {
         eye: dvec3(0.0, 8.0, 0.001),
         target: DVec3::ZERO,
@@ -317,38 +317,41 @@ fn three_ways_to_find_light_agree_for_every_kind() {
         size: uvec2(96, 64),
     };
     let tile = floor();
-    // How bright each tile is on average.
-    let tiles = |way, search| {
-        let mut renderer = renderer_that_finds(way, search);
-        let mut scene = renderer.new_scene().unwrap();
-        let ids = one_of_each().into_iter().enumerate().map(|(i, settings)| {
-            let place = dvec3((i % 3) as f64 - 1.0, 0.0, (i / 3) as f64 - 0.5);
-            let to_world = DAffine3::from_translation(2.0 * place)
-                * DAffine3::from_scale(DVec3::splat(0.0199));
-            add(&mut scene, &tile, made_of(settings), to_world)
-        });
-        let ids: Vec<_> = ids.collect();
-        for height in [1.5, -1.5] {
-            let lamp = LightForm::Ball {
-                center: dvec3(0.0, height, 0.0),
-                radius: 1.0,
-            };
-            scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
-        }
-        let (colors, hits) = shot.draw(&mut renderer, &mut scene, 0, 2048);
-        ids.into_iter()
-            .map(move |id| {
-                let of_tile = |hit: &FirstHit| hit.seen == Some(Seen::Object(id));
-                let mine = std::iter::zip(&colors, &hits).filter(|(_, hit)| of_tile(hit));
-                let (sum, count) =
-                    mine.fold((Vec3::ZERO, 0), |(sum, n), (color, _)| (sum + color, n + 1));
-                assert!(count > 800, "only {count} pixels");
-                sum / count as f32
-            })
-            .collect::<Vec<_>>()
+    let mut scene = renderer.new_scene().unwrap();
+    let ids = one_of_each().into_iter().enumerate().map(|(i, settings)| {
+        let place = dvec3((i % 3) as f64 - 1.0, 0.0, (i / 3) as f64 - 0.5);
+        let to_world =
+            DAffine3::from_translation(2.0 * place) * DAffine3::from_scale(DVec3::splat(0.0199));
+        let settings = OpenPbr {
+            geometry_opacity: opacity,
+            ..settings
+        };
+        add(&mut scene, &tile, made_of(settings), to_world)
+    });
+    let ids: Vec<_> = ids.collect();
+    for height in [1.5, -1.5] {
+        let lamp = LightForm::Ball {
+            center: dvec3(0.0, height, 0.0),
+            radius: 1.0,
+        };
+        scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+    }
+    let (colors, hits) = shot.draw(renderer, &mut scene, 0, 2048);
+    let of_tile = |id| {
+        let is_mine = |hit: &FirstHit| hit.seen == Some(Seen::Object(id));
+        let mine = std::iter::zip(&colors, &hits).filter(|(_, hit)| is_mine(hit));
+        let (sum, count) = mine.fold((Vec3::ZERO, 0), |(sum, n), (color, _)| (sum + color, n + 1));
+        assert!(count > 800, "only {count} pixels");
+        sum / count as f32
     };
+    ids.into_iter().map(of_tile).collect()
+}
+
+#[test]
+fn three_ways_to_find_light_agree_for_every_kind() {
     for search in searches() {
-        let [both, chosen, met] = [Way::Both, Way::Chosen, Way::Met].map(|way| tiles(way, search));
+        let [both, chosen, met] = [Way::Both, Way::Chosen, Way::Met]
+            .map(|way| light_from_tiles(&mut renderer_that_finds(way, search), 1.0));
         for (i, kind) in Kind::ALL.iter().enumerate() {
             for (way, other) in [("chosen", chosen[i]), ("met", met[i])] {
                 let off = (other / both[i] - 1.0).abs().max_element();
@@ -357,6 +360,20 @@ fn three_ways_to_find_light_agree_for_every_kind() {
                     "{search:?}, {kind:?}: only {way} is off by {off}"
                 );
             }
+        }
+    }
+}
+
+/// Whether a surface is there is one decision, and what light does on it is another. If one
+/// roll of the dice made both, light would always go the same way through a thin veil.
+#[test]
+fn what_is_half_there_gives_half_the_light() {
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let [all, half] = [1.0, 0.5].map(|opacity| light_from_tiles(&mut renderer, opacity));
+        for (i, kind) in Kind::ALL.iter().enumerate() {
+            let off = (half[i] / all[i] - 0.5).abs().max_element();
+            assert!(off < 0.003, "{search:?}, {kind:?}: off by {off}");
         }
     }
 }
@@ -562,8 +579,8 @@ fn a_glowing_surface_is_a_lamp() {
     }
 }
 
-/// Programs for materials take up to a second to make. A window shows such things matte until
-/// then, and a finished picture waits.
+/// Programs for materials take up to a second to make. A window shows such things matte and
+/// solid until then, and a finished picture waits.
 #[test]
 fn a_window_does_not_wait_for_programs() {
     // Matte, it would be red. Glass takes no color from this setting, and vanishes.
@@ -572,13 +589,27 @@ fn a_window_does_not_wait_for_programs() {
         transmission_weight: 1.0,
         ..Default::default()
     };
+    let not_there = OpenPbr {
+        base_color: Vec3::X,
+        specular_weight: 0.0,
+        geometry_opacity: 0.0,
+        ..Default::default()
+    };
+    for settings in [glass, not_there] {
+        programs_come_later(settings);
+    }
+}
+
+/// `settings` are those of something that is red until its program is ready, and then cannot
+/// be seen.
+fn programs_come_later(settings: OpenPbr) {
     let size = uvec2(32, 32);
     let to_world = DAffine3::from_translation(7.0 * DVec3::Z);
     let camera = Camera::centered(to_world, Projection::Perspective, 0.02, 1.0);
     let open = || {
         let renderer = renderer(RaySearch::Software);
         let mut scene = renderer.new_scene().unwrap();
-        add(&mut scene, &ball(96), made_of(glass), DAffine3::IDENTITY);
+        add(&mut scene, &ball(96), made_of(settings), DAffine3::IDENTITY);
         scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         (renderer, scene)
     };

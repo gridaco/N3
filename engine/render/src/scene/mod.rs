@@ -31,7 +31,7 @@ pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
 pub use light::{Beam, Light, LightForm};
-pub(crate) use material::{Kind, Kinds};
+pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
 pub use shape::{NamedValues, Shape, Values};
@@ -48,14 +48,21 @@ pub(crate) const TABLES_SHADER: &str = concat!(
     include_str!("../shaders/scene.wgsl"),
 );
 
-/// What a surface is like where a ray meets it. Goes behind [`TABLES_SHADER`], in a module
-/// that starts with [`ENABLE_TEXTURES`].
+/// What a surface is like where a ray meets it, and how a network is run there. Goes behind
+/// [`TABLES_SHADER`], in a module that starts with [`ENABLE_TEXTURES`]. It also needs
+/// [`LOOK_SHADER`] or [`HOLES_SHADER`], which say what the network is asked for.
 pub(crate) const SURFACE_SHADER: &str = concat!(
     include_str!("../shaders/surface.wgsl"),
     include_str!("../shaders/texture.wgsl"),
     include_str!("../shaders/noise.wgsl"),
     include_str!("../shaders/network.wgsl"),
 );
+
+/// How the surface looks there.
+pub(crate) const LOOK_SHADER: &str = include_str!("../shaders/look.wgsl");
+
+/// Whether the surface is there at all.
+pub(crate) const HOLES_SHADER: &str = include_str!("../shaders/holes.wgsl");
 
 pub(crate) const ENABLE_TEXTURES: &str = "enable wgpu_binding_array;";
 
@@ -137,10 +144,10 @@ pub struct Scene {
     /// The networks of all materials.
     steps: Pool<[u32; 4]>,
     textures: Slots<Shared<wgpu::TextureView>>,
-    /// The kinds of materials that objects have. Unknown after a change.
-    kinds: Option<Kinds>,
-    /// The kinds that can be drawn as they are. The others look matte.
-    ready: Kinds,
+    /// Unknown after a change.
+    demands: Option<Demands>,
+    /// What can be drawn as it is. Materials of other kinds look matte, and holes solid.
+    ready: Demands,
     objects: Table<Object, ObjectRow>,
     lights: Slots<Light>,
     /// One for each light, without gaps, so that the card can pick one by its number.
@@ -159,6 +166,8 @@ pub struct Scene {
 struct StoredMaterial {
     material: Material,
     steps: Range<usize>,
+    /// How many of the last steps are for the opacity.
+    hole_steps: usize,
 }
 
 /// How far the camera may move away from the origin before the scene is moved to it.
@@ -175,6 +184,8 @@ pub(crate) struct Bound {
     pub tables: wgpu::BindGroup,
     /// The kinds of materials that paths can meet.
     pub kinds: Kinds,
+    /// Rays have to look for holes in what they meet.
+    pub holes: bool,
 }
 
 impl Scene {
@@ -189,8 +200,8 @@ impl Scene {
             materials: Table::new(gpu, "materials"),
             steps: Pool::new(gpu, "networks", wgpu::BufferUsages::empty()),
             textures: Slots::new(),
-            kinds: None,
-            ready: Kinds::default(),
+            demands: None,
+            ready: Demands::default(),
             objects: Table::new(gpu, "objects"),
             lights: Slots::new(),
             light_rows: GrowingBuffer::new(gpu, "lights", wgpu::BufferUsages::empty()),
@@ -331,11 +342,17 @@ impl Scene {
         }
         let names = &mut self.geometry.names;
         let rows = material.network.rows(|name| names.number_of(name))?;
+        let hole_steps = rows.holes.len();
+        let rows = [rows.look, rows.holes].concat();
         let steps = self.steps.add(&self.gpu, &rows)?;
         for texture in material.network.textures() {
             self.textures.count_users(texture.0, 1);
         }
-        Ok(StoredMaterial { material, steps })
+        Ok(StoredMaterial {
+            material,
+            steps,
+            hole_steps,
+        })
     }
 
     fn forget_material(&mut self, stored: StoredMaterial) {
@@ -455,26 +472,30 @@ impl Scene {
             self.version = new_version();
         }
         self.bound = None;
-        self.kinds = None;
+        self.demands = None;
     }
 
-    /// The kinds of materials that objects have.
-    pub(crate) fn kinds(&mut self) -> Kinds {
-        *self.kinds.get_or_insert_with(|| {
-            let materials = self.materials.things.iter();
-            materials
-                .filter(|(_, shared)| shared.users > 0)
-                .map(|(_, shared)| Kind::of(&shared.thing.material))
-                .collect()
+    /// What the materials of all objects need to be drawn as they are.
+    pub(crate) fn demands(&mut self) -> Demands {
+        *self.demands.get_or_insert_with(|| {
+            let mut demands = Demands::default();
+            for (_, shared) in self.materials.things.iter() {
+                if shared.users > 0 {
+                    let material = &shared.thing.material;
+                    demands.kinds.insert(Kind::of(material));
+                    demands.holes |= material.has_holes();
+                }
+            }
+            demands
         })
     }
 
-    /// Brings the graphics card's copy up to date, for a camera at `eye`. Materials of a
-    /// kind that is not `ready` look matte.
-    pub(crate) fn bind(&mut self, eye: DVec3, ready: Kinds) -> Result<Bound, Error> {
-        let kinds = self.kinds();
+    /// Brings the graphics card's copy up to date, for a camera at `eye`. What is not `ready`
+    /// looks simpler than it is.
+    pub(crate) fn bind(&mut self, eye: DVec3, ready: Demands) -> Result<Bound, Error> {
+        let demands = self.demands();
         if self.ready != ready {
-            self.changed(kinds.and(self.ready) != kinds.and(ready));
+            self.changed(demands.and(self.ready) != demands.and(ready));
             self.ready = ready;
             self.materials.all_changed();
         }
@@ -510,9 +531,13 @@ impl Scene {
         }
         self.shapes.upload(gpu, |_, shape| shape.thing.row)?;
         self.materials.upload(gpu, |_, shared| {
-            let StoredMaterial { material, steps } = &shared.thing;
-            let kind = ready.or_matte(Kind::of(material));
-            MaterialRow::new(&material.settings, steps, kind)
+            let StoredMaterial {
+                material,
+                steps,
+                hole_steps,
+            } = &shared.thing;
+            let kind = ready.kinds.or_matte(Kind::of(material));
+            MaterialRow::new(&material.settings, steps, *hole_steps, kind)
         })?;
         self.objects.upload(gpu, |key, object| {
             let to_world = to_world(object);
@@ -532,7 +557,8 @@ impl Scene {
             self.light_rows.replace(gpu, &rows)?;
             self.lights_changed = false;
         }
-        let mut kinds: Kinds = kinds.iter().map(|kind| ready.or_matte(kind)).collect();
+        let kinds = demands.kinds.iter();
+        let mut kinds: Kinds = kinds.map(|kind| ready.kinds.or_matte(kind)).collect();
         // One of the programs that run anyway.
         let kind_of_nothing = kinds.iter().next().unwrap_or(Kind::Matte);
         kinds.insert(kind_of_nothing);
@@ -564,6 +590,7 @@ impl Scene {
             search: self.tracer.bind_group(gpu),
             tables: self.common.bind(gpu, buffers, textures),
             kinds,
+            holes: demands.and(ready).holes,
         };
         self.bound = Some(bound.clone());
         Ok(bound)

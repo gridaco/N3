@@ -572,7 +572,7 @@ fn places_and_normals_follow_the_object() {
 #[test]
 fn every_setting_has_its_place() {
     type Change = fn(&mut OpenPbr, Vec3);
-    let settings: [(Setting, Change); 36] = [
+    let settings: [(Setting, Change); 35] = [
         (Setting::BaseColor, |all, v| all.base_color = v),
         (Setting::BaseWeight, |all, v| all.base_weight = v.x),
         (Setting::SpecularColor, |all, v| all.specular_color = v),
@@ -642,9 +642,6 @@ fn every_setting_has_its_place() {
             all.thin_film_thickness = v.x
         }),
         (Setting::ThinFilmIor, |all, v| all.thin_film_ior = v.x),
-        (Setting::GeometryOpacity, |all, v| {
-            all.geometry_opacity = v.x
-        }),
     ];
     let renderer = renderer(RaySearch::Software);
     let mesh = tiles(1);

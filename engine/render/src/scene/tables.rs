@@ -49,17 +49,18 @@ pub(super) struct MaterialRow {
     first_step: u32,
     step_count: u32,
     kind: u32,
-    padding: u32,
+    hole_step_count: u32,
 }
 
 impl MaterialRow {
-    pub fn new(settings: &OpenPbr, steps: &Range<usize>, kind: Kind) -> Self {
+    /// The last `hole_steps` of `steps` are for the opacity.
+    pub fn new(settings: &OpenPbr, steps: &Range<usize>, hole_steps: usize, kind: Kind) -> Self {
         Self {
             settings: settings.numbers(),
             first_step: steps.start as u32,
-            step_count: steps.len() as u32,
+            step_count: (steps.len() - hole_steps) as u32,
             kind: kind as u32,
-            padding: 0,
+            hole_step_count: hole_steps as u32,
         }
     }
 }

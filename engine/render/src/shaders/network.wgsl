@@ -61,24 +61,8 @@ const STEP_ARC_TANGENT = 72u;
 const STEP_DOT = 73u;
 const STEP_CROSS = 74u;
 
-// How the material looks at this place.
-fn look_at(surface: Surface) -> Look {
-    let material = materials[objects[surface.object].material];
-    var look = Look(material.settings, surface.normal, surface.normal, vec3f(0.0));
-    if material.step_count > 0u {
-        run_network(material.first_step, material.step_count, surface, &look);
-        look.normal = usable(look.normal, surface.normal);
-        look.coat_normal = usable(look.coat_normal, surface.normal);
-    }
-    return look;
-}
-
-// Networks can come up with anything.
-fn usable(normal: vec3f, otherwise: vec3f) -> vec3f {
-    let size = length(normal);
-    return select(otherwise, normal / size, size > 0.0 && size < 1e18);
-}
-
+// Whoever uses this has a `Look` and a function `put`, which takes the settings: `look.wgsl`
+// or `holes.wgsl`.
 fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Look>) {
     var results: array<vec4f, PLACES>;
     var row = first;

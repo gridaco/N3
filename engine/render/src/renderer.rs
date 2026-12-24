@@ -8,6 +8,7 @@ use crate::scene::{Bound, Common};
 use crate::trace::Search;
 use crate::{Camera, Error, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
+mod later;
 mod painter;
 mod sampling;
 mod steps;
@@ -193,7 +194,7 @@ impl Renderer {
                 Waiting::new(&self.gpu, &self.count_layout, picture.most_paths())
             })?;
         }
-        let ready = self.steps.prepare(scene.kinds(), wait)?;
+        let ready = self.steps.prepare(scene.demands(), wait)?;
         let bound = scene.bind(picture.eye(), ready)?;
         let version = scene.version();
         picture.write_view(bound.origin);
@@ -279,12 +280,14 @@ impl Renderer {
             )
         });
         let shades: Vec<_> = shades.collect();
+        let searches = steps.searches(scene.holes);
+        let searches = searches.expect("a scene only has holes when that is ready");
 
         // Forgets what an unfinished slice may have left behind.
         run(&steps.count, count, Visits::Once);
         run(&steps.begin, None, Visits::Slice);
         if slice.looks {
-            run(&steps.look, search, Visits::Slice);
+            run(&searches.look, search, Visits::Slice);
             run(&steps.note, None, Visits::Slice);
         }
         run(&steps.count, count, Visits::Once);
@@ -292,7 +295,7 @@ impl Renderer {
         // only picks up light.
         let last = slice.bounces + 1;
         for round in 0..=last {
-            run(&steps.search, search, Visits::Paths);
+            run(&searches.search, search, Visits::Paths);
             if many {
                 run(&steps.count_kinds, count, Visits::Once);
             }
@@ -301,7 +304,7 @@ impl Renderer {
             }
             if round < last {
                 run(&steps.count, count, Visits::Once);
-                run(&steps.shadow, search, Visits::ShadowRays);
+                run(&searches.shadow, search, Visits::ShadowRays);
             }
         }
         run(&steps.finish, None, Visits::Slice);

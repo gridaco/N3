@@ -12,6 +12,7 @@ mod camera;
 mod changes;
 mod far;
 mod floor;
+mod holes;
 mod lights;
 mod limits;
 mod looks;

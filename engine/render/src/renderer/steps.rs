@@ -1,16 +1,17 @@
 //! What happens to paths, one small program for each step. `paths.wgsl` tells the story.
 
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
 
+use super::later::Later;
 use super::sampling;
 use crate::gpu::{Gpu, shader_module};
 use crate::picture::FIRST_HIT_SHADER;
-use crate::scene::{self, Kind, Kinds};
+use crate::scene::{self, Demands, Kind};
 use crate::trace::{RAY_SHADER, Search};
 use crate::{Error, openpbr};
 
 const PATHS: &str = include_str!("../shaders/paths.wgsl");
+const DICE: &str = include_str!("../shaders/dice.wgsl");
 pub(super) const SHADE: &str = include_str!("../shaders/shade.wgsl");
 
 /// How the steps see things. Each has a bind group, in this order: the paths, the scene,
@@ -27,23 +28,22 @@ pub(super) struct Steps {
     pub count: wgpu::ComputePipeline,
     pub count_kinds: wgpu::ComputePipeline,
     pub begin: wgpu::ComputePipeline,
-    pub look: wgpu::ComputePipeline,
     pub note: wgpu::ComputePipeline,
-    pub search: wgpu::ComputePipeline,
-    pub shadow: wgpu::ComputePipeline,
     pub finish: wgpu::ComputePipeline,
+    searching: Searching,
+    solid: Searches,
+    holes: Later<Searches>,
     shading: Shading,
     /// One for each kind of material.
-    shades: [Shade; Kind::ALL.len()],
+    shades: [Later<wgpu::ComputePipeline>; Kind::ALL.len()],
 }
 
-/// The program that shades one kind of material.
+/// The steps that ask what rays meet.
 #[derive(Debug)]
-enum Shade {
-    Missing,
-    /// Another thread is making it.
-    Coming(Receiver<Result<wgpu::ComputePipeline, Error>>),
-    Ready(wgpu::ComputePipeline),
+pub(super) struct Searches {
+    pub look: wgpu::ComputePipeline,
+    pub search: wgpu::ComputePipeline,
+    pub shadow: wgpu::ComputePipeline,
 }
 
 impl Steps {
@@ -65,91 +65,103 @@ impl Steps {
                 include_str!("../shaders/count.wgsl"),
             ],
         );
-        let (enables, search_shader) = search.shader();
-        let searching = Program::new(
-            gpu,
-            "search",
-            &[paths, scene, search.layout()],
-            &[
-                enables,
-                RAY_SHADER,
-                sampling::SHADER,
-                scene::LIGHT_SHADER,
-                scene::TABLES_SHADER,
-                search_shader,
-                FIRST_HIT_SHADER,
-                PATHS,
-                include_str!("../shaders/search.wgsl"),
-            ],
-        );
+        let searching = Searching {
+            gpu: gpu.clone(),
+            shader: search.shader(),
+            groups: [paths, scene, search.layout()].map(Clone::clone),
+        };
         let shading = Shading::new(gpu, paths, scene, shade);
         Self {
             count: counting.step(gpu, "count", &[]),
             count_kinds: counting.step(gpu, "count_kinds", &[]),
             begin: shading.matte.step(gpu, "begin", &[]),
-            look: searching.step(gpu, "look", &[]),
             note: shading.matte.step(gpu, "note", &[]),
-            search: searching.step(gpu, "search", &[]),
-            shadow: searching.step(gpu, "shadow", &[]),
             finish: shading.matte.step(gpu, "finish", &[]),
+            solid: searching.searches(false),
+            holes: Later::Missing,
+            searching,
             shades: Kind::ALL.map(|kind| match kind {
-                Kind::Matte => Shade::Ready(shading.shade(kind)),
-                _ => Shade::Missing,
+                Kind::Matte => Later::Ready(shading.shade(kind)),
+                _ => Later::Missing,
             }),
             shading,
         }
     }
 
-    /// Makes the programs for some kinds of materials, and returns all that are ready. One
-    /// takes about a second, so other threads do it, and this only waits for them when it
-    /// is told to.
-    pub fn prepare(&mut self, kinds: Kinds, wait: bool) -> Result<Kinds, Error> {
-        for kind in kinds.iter() {
-            let shade = &mut self.shades[kind as usize];
-            if let Shade::Missing = shade {
-                let (done, coming) = channel();
-                let shading = self.shading.clone();
-                std::thread::spawn(move || {
-                    let make = || shading.shade(kind);
-                    let made = shading.gpu.checked("the programs for materials", make);
-                    // Nobody is listening when the renderer is gone.
-                    let _ = done.send(made);
-                });
-                *shade = Shade::Coming(coming);
-            }
+    /// Makes the programs that a scene asks for, and returns what is ready. That can take
+    /// about a second, and this only waits for it when it is told to.
+    pub fn prepare(&mut self, demands: Demands, wait: bool) -> Result<Demands, Error> {
+        let gpu = &self.shading.gpu;
+        if demands.holes {
+            let searching = self.searching.clone();
+            self.holes.start(gpu, move || searching.searches(true));
+        }
+        self.holes.receive(wait)?;
+        for kind in demands.kinds.iter() {
+            let shading = self.shading.clone();
+            self.shades[kind as usize].start(gpu, move || shading.shade(kind));
         }
         for shade in &mut self.shades {
-            let Shade::Coming(coming) = shade else {
-                continue;
-            };
-            let made = if wait {
-                coming.recv().map_err(|_| TryRecvError::Disconnected)
-            } else {
-                coming.try_recv()
-            };
-            *shade = match made {
-                Ok(Ok(made)) => Shade::Ready(made),
-                Err(TryRecvError::Empty) => continue,
-                Ok(Err(error)) => {
-                    *shade = Shade::Missing;
-                    return Err(error);
-                }
-                Err(TryRecvError::Disconnected) => {
-                    *shade = Shade::Missing;
-                    let what = "a program for materials could not be made";
-                    return Err(Error::Device(what.into()));
-                }
-            };
+            shade.receive(wait)?;
         }
         let kinds = Kind::ALL.into_iter();
-        Ok(kinds.filter(|kind| self.shade(*kind).is_some()).collect())
+        Ok(Demands {
+            kinds: kinds.filter(|kind| self.shade(*kind).is_some()).collect(),
+            holes: self.holes.get().is_some(),
+        })
     }
 
     /// `None` until [`Self::prepare`] has said that it is ready.
     pub fn shade(&self, kind: Kind) -> Option<&wgpu::ComputePipeline> {
-        match &self.shades[kind as usize] {
-            Shade::Ready(shade) => Some(shade),
-            _ => None,
+        self.shades[kind as usize].get()
+    }
+
+    /// The same for the steps that search.
+    pub fn searches(&self, holes: bool) -> Option<&Searches> {
+        if holes {
+            self.holes.get()
+        } else {
+            Some(&self.solid)
+        }
+    }
+}
+
+/// Makes the programs that search.
+#[derive(Debug, Clone)]
+struct Searching {
+    gpu: Gpu,
+    shader: (&'static str, &'static str),
+    groups: [wgpu::BindGroupLayout; 3],
+}
+
+impl Searching {
+    /// Looking for holes takes time, so scenes without any have a program that does not know
+    /// about them.
+    fn searches(&self, holes: bool) -> Searches {
+        let (enables, search) = self.shader;
+        let mut parts = vec![
+            enables,
+            RAY_SHADER,
+            sampling::SHADER,
+            scene::LIGHT_SHADER,
+            scene::TABLES_SHADER,
+            search,
+            FIRST_HIT_SHADER,
+            PATHS,
+            include_str!("../shaders/search.wgsl"),
+        ];
+        if holes {
+            parts.insert(0, scene::ENABLE_TEXTURES);
+            parts.extend([DICE, scene::SURFACE_SHADER, scene::HOLES_SHADER]);
+        } else {
+            parts.push(include_str!("../shaders/solid.wgsl"));
+        }
+        let program = Program::new(&self.gpu, "search", &self.groups.each_ref(), &parts);
+        let step = |entry| program.step(&self.gpu, entry, &[]);
+        Searches {
+            look: step("look"),
+            search: step("search"),
+            shadow: step("shadow"),
         }
     }
 }
@@ -231,8 +243,10 @@ fn shading_program(
         scene::LIGHT_SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
+        scene::LOOK_SHADER,
         FIRST_HIT_SHADER,
         PATHS,
+        DICE,
     ];
     let parts: Vec<&str> = before
         .into_iter()

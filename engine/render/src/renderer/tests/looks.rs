@@ -4,7 +4,7 @@ use glam::Vec4;
 
 use super::*;
 use crate::gpu::testing::ask;
-use crate::scene::{self, Kind};
+use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
 use crate::{Network, ObjectId, Setting, Step, Wire};
 
@@ -37,7 +37,7 @@ impl Place {
     }
 }
 
-/// `Look` in `material.wgsl`.
+/// `Look` in `look.wgsl`.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct Look {
@@ -75,7 +75,11 @@ fn answer(q: Question) -> Answer {
 
 /// How the scene looks there, for a camera at `eye`.
 pub fn looks(renderer: &Renderer, scene: &mut Scene, eye: DVec3, places: &[Place]) -> Vec<Look> {
-    let bound = scene.bind(eye, Kind::ALL.into_iter().collect()).unwrap();
+    let ready = Demands {
+        kinds: Kind::ALL.into_iter().collect(),
+        holes: false,
+    };
+    let bound = scene.bind(eye, ready).unwrap();
     let shader = [
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
@@ -83,6 +87,7 @@ pub fn looks(renderer: &Renderer, scene: &mut Scene, eye: DVec3, places: &[Place
         scene::LIGHT_SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
+        scene::LOOK_SHADER,
         QUESTION,
     ];
     let groups = [None, Some((&renderer.scenes.layout, &bound.tables)), None];

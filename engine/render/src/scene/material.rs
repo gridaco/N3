@@ -42,6 +42,11 @@ impl Material {
         material
     }
 
+    /// Whether rays may go through it as if it was not there.
+    pub(super) fn has_holes(&self) -> bool {
+        self.settings.geometry_opacity < 1.0 || self.network.sets(Setting::GeometryOpacity)
+    }
+
     pub(super) fn check(&self) -> Result<(), SceneError> {
         let numbers = self.settings.numbers();
         if !all_fit(numbers.map(f64::from)) {
@@ -99,6 +104,8 @@ pub struct OpenPbr {
     /// In nits.
     pub emission_luminance: f32,
     pub emission_color: Vec3,
+    /// How much of the surface is there. Light goes through the rest as if there was nothing,
+    /// but not through more than 64 surfaces in a row.
     pub geometry_opacity: f32,
     pub geometry_thin_walled: bool,
 }
@@ -282,6 +289,25 @@ impl Kinds {
             kind
         } else {
             Kind::Matte
+        }
+    }
+}
+
+/// What a scene asks of the programs that draw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Demands {
+    /// The kinds of materials that objects have.
+    pub kinds: Kinds,
+    /// Some surfaces have holes, or are only partly there.
+    pub holes: bool,
+}
+
+impl Demands {
+    /// What is in both.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            kinds: self.kinds.and(other.kinds),
+            holes: self.holes && other.holes,
         }
     }
 }
