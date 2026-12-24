@@ -59,8 +59,10 @@ pub enum Seen {
     Light(LightId),
 }
 
+pub(crate) const FIRST_HIT_SHADER: &str = include_str!("../shaders/first_hit.wgsl");
+
 impl FirstHit {
-    /// The size of `FirstHit` in `paths.wgsl`.
+    /// The size of `FirstHit` in the shader.
     const BYTES: u64 = 16;
 
     fn new([depth, kind, index, serial]: [u32; 4]) -> Self {
@@ -288,6 +290,10 @@ impl Picture {
 
     pub(crate) fn film(&self) -> &wgpu::Buffer {
         &self.film
+    }
+
+    pub(crate) fn first_hits(&self) -> &wgpu::Buffer {
+        &self.first_hits
     }
 
     /// The picture's width and height in a uniform buffer.

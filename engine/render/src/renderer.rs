@@ -3,10 +3,10 @@ use std::time::Duration;
 use glam::UVec2;
 
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
-use crate::picture::{FULL_LOAD, Slice};
+use crate::picture::{FIRST_HIT_SHADER, FULL_LOAD, Slice};
 use crate::scene::{self, Bound};
 use crate::trace::{RAY_SHADER, Search};
-use crate::{Camera, Error, LivePicture, Picture, RaySearch, Scene, filter};
+use crate::{Camera, Error, LivePicture, ObjectId, Picture, RaySearch, Scene, filter};
 
 mod painter;
 mod sampling;
@@ -126,6 +126,20 @@ impl Renderer {
     ) {
         self.painter
             .paint(&self.gpu, picture, encoder, target, format);
+    }
+
+    /// Like [`Self::paint`], but paints ones where `object` is the first thing that the
+    /// middle of a pixel shows, and zeros everywhere else.
+    pub fn paint_mask(
+        &mut self,
+        picture: &Picture,
+        object: ObjectId,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        self.painter
+            .mask(&self.gpu, picture, object, encoder, target, format);
     }
 
     fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {
@@ -280,7 +294,12 @@ impl Steps {
             gpu,
             "count",
             &[&count_layout(gpu), path_layout],
-            &[RAY_SHADER, paths, include_str!("shaders/count.wgsl")],
+            &[
+                RAY_SHADER,
+                FIRST_HIT_SHADER,
+                paths,
+                include_str!("shaders/count.wgsl"),
+            ],
         );
         let (enables, search_shader) = search.shader();
         let searching = Program::new(
@@ -291,6 +310,7 @@ impl Steps {
                 enables,
                 RAY_SHADER,
                 search_shader,
+                FIRST_HIT_SHADER,
                 paths,
                 include_str!("shaders/search.wgsl"),
             ],
@@ -303,6 +323,7 @@ impl Steps {
                 RAY_SHADER,
                 scene::SHADER,
                 sampling::SHADER,
+                FIRST_HIT_SHADER,
                 paths,
                 include_str!("shaders/shade.wgsl"),
             ],
