@@ -1,10 +1,15 @@
 use std::time::Duration;
 
-use super::receipts::Measured;
+use super::receipts::{Done, Outcome};
 
 /// About the longest the graphics card should be busy with one slice. The rest of the
 /// computer draws its windows on the same card, and waits for it.
 const LONGEST_SLICE: Duration = Duration::from_millis(30);
+
+/// The camera may turn from an empty sky to a forest, where every path takes two hundred
+/// times as long. A slice that turns out to be so many times as much work as expected is given
+/// up, and smaller ones do its work again.
+const GIVEN_UP_AFTER: f64 = 1.5;
 
 /// This much work ahead keeps the card busy while the processor prepares more.
 pub(crate) const FULL_LOAD: Duration = LONGEST_SLICE.saturating_mul(2);
@@ -15,35 +20,79 @@ pub(super) const MOST_PATHS: u32 = 1 << 19;
 /// Smaller slices are hardly faster: most of their time goes into starting the programs.
 const FEWEST_PATHS: u32 = 1 << 10;
 
+/// Where thousands of things overlap, or a material takes thousands of steps, the card is
+/// mostly waiting for a few slow threads. Then it may take this long for the paths.
+const MOST_FOR_PATHS: Duration = Duration::from_millis(100);
+
+/// The threads of one group. A slice this small is never given up, so that there is progress
+/// even in the heaviest scene. It ends because each of its threads has an end.
+const ONE_GROUP: u32 = 64;
+
+/// Nobody knows what the first slice will meet. Those that come back allow more.
 const FIRST_SLICE: u32 = 1 << 12;
 
-/// The camera may turn from an empty sky to a forest, where every path takes two hundred
-/// times as long. So after a change no slice has more than this many paths, until one is
-/// measured. In the forest they take twice as long as a slice should. Smaller ones would
-/// be safer, but every slice takes time to start, and while things move every picture
-/// comes after a change.
-const AFTER_A_CHANGE: u32 = 1 << 18;
-
-/// Until the first one is measured.
+/// Until the first one has come back.
 const FIRST_SLICES_AT_ONCE: usize = 2;
 
 /// More would keep the processor busy, not the card.
 const SLICES_AT_ONCE: usize = 8;
 
-/// This much work is on its way before anybody notices such a change.
+/// This much work is on its way before anybody notices that it is more than expected.
 const PATHS_AT_ONCE: u32 = 2 * MOST_PATHS;
+
+/// Seconds that one unit of work takes on the card in whose time it is counted. See
+/// `work.wgsl`.
+const UNIT: f64 = 1e-10;
+
+/// It takes this much to start a program that finds nothing to do. Measured like everything
+/// else in `work.wgsl`.
+const WORK_PER_PASS: f64 = 35_000.0;
+
+/// So much could be done while all wait for one step of the slowest thread.
+const WORK_PER_STEP: f64 = 6_000.0;
+
+/// The card counts in 32 bits. What is on its way when a limit is reached must fit as well.
+const MOST_WORK: f64 = (u32::MAX / 2) as f64;
+
+/// What a slice takes of the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Toll {
+    /// How many programs it starts.
+    pub passes: u32,
+    /// How many steps they had to wait for their slowest threads.
+    pub waited: u32,
+    /// What all threads did, in the unit of `work.wgsl`.
+    pub work: u32,
+}
+
+impl Toll {
+    /// What it would take with only a few paths, too.
+    fn at_least(&self) -> f64 {
+        WORK_PER_PASS * f64::from(self.passes) + WORK_PER_STEP * f64::from(self.waited)
+    }
+
+    pub fn all(&self) -> f64 {
+        self.at_least() + f64::from(self.work)
+    }
+}
 
 /// Decides how many paths a slice may follow.
 ///
-/// Nobody knows beforehand how long a scene takes. So the first slice is small, and each
-/// one that was measured allows the next to be four times as large, until they fill their
-/// time.
+/// The card counts how much work each slice is. That number does not depend on what other
+/// programs do on the card at the same time, only its time does. So the count says what a path
+/// takes, and the fastest slices say how fast the card is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Pace {
+    /// Slices with more paths have to wait until smaller ones have come back.
     allowed: u32,
-    /// How long a slice takes to start its programs, however few paths it has.
-    seconds_per_slice: f64,
-    seconds_per_path: f64,
+    /// What a slice takes, however few paths it has.
+    work_per_slice: f64,
+    work_per_path: f64,
+    /// How much longer this card takes for the same work than the one in whose time it is
+    /// counted.
+    slowness: f64,
+    /// The least it ever was.
+    least_slowness: f64,
 }
 
 /// What the card has to do already.
@@ -55,127 +104,235 @@ pub(super) struct Load {
 
 impl Pace {
     pub fn new() -> Self {
+        // As if this was an M3 in a heavy scene.
+        const M3: f64 = 3.0;
         Self {
             allowed: FIRST_SLICE,
-            seconds_per_slice: 0.0,
-            seconds_per_path: 0.0,
+            work_per_slice: 1e7,
+            work_per_path: 1000.0,
+            slowness: M3,
+            least_slowness: M3,
         }
     }
 
-    /// Something else is drawn from now on.
-    pub fn changed(&mut self) {
-        self.allowed = self.allowed.min(AFTER_A_CHANGE);
-    }
-
-    /// How many paths to add to the load, when all of it should take no longer than
-    /// `budget`. `None` when that is not worth a slice.
+    /// How many paths to add to the load, when the card should need no longer than `budget`
+    /// for all of it. `None` when that is not worth a slice.
+    ///
+    /// Time that the card spends on other programs does not count. Otherwise there would be
+    /// ever less for a picture on a crowded card.
     pub fn next_slice(&self, load: Load, budget: Duration) -> Option<u32> {
-        let left = budget.as_secs_f64() - self.seconds(load);
-        let time = left.min(LONGEST_SLICE.as_secs_f64()) - self.seconds_per_slice;
-        // An unknown speed divides by zero, which leaves `allowed` to decide.
-        let fitting = (time.max(0.0) / self.seconds_per_path).min(f64::from(self.allowed)) as u32;
+        let [per_slice, per_path] = self.seconds();
+        let longest = LONGEST_SLICE.as_secs_f64();
+        let busy = per_slice * load.slices as f64 + per_path * f64::from(load.paths);
+        let time = (budget.as_secs_f64() - busy).min(longest) - per_slice;
+        let countable = whole_groups(MOST_WORK / (GIVEN_UP_AFTER * self.work_per_path));
+        let most = self.allowed.min(countable);
+        let paths_in = |time: f64| whole_groups(time / per_path).min(most);
         if load.slices == 0 {
-            // There is always some progress.
-            return Some(fitting.max(FEWEST_PATHS));
+            // There is always some progress. And a slice that takes long even for a few paths
+            // should at least be good for many.
+            let least = if per_slice > 0.25 * longest {
+                paths_in(per_slice.min(MOST_FOR_PATHS.as_secs_f64()))
+            } else {
+                paths_in(longest).min(FEWEST_PATHS)
+            };
+            return Some(paths_in(time).max(least));
         }
-        let most_slices = if self.seconds_per_slice + self.seconds_per_path > 0.0 {
+        let most_slices = if self.allowed > FIRST_SLICE {
             SLICES_AT_ONCE
         } else {
             FIRST_SLICES_AT_ONCE
         };
-        let paths = fitting.min(PATHS_AT_ONCE.saturating_sub(load.paths));
-        let worth_it = paths >= FEWEST_PATHS && time >= self.seconds_per_slice;
+        let paths = paths_in(time).min(PATHS_AT_ONCE.saturating_sub(load.paths));
+        let worth_it = paths >= FEWEST_PATHS && time >= per_slice;
         (load.slices < most_slices && worth_it).then_some(paths)
+    }
+
+    /// The card gives up a slice of so many paths when it counts more work than this.
+    pub fn most_work(&self, paths: u32) -> u32 {
+        if paths <= ONE_GROUP {
+            return u32::MAX;
+        }
+        let usual = LONGEST_SLICE.as_secs_f64() / (UNIT * self.slowness);
+        let expected = usual.max(self.work_per_path * f64::from(paths));
+        (GIVEN_UP_AFTER * expected).min(MOST_WORK) as u32
     }
 
     /// How long this many paths take in all after a change, as far as anybody knows yet.
     pub fn time_after_a_change(&self, paths: u32) -> Duration {
-        let time = self.seconds_per_path * f64::from(paths);
-        let slices = time / LONGEST_SLICE.as_secs_f64();
-        let slices = slices.max(f64::from(paths) / f64::from(AFTER_A_CHANGE));
-        Duration::from_secs_f64(slices.ceil() * self.seconds_per_slice + time)
+        let [per_slice, per_path] = self.seconds();
+        let time = per_path * f64::from(paths);
+        let slices = (time / LONGEST_SLICE.as_secs_f64().max(per_slice))
+            .max(f64::from(paths) / f64::from(MOST_PATHS))
+            .ceil();
+        Duration::from_secs_f64(slices * per_slice + time)
     }
 
-    pub fn measured(&mut self, slice: Measured) {
-        let Measured {
-            paths,
-            took,
-            is_outdated,
-        } = slice;
-        // At this size, starting the programs takes about as long as following the paths.
-        const EVEN: f64 = (1 << 15) as f64;
-        let expected = self.seconds(Load { slices: 1, paths });
-        let took = took.as_secs_f64();
-        // When it was faster than expected, that may have been luck.
-        let now_expected = took.max(0.5 * (expected + took));
-        // Of what is new, a small slice tells more about the start, and a large one more
-        // about the paths. Neither takes less than no time.
-        let paths_f64 = f64::from(paths);
-        let size = paths_f64 / EVEN;
-        let share = (now_expected - expected) / (1.0 + size * size);
-        self.seconds_per_slice = (self.seconds_per_slice + share).clamp(0.0, now_expected);
-        self.seconds_per_path = (now_expected - self.seconds_per_slice) / paths_f64;
-        if !is_outdated {
-            self.allowed = self.allowed.max((4 * paths).min(MOST_PATHS));
+    /// Learns from a slice that has come back what the next ones will take. After a change,
+    /// what the last one took is still the best guess.
+    pub fn learn(&mut self, slice: &Done) {
+        let paths = slice.part.cells;
+        let work = f64::from(slice.toll.work) / f64::from(paths);
+        match slice.outcome {
+            Outcome::Drawn => {
+                self.work_per_slice = slice.toll.at_least();
+                // When it was less than expected, it may just have been an empty corner.
+                self.work_per_path = work.max(0.5 * (work + self.work_per_path)).max(1.0);
+                self.allowed = self.allowed.max(4 * paths).min(MOST_PATHS);
+            }
+            // Nobody knows how much was left. If this is still too little, it goes on.
+            Outcome::GivenUp => {
+                self.work_per_slice = self.work_per_slice.max(slice.toll.at_least());
+                self.work_per_path = self.work_per_path.max(4.0 * work);
+            }
+            Outcome::NotStarted => {}
         }
     }
 
-    fn seconds(&self, load: Load) -> f64 {
-        self.seconds_per_slice * load.slices as f64 + self.seconds_per_path * f64::from(load.paths)
+    /// Learns how fast the card is, from how long it was busy with some work.
+    ///
+    /// Other programs often come in between, but nothing makes it faster than it is. So
+    /// the fastest slice counts, and only when that stays an exception, others do too.
+    pub fn took(&mut self, work: f64, took: Duration) {
+        /// Half of it is forgotten after about fifteen slices.
+        const FORGOTTEN: f64 = 0.05;
+        /// Large scenes take up to twice as long for the same work, because the card has to
+        /// wait for its memory. More than that comes from other programs.
+        const MOST: f64 = 3.0;
+        let slowness = took.as_secs_f64() / (UNIT * work);
+        if slowness < self.slowness {
+            // Clocks can be wrong, too.
+            self.slowness = slowness.max(0.25 * self.slowness);
+            self.least_slowness = self.least_slowness.min(self.slowness);
+        } else {
+            let slower = 1.0 + FORGOTTEN * (1.0 - self.slowness / slowness);
+            self.slowness = (slower * self.slowness).min(MOST * self.least_slowness);
+        }
     }
+
+    /// For each slice, and for each path.
+    fn seconds(&self) -> [f64; 2] {
+        [self.work_per_slice, self.work_per_path].map(|work| UNIT * self.slowness * work)
+    }
+}
+
+/// At least one group of threads.
+fn whole_groups(paths: f64) -> u32 {
+    let groups = (paths / f64::from(ONE_GROUP)).max(1.0);
+    groups.min(f64::from(u32::MAX / ONE_GROUP)) as u32 * ONE_GROUP
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::Part;
     use super::*;
 
     const FRAME: Duration = Duration::from_millis(10);
 
-    /// How long slices take in a scene. Both were measured on an M4 Pro.
-    #[derive(Clone, Copy)]
-    struct Scene {
-        per_slice: Duration,
-        per_path: Duration,
+    /// What a camera looks at. The numbers were measured.
+    #[derive(Debug, Clone, Copy)]
+    struct Sight {
+        work_per_path: u32,
+        /// How many steps the slowest threads of all rounds do together.
+        waited: u32,
     }
 
-    const SKY: Scene = Scene {
-        per_slice: Duration::from_micros(400),
-        per_path: Duration::from_nanos(1),
+    const SKY: Sight = Sight {
+        work_per_path: 10,
+        waited: 10,
     };
-    const FOREST: Scene = Scene {
-        per_slice: Duration::from_micros(2400),
-        per_path: Duration::from_nanos(228),
+    const FOREST: Sight = Sight {
+        work_per_path: 2280,
+        waited: 2000,
+    };
+    /// Two thousand things in one place.
+    const HEAP: Sight = Sight {
+        work_per_path: 31_400,
+        waited: 170_000,
     };
 
-    /// A slice of what is drawn now.
-    fn slice(paths: u32, took: Duration) -> Measured {
-        Measured {
-            paths,
-            took,
+    const PASSES: u32 = 73;
+
+    /// A card for tests.
+    #[derive(Clone, Copy)]
+    struct Card {
+        slowness: f64,
+        /// What other programs do in between, for each slice.
+        others: Duration,
+    }
+
+    const QUIET: Card = Card {
+        slowness: 1.0,
+        others: Duration::ZERO,
+    };
+
+    impl Card {
+        /// Works on slices for one frame. Returns how long the card was busy with each of
+        /// them, and how many paths have come to their end.
+        fn frame(&self, pace: &mut Pace, sight: Sight) -> (Vec<Duration>, u32) {
+            let mut load = Load::default();
+            let mut slices = Vec::new();
+            while let Some(paths) = pace.next_slice(load, FRAME) {
+                assert!(paths > 0 && paths % ONE_GROUP == 0, "{paths}");
+                load.slices += 1;
+                load.paths += paths;
+                slices.push((paths, pace.most_work(paths)));
+            }
+            assert!(load.slices <= SLICES_AT_ONCE && load.paths <= PATHS_AT_ONCE);
+            let mut finished = 0;
+            let mut times = Vec::new();
+            for (paths, most_work) in slices {
+                let work = f64::from(sight.work_per_path) * f64::from(paths);
+                let share = (f64::from(most_work) / work).min(1.0);
+                let outcome = if share == 1.0 {
+                    Outcome::Drawn
+                } else {
+                    Outcome::GivenUp
+                };
+                let toll = Toll {
+                    passes: PASSES,
+                    waited: (share * f64::from(sight.waited)) as u32,
+                    work: (share * work) as u32,
+                };
+                pace.learn(&slice(paths, toll, outcome));
+                let work = toll.all();
+                let busy = Duration::from_secs_f64(UNIT * self.slowness * work);
+                times.push(busy);
+                if outcome == Outcome::GivenUp {
+                    // The rest is not even started.
+                    break;
+                }
+                pace.took(work, busy + self.others);
+                finished += paths;
+            }
+            (times, finished)
+        }
+    }
+
+    fn slice(paths: u32, toll: Toll, outcome: Outcome) -> Done {
+        Done {
+            part: Part {
+                first_cell: 0,
+                cells: paths,
+                sample: 0,
+            },
+            toll,
+            outcome,
             is_outdated: false,
         }
     }
 
-    /// Hands in work for one frame and waits for it. Returns how long each slice took.
-    fn frame(pace: &mut Pace, scene: Scene) -> Vec<Duration> {
-        let mut load = Load::default();
-        let mut slices = Vec::new();
-        while let Some(paths) = pace.next_slice(load, FRAME) {
-            load.slices += 1;
-            load.paths += paths;
-            slices.push(paths);
+    /// After it has drawn for a while.
+    fn pace_for(card: Card, sight: Sight) -> Pace {
+        let mut pace = Pace::new();
+        for _ in 0..40 {
+            card.frame(&mut pace, sight);
         }
-        assert!(load.slices <= SLICES_AT_ONCE && load.paths <= PATHS_AT_ONCE);
-        let times = slices.iter().map(|&paths| {
-            let took = scene.per_slice + scene.per_path * paths;
-            pace.measured(slice(paths, took));
-            took
-        });
-        times.collect()
+        pace
     }
 
     #[test]
-    fn slices_grow_only_after_a_measurement() {
+    fn slices_grow_only_after_one_has_come_back() {
         let mut pace = Pace::new();
         let mut paths = FIRST_SLICE;
         while paths < MOST_PATHS {
@@ -183,7 +340,14 @@ mod tests {
                 let load = Load { slices, paths: 0 };
                 assert_eq!(pace.next_slice(load, FULL_LOAD), Some(paths));
             }
-            pace.measured(slice(paths, Duration::from_nanos(1)));
+            let toll = Toll {
+                passes: PASSES,
+                waited: 0,
+                work: paths,
+            };
+            pace.learn(&slice(paths, toll, Outcome::Drawn));
+            pace.took(1e8, Duration::from_millis(1));
+            pace.work_per_path = 1.0;
             paths *= 4;
         }
         assert_eq!(
@@ -193,92 +357,130 @@ mod tests {
     }
 
     #[test]
-    fn it_learns_how_long_a_scene_takes() {
-        let mut pace = Pace::new();
-        for scene in [FOREST, SKY, FOREST] {
-            for _ in 0..20 {
-                frame(&mut pace, scene);
-            }
-            let time: Duration = frame(&mut pace, scene).iter().sum();
-            assert!(time < FRAME.mul_f64(1.1), "{time:?}");
-            let full = scene.per_path * PATHS_AT_ONCE > FRAME;
-            assert!(!full || time > FRAME.mul_f64(0.7), "{time:?}");
-        }
-    }
-
-    /// Slices of one size cannot tell how long a larger one takes. But whoever hands in
-    /// one for the expected time learns it.
-    #[test]
-    fn a_picture_soon_fits_into_the_time_expected_for_it() {
-        const PICTURE: u32 = 1 << 16;
-        let mut pace = Pace::new();
-        for _ in 0..20 {
-            frame(&mut pace, FOREST);
-        }
-        let mut frames = 0;
-        loop {
-            let expected = pace.time_after_a_change(PICTURE).mul_f64(1.1);
-            let paths = pace.next_slice(Load::default(), expected).unwrap();
-            if paths >= PICTURE {
-                break;
-            }
-            let took = FOREST.per_slice + FOREST.per_path * paths;
-            pace.measured(slice(paths, took));
-            frames += 1;
-        }
-        assert!(frames < 5, "{frames}");
-        assert!(pace.time_after_a_change(PICTURE) < Duration::from_millis(18));
-    }
-
-    #[test]
-    fn a_sudden_forest_is_a_surprise_only_once() {
-        let mut pace = Pace::new();
-        for _ in 0..20 {
-            frame(&mut pace, SKY);
-        }
-        pace.changed();
-        // What is still on its way says nothing about the forest.
-        pace.measured(Measured {
-            is_outdated: true,
-            ..slice(MOST_PATHS, SKY.per_slice + SKY.per_path * MOST_PATHS)
-        });
-        // Even then, everybody else soon gets their turn on the card.
-        let longest = *frame(&mut pace, FOREST).iter().max().unwrap();
-        assert!(longest < LONGEST_SLICE.mul_f64(2.1), "{longest:?}");
-        let slices = frame(&mut pace, FOREST);
-        assert!(slices.iter().sum::<Duration>() < 2 * FRAME, "{slices:?}");
-    }
-
-    /// Other programs use the card too, and the first slice may find it asleep.
-    #[test]
-    fn one_slow_slice_is_soon_forgotten() {
-        for scene in [SKY, FOREST] {
-            for paths in [FIRST_SLICE, 1 << 16] {
-                let mut pace = Pace::new();
-                pace.measured(slice(paths, Duration::from_millis(500)));
-                for _ in 0..12 {
-                    frame(&mut pace, scene);
+    fn it_learns_how_much_work_a_scene_is() {
+        for slowness in [0.2, 1.0, 6.0] {
+            let card = Card { slowness, ..QUIET };
+            let mut pace = Pace::new();
+            for sight in [FOREST, SKY, FOREST] {
+                for _ in 0..60 {
+                    card.frame(&mut pace, sight);
                 }
-                let time: Duration = frame(&mut pace, scene).iter().sum();
-                let full = scene.per_path * PATHS_AT_ONCE > FRAME;
-                assert!(!full || time > FRAME.mul_f64(0.6), "{paths}: {time:?}");
-                assert!(
-                    full || time > scene.per_path * MOST_PATHS,
-                    "{paths}: {time:?}"
-                );
+                let (times, finished) = card.frame(&mut pace, sight);
+                let time: Duration = times.iter().sum();
+                let case = format!("{slowness}, {sight:?}: {time:?}, {finished} paths");
+                // On a slow card, half of a frame is not enough for the waiting.
+                let waiting = Duration::from_secs_f64(pace.seconds()[0]);
+                assert!(time < FRAME.max(2 * waiting).mul_f64(1.1), "{case}");
+                let is_full = time > FRAME.mul_f64(0.7) || finished >= MOST_PATHS;
+                assert!(is_full, "{case}");
             }
         }
     }
 
+    /// Others must not make our own work smaller, or there would soon be nothing left of it.
+    #[test]
+    fn a_crowded_card_gets_its_slices_as_well() {
+        let mut pace = Pace::new();
+        // Now and then nobody comes in between.
+        for i in 0..200 {
+            let others = Duration::from_millis(i % 13 * 3);
+            let card = Card { others, ..QUIET };
+            let (times, _) = card.frame(&mut pace, FOREST);
+            let time: Duration = times.iter().sum();
+            assert!(i < 40 || time > FRAME.mul_f64(0.6), "{i}: {time:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_fits_into_the_time_expected_for_it() {
+        const PICTURE: u32 = 1 << 16;
+        let pace = pace_for(QUIET, FOREST);
+        let expected = pace.time_after_a_change(PICTURE);
+        assert!(expected < Duration::from_millis(17), "{expected:?}");
+        let budget = expected.mul_f64(1.1);
+        assert!(pace.next_slice(Load::default(), budget) >= Some(PICTURE));
+    }
+
+    /// Nobody can know what comes after a change. But even then, everybody else soon gets their
+    /// turn on the card, and the picture goes on.
+    #[test]
+    fn a_surprise_ends_soon() {
+        let endless = Sight {
+            work_per_path: 100 * FOREST.work_per_path,
+            ..FOREST
+        };
+        for sight in [FOREST, endless] {
+            let mut pace = pace_for(QUIET, SKY);
+            let mut lost = Duration::ZERO;
+            let mut frames = 0;
+            loop {
+                let (times, finished) = QUIET.frame(&mut pace, sight);
+                let longest = times.iter().max().unwrap();
+                assert!(*longest < 2 * LONGEST_SLICE, "{longest:?}");
+                if finished > 0 {
+                    break;
+                }
+                lost += times.iter().sum::<Duration>();
+                frames += 1;
+            }
+            assert!(frames <= 4, "{sight:?}: {frames} frames");
+            assert!(lost < 5 * LONGEST_SLICE, "{sight:?}: {lost:?}");
+        }
+    }
+
+    /// Here a slice takes a tenth of a second even when it has only a few paths. Small ones
+    /// would never get anywhere.
+    #[test]
+    fn long_slices_are_good_for_many_paths() {
+        for start in [Pace::new(), pace_for(QUIET, SKY)] {
+            let mut pace = start;
+            for _ in 0..40 {
+                QUIET.frame(&mut pace, HEAP);
+            }
+            let (times, finished) = QUIET.frame(&mut pace, HEAP);
+            assert_eq!(times.len(), 1);
+            let for_paths = UNIT * f64::from(HEAP.work_per_path) * f64::from(finished);
+            let share = for_paths / times[0].as_secs_f64();
+            assert!(share > 0.45, "{share}: {finished} paths in {times:?}");
+        }
+    }
+
+    /// Here a single group of threads is more work than a slice should be.
     #[test]
     fn there_is_always_some_progress() {
         let mut pace = Pace::new();
-        pace.measured(slice(FIRST_SLICE, Duration::from_secs(1)));
-        assert_eq!(pace.next_slice(Load::default(), FRAME), Some(FEWEST_PATHS));
+        let mut paths = u32::MAX;
+        while paths > ONE_GROUP {
+            let smaller = pace.next_slice(Load::default(), FRAME).unwrap();
+            assert!(smaller < paths, "{smaller}");
+            paths = smaller;
+            let toll = Toll {
+                passes: PASSES,
+                waited: 0,
+                work: pace.most_work(paths),
+            };
+            pace.learn(&slice(paths, toll, Outcome::GivenUp));
+        }
+        assert_eq!(pace.most_work(ONE_GROUP), u32::MAX);
         let busy = Load {
             slices: 1,
-            paths: FEWEST_PATHS,
+            paths: ONE_GROUP,
         };
         assert_eq!(pace.next_slice(busy, FRAME), None);
+        // No budget is no reason to stand still either.
+        let pace = pace_for(QUIET, SKY);
+        let least = pace.next_slice(Load::default(), Duration::ZERO);
+        assert_eq!(least, Some(FEWEST_PATHS));
+    }
+
+    #[test]
+    fn a_wrong_clock_does_no_harm() {
+        let mut pace = pace_for(QUIET, FOREST);
+        pace.took(1e8, Duration::ZERO);
+        assert!(pace.slowness > 0.2);
+        for _ in 0..40 {
+            QUIET.frame(&mut pace, FOREST);
+        }
+        assert!(pace.slowness > 0.7, "{}", pace.slowness);
     }
 }

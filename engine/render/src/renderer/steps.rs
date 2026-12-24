@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use super::later::Later;
 use super::sampling;
 use crate::gpu::{Gpu, shader_module};
-use crate::picture::FIRST_HIT_SHADER;
+use crate::picture::{FIRST_HIT_SHADER, WORK_SHADER};
 use crate::scene::{self, Demands, Kind};
 use crate::trace::{RAY_SHADER, Search};
 use crate::{Error, openpbr};
@@ -25,6 +25,7 @@ pub(super) struct Layouts<'a> {
 
 #[derive(Debug)]
 pub(super) struct Steps {
+    pub start: wgpu::ComputePipeline,
     pub count: wgpu::ComputePipeline,
     pub count_kinds: wgpu::ComputePipeline,
     pub begin: wgpu::ComputePipeline,
@@ -61,6 +62,7 @@ impl Steps {
             &[
                 RAY_SHADER,
                 FIRST_HIT_SHADER,
+                WORK_SHADER,
                 PATHS,
                 include_str!("../shaders/count.wgsl"),
             ],
@@ -72,6 +74,7 @@ impl Steps {
         };
         let shading = Shading::new(gpu, paths, scene, shade);
         Self {
+            start: counting.step(gpu, "start", &[]),
             count: counting.step(gpu, "count", &[]),
             count_kinds: counting.step(gpu, "count_kinds", &[]),
             begin: shading.matte.step(gpu, "begin", &[]),
@@ -142,6 +145,7 @@ impl Searching {
         let mut parts = vec![
             enables,
             RAY_SHADER,
+            WORK_SHADER,
             sampling::SHADER,
             scene::TABLES_SHADER,
             search,
@@ -194,8 +198,9 @@ impl Shading {
 
     fn shade(&self, kind: Kind) -> wgpu::ComputePipeline {
         let number = ("KIND", f64::from(kind as u32));
+        let work = ("WORK", work_of(kind));
         let (metal, layers, glass) = match kind {
-            Kind::Matte => return self.matte.step(&self.gpu, "shade", &[number]),
+            Kind::Matte => return self.matte.step(&self.gpu, "shade", &[number, work]),
             Kind::Plain => (true, false, false),
             Kind::Layered => (true, true, false),
             Kind::Glass => (true, false, true),
@@ -216,8 +221,21 @@ impl Shading {
             ("EnableDispersion", rare),
         ]
         .map(|(name, is_on)| (name, f64::from(u8::from(is_on))));
-        let constants: Vec<_> = switches.into_iter().chain([number]).collect();
+        let constants: Vec<_> = switches.into_iter().chain([number, work]).collect();
         program.step(&self.gpu, "shade", &constants)
+    }
+}
+
+/// About how much work it is to find out what light does at one surface, in the unit of
+/// `work.wgsl`. Measured with rooms in which everything is of the same kind.
+fn work_of(kind: Kind) -> f64 {
+    match kind {
+        Kind::Matte => 5.0,
+        Kind::Plain => 12.0,
+        Kind::Layered => 60.0,
+        Kind::Glass => 30.0,
+        Kind::LayeredGlass => 90.0,
+        Kind::Everything => 500.0,
     }
 }
 
@@ -238,6 +256,7 @@ fn shading_program(
     let before = [
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
+        WORK_SHADER,
         sampling::SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,

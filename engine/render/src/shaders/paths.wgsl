@@ -4,9 +4,10 @@
 // until a path finds where the light comes from. A slice is a group of paths, and it
 // goes through these passes:
 //
+//   start                      forgets what other slices left behind
+//   begin                      every path starts at the camera
 //   look, note                 only once for each picture: what is in the middle of
 //                              each pixel?
-//   begin                      every path starts at the camera
 //   search, shade, shadow      once for every surface a path may meet: what does it
 //                              meet, what happens there, and is anything between it
 //                              and the lamp it picked?
@@ -41,6 +42,10 @@ struct Slice {
     count: u32,
     sample: u32,
     serial: u32,
+    // A slice that turns out to be more work than this is given up.
+    most_work: u32,
+    // How many the card had given up as far as the host knew when it made this slice.
+    given_up: u32,
 }
 
 struct Path {
@@ -84,6 +89,11 @@ struct Waiting {
     half: u32,
     next_paths: atomic<u32>,
     next_shadow_rays: atomic<u32>,
+    // What all threads of the slice have done so far, in the unit of `work.wgsl`.
+    work: atomic<u32>,
+    // The most steps that one thread did in this round, and their sum over the rounds before.
+    longest: atomic<u32>,
+    waited: u32,
     // How many paths of this round have met each kind of material.
     kinds: array<atomic<u32>, KINDS>,
     // Several lists, each as long as the slice has paths. The first two name paths. The
@@ -91,10 +101,25 @@ struct Waiting {
     list: array<u32>,
 }
 
+// What becomes of the picture.
 struct Receipt {
+    // How many cells of the picture have their first sample. `cover.wgsl` asks for it, too, and
+    // knows that it comes first.
+    begun_cells: u32,
+    // The last slice that has come to its end.
     serial: u32,
+    // How many samples went wrong.
     broken: atomic<u32>,
+    // How much the last slice took, and how many steps its passes had to wait for their
+    // slowest threads.
+    work: u32,
+    waited: u32,
+    // How many slices were too much work.
+    given_up: u32,
 }
+
+// Instead of the work of a slice that was not even started.
+const NOT_STARTED = 0xffffffffu;
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> slice: Slice;
@@ -107,6 +132,21 @@ struct Receipt {
 @group(0) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
 @group(0) @binding(8) var<storage, read_write> receipt: Receipt;
 @group(0) @binding(9) var<storage, read_write> waiting: Waiting;
+
+// Adds up the work of all threads. False: it is more than the slice may take.
+fn share_work(work: u32, steps: u32) -> bool {
+    atomicMax(&waiting.longest, steps);
+    return atomicAdd(&waiting.work, work) + work < slice.most_work;
+}
+
+// The slice is much more work than anybody expected. From here on all passes return at
+// once, and nothing of it gets into the picture. The host sees it on the receipt and comes
+// back with smaller slices.
+//
+// Others of the same size may be on their way already. They are not even started.
+fn is_given_up() -> bool {
+    return atomicLoad(&waiting.work) >= slice.most_work;
+}
 
 // The path that number `at` of this round is about.
 fn path_at(at: u32) -> u32 {
@@ -127,11 +167,19 @@ fn path_goes_on(path: u32) {
 // each other, one for each group of threads.
 fn pixel_of(cell: u32) -> vec2u {
     let tiles = (view.size + 31u) / 32u;
-    let tile = cell / 1024u * view.tile_step % (tiles.x * tiles.y);
+    let tile = tile_at(cell / 1024u, tiles.x * tiles.y);
     let block = cell / 64u;
     return 32u * vec2u(tile % tiles.x, tile / tiles.x)
         + 8u * vec2u(block % 4u, block / 4u % 4u)
         + vec2u(cell % 8u, cell / 8u % 8u);
+}
+
+// Tiles that follow each other are `tile_step` apart, when they are read like a page. In two
+// parts, because for the largest pictures the product does not fit into 32 bits.
+fn tile_at(index: u32, count: u32) -> u32 {
+    let high = (index >> 9u) * view.tile_step % count;
+    let low = (index & 511u) * view.tile_step;
+    return ((high << 9u) + low) % count;
 }
 
 // The line along which the camera sees a place in the picture. One unit of its direction

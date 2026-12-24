@@ -20,7 +20,7 @@ pub(super) struct Waiting {
 const PATH: u64 = 64;
 const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
-const ROUND: u64 = 20 + 4 * KINDS;
+const ROUND: u64 = 32 + 4 * KINDS;
 
 const KINDS: u64 = Kind::ALL.len() as u64;
 

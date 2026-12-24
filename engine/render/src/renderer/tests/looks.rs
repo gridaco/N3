@@ -3,7 +3,7 @@
 use glam::Vec4;
 
 use super::*;
-use crate::gpu::testing::ask;
+use crate::gpu::testing::{LONELY_WORK_SHADER, ask};
 use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
 use crate::{Network, ObjectId, Setting, Step, Wire};
@@ -83,6 +83,7 @@ pub fn looks(renderer: &Renderer, scene: &mut Scene, eye: DVec3, places: &[Place
     let shader = [
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
+        LONELY_WORK_SHADER,
         sampling::SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,

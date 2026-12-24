@@ -28,6 +28,7 @@ use crate::{Error, SceneError};
 pub use bounds::Bounds;
 pub(crate) use common::{Common, MOST_TEXTURES};
 pub(crate) use geometry::{Geometry, Stored};
+use light::MOST_LIGHTS;
 pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
@@ -434,6 +435,9 @@ impl Scene {
     }
 
     pub fn add_light(&mut self, light: Light) -> Result<LightId, SceneError> {
+        if self.lights.len() == MOST_LIGHTS {
+            return Err(SceneError::TooMany("16,384 lights"));
+        }
         self.check_light(&light)?;
         self.count_light(&light, 1);
         let stored = StoredLight {

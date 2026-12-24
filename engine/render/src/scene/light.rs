@@ -15,6 +15,9 @@ pub(crate) const SHADER: &str = concat!(
     include_str!("../shaders/dome.wgsl"),
 );
 
+/// Paths look at all of them wherever they go, and no thread may be busy for too long.
+pub(super) const MOST_LIGHTS: usize = 1 << 14;
+
 /// Something that glows. To the camera it is a solid thing, as bright as `radiance` says. It
 /// never casts a shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]

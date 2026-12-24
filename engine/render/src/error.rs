@@ -13,6 +13,10 @@ pub enum Error {
     /// larger than what the device was opened for.
     #[error("the graphics card has no room for {what}")]
     OutOfMemory { what: &'static str },
+    /// Some pixels of the picture still wait for their first sample, so there is nothing to
+    /// read yet. Go on drawing, and ask again.
+    #[error("the picture is not drawn yet")]
+    NotDrawnYet,
     /// The graphics card dropped work it had accepted, for example because it was
     /// restarted. Ask again: nothing is missing in the scene, and the picture starts over.
     #[error("the graphics card lost work it had accepted")]

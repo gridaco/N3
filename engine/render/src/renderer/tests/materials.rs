@@ -5,7 +5,7 @@ use bytemuck::Zeroable;
 use super::floor::{floor, floor_shot};
 use super::lights::{Way, renderer_that_finds, unseen};
 use super::*;
-use crate::gpu::testing::ask;
+use crate::gpu::testing::{LONELY_WORK_SHADER, ask};
 use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
 use crate::{LightForm, ObjectId, OpenPbr, openpbr};
@@ -169,6 +169,7 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
     let mut shader = vec![
         scene::ENABLE_TEXTURES,
         RAY_SHADER,
+        LONELY_WORK_SHADER,
         sampling::SHADER,
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,

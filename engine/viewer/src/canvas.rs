@@ -148,9 +148,7 @@ impl Canvas {
         };
         let size = picture.size();
         let pixel = (place * size.as_dvec2()).as_uvec2();
-        picture
-            .read_first_hit(pixel.min(size - UVec2::ONE))
-            .map(Some)
+        once_drawn(picture.read_first_hit(pixel.min(size - UVec2::ONE)))
     }
 
     /// How many meters ahead of the camera the thing at a place is. Waits for the card.
@@ -166,8 +164,19 @@ impl Canvas {
         let Some(picture) = self.live.best() else {
             return Ok(None);
         };
-        let (colors, seen) = (picture.read_color()?, picture.read_first_hits()?);
+        let Some(colors) = once_drawn(picture.read_color())? else {
+            return Ok(None);
+        };
+        let seen = picture.read_first_hits()?;
         Ok(fitting_exposure(&colors, &seen, picture.size()))
+    }
+}
+
+/// `None` while some pixels still wait for their first sample.
+fn once_drawn<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
+    match answer {
+        Err(Error::NotDrawnYet) => Ok(None),
+        answer => answer.map(Some),
     }
 }
 

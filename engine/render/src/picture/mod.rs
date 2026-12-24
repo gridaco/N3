@@ -4,6 +4,7 @@ mod pace;
 mod receipts;
 mod tiles;
 
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -17,8 +18,8 @@ use crate::{Camera, Error, LightId, ObjectId, Projection};
 
 pub(crate) use pace::FULL_LOAD;
 use pace::{MOST_PATHS, Pace};
-use receipts::{Receipts, Ticket};
-use tiles::{CELLS_PER_TILE, step_between, tiles_in};
+use receipts::{Outcome, Receipts, Ticket};
+use tiles::Tiles;
 
 /// A picture of a scene, on the graphics card. Every sample makes it less noisy.
 ///
@@ -27,6 +28,7 @@ use tiles::{CELLS_PER_TILE, step_between, tiles_in};
 pub struct Picture {
     gpu: Gpu,
     size: UVec2,
+    tiles: Tiles,
     camera: Camera,
     bounces: u32,
     seed: u32,
@@ -39,8 +41,11 @@ pub struct Picture {
 
     /// The scene's version the samples so far belong to.
     scene: Option<u64>,
-    samples: u32,
+    /// How many samples are handed in for all cells, and where the next one goes on.
+    handed_in: u32,
     next_cell: u32,
+    /// Slices that the card gave up. They come first.
+    again: VecDeque<Part>,
 
     pace: Pace,
     receipts: Receipts,
@@ -71,6 +76,9 @@ const MOST_BOUNCES: u32 = 128;
 const MOST_SAMPLES: u32 = 1 << 16;
 
 pub(crate) const FIRST_HIT_SHADER: &str = include_str!("../shaders/first_hit.wgsl");
+
+/// Counts work. Whoever has loops of an unknown length needs it.
+pub(crate) const WORK_SHADER: &str = include_str!("../shaders/work.wgsl");
 
 impl FirstHit {
     /// The size of `FirstHit` in the shader.
@@ -113,13 +121,21 @@ struct SliceRow {
     count: u32,
     sample: u32,
     serial: u32,
+    most_work: u32,
+    given_up: u32,
 }
 
-/// One more sample for a part of the picture.
+/// One sample for some cells that follow each other. There is a path for each of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Part {
+    first_cell: u32,
+    pub cells: u32,
+    sample: u32,
+}
+
+/// What the card gets to do at a time.
 #[derive(Debug)]
 pub(crate) struct Slice {
-    first_cell: u32,
-    sample: u32,
     pub ticket: Ticket,
     /// The picture begins from nothing.
     starts_over: bool,
@@ -129,7 +145,7 @@ pub(crate) struct Slice {
 impl Slice {
     /// The first sample also notes what each pixel shows.
     pub fn looks(&self) -> bool {
-        self.sample == 0
+        self.ticket.part.sample == 0
     }
 }
 
@@ -169,6 +185,7 @@ impl Picture {
             Self {
                 gpu: gpu.clone(),
                 size,
+                tiles: Tiles::over(size),
                 camera,
                 bounces: 16,
                 seed: 0,
@@ -178,8 +195,9 @@ impl Picture {
                 first_hits: storage("first hits", FirstHit::BYTES * pixels),
                 size_on_card,
                 scene: None,
-                samples: 0,
+                handed_in: 0,
                 next_cell: 0,
+                again: VecDeque::new(),
                 pace: Pace::new(),
                 receipts: Receipts::new(gpu),
             }
@@ -219,10 +237,14 @@ impl Picture {
         }
     }
 
-    /// How many samples every pixel has, 65,536 at most. The pixels of the next sample may
-    /// already be partly drawn.
+    /// How many samples every pixel has, 65,536 at most, as soon as the card is done with what
+    /// it was given. Some pixels may already have more.
+    ///
+    /// Now and then, after a change that makes the scene much heavier, this goes back a
+    /// little: the card gives up work that takes too long, and gets it again in smaller parts.
     pub fn samples(&self) -> u32 {
-        self.samples
+        let again = self.again.iter().map(|part| part.sample);
+        again.fold(self.handed_in, u32::min)
     }
 
     /// Samples that went wrong since the picture was made, so that their light is not a
@@ -232,20 +254,24 @@ impl Picture {
         self.receipts.broken_samples()
     }
 
+    pub(crate) fn has_begun(&self) -> bool {
+        self.scene.is_some()
+    }
+
     /// The first sample has begun, and some pixels still wait for it.
     pub(crate) fn is_underway(&self) -> bool {
-        self.samples == 0 && self.next_cell > 0
+        self.has_begun() && self.samples() == 0
     }
 
     /// Whether every pixel shows this state of the world.
     pub(crate) fn shows(&self, (camera, scene_version): (Camera, u64)) -> bool {
-        self.samples > 0 && self.camera == camera && self.scene == Some(scene_version)
+        self.samples() > 0 && self.camera == camera && self.scene == Some(scene_version)
     }
 
     /// How long the card needs for the first sample of every pixel after a change, as far
     /// as known.
     pub(crate) fn time_after_a_change(&self) -> Duration {
-        self.pace.time_after_a_change(self.cells())
+        self.pace.time_after_a_change(self.tiles.cells())
     }
 
     /// Useful when `other` shows the same.
@@ -255,9 +281,9 @@ impl Picture {
 
     pub(crate) fn start_over(&mut self) {
         self.scene = None;
-        self.samples = 0;
+        self.handed_in = 0;
         self.next_cell = 0;
-        self.pace.changed();
+        self.again.clear();
         self.receipts.outdate();
     }
 
@@ -278,14 +304,9 @@ impl Picture {
         ]
     }
 
-    /// Pixels, and some more beyond the edge that stay empty.
-    fn cells(&self) -> u32 {
-        CELLS_PER_TILE * tiles_in(self.size)
-    }
-
     /// The largest slice this picture will ever ask for.
     pub(crate) fn most_paths(&self) -> u32 {
-        self.cells().min(MOST_PATHS)
+        self.tiles.cells().min(MOST_PATHS)
     }
 
     /// Hands out the next slice, until the card has work for `budget` or the picture has
@@ -300,26 +321,43 @@ impl Picture {
         if starts_over {
             self.start_over();
         }
-        if self.samples >= samples.min(MOST_SAMPLES) {
+        if self.samples() >= samples.min(MOST_SAMPLES) {
             return None;
         }
         let paths = self.pace.next_slice(self.receipts.load(), budget)?;
-        let paths = paths.min(self.cells() - self.next_cell);
+        let part = self.next_part(paths);
         self.scene = Some(scene_version);
-        let ticket = self.receipts.next_ticket(&self.gpu, paths);
-        let slice = Slice {
-            first_cell: self.next_cell,
-            sample: self.samples,
-            ticket,
+        let most_work = self.pace.most_work(part.cells);
+        Some(Slice {
+            ticket: self.receipts.next_ticket(&self.gpu, part, most_work),
             starts_over,
             bounces: self.bounces,
-        };
-        self.next_cell += paths;
-        if self.next_cell == self.cells() {
-            self.next_cell = 0;
-            self.samples += 1;
+        })
+    }
+
+    /// What is to be drawn next, with so many cells at most.
+    fn next_part(&mut self, most: u32) -> Part {
+        if let Some(again) = self.again.front_mut() {
+            let part = Part {
+                cells: again.cells.min(most),
+                ..*again
+            };
+            again.first_cell += part.cells;
+            again.cells -= part.cells;
+            self.again.pop_front_if(|again| again.cells == 0);
+            return part;
         }
-        Some(slice)
+        let part = Part {
+            first_cell: self.next_cell,
+            cells: most.min(self.tiles.cells() - self.next_cell),
+            sample: self.handed_in,
+        };
+        self.next_cell += part.cells;
+        if self.next_cell == self.tiles.cells() {
+            self.next_cell = 0;
+            self.handed_in += 1;
+        }
+        part
     }
 
     /// Prepares the buffers for a slice. `origin` is where the scene's coordinates start.
@@ -336,19 +374,23 @@ impl Picture {
             max_bounces: self.bounces,
             seed: self.seed,
             parallel: (self.camera.projection == Projection::Parallel).into(),
-            tile_step: step_between(tiles_in(self.size)),
+            tile_step: self.tiles.step,
         };
+        let part = slice.ticket.part;
         let row = SliceRow {
-            first_cell: slice.first_cell,
-            count: slice.ticket.paths,
-            sample: slice.sample,
+            first_cell: part.first_cell,
+            count: part.cells,
+            sample: part.sample,
             serial: slice.ticket.serial,
+            most_work: slice.ticket.most_work,
+            given_up: slice.ticket.given_up,
         };
         let gpu = &self.gpu;
         gpu.write_within(encoder, &self.view, bytemuck::bytes_of(&view));
         gpu.write_within(encoder, &self.slice, bytemuck::bytes_of(&row));
         if slice.starts_over {
             encoder.clear_buffer(&self.film, 0, None);
+            self.receipts.start_over(encoder);
         }
     }
 
@@ -365,23 +407,37 @@ impl Picture {
         &self.size_on_card
     }
 
-    /// Hands the slice to the card.
+    /// What the card has written down about the slices, for whoever paints the picture.
+    pub(crate) fn receipt(&self) -> &wgpu::Buffer {
+        self.receipts.written()
+    }
+
+    /// Hands the slice to the card. `passes` is how many programs it starts.
     pub(crate) fn submit(
         &mut self,
         slice: Slice,
         encoder: wgpu::CommandEncoder,
+        passes: u32,
     ) -> Result<(), Error> {
-        self.receipts.submit(&self.gpu, encoder, slice.ticket)
+        self.receipts
+            .submit(&self.gpu, encoder, slice.ticket, passes)
     }
 
     pub(crate) fn eye(&self) -> DVec3 {
         self.camera.to_world.translation
     }
 
-    /// Takes in what the card has finished, and learns from it how fast it is.
+    /// Takes in what the card has finished, and learns from it how much the next slices may
+    /// be.
     pub(crate) fn collect(&mut self) -> Result<(), Error> {
-        for measured in self.receipts.collect(&self.gpu)? {
-            self.pace.measured(measured);
+        for done in self.receipts.collect(&self.gpu)? {
+            self.pace.learn(&done);
+            if done.outcome != Outcome::Drawn && !done.is_outdated {
+                self.again.push_back(done.part);
+            }
+        }
+        for timed in self.receipts.times(&self.gpu) {
+            self.pace.took(timed.toll.all(), timed.took);
         }
         Ok(())
     }
@@ -391,7 +447,7 @@ impl Picture {
         self.receipts.oldest()
     }
 
-    /// The picture so far, as linear light. Rows start at the top.
+    /// The picture so far, as linear light. Rows start at the top. Waits for the card.
     pub fn read_color(&self) -> Result<Vec<Vec3>, Error> {
         let film: Vec<[f32; 4]> = self.read(&self.film, 0..self.film.size())?;
         Ok(film
@@ -400,14 +456,13 @@ impl Picture {
             .collect())
     }
 
-    /// What each pixel shows. Known after the first sample.
+    /// What each pixel shows. Waits for the card.
     pub fn read_first_hits(&self) -> Result<Vec<FirstHit>, Error> {
         let rows: Vec<_> = self.read(&self.first_hits, 0..self.first_hits.size())?;
         Ok(rows.into_iter().map(FirstHit::new).collect())
     }
 
-    /// What one pixel shows, for example the one somebody clicked on. Known after the
-    /// first sample.
+    /// What one pixel shows, for example the one somebody clicked on. Waits for the card.
     pub fn read_first_hit(&self, pixel: UVec2) -> Result<FirstHit, Error> {
         assert!(pixel.cmplt(self.size).all(), "the picture has no {pixel}");
         let index = u64::from(pixel.y) * u64::from(self.size.x) + u64::from(pixel.x);
@@ -417,7 +472,7 @@ impl Picture {
         Ok(FirstHit::new(row[0]))
     }
 
-    /// Copies back what the slices have written.
+    /// Copies back what the slices have written, as soon as every pixel has a sample.
     fn read<T: AnyBitPattern>(
         &self,
         buffer: &wgpu::Buffer,
@@ -426,15 +481,26 @@ impl Picture {
         let values = self.gpu.read_part(buffer, part)?;
         // By now, the card has either finished all slices or lost some.
         self.receipts.check(&self.gpu)?;
+        let is_whole = self.receipts.missing().all(|part| part.sample > 0);
+        if self.samples() == 0 || !is_whole {
+            return Err(Error::NotDrawnYet);
+        }
         Ok(values)
+    }
+
+    /// See [`Receipts::counted`].
+    #[cfg(test)]
+    pub(crate) fn counted(&self) -> Vec<[u32; 3]> {
+        self.receipts.counted()
     }
 
     /// As if the card was restarted while it worked on a slice.
     #[cfg(test)]
     pub(crate) fn lose_a_slice(&mut self) {
-        let ticket = self.receipts.next_ticket(&self.gpu, 1);
+        let part = self.next_part(1);
+        let ticket = self.receipts.next_ticket(&self.gpu, part, u32::MAX);
         let nothing = self.gpu.device.create_command_encoder(&Default::default());
-        let submitted = self.receipts.submit(&self.gpu, nothing, ticket);
+        let submitted = self.receipts.submit(&self.gpu, nothing, ticket, 0);
         submitted.expect("the device is still there");
     }
 }

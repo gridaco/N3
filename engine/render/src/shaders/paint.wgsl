@@ -1,7 +1,7 @@
 // Paints the picture so far over a texture of the caller.
 
 // The sum of all samples, and how many there are.
-@group(0) @binding(1) var<storage, read> film: array<vec4f>;
+@group(0) @binding(2) var<storage, read> film: array<vec4f>;
 
 // Blends the four closest pixels, for a texture that is larger than the picture.
 @fragment
@@ -24,7 +24,7 @@ fn paint(corner: Corner) -> @location(0) vec4f {
     return vec4f(sum.rgb / sum.w, 1.0);
 }
 
-// Zero where nothing is drawn yet.
+// Zero where all samples went wrong.
 fn color_at(place: vec2f) -> vec4f {
     let sum = film[pixel_at(place)];
     if sum.w == 0.0 {

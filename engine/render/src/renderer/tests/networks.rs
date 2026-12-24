@@ -17,7 +17,7 @@ fn chance(seed: u32) -> impl FnMut() -> f32 {
 }
 
 /// Adds an object that lies as its shape does.
-fn add(scene: &mut Scene, (points, triangles): &Mesh, material: Material) -> ObjectId {
+pub(super) fn add(scene: &mut Scene, (points, triangles): &Mesh, material: Material) -> ObjectId {
     let shape = Shape {
         points,
         triangles,

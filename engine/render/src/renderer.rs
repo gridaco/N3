@@ -125,10 +125,11 @@ impl Renderer {
     }
 
     /// Paints the picture so far over all of `target`, as a step in the caller's own list
-    /// of commands. `format` is the one `target` was made with.
+    /// of commands. `format` is the one `target` was made with. As long as some pixels wait
+    /// for their first sample, `target` keeps what it shows.
     ///
     /// The colors are linear light without any film look, so a format with 16 or 32 bits
-    /// for each fits best. Where nothing is drawn yet, the target becomes see-through.
+    /// for each fits best.
     pub fn paint(
         &mut self,
         picture: &Picture,
@@ -154,6 +155,20 @@ impl Renderer {
             .mask(&self.gpu, picture, things, encoder, target, format);
     }
 
+    /// Finds out what the card has done for the picture since the last time.
+    pub(crate) fn collect(
+        &mut self,
+        scene: &mut Scene,
+        picture: &mut Picture,
+    ) -> Result<(), Error> {
+        self.poll(wgpu::PollType::Poll)?;
+        let collected = picture.collect();
+        if collected.is_err() {
+            start_over(scene, picture);
+        }
+        collected
+    }
+
     fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {
         self.gpu
             .device
@@ -172,9 +187,7 @@ impl Renderer {
     ) -> Result<(), Error> {
         let done = self.try_to_submit(scene, picture, budget, samples, wait);
         if done.is_err() {
-            // Nobody knows what is in it now.
-            picture.forget();
-            scene.record_again();
+            start_over(scene, picture);
         }
         done
     }
@@ -202,8 +215,8 @@ impl Renderer {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
             picture.begin(&slice, bound.origin, &mut encoder);
             scene.record_changes(&mut encoder);
-            self.record(&mut encoder, &slice, &bound, &picture_bound);
-            picture.submit(slice, encoder)?;
+            let passes = self.record(&mut encoder, &slice, &bound, &picture_bound);
+            picture.submit(slice, encoder, passes)?;
         }
         Ok(())
     }
@@ -233,17 +246,18 @@ impl Renderer {
         self.gpu.bind_group("picture", &self.path_layout, &buffers)
     }
 
-    /// Follows the slice's paths from the camera to their ends.
+    /// Follows the slice's paths from the camera to their ends. Returns how many programs
+    /// that starts.
     ///
-    /// One pass is enough: its dispatches run one after the other, and each sees what
-    /// the ones before it wrote.
+    /// For wgpu it is a single pass: its dispatches run one after the other, and each sees
+    /// what the ones before it wrote.
     fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         slice: &Slice,
         scene: &Bound,
         picture: &wgpu::BindGroup,
-    ) {
+    ) -> u32 {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("slice"),
             timestamp_writes: slice.ticket.stopwatch.on_pass(),
@@ -251,13 +265,15 @@ impl Renderer {
         pass.set_bind_group(0, picture, &[]);
         pass.set_bind_group(1, &scene.tables, &[]);
         let waiting = &self.waiting;
+        let mut started = 0;
         // `group` is what only some steps need. The others do not mind.
         let mut run = |step: &wgpu::ComputePipeline, group, visits: Visits| {
+            started += 1;
             pass.set_pipeline(step);
             if let Some(group) = group {
                 pass.set_bind_group(2, group, &[]);
             }
-            visits.dispatch(&mut pass, waiting, slice.ticket.paths);
+            visits.dispatch(&mut pass, waiting, slice.ticket.part.cells);
         };
         let steps = &self.steps;
         let count = Some(&waiting.count);
@@ -280,8 +296,7 @@ impl Renderer {
         let searches = steps.searches(scene.holes);
         let searches = searches.expect("a scene only has holes when that is ready");
 
-        // Forgets what an unfinished slice may have left behind.
-        run(&steps.count, count, Visits::Once);
+        run(&steps.start, count, Visits::Once);
         run(&steps.begin, None, Visits::Slice);
         if slice.looks() {
             run(&searches.look, search, Visits::Slice);
@@ -305,7 +320,14 @@ impl Renderer {
             }
         }
         run(&steps.finish, None, Visits::Slice);
+        started
     }
+}
+
+/// After something went wrong, nobody knows what is in the picture.
+fn start_over(scene: &mut Scene, picture: &mut Picture) {
+    picture.forget();
+    scene.record_again();
 }
 
 #[cfg(test)]

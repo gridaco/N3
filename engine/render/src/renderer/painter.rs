@@ -14,9 +14,6 @@ pub(super) struct Painter {
 impl Painter {
     pub fn new(gpu: &Gpu) -> Self {
         let cover = include_str!("../shaders/cover.wgsl");
-        // Size, content and what is wanted.
-        let mut entries = vec![uniform_entry(0)];
-        entries.extend(storage_entries(1..3, true));
         let paint = &[cover, include_str!("../shaders/paint.wgsl")];
         let mask = &[
             cover,
@@ -24,8 +21,8 @@ impl Painter {
             include_str!("../shaders/mask.wgsl"),
         ];
         Self {
-            paint: Brush::new(gpu, "paint", paint, &mut entries[..2]),
-            mask: Brush::new(gpu, "mask", mask, &mut entries),
+            paint: Brush::new(gpu, "paint", paint, 1),
+            mask: Brush::new(gpu, "mask", mask, 2),
         }
     }
 
@@ -37,8 +34,8 @@ impl Painter {
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
-        let content = [picture.size_on_card(), picture.film()];
-        self.paint.cover(gpu, &content, encoder, target, format);
+        self.paint
+            .cover(gpu, picture, &[picture.film()], encoder, target, format);
     }
 
     pub fn mask(
@@ -59,8 +56,9 @@ impl Painter {
             mapped_at_creation: false,
         });
         gpu.write_within(encoder, &wanted, bytes);
-        let content = [picture.size_on_card(), picture.first_hits(), &wanted];
-        self.mask.cover(gpu, &content, encoder, target, format);
+        let content = [picture.first_hits(), &wanted];
+        self.mask
+            .cover(gpu, picture, &content, encoder, target, format);
     }
 }
 
@@ -103,18 +101,16 @@ struct Brush {
 }
 
 impl Brush {
-    fn new(
-        gpu: &Gpu,
-        label: &'static str,
-        shader: &[&str],
-        entries: &mut [wgpu::BindGroupLayoutEntry],
-    ) -> Self {
-        for entry in &mut *entries {
+    /// The shader sees the picture's size and receipt, and then `contents` buffers of its own.
+    fn new(gpu: &Gpu, label: &'static str, shader: &[&str], contents: u32) -> Self {
+        let mut entries = vec![uniform_entry(0)];
+        entries.extend(storage_entries(1..2 + contents, true));
+        for entry in &mut entries {
             entry.visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
         }
         let layout = wgpu::BindGroupLayoutDescriptor {
             label: Some(label),
-            entries,
+            entries: &entries,
         };
         Self {
             label,
@@ -127,6 +123,7 @@ impl Brush {
     fn cover(
         &mut self,
         gpu: &Gpu,
+        picture: &Picture,
         content: &[&wgpu::Buffer],
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
@@ -135,7 +132,8 @@ impl Brush {
         // The caller will submit `encoder`, without knowing what else has to be there. When the
         // device is gone, nothing is painted anyway.
         let _ = gpu.hand_in();
-        let group = gpu.bind_group(self.label, &self.layout, content);
+        let buffers = [&[picture.size_on_card(), picture.receipt()], content].concat();
+        let group = gpu.bind_group(self.label, &self.layout, &buffers);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(self.label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -143,7 +141,7 @@ impl Brush {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -197,6 +195,8 @@ impl Brush {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use glam::{DAffine3, UVec2, Vec3, dvec3, uvec2, vec3};
 
     use super::super::{Camera, Renderer};
@@ -295,14 +295,31 @@ mod tests {
         }
     }
 
+    /// The picture is cut into two slices, and the first one is not enough.
     #[test]
-    fn nothing_drawn_is_see_through() {
+    fn nothing_is_painted_before_all_is_drawn() {
         let (mut renderer, mut scene) = open();
-        let picture = picture(&mut renderer, &mut scene, 0);
-        let pixels = covered(uvec2(16, 8), |encoder, target| {
-            renderer.paint(&picture, encoder, target, FORMAT)
-        });
-        assert!(pixels.iter().all(|&pixel| pixel == [0.0; 4]));
+        scene.set_sky(Sky::even(SKY)).unwrap();
+        let before = picture(&mut renderer, &mut scene, 1);
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        let mut picture = renderer
+            .new_picture(uvec2(64, 32), *before.camera())
+            .unwrap();
+        for right in [SKY, SKY, Vec3::ONE] {
+            let pixels = covered(uvec2(16, 8), |encoder, target| {
+                renderer.paint(&before, encoder, target, FORMAT);
+                renderer.paint(&picture, encoder, target, FORMAT);
+            });
+            for pixel in pixels {
+                let off = Vec3::from_slice(&pixel) - right;
+                assert!(off.abs().max_element() < 1e-4, "{pixel:?}");
+            }
+            renderer
+                .advance(&mut scene, &mut picture, Duration::ZERO)
+                .unwrap();
+            let everything = wgpu::PollType::wait_indefinitely();
+            renderer.gpu.device.poll(everything).unwrap();
+        }
     }
 
     /// Two walls and a lamp side by side, and masks for each, for some and for none.

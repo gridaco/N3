@@ -2,15 +2,23 @@
 
 @group(0) @binding(0) var<uniform> size: vec2u;
 
+// `Receipt` in `paths.wgsl` begins with it.
+@group(0) @binding(1) var<storage, read> begun_cells: u32;
+
 struct Corner {
     @builtin(position) position: vec4f,
     // In pixels of the picture.
     @location(0) place: vec2f,
 }
 
-// One triangle, so large that it covers everything.
+// One triangle, so large that it covers everything. While some pixels still wait for their
+// first sample, it covers nothing.
 @vertex
 fn cover(@builtin(vertex_index) index: u32) -> Corner {
+    let tiles = (size + 31u) / 32u;
+    if begun_cells < 1024u * tiles.x * tiles.y {
+        return Corner(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0));
+    }
     let share = 2.0 * vec2f(f32(index & 1u), f32(index >> 1u));
     return Corner(vec4f(2.0 * share.x - 1.0, 1.0 - 2.0 * share.y, 0.0, 1.0), share * vec2f(size));
 }

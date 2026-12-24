@@ -13,6 +13,8 @@
 
 // So many results are kept at a time.
 const PLACES = 32u;
+// The host accepts no longer networks.
+const MOST_ROWS = 512u;
 
 const STEP_SET = 0u;
 const STEP_VALUE = 1u;
@@ -66,7 +68,7 @@ const STEP_CROSS = 74u;
 fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Look>) {
     var results: array<vec4f, PLACES>;
     var row = first;
-    while row < first + count {
+    while row < first + min(count, MOST_ROWS) && may_do(1u, WORK_PER_ROW) {
         let step = steps[row];
         row++;
         let a = results[(step.x >> 16u) % PLACES];
@@ -273,7 +275,7 @@ const NAMED_WORDS = 3u;
 // What the shape says under this name, blended between the corners of the triangle.
 fn named_value(surface: Surface, name: u32, otherwise: vec4f) -> vec4f {
     let shape = shapes[objects[surface.object].shape];
-    for (var i = 0u; i < shape.named_count; i++) {
+    for (var i = 0u; i < shape.named_count && may_do(1u, WORK_PER_ROW); i++) {
         let entry = shape.first_named + NAMED_WORDS * i;
         if words[entry] == name {
             let width = words[entry + 2u] >> 8u;

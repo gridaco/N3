@@ -4,11 +4,13 @@
 // There is a program for each kind of material that knows no more than it needs, because
 // more would take more time.
 override KIND: u32 = 0u;
+// About how much it takes for one surface, in the unit of `work.wgsl`.
+override WORK: u32 = 0u;
 
 @compute @workgroup_size(64)
 fn note(@builtin(global_invocation_id) id: vec3u) {
     let pixel = pixel_of(slice.first_cell + id.x);
-    if id.x >= slice.count || any(pixel >= view.size) {
+    if id.x >= slice.count || any(pixel >= view.size) || is_given_up() {
         return;
     }
     let hit = hits[id.x];
@@ -22,11 +24,12 @@ fn note(@builtin(global_invocation_id) id: vec3u) {
         seen = FirstHit(hit.distance, SEEN_OBJECT, hit.object, objects[hit.object].serial);
     }
     first_hits[pixel.y * view.size.x + pixel.x] = seen;
+    tell_work();
 }
 
 @compute @workgroup_size(64)
 fn begin(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= slice.count {
+    if id.x >= slice.count || is_given_up() {
         return;
     }
     var path: Path;
@@ -45,6 +48,7 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path.carries = vec3f(1.0);
     paths[id.x] = path;
     path_goes_on(id.x);
+    share_work(WORK_PER_PATH, 0u);
 }
 
 fn spread_by_filter(u: f32) -> f32 {
@@ -56,14 +60,21 @@ fn spread_by_filter(u: f32) -> f32 {
 
 @compute @workgroup_size(64)
 fn shade(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= atomicLoad(&waiting.kinds[KIND]) {
+    if id.x >= atomicLoad(&waiting.kinds[KIND]) || is_given_up() {
         return;
     }
     let at = waiting.list[list_of(KIND) + id.x];
     let index = path_at(at);
     var path = paths[index];
     var to_light: ShadowRay;
-    if follow(&path, hits[at], &to_light) {
+    let goes_on = follow(&path, hits[at], &to_light);
+    tell_work();
+    if is_exhausted() {
+        // Nobody knows what happens here.
+        paths[index].surfaces = BROKEN;
+        return;
+    }
+    if goes_on {
         path_goes_on(index);
     }
     paths[index] = path;
@@ -95,6 +106,7 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
             return false;
         }
     }
+    may_do(WORK / 2u, WORK);
     let surface = surface_at(ray, hit);
     let look = look_at(surface);
     let scattering = scattering_at(surface, look, -normalize(ray.direction), (*path).carries);
@@ -173,11 +185,19 @@ fn cross_in_reach(light: Light, ray: Ray, reach: f32) -> f32 {
     return select(-1.0, distance, ALMOST_THERE * distance < reach);
 }
 
+// The host accepts no more lights than a thread can visit.
+fn lights_to_visit() -> u32 {
+    let count = min(surroundings.light_count, arrayLength(&lights));
+    let steps = count / LIGHTS_PER_STEP;
+    return select(0u, count, may_do(steps, steps));
+}
+
 // The closest light on a line of sight. To the camera, lights are solid. A sun is behind
 // everything else, and a dome is not a thing that somebody could point at.
 fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
     var closest = LightInSight(FARTHEST, NO_LIGHT);
-    for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+    let count = lights_to_visit();
+    for (var i = 0u; i < count; i++) {
         if lights[i].seen_by_camera == 0u || lights[i].form == DOME {
             continue;
         }
@@ -193,7 +213,8 @@ fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
 // What the camera sees where nothing is in the way. Whatever is infinitely far away adds up.
 fn sky_in_sight(ray: Ray) -> vec3f {
     var sum = surroundings.backdrop;
-    for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+    let count = lights_to_visit();
+    for (var i = 0u; i < count; i++) {
         let light = lights[i];
         if light.seen_by_camera == 1u && light.form >= SUN && cross_light(light, ray) >= 0.0 {
             sum += radiance_against(light, ray.direction);
@@ -206,7 +227,8 @@ fn sky_in_sight(ray: Ray) -> vec3f {
 // stop it.
 fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
     var sum = vec3f(0.0);
-    for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+    let count = lights_to_visit();
+    for (var i = 0u; i < count; i++) {
         let light = lights[i];
         let distance = cross_in_reach(light, ray, reach);
         if distance < 0.0 {
@@ -257,10 +279,19 @@ const TOO_BRIGHT = 0x77000000u;
 
 @compute @workgroup_size(64)
 fn finish(@builtin(global_invocation_id) id: vec3u) {
+    let given_up = is_given_up();
     if id.x == 0u {
         receipt.serial = slice.serial;
+        receipt.work = atomicLoad(&waiting.work);
+        receipt.waited = waiting.waited + atomicLoad(&waiting.longest);
+        if given_up && receipt.work != NOT_STARTED {
+            receipt.given_up += 1u;
+        }
+        if !given_up && slice.sample == 0u {
+            receipt.begun_cells += slice.count;
+        }
     }
-    if id.x >= slice.count || paths[id.x].surfaces == OUTSIDE {
+    if id.x >= slice.count || given_up || paths[id.x].surfaces == OUTSIDE {
         return;
     }
     let found = paths[id.x].found;

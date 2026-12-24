@@ -216,8 +216,7 @@ impl<'a> Watcher<'a> {
         for &moment in moments {
             while change.elapsed().as_secs_f64() < moment {
                 self.next_frame()?;
-                if until_first_picture.is_infinite() && self.window.is_up_to_date() {
-                    self.window.wait_for_the_card(self.ours)?;
+                if until_first_picture.is_infinite() && self.window.is_up_to_date()? {
                     until_first_picture = change.elapsed().as_secs_f64();
                 }
             }

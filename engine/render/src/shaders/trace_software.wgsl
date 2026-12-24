@@ -39,9 +39,6 @@ struct LeafTriangle {
 
 // As many levels as both trees together may have. The host builds no deeper ones.
 const STACK = 96u;
-// No search in a sound tree comes near this. It only makes sure that every search ends,
-// because one that does not would freeze the computer.
-const MOST_STEPS = 65536u;
 // The most triangles in one leaf.
 const LEAF = 8u;
 const MISSED = 3.4028234e38;
@@ -66,7 +63,7 @@ fn search_scene(ray: Ray, any: bool) -> Hit {
     var inverse = safe_inverse(ray.direction);
     var shear: Shear;
 
-    for (var step = 0u; step < MOST_STEPS; step++) {
+    while may_do(1u, WORK_PER_SEARCH_STEP) {
         if node.count == 0u {
             let one = tree_node(inside, node.first);
             let two = tree_node(inside, node.first + 1u);

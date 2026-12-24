@@ -8,11 +8,23 @@ struct Workgroups {
 
 @group(2) @binding(0) var<storage, read_write> workgroups: Workgroups;
 
+// Before anything else. The slice before may have left something behind.
+@compute @workgroup_size(1)
+fn start() {
+    atomicStore(&waiting.next_paths, 0u);
+    atomicStore(&waiting.next_shadow_rays, 0u);
+    atomicStore(&waiting.work, select(NOT_STARTED, 0u, receipt.given_up == slice.given_up));
+    atomicStore(&waiting.longest, 0u);
+    waiting.waited = 0u;
+}
+
 // Whoever is on the list for the next round takes part from now on.
 @compute @workgroup_size(1)
 fn count() {
-    waiting.paths = atomicExchange(&waiting.next_paths, 0u);
-    waiting.shadow_rays = atomicExchange(&waiting.next_shadow_rays, 0u);
+    let given_up = is_given_up();
+    waiting.paths = select(atomicExchange(&waiting.next_paths, 0u), 0u, given_up);
+    waiting.shadow_rays = select(atomicExchange(&waiting.next_shadow_rays, 0u), 0u, given_up);
+    waiting.waited += atomicExchange(&waiting.longest, 0u);
     waiting.half = 1u - waiting.half;
     workgroups.paths = array(groups_of_64(waiting.paths), 1u, 1u);
     workgroups.shadow_rays = array(groups_of_64(waiting.shadow_rays), 1u, 1u);

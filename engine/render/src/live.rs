@@ -82,9 +82,11 @@ impl LivePicture {
             self.asked = Some(asked);
             self.full.start_over();
         }
+        // The card may have given up a part of it.
+        renderer.collect(scene, &mut self.quick)?;
         if self.quick.shows(asked) {
             self.full.set_camera(self.camera);
-            if self.full.samples() == 0 {
+            if !self.full.has_begun() {
                 self.full.learn_pace_from(&self.quick);
             }
             return renderer.advance(scene, &mut self.full, budget);
@@ -95,7 +97,8 @@ impl LivePicture {
         renderer.advance(scene, &mut self.quick, budget)
     }
 
-    /// The best picture there is. While there is none, keep showing the last one.
+    /// The best picture there is. While there is none, keep showing the last one. The card may
+    /// still be busy with it, so reading it back can fail with [`Error::NotDrawnYet`].
     pub fn best(&self) -> Option<&Picture> {
         let (quick, full) = (&self.quick, &self.full);
         // With as many samples, the full picture is no noisier and shows more detail.

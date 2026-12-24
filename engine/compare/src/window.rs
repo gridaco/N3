@@ -70,8 +70,16 @@ impl Window {
     }
 
     /// Whether the last frame showed what it was asked for, and not what was there before.
-    pub fn is_up_to_date(&self) -> bool {
-        self.live.best().is_some()
+    /// Waits until the card has painted it.
+    pub fn is_up_to_date(&self) -> Result<bool, OurError> {
+        let Some(best) = self.live.best() else {
+            return Ok(false);
+        };
+        match best.read_first_hit(UVec2::ZERO) {
+            Ok(_) => Ok(true),
+            Err(n3_render::Error::NotDrawnYet) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Does what the viewer does for each picture of the screen: the renderer goes on for
@@ -98,12 +106,6 @@ impl Window {
             self.next += FRAME;
         }
         thread::sleep(self.next - now);
-        Ok(())
-    }
-
-    /// Waits until the card has painted the last frame.
-    pub fn wait_for_the_card(&self, ours: &Ours) -> Result<(), OurError> {
-        ours.device.poll(wgpu::PollType::wait_indefinitely())?;
         Ok(())
     }
 

@@ -33,7 +33,7 @@ fn fractal_noise(position: vec3f, octaves: u32, lacunarity: f32, diminish: f32) 
     var place = position;
     var share = 1.0;
     var sum = 0.0;
-    for (var i = 0u; i < octaves; i++) {
+    for (var i = 0u; i < octaves && may_do(1u, WORK_PER_OCTAVE); i++) {
         sum += share * noise(place);
         share *= diminish;
         place *= lacunarity;

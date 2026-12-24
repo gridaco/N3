@@ -193,6 +193,23 @@ fn what_is_in_use_stays() {
     assert_eq!(scene.remove_shape(shape), Ok(()));
 }
 
+/// Paths look at all of them, so there has to be an end.
+#[test]
+fn a_scene_has_room_for_many_lights() {
+    let gpu = test_gpu();
+    let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
+    let mut scene = renderer.new_scene().unwrap();
+    let lamp = lamp(DVec3::Y, Vec3::ONE);
+    let first = scene.add_light(lamp).unwrap();
+    for _ in 1..16_384 {
+        scene.add_light(lamp).unwrap();
+    }
+    let too_many = Err(SceneError::TooMany("16,384 lights"));
+    assert_eq!(scene.add_light(lamp), too_many);
+    scene.remove_light(first).unwrap();
+    assert!(scene.add_light(lamp).is_ok());
+}
+
 /// Pictures go on when nothing they show has changed.
 #[test]
 fn only_what_can_be_seen_is_a_change() {

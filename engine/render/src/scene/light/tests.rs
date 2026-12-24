@@ -5,7 +5,7 @@ use glam::{Vec2, dvec3, vec2, vec3};
 
 use super::known::{arriving, outline, received, shaped, solid_angle, spots};
 use super::*;
-use crate::gpu::testing::{ask, test_gpu};
+use crate::gpu::testing::{LONELY_WORK_SHADER, ask, test_gpu};
 use crate::scene::{
     Common, Demands, ENABLE_TEXTURES, Key, LOOK_SHADER, SURFACE_SHADER, Scene, TABLES_SHADER,
     tables::LightRow,
@@ -31,6 +31,7 @@ fn ask_about<Q: NoUninit, A: AnyBitPattern>(
     let shader = [
         ENABLE_TEXTURES,
         RAY_SHADER,
+        LONELY_WORK_SHADER,
         include_str!("../../shaders/sampling.wgsl"),
         TABLES_SHADER,
         SURFACE_SHADER,

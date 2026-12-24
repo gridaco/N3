@@ -35,8 +35,10 @@ section, about the repository's boundaries, applies here.
 - Check the license before copying code. Copied files keep their own notice.
 - Keep each piece of work on the graphics card short: tens of milliseconds at most.
   A long one freezes every program on the computer.
-- Every loop in a shader has a fixed bound, also when the data are wrong. A new pass is
-  tried on a tiny picture first.
+- Every loop in a shader has a fixed bound, also when the data are wrong. One whose
+  length depends on the scene asks `may_do` from `work.wgsl` before each step. So the card
+  notices when something takes too long, gives it up, and gets it again in smaller pieces.
+- A new pass is tried on a tiny picture first.
 - The ray hardware is not safe yet: it has hung a computer. Tests leave it out unless
   `N3_TEST_RAY_HARDWARE=1` asks for it.
 

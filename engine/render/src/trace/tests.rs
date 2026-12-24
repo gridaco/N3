@@ -3,7 +3,7 @@
 use glam::{EulerRot, Mat3, Quat, Vec2, vec2, vec3};
 
 use super::*;
-use crate::gpu::testing::{ask, searches, test_gpu};
+use crate::gpu::testing::{LONELY_WORK_SHADER, ask, searches, test_gpu};
 
 /// Matches `Ray` in `ray.wgsl`.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -107,7 +107,7 @@ impl World {
         let bound = self.tracer.bind_group(&self.gpu);
         ask(
             &self.gpu,
-            &[enables, RAY_SHADER, functions, ANSWER],
+            &[enables, RAY_SHADER, LONELY_WORK_SHADER, functions, ANSWER],
             [None, None, Some((self.search.layout(), &bound))],
             |encoder| self.tracer.record_changes(encoder),
             rays,
