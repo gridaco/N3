@@ -2,13 +2,16 @@ use std::time::Duration;
 
 use glam::UVec2;
 
-use crate::gpu::{Gpu, shader_module, storage_entries};
+use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
 use crate::picture::Slice;
 use crate::scene::{self, Bound};
 use crate::trace::{RAY_SHADER, Search};
 use crate::{Camera, Error, Picture, RaySearch, Scene, filter};
 
+mod painter;
 mod sampling;
+
+use painter::Painter;
 
 /// Draws scenes with the graphics device its caller opened.
 ///
@@ -22,6 +25,7 @@ pub struct Renderer {
     steps: Steps,
     filter: wgpu::Buffer,
     waiting: Waiting,
+    painter: Painter,
 }
 
 impl Renderer {
@@ -50,6 +54,7 @@ impl Renderer {
             Self {
                 steps: Steps::new(&gpu, &search, &scene_layout, &path_layout),
                 waiting: Waiting::new(&gpu, 1),
+                painter: Painter::new(&gpu),
                 gpu: gpu.clone(),
                 search,
                 scene_layout,
@@ -98,6 +103,22 @@ impl Renderer {
                 timeout: None,
             })?;
         }
+    }
+
+    /// Paints the picture so far over all of `target`, as a step in the caller's own list
+    /// of commands. `format` is the one `target` was made with.
+    ///
+    /// The colors are linear light without any film look, so a format with 16 or 32 bits
+    /// for each fits best. Where nothing is drawn yet, the target becomes see-through.
+    pub fn paint(
+        &mut self,
+        picture: &Picture,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        self.painter
+            .paint(&self.gpu, picture, encoder, target, format);
     }
 
     fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {
@@ -389,17 +410,7 @@ fn count_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
 
 /// Matches the second bind group in `paths.wgsl`.
 fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
-    let uniform = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let mut entries = vec![uniform(0), uniform(1)];
+    let mut entries = vec![uniform_entry(0), uniform_entry(1)];
     entries.extend(storage_entries(2..3, true));
     entries.extend(storage_entries(3..10, false));
     gpu.device

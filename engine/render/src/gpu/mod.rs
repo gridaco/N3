@@ -109,6 +109,20 @@ impl Gpu {
     }
 }
 
+/// The layout entry for a uniform buffer that compute shaders use.
+pub(crate) fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
 /// Layout entries for storage buffers that compute shaders use.
 pub(crate) fn storage_entries(
     bindings: std::ops::Range<u32>,

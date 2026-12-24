@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use glam::{Affine3A, DAffine3, DVec3, Vec3};
 
-use crate::gpu::{Gpu, GrowingBuffer, storage_entries};
+use crate::gpu::{Gpu, GrowingBuffer, storage_entries, uniform_entry};
 use crate::trace::{Placement, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
@@ -449,16 +449,7 @@ impl Scene {
 /// The bind group layout every scene shares.
 pub(crate) fn layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     let mut entries = storage_entries(0..7, true);
-    entries.push(wgpu::BindGroupLayoutEntry {
-        binding: 7,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    });
+    entries.push(uniform_entry(7));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene"),

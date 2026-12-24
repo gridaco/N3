@@ -35,6 +35,7 @@ pub struct Picture {
     slice: wgpu::Buffer,
     film: wgpu::Buffer,
     first_hits: wgpu::Buffer,
+    size_on_card: wgpu::Buffer,
 
     /// The scene's version the samples so far belong to.
     scene: Option<u64>,
@@ -126,6 +127,9 @@ impl Picture {
                     mapped_at_creation: false,
                 })
             };
+            let size_on_card = uniform("size", size_of::<UVec2>() as u64);
+            gpu.queue
+                .write_buffer(&size_on_card, 0, bytemuck::bytes_of(&size.to_array()));
             Self {
                 gpu: gpu.clone(),
                 size,
@@ -136,6 +140,7 @@ impl Picture {
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
                 film: storage("film", 16 * pixels),
                 first_hits: storage("first hits", FirstHit::BYTES * pixels),
+                size_on_card,
                 scene: None,
                 samples: 0,
                 next_cell: 0,
@@ -259,6 +264,11 @@ impl Picture {
 
     pub(crate) fn film(&self) -> &wgpu::Buffer {
         &self.film
+    }
+
+    /// The picture's width and height in a uniform buffer.
+    pub(crate) fn size_on_card(&self) -> &wgpu::Buffer {
+        &self.size_on_card
     }
 
     /// Hands the slice to the card.
