@@ -2,9 +2,9 @@
 
 use super::floor::floor;
 use super::lights::unseen;
-use super::materials::add;
+use super::materials::{add, made_of};
 use super::*;
-use crate::{LightForm, Setting, Step};
+use crate::{LightForm, OpenPbr, Setting, Step};
 
 /// A direction above the floor. It leans towards +Z, where the camera is, by so many degrees.
 /// More than a right angle is below the floor.
@@ -121,5 +121,87 @@ fn light_does_not_get_below_a_floor_through_its_coat() {
             let ours = seen_from(30.0, &mut renderer, &mut scene, 64);
             assert_eq!(ours, Vec3::ZERO, "{search:?}, {roughness} rough");
         }
+    }
+}
+
+/// Light that gets under a skin comes out again in the color of the skin. No light gets under
+/// that of metal.
+#[test]
+fn skin_has_a_color_of_its_own() {
+    let skin = OpenPbr {
+        base_weight: 0.5,
+        base_color: vec3(0.2, 0.4, 1.0),
+        subsurface_weight: 1.0,
+        subsurface_color: vec3(0.8, 0.5, 0.2),
+        specular_weight: 0.0,
+        ..Default::default()
+    };
+    let half = OpenPbr {
+        subsurface_weight: 0.5,
+        ..skin
+    };
+    // Seen from straight above, smooth metal reflects exactly its color.
+    let gold = OpenPbr {
+        base_color: vec3(1.0, 0.6, 0.1),
+        base_metalness: 1.0,
+        specular_roughness: 0.0,
+        subsurface_weight: 1.0,
+        subsurface_color: Vec3::Z,
+        ..Default::default()
+    };
+    let cases = [
+        (skin, skin.subsurface_color),
+        (half, (0.5 * skin.base_color + skin.subsurface_color) / 2.0),
+        (gold, gold.base_color),
+    ];
+    let mut renderer = renderer(RaySearch::Software);
+    for (settings, right) in cases {
+        let mut scene = white_scene(&renderer, made_of(settings));
+        let ours = seen_from(0.01, &mut renderer, &mut scene, 16);
+        assert!(
+            ours.abs_diff_eq(right, 0.002),
+            "{ours}, not {right}: {settings:?}"
+        );
+    }
+}
+
+/// What gets into a leaf comes out on both sides, and the anisotropy says how much on which.
+#[test]
+fn a_leaf_glows_against_the_light() {
+    let leaf = OpenPbr {
+        base_weight: 0.5,
+        base_color: vec3(0.2, 0.4, 1.0),
+        subsurface_weight: 0.5,
+        subsurface_color: vec3(0.8, 0.5, 0.2),
+        subsurface_scatter_anisotropy: 0.5,
+        specular_weight: 0.0,
+        geometry_thin_walled: true,
+        ..Default::default()
+    };
+    let skin = 0.5 * leaf.subsurface_color;
+    let front = 0.25 * leaf.base_color + 0.25 * skin;
+    let behind = 0.75 * skin;
+    // As bright as an even white sky.
+    let angle = 0.1_f32;
+    let sun = LightForm::Sun {
+        direction: Vec3::NEG_Y,
+        angle,
+    };
+    let radiance = Vec3::splat((angle / 2.0).sin().powi(-2));
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = white_scene(&renderer, made_of(leaf));
+    scene.set_sky(Sky::default()).unwrap();
+    scene.add_light(unseen(sun, radiance)).unwrap();
+    for (angle, right) in [
+        (0.01, front),
+        (30.0, front),
+        (150.0, behind),
+        (179.99, behind),
+    ] {
+        let ours = seen_from(angle, &mut renderer, &mut scene, 64);
+        assert!(
+            ours.abs_diff_eq(right, 0.005),
+            "from {angle}: {ours}, not {right}"
+        );
     }
 }

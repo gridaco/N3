@@ -10,9 +10,15 @@ struct Scattering {
 // Prepares the questions below, for one place and one direction of view.
 fn scattering_at(surface: Surface, look: Look, view: vec3f, carries: vec3f) -> Scattering {
     var settings = look.settings;
-    // Light does not travel under the skin yet. It comes out where it went in.
-    settings.base_color = mix(settings.base_color, settings.subsurface_color, saturate(settings.subsurface_weight));
-    settings.subsurface_weight = 0.0;
+    // Light does not travel under the skin yet. It comes out where it went in, as if the skin
+    // was the base. Metal has no skin, and Adobe's code knows how light gets through a leaf.
+    if settings.geometry_thin_walled != 1.0 {
+        let skin = saturate(settings.subsurface_weight) * (1.0 - saturate(settings.base_metalness));
+        let base = saturate(settings.base_weight) * saturate(settings.base_color);
+        settings.base_color = mix(base, settings.subsurface_color, skin);
+        settings.base_weight = 1.0;
+        settings.subsurface_weight = 0.0;
+    }
     // Glass has an inside, and the normal tells where that is. Everything else looks from
     // behind as it does from the front.
     let side = select(1.0, surface.side, has_inside(settings));

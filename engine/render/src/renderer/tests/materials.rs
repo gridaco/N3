@@ -10,7 +10,7 @@ use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
 use crate::{LightForm, ObjectId, OpenPbr, openpbr};
 
-fn made_of(settings: OpenPbr) -> Material {
+pub(super) fn made_of(settings: OpenPbr) -> Material {
     Material {
         settings,
         ..Default::default()
