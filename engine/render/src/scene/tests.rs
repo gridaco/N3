@@ -4,7 +4,7 @@ use glam::{UVec2, dvec3, uvec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{searches, test_gpu};
-use crate::{Camera, FirstHit, Projection, Renderer};
+use crate::{Camera, FirstHit, Projection, Renderer, Seen};
 
 const SIZE: UVec2 = uvec2(48, 32);
 
@@ -146,9 +146,15 @@ fn only_the_result_of_changes_counts() {
         for (hit, expected) in hits.iter().zip(&expected_hits) {
             assert_eq!(hit.depth, expected.depth);
             // Each scene has its own names for the same things.
-            assert_eq!(hit.object == Some(moving), expected.object == Some(there));
+            assert_eq!(
+                hit.seen == Some(Seen::Object(moving)),
+                expected.seen == Some(Seen::Object(there))
+            );
         }
-        assert!(hits.iter().any(|hit| hit.object == Some(moving)));
+        assert!(
+            hits.iter()
+                .any(|hit| hit.seen == Some(Seen::Object(moving)))
+        );
     }
 }
 

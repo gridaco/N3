@@ -15,9 +15,14 @@ fn note(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let hit = hits[id.x];
-    var seen = FirstHit(FARTHEST, 0u, 0u);
-    if hit.distance >= 0.0 {
-        seen = FirstHit(hit.distance, hit.object, objects[hit.object].serial);
+    let ray = middle_ray(pixel);
+    let in_sight = light_in_sight(ray, reach_of(ray, hit));
+    var seen = FirstHit(FARTHEST, SEEN_NOTHING, 0u, 0u);
+    if in_sight.light != NO_LIGHT {
+        let light = lights[in_sight.light];
+        seen = FirstHit(in_sight.distance, SEEN_LIGHT, light.index, light.serial);
+    } else if hit.distance >= 0.0 {
+        seen = FirstHit(hit.distance, SEEN_OBJECT, hit.object, objects[hit.object].serial);
     }
     first_hits[pixel.y * view.size.x + pixel.x] = seen;
 }
@@ -81,9 +86,16 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
 // `to_light` becomes the ray that has to reach a lamp. False: the path ends here.
 fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay>) -> bool {
     let ray = ray_of(*path);
-    let reach = select(hit.distance, ray.t_max, hit.distance < 0.0);
     let from_camera = (*path).surfaces == 0u;
-    (*path).found += (*path).carries * light_on_the_way(ray, reach, from_camera, (*path).density);
+    if from_camera {
+        let in_sight = light_in_sight(ray, reach_of(ray, hit));
+        if in_sight.light != NO_LIGHT {
+            (*path).found += lights[in_sight.light].radiance;
+            return false;
+        }
+    } else {
+        (*path).found += (*path).carries * light_on_the_way(ray, reach_of(ray, hit), (*path).density);
+    }
     if hit.distance < 0.0 {
         (*path).found += (*path).carries * select(surroundings.sky, surroundings.backdrop, from_camera);
         return false;
@@ -123,17 +135,39 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     return true;
 }
 
-// Lights that the ray crosses before it reaches a surface. They do not stop it.
-fn light_on_the_way(ray: Ray, reach: f32, from_camera: bool, density: f32) -> vec3f {
+// How far a ray gets.
+fn reach_of(ray: Ray, hit: Hit) -> f32 {
+    return select(hit.distance, ray.t_max, hit.distance < 0.0);
+}
+
+const NO_LIGHT = 0xffffffffu;
+
+struct LightInSight {
+    distance: f32,
+    // Its place in the table, or NO_LIGHT.
+    light: u32,
+}
+
+// The closest light on a line of sight. To the camera, lights are solid.
+fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
+    var closest = LightInSight(reach, NO_LIGHT);
+    for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
+        let distance = cross_light(lights[i], ray.origin, ray.direction);
+        if lights[i].seen_by_camera == 1u && distance >= ray.t_min && distance < closest.distance {
+            closest = LightInSight(distance, i);
+        }
+    }
+    return closest;
+}
+
+// Light from the lamps a bounced ray crosses before it reaches a surface. They do not
+// stop it.
+fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
     var sum = vec3f(0.0);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
         let light = lights[i];
         let distance = cross_light(light, ray.origin, ray.direction);
         if distance < ray.t_min || distance >= reach {
-            continue;
-        }
-        if from_camera {
-            sum += f32(light.seen_by_camera) * light.radiance;
             continue;
         }
         // `light_from_lights` could have found it as well.

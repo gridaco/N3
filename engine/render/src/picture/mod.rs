@@ -11,7 +11,7 @@ use glam::{Affine3A, DVec3, UVec2, Vec3};
 use crate::gpu::Gpu;
 use crate::scene::Key;
 use crate::trace::rows;
-use crate::{Camera, Error, ObjectId, Projection};
+use crate::{Camera, Error, LightId, ObjectId, Projection};
 
 use pace::{MOST_PATHS, Pace};
 use receipts::{Receipts, Ticket};
@@ -52,17 +52,28 @@ pub struct FirstHit {
     /// Meters straight ahead of the camera, not along the line of sight. [`f32::MAX`]
     /// where nothing is met.
     pub depth: f32,
-    pub object: Option<ObjectId>,
+    pub seen: Option<Seen>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Seen {
+    Object(ObjectId),
+    Light(LightId),
 }
 
 impl FirstHit {
     /// The size of `FirstHit` in `paths.wgsl`.
-    const BYTES: u64 = 12;
+    const BYTES: u64 = 16;
 
-    fn new([depth, index, serial]: [u32; 3]) -> Self {
+    fn new([depth, kind, index, serial]: [u32; 4]) -> Self {
+        let name = Key { index, serial };
         Self {
             depth: f32::from_bits(depth),
-            object: (serial != 0).then_some(ObjectId(Key { index, serial })),
+            seen: match kind {
+                1 => Some(Seen::Object(ObjectId(name))),
+                2 => Some(Seen::Light(LightId(name))),
+                _ => None,
+            },
         }
     }
 }

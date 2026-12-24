@@ -39,13 +39,13 @@ pub struct ShapeId(Key);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MaterialId(Key);
 
-/// Names a placed object, like [`ShapeId`] names a shape. [`crate::FirstHit`] reports it.
+/// Names a placed object, like [`ShapeId`] names a shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObjectId(pub(crate) Key);
 
 /// Names a light, like [`ShapeId`] names a shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LightId(Key);
+pub struct LightId(pub(crate) Key);
 
 /// How a surface takes light in and gives it back.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -408,7 +408,7 @@ impl Scene {
         if self.lights_changed {
             let lights = self.lights.iter();
             let rows: Vec<_> = lights
-                .map(|(_, light)| LightRow::new(light, origin))
+                .map(|(key, light)| LightRow::new(key, light, origin))
                 .collect();
             self.light_rows.replace(gpu, &rows)?;
             self.lights_changed = false;

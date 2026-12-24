@@ -16,7 +16,7 @@ mod trace;
 pub use camera::{Camera, Projection};
 pub use error::{Error, SceneError};
 pub use gpu::Needs;
-pub use picture::{FirstHit, Picture};
+pub use picture::{FirstHit, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
     BaseColor, LightId, Material, MaterialId, Object, ObjectId, RectangleLight, Scene, Shape,

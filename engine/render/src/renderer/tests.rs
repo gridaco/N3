@@ -8,7 +8,7 @@ use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
 use crate::scene::arriving;
 use crate::{
-    BaseColor, FirstHit, Material, Object, Projection, RectangleLight, Shape, Sky, Values,
+    BaseColor, FirstHit, Material, Object, Projection, RectangleLight, Seen, Shape, Sky, Values,
 };
 
 fn renderer(search: RaySearch) -> Renderer {
@@ -170,7 +170,7 @@ fn a_white_ball_vanishes() {
             let mut scene = scene_with(&renderer, &mesh, normals, Vec3::ONE, DAffine3::IDENTITY);
             scene.set_sky(Sky::even(Vec3::splat(0.5)));
             let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 16);
-            let on_ball = hits.iter().filter(|hit| hit.object.is_some()).count();
+            let on_ball = hits.iter().filter(|hit| hit.seen.is_some()).count();
             assert!(on_ball > 8_000, "the ball covers only {on_ball} pixels");
             let error = largest_error(&colors, Vec3::splat(0.5));
             // Directions that point below a flat triangle but above its smooth normal are
@@ -256,14 +256,51 @@ fn the_backdrop_is_only_for_the_camera() {
             backdrop,
         });
         let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 4);
-        assert_eq!((colors[0], hits[0].object), (backdrop, None));
+        assert_eq!((colors[0], hits[0].seen), (backdrop, None));
         let middle = 16 * 32 + 16;
-        assert!(hits[middle].object.is_some());
+        assert!(hits[middle].seen.is_some());
         assert!((colors[middle] - 0.5).abs().max_element() < 1e-6);
     }
 }
 
 /// Side by side lines of sight show everything in its true size, however far away it is.
+/// USD promises that a light of one nit gives a pixel value of one.
+#[test]
+fn a_lamp_is_as_bright_as_it_says_and_hides_what_is_behind() {
+    let facing_us = |z: f64, size: f32, radiance: f32, seen_by_camera| RectangleLight {
+        center: dvec3(0.0, 0.0, z),
+        right: -size * Vec3::X,
+        up: size * Vec3::Y,
+        radiance: Vec3::splat(radiance),
+        seen_by_camera,
+    };
+    let shot = |eye: f64| Shot {
+        eye: dvec3(0.0, 0.0, eye),
+        target: dvec3(0.0, 0.0, -5.0),
+        half_width: 1.0,
+        size: uvec2(16, 16),
+    };
+    let middle = 8 * 16 + 8;
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene();
+        scene.set_sky(Sky::even(Vec3::splat(5.0)));
+        let small = scene.add_light(facing_us(-2.0, 1.0, 1.0, true)).unwrap();
+        let large = scene.add_light(facing_us(-4.0, 10.0, 2.0, true)).unwrap();
+        scene.add_light(facing_us(-1.0, 10.0, 9.0, false)).unwrap();
+        let (colors, hits) = shot(0.0).draw(&mut renderer, &mut scene, 2, 4);
+        assert_eq!((colors[middle], colors[0]), (Vec3::ONE, Vec3::splat(2.0)));
+        let seen = |hit: &FirstHit| (hit.seen, hit.depth);
+        assert_eq!(seen(&hits[middle]), (Some(Seen::Light(small)), 2.0));
+        assert_eq!(seen(&hits[0]), (Some(Seen::Light(large)), 4.0));
+
+        // From behind there is only the sky.
+        let (colors, hits) = shot(-10.0).draw(&mut renderer, &mut scene, 2, 4);
+        assert!(colors.iter().all(|&color| color == Vec3::splat(5.0)));
+        assert!(hits.iter().all(|hit| hit.seen.is_none()));
+    }
+}
+
 #[test]
 fn parallel_sight_keeps_sizes() {
     let size = uvec2(64, 32);
@@ -281,11 +318,7 @@ fn parallel_sight_keeps_sizes() {
                 // The picture shows four by two meters, and the box is one meter wide.
                 let place = (uvec2(i as u32 % 64, i as u32 / 64).as_vec2() + 0.5) / 16.0;
                 let on_box = (place - vec2(2.0, 1.0)).abs().max_element() < 0.5;
-                assert_eq!(
-                    hit.object.is_some(),
-                    on_box,
-                    "{search:?}, {away}, pixel {i}"
-                );
+                assert_eq!(hit.seen.is_some(), on_box, "{search:?}, {away}, pixel {i}");
                 if on_box {
                     let right = away as f32 - 0.5;
                     assert!((hit.depth - right).abs() < 1e-4 * right, "{hit:?}");
@@ -472,7 +505,7 @@ fn a_shape_that_does_not_fit_changes_nothing() {
     };
     let (_, hits) = shot.draw(&mut renderer, &mut scene, 0, 1);
     for hit in hits {
-        assert_eq!(hit.object, Some(ball));
+        assert_eq!(hit.seen, Some(Seen::Object(ball)));
         assert!((hit.depth - 2.0).abs() < 0.2, "{hit:?}");
     }
 }

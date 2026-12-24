@@ -2,8 +2,8 @@ use glam::{DVec3, Vec3};
 
 use crate::SceneError;
 
-/// An even, one-sided glowing rectangle. It gives light and can be seen, and it never
-/// casts a shadow.
+/// An even, one-sided glowing rectangle. To the camera it is a solid thing, as bright as
+/// `radiance` says. From behind it is not there, and it never casts a shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectangleLight {
     pub center: DVec3,
@@ -39,9 +39,9 @@ impl RectangleLight {
 pub(crate) mod tests {
     use glam::{Vec2, dvec3, vec2, vec3};
 
-    use super::super::tables::LightRow;
     use super::*;
     use crate::gpu::testing::{ask, test_gpu};
+    use crate::scene::{Key, tables::LightRow};
 
     /// The light of radiance one that arrives at `point`: each direction the rectangle
     /// covers, summed up. Its share along a normal is what a matte surface receives.
@@ -100,6 +100,12 @@ pub(crate) mod tests {
         padding: u32,
     }
 
+    /// Any name will do here.
+    const NAME: Key = Key {
+        index: 0,
+        serial: 1,
+    };
+
     const QUESTION: &str = "
 struct Question { light: Light, position: vec3f, padding: u32, u: vec2f, padding_too: vec2f }
 struct Answer { direction: vec3f, distance: f32, density: f32, density_again: f32, crossed: f32, padding: u32 }
@@ -151,7 +157,7 @@ fn answer(q: Question) -> Answer {
         for (name, light, point) in cases {
             let questions: Vec<Question> = (0..SIDE * SIDE)
                 .map(|i| Question {
-                    light: LightRow::new(&light, point),
+                    light: LightRow::new(NAME, &light, point),
                     position: Vec3::ZERO,
                     padding: 0,
                     u: vec2((i % SIDE) as f32 + 0.5, (i / SIDE) as f32 + 0.5) / SIDE as f32,
@@ -195,7 +201,7 @@ fn answer(q: Question) -> Answer {
             seen_by_camera: true,
         };
         let question = Question {
-            light: LightRow::new(&light, DVec3::ZERO),
+            light: LightRow::new(NAME, &light, DVec3::ZERO),
             position: vec3(0.0, 2.0, 0.0),
             padding: 0,
             u: Vec2::splat(0.5),

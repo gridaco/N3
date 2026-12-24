@@ -86,10 +86,15 @@ struct Waiting {
 struct FirstHit {
     // Straight ahead, not along the ray. FARTHEST when nothing is met.
     depth: f32,
-    // The object's name, in two parts. The second is zero when nothing is met.
-    object: u32,
+    // One of the kinds below, and its name in two parts.
+    kind: u32,
+    index: u32,
     serial: u32,
 }
+
+const SEEN_NOTHING = 0u;
+const SEEN_OBJECT = 1u;
+const SEEN_LIGHT = 2u;
 
 struct Receipt {
     serial: u32,
@@ -145,6 +150,12 @@ fn sight_through(place: vec2f) -> Sight {
         return Sight(camera_to_world(vec4f(window, 0.0, 1.0)), camera_to_world(vec4f(0.0, 0.0, -1.0, 0.0)));
     }
     return Sight(camera_to_world(vec4f(0.0, 0.0, 0.0, 1.0)), camera_to_world(vec4f(window, -1.0, 0.0)));
+}
+
+// What the middle of a pixel looks along.
+fn middle_ray(pixel: vec2u) -> Ray {
+    let sight = sight_through(vec2f(pixel) + 0.5);
+    return Ray(sight.origin, view.near, sight.direction, view.far);
 }
 
 fn camera_to_world(v: vec4f) -> vec3f {

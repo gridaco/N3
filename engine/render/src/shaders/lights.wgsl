@@ -1,4 +1,4 @@
-// Lights with a shape. They give light and are seen, and never cast shadows.
+// Lights with a shape. They never cast shadows.
 
 struct Light {
     // One corner, and the two sides that start there.
@@ -10,7 +10,9 @@ struct Light {
     up: vec3f,
     seen_by_camera: u32,
     radiance: vec3f,
-    padding: u32,
+    // The light's name, in two parts.
+    index: u32,
+    serial: u32,
 }
 
 fn shining_side(light: Light) -> vec3f {

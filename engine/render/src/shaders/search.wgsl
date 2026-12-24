@@ -17,8 +17,7 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count || any(pixel >= view.size) {
         return;
     }
-    let sight = sight_through(vec2f(pixel) + 0.5);
-    hits[id.x] = closest_hit(Ray(sight.origin, view.near, sight.direction, view.far));
+    hits[id.x] = closest_hit(middle_ray(pixel));
 }
 
 @compute @workgroup_size(64)
