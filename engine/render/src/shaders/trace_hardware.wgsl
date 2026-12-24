@@ -21,5 +21,5 @@ fn ask_hardware(ray: Ray, flags: u32) -> Hit {
     if met.kind == RAY_QUERY_INTERSECTION_NONE {
         return NOTHING_MET;
     }
-    return Hit(met.t, met.instance_index, met.primitive_index, 0u, met.barycentrics);
+    return Hit(met.t, met.instance_custom_data, met.primitive_index, 0u, met.barycentrics);
 }

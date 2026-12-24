@@ -19,7 +19,7 @@ pub use gpu::Needs;
 pub use picture::{FirstHit, Picture};
 pub use renderer::Renderer;
 pub use scene::{
-    BaseColor, Material, MaterialId, Object, ObjectId, RectangleLight, Scene, Shape, ShapeId, Sky,
-    Values,
+    BaseColor, LightId, Material, MaterialId, Object, ObjectId, RectangleLight, Scene, Shape,
+    ShapeId, Sky, Values,
 };
 pub use trace::RaySearch;

@@ -11,7 +11,7 @@ struct Ray {
 struct Hit {
     // Distance along the ray in units of its direction. Negative: nothing was met.
     distance: f32,
-    // Which placed object, counted from the first.
+    // Where the placed object is in the scene's table.
     object: u32,
     // Which of its triangles, counted from the shape's first.
     triangle: u32,

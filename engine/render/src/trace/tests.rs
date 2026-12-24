@@ -52,25 +52,43 @@ struct World {
 impl World {
     fn new(search: RaySearch, shapes: &[(Vec<Vec3>, Vec<[u32; 3]>)]) -> Self {
         let gpu = test_gpu();
-        let mut geometry = Geometry::new(&gpu);
+        let geometry = Geometry::new(&gpu);
         let search = Search::new(&gpu, search);
-        let mut tracer = Tracer::new(&gpu, &search);
-        for (points, triangles) in shapes {
-            let range = geometry.add(&gpu, points, triangles).unwrap();
-            tracer.add_shape(&gpu, range, points, triangles).unwrap();
-        }
-        Self {
+        let tracer = Tracer::new(&gpu, &search);
+        let mut world = Self {
             gpu,
             search,
             geometry,
             tracer,
+        };
+        for (index, shape) in shapes.iter().enumerate() {
+            world.set_shape(index as u32, shape);
         }
+        world
+    }
+
+    fn set_shape(&mut self, index: u32, (points, triangles): &(Vec<Vec3>, Vec<[u32; 3]>)) {
+        let shape = crate::Shape {
+            points,
+            triangles,
+            normals: None,
+            colors: None,
+        };
+        let stored = self.geometry.add(&self.gpu, &shape).unwrap();
+        self.tracer
+            .set_shape(&self.gpu, index, &stored, points, triangles)
+            .unwrap();
     }
 
     fn place(&mut self, objects: &[(usize, Affine3A)]) {
         let objects: Vec<_> = objects
             .iter()
-            .map(|&(shape, to_world)| Placement { shape, to_world })
+            .enumerate()
+            .map(|(index, &(shape, to_world))| Placement {
+                object: index as u32,
+                shape: shape as u32,
+                to_world,
+            })
             .collect();
         self.tracer
             .place(&self.gpu, &self.geometry, &objects)
@@ -233,21 +251,29 @@ fn moved_mirrored_and_nested_copies() {
 }
 
 #[test]
-fn shapes_can_be_added_later() {
+fn shapes_can_come_and_go() {
     for search in searches() {
         let mut world = World::new(search, &[card()]);
         world.place(&[(0, at(0.0, 0.0, -1.0))]);
         let ahead = ray(Vec3::ZERO, -Vec3::Z);
         expect_hit(world.ask(&[ahead])[0], 0, 1.0);
 
-        let (points, triangles) = cube();
-        let range = world.geometry.add(&world.gpu, &points, &triangles).unwrap();
-        world
-            .tracer
-            .add_shape(&world.gpu, range, &points, &triangles)
-            .unwrap();
+        world.set_shape(1, &cube());
         world.place(&[(0, at(0.0, 0.0, -2.0)), (1, at(0.0, 0.0, -1.0))]);
         expect_hit(world.ask(&[ahead])[0], 1, 0.5);
+
+        // The first shape turns into another one, in the same place of the list.
+        world.set_shape(0, &cube());
+        world.place(&[(0, at(0.0, 0.0, -2.0))]);
+        expect_hit(world.ask(&[ahead])[0], 0, 1.5);
+
+        // A new one takes the room of a removed one, and leaves the others alone.
+        world.tracer.remove_shape(1);
+        world.set_shape(1, &card());
+        world.place(&[(0, at(0.0, 0.0, -2.0)), (1, at(0.0, 0.0, -1.0))]);
+        expect_hit(world.ask(&[ahead])[0], 1, 1.0);
+        let behind = ray(vec3(0.0, 0.0, -1.1), -Vec3::Z);
+        expect_hit(world.ask(&[behind])[0], 0, 0.4);
     }
 }
 

@@ -44,23 +44,35 @@ impl<T: NoUninit> GrowingBuffer<T> {
         self.len
     }
 
-    /// Adds `items` at the end and returns the index of the first one. When there is no
-    /// room for them, the list stays as it was.
-    pub fn extend(&mut self, gpu: &Gpu, items: &[T]) -> Result<usize, Error> {
-        self.reserve(gpu, items.len())?;
-        let first = self.len;
-        self.len += items.len();
-        self.write(gpu, first, items);
-        Ok(first)
+    /// Makes the list longer or shorter. New items hold anything until they are written.
+    /// When there is no room for them, the list stays as it was.
+    pub fn resize(&mut self, gpu: &Gpu, len: usize) -> Result<(), Error> {
+        let kept = (self.len.min(len) * Self::ITEM) as u64;
+        if (len * Self::ITEM) as u64 > self.buffer.size() {
+            let larger = gpu.checked(self.label, || {
+                Self::allocate(gpu, self.label, self.usage, len.next_power_of_two())
+            })?;
+            if kept > 0 {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                encoder.copy_buffer_to_buffer(&self.buffer, 0, &larger, 0, kept);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            self.buffer = larger;
+        }
+        self.len = len;
+        Ok(())
     }
 
-    /// Replaces the whole list.
-    pub fn replace(&mut self, gpu: &Gpu, items: &[T]) -> Result<(), Error> {
-        self.len = 0;
-        self.extend(gpu, items).map(drop)
+    pub fn shrink(&mut self, len: usize) {
+        self.len = self.len.min(len);
     }
 
-    fn write(&self, gpu: &Gpu, first: usize, items: &[T]) {
+    /// Replaces items that are in the list.
+    pub fn write(&self, gpu: &Gpu, first: usize, items: &[T]) {
+        assert!(
+            first + items.len() <= self.len,
+            "beyond the end of the list"
+        );
         if !items.is_empty() {
             let offset = (first * Self::ITEM) as u64;
             gpu.queue
@@ -68,22 +80,11 @@ impl<T: NoUninit> GrowingBuffer<T> {
         }
     }
 
-    /// Makes room for this many more items, so that adding them cannot fail.
-    pub fn reserve(&mut self, gpu: &Gpu, more: usize) -> Result<(), Error> {
-        let items = self.len + more;
-        if (items * Self::ITEM) as u64 <= self.buffer.size() {
-            return Ok(());
-        }
-        let larger = gpu.checked(self.label, || {
-            Self::allocate(gpu, self.label, self.usage, items.next_power_of_two())
-        })?;
-        let used = (self.len * Self::ITEM) as u64;
-        if used > 0 {
-            let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            encoder.copy_buffer_to_buffer(&self.buffer, 0, &larger, 0, used);
-            gpu.queue.submit([encoder.finish()]);
-        }
-        self.buffer = larger;
+    /// Replaces the whole list.
+    pub fn replace(&mut self, gpu: &Gpu, items: &[T]) -> Result<(), Error> {
+        self.shrink(0);
+        self.resize(gpu, items.len())?;
+        self.write(gpu, 0, items);
         Ok(())
     }
 

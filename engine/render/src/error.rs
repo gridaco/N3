@@ -15,7 +15,7 @@ pub enum Error {
     Device(String),
 }
 
-/// Why a shape, object or light was not taken into the scene.
+/// Why a change to the scene was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SceneError {
     #[error("the shape has no triangles")]
@@ -34,4 +34,8 @@ pub enum SceneError {
     Flattened,
     #[error("the light's sides do not stand at a right angle, or have no length")]
     NotARectangle,
+    #[error("the scene has no such {0}, or not any more")]
+    Unknown(&'static str),
+    #[error("objects still use the {0}")]
+    InUse(&'static str),
 }

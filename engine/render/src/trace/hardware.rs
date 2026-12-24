@@ -1,8 +1,8 @@
 use crate::Error;
 use crate::gpu::Gpu;
-use crate::scene::{Geometry, ShapeRange};
+use crate::scene::{Geometry, Stored};
 
-use super::{Placement, rows};
+use super::{Placement, put, rows};
 
 /// Ray search by the graphics card, through wgpu's experimental ray queries.
 ///
@@ -14,12 +14,12 @@ use super::{Placement, rows};
 ///   keeps the shapes in the card's memory for a command buffer that binds the list,
 ///   but not for one that only builds it, and then the list comes out empty.
 /// - Shapes are never built with a transform of their own (gfx-rs/wgpu#11430).
-/// - The object list has no gaps, or hits would name the wrong object
-///   (gfx-rs/wgpu#10777).
+/// - The object list has no gaps, because wgpu counts objects without them
+///   (gfx-rs/wgpu#10777). Hits report a number we give each object instead.
 #[derive(Debug)]
 pub(crate) struct Hardware {
     layout: wgpu::BindGroupLayout,
-    shapes: Vec<Shape>,
+    shapes: Vec<Option<Shape>>,
     objects: wgpu::Tlas,
     capacity: usize,
     /// The object list changed and is not built yet.
@@ -30,7 +30,8 @@ pub(crate) struct Hardware {
 struct Shape {
     blas: wgpu::Blas,
     size: wgpu::BlasTriangleGeometrySizeDescriptor,
-    range: ShapeRange,
+    first_point: u32,
+    first_triangle: u32,
     built: bool,
 }
 
@@ -46,12 +47,12 @@ impl Hardware {
         }
     }
 
-    pub fn add_shape(&mut self, gpu: &Gpu, range: ShapeRange) -> Result<(), Error> {
+    pub fn set_shape(&mut self, gpu: &Gpu, index: u32, stored: &Stored) -> Result<(), Error> {
         let size = wgpu::BlasTriangleGeometrySizeDescriptor {
             vertex_format: wgpu::VertexFormat::Float32x3,
-            vertex_count: range.points,
+            vertex_count: stored.points.len() as u32,
             index_format: Some(wgpu::IndexFormat::Uint32),
-            index_count: Some(range.triangles * 3),
+            index_count: Some(stored.triangles.len() as u32 * 3),
             flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
         };
         let blas = gpu.checked("a shape to search", || {
@@ -66,13 +67,19 @@ impl Hardware {
                 },
             )
         })?;
-        self.shapes.push(Shape {
+        let shape = Shape {
             blas,
             size,
-            range,
+            first_point: stored.points.start as u32,
+            first_triangle: stored.triangles.start as u32,
             built: false,
-        });
+        };
+        put(&mut self.shapes, index, shape);
         Ok(())
+    }
+
+    pub fn remove_shape(&mut self, index: u32) {
+        self.shapes[index as usize] = None;
     }
 
     pub fn place(
@@ -90,10 +97,12 @@ impl Hardware {
             self.objects = object_list(gpu, self.capacity);
         }
         for (slot, object) in objects.iter().enumerate() {
-            self.objects[slot] = Some(wgpu::TlasInstance::from_blas_transformed(
-                &self.shapes[object.shape].blas,
-                rows(&object.to_world),
-            ));
+            let shape = self.shapes[object.shape as usize].as_ref();
+            let blas = &shape.expect("placed shapes are not removed").blas;
+            let mut instance =
+                wgpu::TlasInstance::from_blas_transformed(blas, rows(&object.to_world));
+            instance.custom_data = object.object;
+            self.objects[slot] = Some(instance);
         }
         self.stale = true;
         Ok(())
@@ -111,6 +120,7 @@ impl Hardware {
         let entries: Vec<_> = self
             .shapes
             .iter()
+            .flatten()
             .filter(|shape| !shape.built)
             .map(|shape| wgpu::BlasBuildEntry {
                 blas: &shape.blas,
@@ -118,10 +128,10 @@ impl Hardware {
                     wgpu::BlasTriangleGeometry {
                         size: &shape.size,
                         vertex_buffer: geometry.points.buffer(),
-                        first_vertex: shape.range.first_point,
+                        first_vertex: shape.first_point,
                         vertex_stride: size_of::<[f32; 4]>() as u64,
                         index_buffer: Some(geometry.triangles.buffer()),
-                        first_index: Some(shape.range.first_triangle * 3),
+                        first_index: Some(shape.first_triangle * 3),
                         transform_buffer: None,
                         transform_buffer_offset: None,
                     },
@@ -134,7 +144,7 @@ impl Hardware {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.build_acceleration_structures(&entries, []);
         gpu.submit_and_wait(encoder)?;
-        for shape in &mut self.shapes {
+        for shape in self.shapes.iter_mut().flatten() {
             shape.built = true;
         }
         Ok(())

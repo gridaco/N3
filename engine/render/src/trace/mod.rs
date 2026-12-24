@@ -10,7 +10,7 @@ use glam::{Affine3A, Mat4, Vec3};
 
 use crate::Error;
 use crate::gpu::Gpu;
-use crate::scene::{Geometry, ShapeRange};
+use crate::scene::{Geometry, Stored};
 
 /// Shader types both searches share. Goes before [`Search::shader`].
 pub(crate) const RAY_SHADER: &str = include_str!("../shaders/ray.wgsl");
@@ -67,8 +67,10 @@ impl Search {
 /// A shape placed in the world.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Placement {
-    /// Counted in the order shapes were added.
-    pub shape: usize,
+    /// What hits report.
+    pub object: u32,
+    /// The index the shape was given.
+    pub shape: u32,
     pub to_world: Affine3A,
 }
 
@@ -87,22 +89,31 @@ impl Tracer {
         }
     }
 
-    /// Prepares a shape for searching. Needed once, however often it is placed. When
-    /// that fails, the shape does not count.
-    pub fn add_shape(
+    /// Prepares a shape for searching, and forgets what was at this index before. Needed
+    /// once, however often the shape is placed. When it fails, nothing has changed.
+    pub fn set_shape(
         &mut self,
         gpu: &Gpu,
-        range: ShapeRange,
+        index: u32,
+        stored: &Stored,
         points: &[Vec3],
         triangles: &[[u32; 3]],
     ) -> Result<(), Error> {
         match self {
-            Self::Software(tracer) => tracer.add_shape(gpu, points, triangles),
-            Self::Hardware(tracer) => tracer.add_shape(gpu, range),
+            Self::Software(tracer) => tracer.set_shape(gpu, index, points, triangles),
+            Self::Hardware(tracer) => tracer.set_shape(gpu, index, stored),
         }
     }
 
-    /// Replaces all placed objects. Hits count objects in this order.
+    /// Nothing may be placed with it any more.
+    pub fn remove_shape(&mut self, index: u32) {
+        match self {
+            Self::Software(tracer) => tracer.remove_shape(index),
+            Self::Hardware(tracer) => tracer.remove_shape(index),
+        }
+    }
+
+    /// Replaces all placed objects.
     pub fn place(
         &mut self,
         gpu: &Gpu,
@@ -124,13 +135,22 @@ impl Tracer {
         }
     }
 
-    /// Changes with every [`Self::add_shape`] and [`Self::place`].
+    /// Changes with every [`Self::set_shape`] and [`Self::place`].
     pub fn bind_group(&self, gpu: &Gpu) -> wgpu::BindGroup {
         match self {
             Self::Software(tracer) => tracer.bind_group(gpu),
             Self::Hardware(tracer) => tracer.bind_group(gpu),
         }
     }
+}
+
+/// Puts `item` at a place in the list, which grows when it has to. Returns what was there.
+fn put<T>(list: &mut Vec<Option<T>>, index: u32, item: T) -> Option<T> {
+    let index = index as usize;
+    if index >= list.len() {
+        list.resize_with(index + 1, || None);
+    }
+    list[index].replace(item)
 }
 
 /// The first three rows of a transform's matrix.

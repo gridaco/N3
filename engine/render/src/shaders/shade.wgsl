@@ -9,6 +9,20 @@ const ROLL_LIGHT_AND_END = 3u;
 const ROLLS_PER_SURFACE = 3u;
 
 @compute @workgroup_size(64)
+fn note(@builtin(global_invocation_id) id: vec3u) {
+    let pixel = pixel_of(slice.first_cell + id.x);
+    if id.x >= slice.count || any(pixel >= view.size) {
+        return;
+    }
+    let hit = hits[id.x];
+    var seen = FirstHit(FARTHEST, 0u, 0u);
+    if hit.distance >= 0.0 {
+        seen = FirstHit(hit.distance, hit.object, objects[hit.object].serial);
+    }
+    first_hits[pixel.y * view.size.x + pixel.x] = seen;
+}
+
+@compute @workgroup_size(64)
 fn begin(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count {
         return;

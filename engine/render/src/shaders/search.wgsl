@@ -10,7 +10,7 @@ fn is_sound(ray: Ray) -> bool {
     return finite && any(ray.direction != vec3f(0.0));
 }
 
-// Notes what the middle of each pixel shows.
+// Looks through the middle of each pixel. `note` writes down what is there.
 @compute @workgroup_size(64)
 fn look(@builtin(global_invocation_id) id: vec3u) {
     let pixel = pixel_of(slice.first_cell + id.x);
@@ -18,12 +18,7 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let sight = sight_through(vec2f(pixel) + 0.5);
-    let hit = closest_hit(Ray(sight.origin, view.near, sight.direction, view.far));
-    var seen = FirstHit(FARTHEST, 0u);
-    if hit.distance >= 0.0 {
-        seen = FirstHit(hit.distance, hit.object + 1u);
-    }
-    first_hits[pixel.y * view.size.x + pixel.x] = seen;
+    hits[id.x] = closest_hit(Ray(sight.origin, view.near, sight.direction, view.far));
 }
 
 @compute @workgroup_size(64)

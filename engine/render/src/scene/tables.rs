@@ -12,7 +12,17 @@ pub(super) struct ShapeRow {
     pub first_triangle: u32,
     pub normals: AttributeRow,
     pub colors: AttributeRow,
-    pub padding: [u32; 2],
+    padding: [u32; 2],
+}
+
+impl ShapeRow {
+    pub const EMPTY: Self = Self {
+        first_point: 0,
+        first_triangle: 0,
+        normals: AttributeRow::NONE,
+        colors: AttributeRow::NONE,
+        padding: [0; 2],
+    };
 }
 
 /// Where values start in the pool, and how they are spread.
@@ -24,7 +34,7 @@ pub(super) struct AttributeRow {
 }
 
 impl AttributeRow {
-    pub const NONE: Self = Self {
+    const NONE: Self = Self {
         first_word: 0,
         spread: 0,
     };
@@ -49,7 +59,8 @@ pub(super) struct ObjectRow {
     pub shape: u32,
     pub material: u32,
     pub handedness: f32,
-    pub padding: u32,
+    /// Together with the row's index, the object's name.
+    pub serial: u32,
 }
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

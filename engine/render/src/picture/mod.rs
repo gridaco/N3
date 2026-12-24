@@ -9,6 +9,7 @@ use std::time::Duration;
 use glam::{Affine3A, DVec3, UVec2, Vec3};
 
 use crate::gpu::Gpu;
+use crate::scene::Key;
 use crate::trace::rows;
 use crate::{Camera, Error, ObjectId, Projection};
 
@@ -51,6 +52,18 @@ pub struct FirstHit {
     /// where nothing is met.
     pub depth: f32,
     pub object: Option<ObjectId>,
+}
+
+impl FirstHit {
+    /// The size of `FirstHit` in `paths.wgsl`.
+    const BYTES: u64 = 12;
+
+    fn new([depth, index, serial]: [u32; 3]) -> Self {
+        Self {
+            depth: f32::from_bits(depth),
+            object: (serial != 0).then_some(ObjectId(Key { index, serial })),
+        }
+    }
 }
 
 /// Matches `View` in `paths.wgsl`.
@@ -122,7 +135,7 @@ impl Picture {
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
                 film: storage("film", 16 * pixels),
-                first_hits: storage("first hits", 8 * pixels),
+                first_hits: storage("first hits", FirstHit::BYTES * pixels),
                 scene: None,
                 samples: 0,
                 next_cell: 0,
@@ -307,13 +320,18 @@ impl Picture {
 
     /// What each pixel shows. Known after the first sample.
     pub fn read_first_hits(&self) -> Result<Vec<FirstHit>, Error> {
-        let rows: Vec<[u32; 2]> = self.gpu.read(&self.first_hits)?;
-        Ok(rows
-            .iter()
-            .map(|&[depth, object]| FirstHit {
-                depth: f32::from_bits(depth),
-                object: object.checked_sub(1).map(ObjectId),
-            })
-            .collect())
+        let rows: Vec<_> = self.gpu.read(&self.first_hits)?;
+        Ok(rows.into_iter().map(FirstHit::new).collect())
+    }
+
+    /// What one pixel shows, for example the one somebody clicked on. Known after the
+    /// first sample.
+    pub fn read_first_hit(&self, pixel: UVec2) -> Result<FirstHit, Error> {
+        assert!(pixel.cmplt(self.size).all(), "the picture has no {pixel}");
+        let index = u64::from(pixel.y) * u64::from(self.size.x) + u64::from(pixel.x);
+        let first = FirstHit::BYTES * index;
+        let part = first..first + FirstHit::BYTES;
+        let row = self.gpu.read_part(&self.first_hits, part)?;
+        Ok(FirstHit::new(row[0]))
     }
 }

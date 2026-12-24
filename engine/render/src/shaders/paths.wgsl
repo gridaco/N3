@@ -4,6 +4,8 @@
 // until a path finds where the light comes from. A slice is a group of paths, and it
 // goes through these passes:
 //
+//   look, note                 only once for each picture: what is in the middle of
+//                              each pixel?
 //   begin                      every path starts at the camera
 //   search, shade, shadow      once for every surface a path may meet: what does it
 //                              meet, what happens there, and is anything between it
@@ -84,8 +86,9 @@ struct Waiting {
 struct FirstHit {
     // Straight ahead, not along the ray. FARTHEST when nothing is met.
     depth: f32,
-    // Counted from one. Zero: nothing.
+    // The object's name, in two parts. The second is zero when nothing is met.
     object: u32,
+    serial: u32,
 }
 
 struct Receipt {

@@ -1,24 +1,26 @@
-use glam::Vec3;
+use std::ops::Range;
 
-use crate::Error;
-use crate::gpu::{Gpu, GrowingBuffer};
+use super::tables::{AttributeRow, ShapeRow, pack_direction};
+use crate::gpu::{Gpu, Pool};
+use crate::{Error, Shape};
 
-/// The points, triangles and other values of every shape, one shape after the other.
+/// The points, triangles and other values of every shape.
 #[derive(Debug)]
 pub(crate) struct Geometry {
-    pub points: GrowingBuffer<[f32; 4]>,
-    pub triangles: GrowingBuffer<[u32; 3]>,
+    pub points: Pool<[f32; 4]>,
+    pub triangles: Pool<[u32; 3]>,
     /// Normals and colors, in the packing `shaders/surface.wgsl` expects.
-    pub words: GrowingBuffer<u32>,
+    pub words: Pool<u32>,
 }
 
-/// Where one shape's points and triangles are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShapeRange {
-    pub first_point: u32,
-    pub points: u32,
-    pub first_triangle: u32,
-    pub triangles: u32,
+/// Where the parts of one shape are.
+#[derive(Debug, Clone)]
+pub(crate) struct Stored {
+    pub points: Range<usize>,
+    pub triangles: Range<usize>,
+    normals: Range<usize>,
+    colors: Range<usize>,
+    pub(super) row: ShapeRow,
 }
 
 impl Geometry {
@@ -33,24 +35,57 @@ impl Geometry {
             wgpu::BufferUsages::empty()
         };
         Self {
-            points: GrowingBuffer::new(gpu, "points", for_ray_hardware),
-            triangles: GrowingBuffer::new(gpu, "triangles", for_ray_hardware),
-            words: GrowingBuffer::new(gpu, "shape values", wgpu::BufferUsages::empty()),
+            points: Pool::new(gpu, "points", for_ray_hardware),
+            triangles: Pool::new(gpu, "triangles", for_ray_hardware),
+            words: Pool::new(gpu, "shape values", wgpu::BufferUsages::empty()),
         }
     }
 
-    pub fn add(
-        &mut self,
-        gpu: &Gpu,
-        points: &[Vec3],
-        triangles: &[[u32; 3]],
-    ) -> Result<ShapeRange, Error> {
-        let padded: Vec<[f32; 4]> = points.iter().map(|p| p.extend(0.0).into()).collect();
-        Ok(ShapeRange {
-            first_point: self.points.extend(gpu, &padded)? as u32,
-            points: points.len() as u32,
-            first_triangle: self.triangles.extend(gpu, triangles)? as u32,
-            triangles: triangles.len() as u32,
-        })
+    /// Takes a copy of a shape that was checked before.
+    pub fn add(&mut self, gpu: &Gpu, shape: &Shape) -> Result<Stored, Error> {
+        let mut stored = Stored {
+            points: 0..0,
+            triangles: 0..0,
+            normals: 0..0,
+            colors: 0..0,
+            row: ShapeRow::EMPTY,
+        };
+        match self.store(gpu, shape, &mut stored) {
+            Ok(()) => Ok(stored),
+            Err(error) => {
+                self.remove(stored);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn remove(&mut self, stored: Stored) {
+        self.points.remove(stored.points);
+        self.triangles.remove(stored.triangles);
+        self.words.remove(stored.normals);
+        self.words.remove(stored.colors);
+    }
+
+    fn store(&mut self, gpu: &Gpu, shape: &Shape, stored: &mut Stored) -> Result<(), Error> {
+        let padded: Vec<[f32; 4]> = shape.points.iter().map(|p| p.extend(0.0).into()).collect();
+        stored.points = self.points.add(gpu, &padded)?;
+        stored.row.first_point = stored.points.start as u32;
+        stored.triangles = self.triangles.add(gpu, shape.triangles)?;
+        stored.row.first_triangle = stored.triangles.start as u32;
+        if let Some(values) = &shape.normals {
+            let packed: Vec<u32> = values
+                .as_slice()
+                .iter()
+                .map(|n| pack_direction(*n))
+                .collect();
+            stored.normals = self.words.add(gpu, &packed)?;
+            stored.row.normals = AttributeRow::new(stored.normals.start, values);
+        }
+        if let Some(values) = &shape.colors {
+            let words = bytemuck::cast_slice(values.as_slice());
+            stored.colors = self.words.add(gpu, words)?;
+            stored.row.colors = AttributeRow::new(stored.colors.start, values);
+        }
+        Ok(())
     }
 }

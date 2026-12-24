@@ -7,7 +7,8 @@ struct PlacedObject {
     material: u32,
     // 1 or -1. Negative for a mirrored copy, whose outside stays outside.
     handedness: f32,
-    padding: u32,
+    // Together with the place in this table, the object's name.
+    serial: u32,
 }
 
 struct Shape {

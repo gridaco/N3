@@ -7,6 +7,7 @@ use crate::Error;
 mod buffer;
 mod letter;
 mod needs;
+mod pool;
 mod shader;
 mod stopwatch;
 #[cfg(test)]
@@ -15,6 +16,7 @@ pub(crate) mod testing;
 pub(crate) use buffer::GrowingBuffer;
 pub(crate) use letter::Letter;
 pub use needs::Needs;
+pub(crate) use pool::Pool;
 pub(crate) use shader::shader_module;
 pub(crate) use stopwatch::{Stopwatch, Times};
 
@@ -54,16 +56,26 @@ impl Gpu {
 
     /// Copies a whole buffer back. Waits until the card has finished everything.
     pub fn read<T: AnyBitPattern>(&self, buffer: &wgpu::Buffer) -> Result<Vec<T>, Error> {
+        self.read_part(buffer, 0..buffer.size())
+    }
+
+    /// Copies a part of a buffer back. The range counts bytes.
+    pub fn read_part<T: AnyBitPattern>(
+        &self,
+        buffer: &wgpu::Buffer,
+        part: std::ops::Range<u64>,
+    ) -> Result<Vec<T>, Error> {
+        let size = part.end - part.start;
         let readable = self.checked("a copy of the picture", || {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("copy to read"),
-                size: buffer.size(),
+                size,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         })?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(buffer, 0, &readable, 0, buffer.size());
+        encoder.copy_buffer_to_buffer(buffer, part.start, &readable, 0, size);
         // A failure shows as an error from `get_mapped_range` below.
         encoder.map_buffer_on_submit(&readable, wgpu::MapMode::Read, .., |_| {});
         self.submit_and_wait(encoder)?;

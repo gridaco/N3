@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use bytemuck::Zeroable;
 use glam::{Affine3A, Vec3, Vec3A};
 use obvhs::BvhBuildParams;
@@ -6,26 +8,28 @@ use obvhs::bvh2::builder::build_bvh2;
 use obvhs::bvh2::node::Bvh2Node;
 
 use crate::Error;
-use crate::gpu::{Gpu, GrowingBuffer, storage_entries};
+use crate::gpu::{Gpu, GrowingBuffer, Pool, storage_entries};
 
-use super::{Placement, rows};
+use super::{Placement, put, rows};
 
 /// Ray search in ordinary shader code. `obvhs` builds the box trees on the processor
 /// and `trace_software.wgsl` walks them.
 #[derive(Debug)]
 pub(crate) struct Software {
     layout: wgpu::BindGroupLayout,
-    shapes: Vec<Shape>,
+    shapes: Vec<Option<Shape>>,
     object_tree: GrowingBuffer<Bvh2Node>,
     placed: GrowingBuffer<PlacedShape>,
-    shape_trees: GrowingBuffer<Bvh2Node>,
-    leaf_triangles: GrowingBuffer<LeafTriangle>,
+    shape_trees: Pool<Bvh2Node>,
+    leaf_triangles: Pool<LeafTriangle>,
 }
 
 #[derive(Debug)]
 struct Shape {
     bounds: Aabb,
-    root: u32,
+    /// Its tree, which starts with the root.
+    nodes: Range<usize>,
+    triangles: Range<usize>,
 }
 
 /// Matches `PlacedShape` in `trace_software.wgsl`.
@@ -66,14 +70,15 @@ impl Software {
             shapes: Vec::new(),
             object_tree: GrowingBuffer::new(gpu, "object tree", none),
             placed: GrowingBuffer::new(gpu, "placed shapes", none),
-            shape_trees: GrowingBuffer::new(gpu, "shape trees", none),
-            leaf_triangles: GrowingBuffer::new(gpu, "leaf triangles", none),
+            shape_trees: Pool::new(gpu, "shape trees", none),
+            leaf_triangles: Pool::new(gpu, "leaf triangles", none),
         }
     }
 
-    pub fn add_shape(
+    pub fn set_shape(
         &mut self,
         gpu: &Gpu,
+        index: u32,
         points: &[Vec3],
         triangles: &[[u32; 3]],
     ) -> Result<(), Error> {
@@ -99,24 +104,50 @@ impl Software {
                 }
             })
             .collect();
-        let root = self.shape_trees.len() as u32;
-        let first_triangle = self.leaf_triangles.len() as u32;
+        let triangles = self.leaf_triangles.add(gpu, &in_leaf_order)?;
+        let nodes = match self.shape_trees.make_room(gpu, tree.nodes.len()) {
+            Ok(nodes) => nodes,
+            Err(error) => {
+                self.leaf_triangles.remove(triangles);
+                return Err(error);
+            }
+        };
         for node in &mut tree.nodes {
-            node.first_index += if node.is_leaf() { first_triangle } else { root };
+            let start = if node.is_leaf() { &triangles } else { &nodes }.start;
+            node.first_index += start as u32;
         }
-        self.leaf_triangles.extend(gpu, &in_leaf_order)?;
-        self.shape_trees.extend(gpu, &tree.nodes)?;
-        self.shapes.push(Shape {
+        self.shape_trees.write(gpu, nodes.start, &tree.nodes);
+        let shape = Shape {
             bounds: *tree.nodes[0].aabb(),
-            root,
-        });
+            nodes,
+            triangles,
+        };
+        if let Some(before) = put(&mut self.shapes, index, shape) {
+            self.forget(before);
+        }
         Ok(())
+    }
+
+    pub fn remove_shape(&mut self, index: u32) {
+        if let Some(shape) = self.shapes[index as usize].take() {
+            self.forget(shape);
+        }
+    }
+
+    fn forget(&mut self, shape: Shape) {
+        self.shape_trees.remove(shape.nodes);
+        self.leaf_triangles.remove(shape.triangles);
+    }
+
+    fn shape(&self, index: u32) -> &Shape {
+        let shape = &self.shapes[index as usize];
+        shape.as_ref().expect("placed shapes are not removed")
     }
 
     pub fn place(&mut self, gpu: &Gpu, objects: &[Placement]) -> Result<(), Error> {
         let bounds: Vec<Aabb> = objects
             .iter()
-            .map(|object| placed_bounds(&self.shapes[object.shape].bounds, &object.to_world))
+            .map(|object| placed_bounds(&self.shape(object.shape).bounds, &object.to_world))
             .collect();
         let tree = Tree::over(&bounds, BvhBuildParams::fast_build(), 1, OBJECT_TREE_LEVELS);
         let in_leaf_order: Vec<PlacedShape> = tree
@@ -126,8 +157,8 @@ impl Software {
                 let object = &objects[index as usize];
                 PlacedShape {
                     to_shape: rows(&object.to_world.inverse()),
-                    object: index,
-                    root: self.shapes[object.shape].root,
+                    object: object.object,
+                    root: self.shape(object.shape).nodes.start as u32,
                     padding: [0; 2],
                 }
             })

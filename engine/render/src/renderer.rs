@@ -198,6 +198,7 @@ impl Renderer {
         run(&steps.begin, &scene.tables, Visits::Slice);
         if slice.looks {
             run(&steps.look, &scene.search, Visits::Slice);
+            run(&steps.note, &scene.tables, Visits::Slice);
         }
         run(&steps.count, count, Visits::Once);
         // The camera sees one surface, and every bounce leads to one more.
@@ -232,6 +233,7 @@ struct Steps {
     count: wgpu::ComputePipeline,
     begin: wgpu::ComputePipeline,
     look: wgpu::ComputePipeline,
+    note: wgpu::ComputePipeline,
     search: wgpu::ComputePipeline,
     shade: wgpu::ComputePipeline,
     shadow: wgpu::ComputePipeline,
@@ -281,6 +283,7 @@ impl Steps {
             count: counting.step(gpu, "count"),
             begin: shading.step(gpu, "begin"),
             look: searching.step(gpu, "look"),
+            note: shading.step(gpu, "note"),
             search: searching.step(gpu, "search"),
             shade: shading.step(gpu, "shade"),
             shadow: searching.step(gpu, "shadow"),
