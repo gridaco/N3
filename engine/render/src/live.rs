@@ -4,6 +4,12 @@ use glam::UVec2;
 
 use crate::{Camera, Error, Picture, Renderer, Scene};
 
+/// The time for the card when many pictures a second are possible. It leaves some of a
+/// sixtieth of a second to everything else.
+const SMOOTH: Duration = Duration::from_millis(10);
+/// The time for the card in heavy scenes, and at rest. About thirty pictures a second.
+const LONGEST: Duration = Duration::from_millis(25);
+
 /// A picture for a window. While things move it has half the width and height, and it
 /// becomes sharp as soon as they stand still.
 ///
@@ -52,11 +58,16 @@ impl LivePicture {
         !self.quick.is_underway()
     }
 
-    /// How long the card needs for the next picture after something moved, as far as
-    /// known. With this much time for each call, every one shows a new picture.
-    pub fn time_on_the_move(&self) -> Duration {
+    /// The time to give [`Self::advance`] next in a window that is painted up to sixty
+    /// times a second. While things move, it is as much as the next picture needs, as far
+    /// as known and within reason. So every frame shows a new picture if the scene allows it.
+    pub fn usual_budget(&self, scene: &Scene) -> Duration {
+        if self.asked == Some((self.camera, scene.version())) {
+            return LONGEST;
+        }
         // A small surprise should not cost a picture.
-        self.quick.time_after_a_change().mul_f64(1.1)
+        let needed = self.quick.time_after_a_change().mul_f64(1.1);
+        needed.clamp(SMOOTH, LONGEST)
     }
 
     /// Like [`Renderer::advance`].
@@ -136,13 +147,15 @@ mod tests {
         assert!(live.best().is_none());
         for step in 1..20 {
             live.set_camera(camera(step));
-            live.advance(&mut renderer, &mut scene, FRAME).unwrap();
+            let budget = live.usual_budget(&scene);
+            live.advance(&mut renderer, &mut scene, budget).unwrap();
             next_frame();
             if let Some(best) = live.best() {
                 assert_eq!((best.size(), *best.camera()), (SIZE / 2, camera(step)));
             }
         }
         for _ in 0..20 {
+            assert_eq!(live.usual_budget(&scene), LONGEST);
             live.advance(&mut renderer, &mut scene, FRAME).unwrap();
             next_frame();
         }
