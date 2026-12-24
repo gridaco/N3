@@ -251,7 +251,7 @@ fn lights_have_the_sizes_and_beams_that_usd_says() {
             float inputs:shaping:cone:softness = 0.25
             float inputs:shaping:focus = 4
             color3f inputs:shaping:focusTint = (0, 0.5, 1) (
-                colorSpace = "srgb_rec709_scene"
+                colorSpace = "g22_rec709_scene"
             )
         }"#,
     );
@@ -331,12 +331,13 @@ fn lights_have_the_sizes_and_beams_that_usd_says() {
     }
 
     assert_eq!(vast.path, "/Vast");
-    // The curve of sRGB for a half and a quarter.
-    let (half, quarter) = (0.214_041_14, 0.050_876_09);
     let near = |a: Vec3, b| assert!(a.abs_diff_eq(b, 1e-5), "{a} instead of {b}");
-    near(vast.light.radiance / 6.0, vec3(1.0, half, quarter));
+    // The curve of sRGB for a half and a quarter.
+    let color = vec3(1.0, 0.214_041_14, 0.050_876_09);
+    near(vast.light.radiance / 6.0, color);
     let beam = vast.light.beam.unwrap();
-    near(beam.focus_tint, vec3(0.0, half, 1.0));
+    // The tint has a color space of its own, where a half is `0.5.powf(2.2)`.
+    near(beam.focus_tint, vec3(0.0, 0.217_637_64, 1.0));
     assert_eq!(
         (beam.axis, beam.softness, beam.focus),
         (Vec3::NEG_Z, 0.25, 4.0)
