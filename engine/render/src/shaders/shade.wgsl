@@ -157,9 +157,15 @@ struct Scattered {
 }
 
 // The smooth normal and the triangle itself have to agree on which side a direction is.
-// Otherwise light would leak through at the edges of what looks round.
+// Otherwise light would leak through at the edges of what looks round. A coat can have a normal
+// of its own: what is above either of them comes from there, and only what is below both has
+// gone through.
 fn can_go(surface: Surface, look: Look, direction: vec3f) -> bool {
-    return dot(direction, look.normal) * dot(direction, surface.facing) > 0.0;
+    var above = dot(direction, look.normal);
+    if look.settings.coat_weight > 0.0 {
+        above = max(above, dot(direction, look.coat_normal));
+    }
+    return above * dot(direction, surface.facing) > 0.0;
 }
 
 // How far a ray gets.
