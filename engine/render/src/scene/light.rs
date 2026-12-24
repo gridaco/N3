@@ -1,4 +1,4 @@
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use glam::{DVec3, Vec3};
 
@@ -18,7 +18,30 @@ pub struct Light {
     pub form: LightForm,
     /// How bright it looks, whatever its size. A larger light gives more light.
     pub radiance: Vec3,
+    /// `None` is equally bright in all directions.
+    pub beam: Option<Beam>,
     pub seen_by_camera: bool,
+}
+
+/// Keeps the light of a lamp around an axis, by the rules of USD's `ShapingAPI`. From
+/// outside of the beam, the lamp looks dark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Beam {
+    /// Where the beam points to.
+    pub axis: Vec3,
+    /// No light leaves farther away from the axis than this, in radians, from 0 to half a
+    /// turn.
+    pub cone: f32,
+    /// How much of the cone fades out towards its edge, from 0 for a sharp edge to 1 for all
+    /// of it.
+    pub softness: f32,
+    /// Weakens light by the cosine of its angle to the axis, raised to this power. 0 leaves
+    /// it as it is, and more pulls it closer to the axis. Light backwards is weakened like
+    /// light forwards.
+    pub focus: f32,
+    /// How much of the light stays where `focus` takes all of it away, for red, green and
+    /// blue.
+    pub focus_tint: Vec3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,9 +152,38 @@ pub(super) fn cone_size(angle: f32) -> f32 {
     (2.0 * (0.25 * f64::from(angle)).sin().powi(2)) as f32
 }
 
+impl Beam {
+    fn check(&self) -> Result<(), SceneError> {
+        check_length(self.axis.length(), "the length of a beam's axis")?;
+        for (what, value, most, allowed) in [
+            ("the cone of a beam", self.cone, PI, "from 0 to half a turn"),
+            ("the softness of a beam", self.softness, 1.0, "from 0 to 1"),
+            (
+                "the focus of a beam",
+                self.focus,
+                f32::MAX,
+                "finite and not below 0",
+            ),
+        ] {
+            if !(0.0..=most).contains(&value) {
+                return Err(SceneError::OutOfRange { what, allowed });
+            }
+        }
+        if !self.focus_tint.is_finite() {
+            return Err(SceneError::NotANumber {
+                what: "the beam's colors",
+            });
+        }
+        Ok(())
+    }
+}
+
 impl Light {
     pub(super) fn check(&self) -> Result<(), SceneError> {
         self.form.check()?;
+        if let Some(beam) = &self.beam {
+            beam.check()?;
+        }
         if !self.radiance.is_finite() {
             return Err(SceneError::NotANumber {
                 what: "the light's colors",

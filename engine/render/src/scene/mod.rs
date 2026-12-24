@@ -18,7 +18,7 @@ pub(crate) use geometry::{Geometry, Stored};
 pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
-pub use light::{Light, LightForm};
+pub use light::{Beam, Light, LightForm};
 pub use shape::{Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;

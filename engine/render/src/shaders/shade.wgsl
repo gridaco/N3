@@ -90,7 +90,7 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.light != NO_LIGHT {
-            (*path).found += lights[in_sight.light].radiance;
+            (*path).found += radiance_against(lights[in_sight.light], ray.direction);
             return false;
         }
     } else {
@@ -184,7 +184,7 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
         }
         // `light_from_lights` could have found it as well.
         let other = light_density(light, ray.origin, ray.direction, distance) / f32(surroundings.light_count);
-        sum += trust(density, other) * light.radiance;
+        sum += trust(density, other) * radiance_against(light, ray.direction);
     }
     return sum;
 }
@@ -199,7 +199,9 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
     let light = lights[min(u32(choice * f32(count)), count - 1u)];
     let towards = point_on_light(light, surface.position, place);
     let cosine = dot(towards.direction, surface.normal);
-    if towards.density <= 0.0 || cosine <= 0.0 || dot(towards.direction, surface.facing) <= 0.0 {
+    let radiance = radiance_against(light, towards.direction);
+    let is_dark = towards.density <= 0.0 || all(radiance == vec3f(0.0));
+    if is_dark || cosine <= 0.0 || dot(towards.direction, surface.facing) <= 0.0 {
         return ray;
     }
     ray.origin = leave(surface, towards.direction);
@@ -213,7 +215,7 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
     }
     let density = towards.density / f32(count);
     // `light_on_the_way` could have found it as well.
-    ray.light = trust(density, cosine / PI) * surface.base_color * cosine / PI / density * light.radiance;
+    ray.light = trust(density, cosine / PI) * surface.base_color * cosine / PI / density * radiance;
     return ray;
 }
 

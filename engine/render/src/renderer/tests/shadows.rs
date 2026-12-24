@@ -1,9 +1,10 @@
 //! Lamps with something in front of them, behind them or around them.
 
 use super::floor::{Off, floor, off_on_floor};
+use super::lights::{seen, unseen};
 use super::*;
+use crate::LightForm;
 use crate::scene::known::{Spot, covers, distance_to, outline, received, spots};
-use crate::{Light, LightForm};
 
 /// How high the ceiling is.
 const HEIGHT: f64 = 2.5;
@@ -30,15 +31,6 @@ fn put_square(scene: &mut Scene, center: DVec3, side: f32, color: Vec3) {
             to_world: DAffine3::from_translation(center),
         })
         .unwrap();
-}
-
-/// A light that only shows on what it shines on.
-fn unseen(form: LightForm, radiance: Vec3) -> Light {
-    Light {
-        form,
-        radiance,
-        seen_by_camera: false,
-    }
 }
 
 /// The card counts from where the first camera was, and the farther away that is, the
@@ -141,8 +133,7 @@ fn a_lamp_in_the_ceiling_is_seen() {
             for form in lamps_in_the_ceiling() {
                 let mut scene = renderer.new_scene();
                 put_square(&mut scene, HEIGHT * DVec3::Y, 100.0, Vec3::ONE);
-                let mut light = unseen(form, Vec3::ONE);
-                let id = scene.add_light(light).unwrap();
+                let id = scene.add_light(unseen(form, Vec3::ONE)).unwrap();
                 if from_afar {
                     look_from_afar(&mut renderer, &mut scene);
                 }
@@ -152,8 +143,7 @@ fn a_lamp_in_the_ceiling_is_seen() {
                     assert_eq!(largest_error(&colors, Vec3::ZERO), 0.0, "{name}");
                 }
 
-                light.seen_by_camera = true;
-                scene.set_light(id, light).unwrap();
+                scene.set_light(id, seen(form, Vec3::ONE)).unwrap();
                 let (_, hits) = shot.draw(&mut renderer, &mut scene, 0, 1);
                 let outline = outline(&form, shot.eye, 1000);
                 for (i, hit) in hits.iter().enumerate() {
@@ -209,11 +199,7 @@ fn a_lamp_above_the_ceiling_gives_nothing() {
         for form in lamps {
             let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
             put_square(&mut scene, HEIGHT * DVec3::Y, 100.0, Vec3::ONE);
-            let light = Light {
-                seen_by_camera: true,
-                ..unseen(form, Vec3::ONE)
-            };
-            scene.add_light(light).unwrap();
+            scene.add_light(seen(form, Vec3::ONE)).unwrap();
             for shot in [&room_shot(), &up] {
                 let (colors, hits) = shot.draw(&mut renderer, &mut scene, 2, 16);
                 assert_eq!(largest_error(&colors, Vec3::ZERO), 0.0, "{form:?}");

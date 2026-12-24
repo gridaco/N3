@@ -48,6 +48,7 @@ fn lamp(at: DVec3, radiance: Vec3) -> Light {
             up: Vec3::X,
         },
         radiance,
+        beam: None,
         seen_by_camera: true,
     }
 }

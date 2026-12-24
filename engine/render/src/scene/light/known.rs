@@ -8,7 +8,7 @@ use std::f64::consts::{PI, TAU};
 
 use glam::{DVec2, DVec3, Vec3};
 
-use crate::LightForm;
+use crate::{Beam, LightForm};
 
 /// The light of radiance one that a surface at `point` receives from what it can see of
 /// the light. That is the part above the plane through the point.
@@ -209,6 +209,26 @@ fn above(outline: &[DVec3], normal: DVec3) -> Vec<DVec3> {
 fn edges(outline: &[DVec3]) -> impl Iterator<Item = (DVec3, DVec3)> {
     let next = outline.iter().cycle().skip(1);
     outline.iter().copied().zip(next.copied())
+}
+
+/// What a beam leaves of the light that travels in some direction, for red, green and blue.
+/// The formulas are written the way USD's schema has them.
+pub(crate) fn shaped(beam: &Beam, travels: DVec3) -> DVec3 {
+    let cosine = travels.normalize().dot(beam.axis.as_dvec3().normalize());
+    let off_axis = cosine.clamp(-1.0, 1.0).acos();
+    let cutoff = f64::from(beam.cone);
+    if off_axis > cutoff {
+        return DVec3::ZERO;
+    }
+    let smooth_start = cutoff * (1.0 - f64::from(beam.softness));
+    let mut smooth_step = 0.0;
+    if off_axis > smooth_start {
+        let x = (off_axis - smooth_start) / (cutoff - smooth_start);
+        smooth_step = x * x * (3.0 - 2.0 * x);
+    }
+    let focus_factor = cosine.abs().powf(beam.focus.into());
+    let focus_color = beam.focus_tint.as_dvec3().lerp(DVec3::ONE, focus_factor);
+    (1.0 - smooth_step) * focus_color
 }
 
 /// A small piece of a light's surface.

@@ -2,7 +2,7 @@ use std::f64::consts::{PI, TAU};
 
 use glam::{Vec2, dvec3, vec2, vec3};
 
-use super::known::{arriving, outline, received, solid_angle, spots};
+use super::known::{arriving, outline, received, shaped, solid_angle, spots};
 use super::*;
 use crate::gpu::testing::{ask, test_gpu};
 use crate::scene::{Key, tables::LightRow};
@@ -48,6 +48,7 @@ fn directions_to(form: LightForm, point: DVec3, side: u32) -> Vec<Answer> {
     let light = Light {
         form,
         radiance: Vec3::ONE,
+        beam: None,
         seen_by_camera: true,
     };
     light.check().unwrap();
@@ -327,9 +328,197 @@ fn what_has_no_size_is_refused() {
         let light = Light {
             form,
             radiance: Vec3::ONE,
+            beam: None,
             seen_by_camera: true,
         };
         let refusal = light.check().expect_err(why).to_string();
         assert!(refusal.contains(why), "{form:?}: {refusal}");
+    }
+}
+
+#[test]
+fn a_beam_needs_sound_numbers() {
+    let sound = Beam {
+        axis: Vec3::NEG_Y,
+        cone: PI as f32,
+        softness: 1.0,
+        focus: 0.0,
+        focus_tint: Vec3::ZERO,
+    };
+    let refusal = |beam| {
+        let light = Light {
+            form: ball(DVec3::ZERO, 1.0),
+            radiance: Vec3::ONE,
+            beam: Some(beam),
+            seen_by_camera: true,
+        };
+        light.check().err().map(|error| error.to_string())
+    };
+    assert_eq!(refusal(sound), None);
+    let cases = [
+        (
+            Beam {
+                axis: Vec3::ZERO,
+                ..sound
+            },
+            "axis",
+        ),
+        (Beam { cone: 3.2, ..sound }, "cone"),
+        (
+            Beam {
+                softness: -0.1,
+                ..sound
+            },
+            "softness",
+        ),
+        (
+            Beam {
+                focus: f32::NAN,
+                ..sound
+            },
+            "focus",
+        ),
+        (
+            Beam {
+                focus_tint: Vec3::NAN,
+                ..sound
+            },
+            "colors",
+        ),
+    ];
+    for (beam, why) in cases {
+        let refusal = refusal(beam).expect(why);
+        assert!(refusal.contains(why), "{refusal}");
+    }
+}
+
+/// Matches `Question` in the shader below.
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct Sight {
+    light: LightRow,
+    direction: Vec3,
+    padding: u32,
+}
+
+const SIGHT: &str = "
+struct Question { light: Light, direction: vec3f, padding: u32 }
+alias Answer = vec4f;
+
+fn answer(q: Question) -> Answer {
+    return vec4f(radiance_against(q.light, q.direction), 0.0);
+}
+";
+
+/// From every side, a beam is as bright as USD's formulas say.
+#[test]
+fn a_beam_follows_the_rules() {
+    let axis = vec3(2.0, -3.0, 0.5);
+    let even = Beam {
+        axis,
+        cone: PI as f32,
+        softness: 0.0,
+        focus: 0.0,
+        focus_tint: Vec3::ZERO,
+    };
+    let beams = [
+        ("no limits", even),
+        (
+            "half of all directions",
+            Beam {
+                cone: 0.5 * PI as f32,
+                ..even
+            },
+        ),
+        ("a sharp cone", Beam { cone: 0.4, ..even }),
+        (
+            "a cone with a soft edge",
+            Beam {
+                cone: 0.7,
+                softness: 0.3,
+                ..even
+            },
+        ),
+        (
+            "a cone that fades all over",
+            Beam {
+                cone: 2.5,
+                softness: 1.0,
+                ..even
+            },
+        ),
+        ("a focus", Beam { focus: 4.0, ..even }),
+        (
+            "a tight focus in color",
+            Beam {
+                focus: 60.0,
+                focus_tint: vec3(0.1, 0.7, 1.5),
+                ..even
+            },
+        ),
+        (
+            "all together",
+            Beam {
+                axis,
+                cone: 1.2,
+                softness: 0.5,
+                focus: 1.5,
+                focus_tint: vec3(0.3, 0.0, 1.0),
+            },
+        ),
+    ];
+    let (right, up) = axis.normalize().any_orthonormal_pair();
+    // Around the axis, denser close to it, and with lengths other than one.
+    let travels: Vec<Vec3> = (0..=256)
+        .flat_map(|i| (0..5).map(move |k| (i, k)))
+        .map(|(i, k)| {
+            let off = PI as f32 * (i as f32 / 256.0).powi(2);
+            let around = Vec2::from_angle(k as f32 * 1.3);
+            let aside = around.x * right + around.y * up;
+            (0.5 + k as f32) * (off.cos() * axis.normalize() + off.sin() * aside)
+        })
+        .collect();
+    let radiance = vec3(2.0, 1.0, 0.5);
+    for (name, beam) in beams {
+        let light = Light {
+            form: ball(DVec3::ZERO, 1.0),
+            radiance,
+            beam: Some(beam),
+            seen_by_camera: true,
+        };
+        let key = Key {
+            index: 0,
+            serial: 1,
+        };
+        let row = LightRow::new(key, &light, DVec3::ZERO);
+        let questions: Vec<Sight> = travels
+            .iter()
+            .map(|&direction| Sight {
+                light: row,
+                direction: -direction,
+                padding: 0,
+            })
+            .collect();
+        let sampling = include_str!("../../shaders/sampling.wgsl");
+        let shader = [RAY_SHADER, sampling, SHADER, SIGHT];
+        let answers: Vec<[f32; 4]> = ask(&test_gpu(), &shader, &[], |_| {}, &questions);
+        let mut bright = 0;
+        for (travels, [r, g, b, _]) in travels.iter().zip(answers) {
+            let travels = travels.as_dvec3();
+            let right = radiance.as_dvec3() * shaped(&beam, travels);
+            // Right at a sharp edge, rounding decides.
+            let off_axis = travels.angle_between(axis.as_dvec3());
+            if beam.softness == 0.0 && (off_axis - f64::from(beam.cone)).abs() < 1e-5 {
+                continue;
+            }
+            let off = vec3(r, g, b).as_dvec3().distance(right);
+            // A high power multiplies the rounding of single precision.
+            assert!(off < 5e-5, "{name}: {off} off at {off_axis} from the axis");
+            bright += usize::from(right.length() > 0.1);
+        }
+        assert!(
+            bright > 50,
+            "{name}: only {bright} directions say something"
+        );
     }
 }

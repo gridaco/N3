@@ -95,10 +95,14 @@ pub(super) struct LightRow {
     height: f32,
     radiance: [f32; 3],
     radius: f32,
+    axis: [f32; 3],
+    focus: f32,
+    focus_tint: [f32; 3],
+    fades_from: f32,
+    ends_at: f32,
     seen_by_camera: u32,
     index: u32,
     serial: u32,
-    padding: u32,
 }
 
 impl LightRow {
@@ -143,6 +147,13 @@ impl LightRow {
                 row.center = (-direction).normalize().into();
                 row.radius = cone_size(angle);
             }
+        }
+        if let Some(beam) = light.beam {
+            row.axis = beam.axis.normalize().into();
+            row.focus = beam.focus;
+            row.focus_tint = beam.focus_tint.into();
+            row.fades_from = beam.cone * (1.0 - beam.softness);
+            row.ends_at = beam.cone;
         }
         row
     }

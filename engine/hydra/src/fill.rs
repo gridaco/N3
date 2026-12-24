@@ -58,6 +58,7 @@ impl Scene {
                     up: light.up,
                 },
                 radiance: light.radiance,
+                beam: None,
                 seen_by_camera: light.seen_by_camera,
             });
             if let Err(reason) = added {

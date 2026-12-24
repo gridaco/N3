@@ -18,11 +18,18 @@ struct Light {
     radiance: vec3f,
     // Of a ball or a tube. Of a sun: the size of the cone it covers.
     radius: f32,
+    // Where a beam points to, or zero for light that is the same in all directions.
+    axis: vec3f,
+    focus: f32,
+    focus_tint: vec3f,
+    // Angles between the axis and the light that leaves: the beam begins to fade here,
+    fades_from: f32,
+    // and ends here.
+    ends_at: f32,
     seen_by_camera: u32,
     // The light's name, in two parts.
     index: u32,
     serial: u32,
-    padding: u32,
 }
 
 const RECTANGLE = 0u;
@@ -102,4 +109,27 @@ fn light_density(light: Light, position: vec3f, direction: vec3f, distance: f32)
             return rectangle_density(light, position, direction, distance);
         }
     }
+}
+
+// How bright a light looks to a ray that arrives on it in this direction. The rules are
+// those of USD's `ShapingAPI`.
+fn radiance_against(light: Light, direction: vec3f) -> vec3f {
+    if all(light.axis == vec3f(0.0)) {
+        return light.radiance;
+    }
+    // Light travels against the ray.
+    let along = -dot(direction, light.axis);
+    let off_axis = atan2(length(cross(direction, light.axis)), along);
+    if off_axis > light.ends_at {
+        return vec3f(0.0);
+    }
+    var radiance = light.radiance;
+    if off_axis > light.fades_from {
+        radiance *= 1.0 - smoothstep(light.fades_from, light.ends_at, off_axis);
+    }
+    if light.focus > 0.0 {
+        let share = pow(abs(along) / length(direction), light.focus);
+        radiance *= mix(light.focus_tint, vec3f(1.0), share);
+    }
+    return radiance;
 }
