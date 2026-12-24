@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use glam::{DAffine3, DVec3, Vec3};
 use n3_hydra::{Projection, Scene, Shape, Stage, Values};
+use n3_render::LightForm;
 
 fn main() -> ExitCode {
     match run() {
@@ -75,16 +76,64 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
 
     writeln!(
         out,
-        "# rectangle\tpath\tcenter\tright\tup\tradiance\tseen by camera"
+        "# a light\tpath\tits form\tradiance\tseen by camera\tbeam: axis\tcone\tsoftness\tfocus\tfocus tint"
     )?;
-    for light in &scene.rect_lights {
-        let [right, up, radiance] =
-            [light.right, light.up, light.radiance].map(|v| numbers(v.as_dvec3()));
+    for n3_hydra::Light { path, light } in &scene.lights {
+        let vector = |v: Vec3| numbers(v.as_dvec3());
+        let (kind, form) = match light.form {
+            LightForm::Rectangle { center, right, up } => (
+                "rectangle",
+                format!("{}\t{}\t{}", numbers(center), vector(right), vector(up)),
+            ),
+            LightForm::Disk { center, right, up } => {
+                // The widths of an ellipse can be named in any order and turned around, and
+                // for a round disk any two will do. All that matters is in these numbers.
+                let square = |a: DVec3| [a * a, a * DVec3::new(a.y, a.z, a.x)];
+                let [a, b] = [right, up].map(|v| square(v.as_dvec3()));
+                let faces = up.cross(right).normalize();
+                (
+                    "disk",
+                    format!(
+                        "{}\t{}\t{} {}",
+                        numbers(center),
+                        vector(faces),
+                        numbers(a[0] + b[0]),
+                        numbers(a[1] + b[1])
+                    ),
+                )
+            }
+            LightForm::Ball { center, radius } => (
+                "ball",
+                format!("{}\t{}", numbers(center), number(radius.into())),
+            ),
+            LightForm::Tube {
+                center,
+                along,
+                radius,
+            } => (
+                "tube",
+                format!(
+                    "{}\t{}\t{}",
+                    numbers(center),
+                    vector(along),
+                    number(radius.into())
+                ),
+            ),
+            LightForm::Sun { direction, angle } => (
+                "sun",
+                format!("{}\t{}", vector(direction), number(angle.into())),
+            ),
+        };
+        let beam = light.beam.map_or("-\t-\t-\t-\t-".into(), |beam| {
+            let [cone, softness, focus] =
+                [beam.cone, beam.softness, beam.focus].map(|v| number(v.into()));
+            let (axis, tint) = (vector(beam.axis), vector(beam.focus_tint));
+            format!("{axis}\t{cone}\t{softness}\t{focus}\t{tint}")
+        });
         writeln!(
             out,
-            "rectangle\t{}\t{}\t{right}\t{up}\t{radiance}\t{}",
-            light.path,
-            numbers(light.center),
+            "{kind}\t{path}\t{form}\t{}\t{}\t{beam}",
+            vector(light.radiance),
             light.seen_by_camera
         )?;
     }

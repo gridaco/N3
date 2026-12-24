@@ -166,14 +166,21 @@ class Scene:
             self.differ(path, f"{column}: we have {mine}, not {other} (off by {worst:.2g}, allowed {slack:.2g})")
 
     def compare_missing(self, ours, expected):
-        """What a thing is missing is said once for all its copies, by the name of one of them."""
+        """What a thing is missing is said once for all its copies, by the name of one of them.
+
+        Lights have a second key, for copies that are stretched out of their true form. Both
+        can be said of the same copy.
+        """
+        together = Counter()
+        for names in expected.values():
+            together += names
         for key, names in expected.items():
             (count,) = set(names.values())
             here = [name for name in names if name in ours]
             if not here:
                 self.differ(min(names), f"we do not say that {count} things about it are missing")
             for name in here:
-                if ours[name] % count:
+                if ours[name] % count and ours[name] != together[name]:
                     self.differ(name, f"we say {ours[name]} times that something is missing, not {count}")
         known = {name for names in expected.values() for name in names}
         for name in ours.keys() - known:

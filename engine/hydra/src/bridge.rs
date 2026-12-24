@@ -106,17 +106,28 @@ mod ffi {
         /// In kelvin.
         temperature: f32,
         normalize: bool,
+        /// Of a rectangle.
         width: f32,
         height: f32,
+        /// Of a sphere, disk or cylinder.
+        radius: f32,
+        /// Of a cylinder.
+        length: f32,
+        /// How wide a distant light looks, in degrees.
+        angle: f32,
+        /// From the axis to the edge, in degrees. 180 when the light has no cone.
+        cone_angle: f32,
+        cone_softness: f32,
+        focus: f32,
+        focus_tint: [f32; 3],
+        /// Like [`Values::color_space`].
+        focus_tint_space: String,
         seen_by_camera: bool,
         /// For a dome, turned before its own matrix.
         dome_matrix: [f64; 16],
         /// The rest is only read to say what is not shown.
         texture: String,
         ies_profile: String,
-        cone_angle: f32,
-        cone_softness: f32,
-        focus: f32,
         diffuse: f32,
         specular: f32,
         casts_shadows: bool,

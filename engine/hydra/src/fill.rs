@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use glam::{Vec3, Vec4};
 use n3_render as render;
 
-use crate::scene::{Camera, Missing, Projection, Scene, Shape, Values};
+use crate::scene::{Camera, Light, Missing, Projection, Scene, Shape, Values};
 
 /// What became of a [`Scene`] in the renderer.
 #[derive(Debug, Clone, Default)]
@@ -50,20 +50,10 @@ impl Scene {
                 });
             }
         }
-        for light in &self.rect_lights {
-            let added = scene.add_light(render::Light {
-                form: render::LightForm::Rectangle {
-                    center: light.center,
-                    right: light.right,
-                    up: light.up,
-                },
-                radiance: light.radiance,
-                beam: None,
-                seen_by_camera: light.seen_by_camera,
-            });
-            if let Err(reason) = added {
+        for Light { path, light } in &self.lights {
+            if let Err(reason) = scene.add_light(*light) {
                 filled.missing.push(Missing {
-                    path: light.path.clone(),
+                    path: path.clone(),
                     what: format!("The renderer refuses it: {reason}."),
                 });
             }

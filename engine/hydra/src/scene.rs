@@ -4,7 +4,8 @@
 //! Rec. 709 primaries. Places in the world have double precision, because single
 //! precision is too coarse far from the origin. Every number is finite.
 
-use glam::{DAffine3, DVec3, UVec2, Vec2, Vec3};
+use glam::{DAffine3, UVec2, Vec2, Vec3};
+use n3_render as render;
 
 use crate::copies::Name;
 
@@ -16,7 +17,7 @@ pub struct Scene {
     pub objects: Vec<Object>,
     /// The materials that objects name, as paths in the USD file.
     pub materials: Vec<String>,
-    pub rect_lights: Vec<RectLight>,
+    pub lights: Vec<Light>,
     pub dome_lights: Vec<DomeLight>,
     pub cameras: Vec<Camera>,
     /// `None` when the scene names no render settings.
@@ -93,19 +94,12 @@ pub struct Object {
     pub color: Option<Vec3>,
 }
 
-/// A flat rectangle that shines to one side.
+/// A light that has a place or a direction.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RectLight {
+pub struct Light {
     pub path: String,
-    pub center: DVec3,
-    /// From the left edge to the right one.
-    pub right: Vec3,
-    /// From the bottom edge to the top one, at a right angle to `right`. The light shines
-    /// to the side of `up.cross(right)`.
-    pub up: Vec3,
-    /// In nits, the same in all directions.
-    pub radiance: Vec3,
-    pub seen_by_camera: bool,
+    /// What the renderer gets, in meters and nits.
+    pub light: render::Light,
 }
 
 /// Light that comes evenly from everywhere around the scene.

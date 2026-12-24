@@ -127,7 +127,11 @@ impl<'a> Reader<'a> {
                     self.show(prim, shape, places);
                 }
             }
-            "rectLight" => self.rect_light(prim, &places)?,
+            "rectLight" => self.light(prim, &places, lights::Kind::Rectangle)?,
+            "diskLight" => self.light(prim, &places, lights::Kind::Disk)?,
+            "sphereLight" => self.light(prim, &places, lights::Kind::Sphere)?,
+            "cylinderLight" => self.light(prim, &places, lights::Kind::Cylinder)?,
+            "distantLight" => self.light(prim, &places, lights::Kind::Distant)?,
             "domeLight" => self.dome_light(prim, &places)?,
             "camera" => self.camera(prim, &places)?,
             "geomSubset" => self.part_of_a_mesh(prim),
@@ -306,18 +310,39 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn rect_light(&mut self, prim: &'a Prim, places: &Places) -> Result<(), cxx::Exception> {
-        let light = self.light(prim, places)?;
+    fn light(
+        &mut self,
+        prim: &'a Prim,
+        places: &Places,
+        kind: lights::Kind,
+    ) -> Result<(), cxx::Exception> {
+        let light = self.numbers_of_light(prim)?;
         let lights = each(places)
-            .map(|(path, to_world)| lights::rect(path, &light, to_world, self.meters))
+            .map(|(path, to_world)| lights::placed(path, kind, &light, to_world, self.meters))
             .collect();
         let lights = self.all_or_none(prim, lights);
-        self.scene.rect_lights.extend(lights);
+        // Copies can be stretched each in its own way, so one is named that really is.
+        let stretched = lights.iter().find_map(|(light, instead)| {
+            instead.map(|what| Missing {
+                path: light.path.clone(),
+                what: what.to_owned(),
+            })
+        });
+        self.scene.missing.extend(stretched);
+        self.scene
+            .lights
+            .extend(lights.into_iter().map(|(light, _)| light));
         Ok(())
     }
 
     fn dome_light(&mut self, prim: &'a Prim, places: &Places) -> Result<(), cxx::Exception> {
-        let light = self.light(prim, places)?;
+        let light = self.numbers_of_light(prim)?;
+        if lights::has_beam(&light) {
+            self.report(
+                prim,
+                "It is narrowed to a cone or focused, which is not shown.",
+            );
+        }
         let lights = each(places)
             .map(|(path, to_world)| lights::dome(path, &light, to_world))
             .collect();
@@ -334,15 +359,18 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn light(&mut self, prim: &'a Prim, places: &Places) -> Result<bridge::Light, cxx::Exception> {
+    /// What a light says about itself, with colors in linear Rec. 709.
+    fn numbers_of_light(&mut self, prim: &'a Prim) -> Result<bridge::Light, cxx::Exception> {
         let mut light = self.hydra.light(&prim.path)?;
-        if let Err(what) = color::make_linear(&mut light.color, &light.color_space) {
-            self.report(prim, what);
+        for (color, space) in [
+            (&mut light.color, &light.color_space),
+            (&mut light.focus_tint, &light.focus_tint_space),
+        ] {
+            if let Err(what) = color::make_linear(color, space) {
+                self.report(prim, what);
+            }
         }
-        for what in each(places)
-            .take(1)
-            .flat_map(|(_, to_world)| lights::missing(&light, to_world))
-        {
+        for what in lights::missing(&light) {
             self.report(prim, what);
         }
         Ok(light)

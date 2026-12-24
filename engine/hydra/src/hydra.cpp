@@ -190,13 +190,13 @@ VtArray<Element> Primvar(const HdSceneIndexBase &scene, rust::Str path, rust::St
     return ListOf<Element>(value, word);
 }
 
-// The light's own data leaves the color space out. Hydra also describes a light as a
+// The light's own data leaves the color spaces out. Hydra also describes a light as a
 // material, and there each input has one.
-TfToken ColorSpaceOfLight(const HdContainerDataSourceHandle &data) {
+rust::String ColorSpaceOfLight(const HdContainerDataSourceHandle &data, const TfToken &color) {
     const auto network = HdMaterialSchema::GetFromParent(data).GetMaterialNetwork();
     const auto shines = network.GetTerminals().Get(HdMaterialTerminalTokens->light);
     const TfToken node = ValueOr(shines.GetUpstreamNodePath(), TfToken());
-    return ValueOr(network.GetNodes().Get(node).GetParameters().Get(HdLightTokens->color).GetColorSpace(), TfToken());
+    return Text(ValueOr(network.GetNodes().Get(node).GetParameters().Get(color).GetColorSpace(), TfToken()).GetString());
 }
 
 // Whether a light reaches every object, and every object casts a shadow from it.
@@ -371,14 +371,17 @@ Light Scene::light(rust::Str path) const {
             throw std::runtime_error("Hydra has no light at " + std::string(path));
         }
         const auto number = [&](const TfToken &name, float otherwise) { return Named(light, name, otherwise); };
+        const auto color = [&](const TfToken &name, float otherwise) {
+            const GfVec3f value = Named(light, name, GfVec3f(otherwise));
+            return std::array{value[0], value[1], value[2]};
+        };
         const auto count = [&](const TfToken &name) { return Named(light, name, SdfPathVector()).size(); };
         const auto file = [&](const TfToken &name) {
             return Text(Named(light, name, SdfAssetPath()).GetAssetPath());
         };
         Light out{};
-        const GfVec3f color = Named(light, HdLightTokens->color, GfVec3f(1.0f));
-        out.color = {color[0], color[1], color[2]};
-        out.color_space = Text(ColorSpaceOfLight(data).GetString());
+        out.color = color(HdLightTokens->color, 1.0f);
+        out.color_space = ColorSpaceOfLight(data, HdLightTokens->color);
         out.intensity = number(HdLightTokens->intensity, 1.0f);
         out.exposure = number(HdLightTokens->exposure, 0.0f);
         out.use_temperature = Named(light, HdLightTokens->enableColorTemperature, false);
@@ -386,14 +389,20 @@ Light Scene::light(rust::Str path) const {
         out.normalize = Named(light, HdLightTokens->normalize, false);
         out.width = number(HdLightTokens->width, 1.0f);
         out.height = number(HdLightTokens->height, 1.0f);
+        out.radius = number(HdLightTokens->radius, 0.5f);
+        out.length = number(HdLightTokens->length, 1.0f);
+        out.angle = number(HdLightTokens->angle, 0.53f);
+        // USD only gives a cone to lights with a `ShapingAPI`.
+        out.cone_angle = number(HdLightTokens->shapingConeAngle, 180.0f);
+        out.cone_softness = number(HdLightTokens->shapingConeSoftness, 0.0f);
+        out.focus = number(HdLightTokens->shapingFocus, 0.0f);
+        out.focus_tint = color(HdLightTokens->shapingFocusTint, 0.0f);
+        out.focus_tint_space = ColorSpaceOfLight(data, HdLightTokens->shapingFocusTint);
         // Not a USD setting. Programs that host Hydra switch it, usdview for example.
         out.seen_by_camera = Named(light, TfToken("cameraVisibility"), true);
         out.dome_matrix = Rows(Named(light, HdLightTokens->domeOffset, GfMatrix4d(1.0)));
         out.texture = file(HdLightTokens->textureFile);
         out.ies_profile = file(HdLightTokens->shapingIesFile);
-        out.cone_angle = number(HdLightTokens->shapingConeAngle, 90.0f);
-        out.cone_softness = number(HdLightTokens->shapingConeSoftness, 0.0f);
-        out.focus = number(HdLightTokens->shapingFocus, 0.0f);
         out.diffuse = number(HdLightTokens->diffuse, 1.0f);
         out.specular = number(HdLightTokens->specular, 1.0f);
         out.casts_shadows = Named(light, HdLightTokens->shadowEnable, true);

@@ -1,9 +1,13 @@
 //! Whole scenes, read the way a program would. The numbers are worked out by hand.
 
+use std::f32::consts::PI;
+
 use glam::{DVec3, UVec2, Vec3, dvec3, vec2, vec3};
 
+use n3_render::{Beam, LightForm};
+
 use super::*;
-use crate::scene::{Object, Projection, Values};
+use crate::scene::{Light, Object, Projection, Values};
 
 /// Reads a scene that is written down in a test.
 fn read_text(name: &str, text: &str) -> Scene {
@@ -158,26 +162,22 @@ fn the_room() {
     // Two kinds of walls by color, and one box that is there twice.
     assert_eq!(scene.shapes.len(), 3);
 
-    let [light] = &scene.rect_lights[..] else {
-        panic!("{:?}", scene.rect_lights)
+    let [Light { path, light }] = &scene.lights[..] else {
+        panic!("{:?}", scene.lights)
     };
     assert_eq!(
-        (light.path.as_str(), light.seen_by_camera),
-        ("/Room/Light", true)
+        (path.as_str(), light.radiance, light.beam),
+        ("/Room/Light", Vec3::splat(16.0), None)
     );
-    assert_eq!(
-        (light.center, light.radiance),
-        (dvec3(0.0, 1.99, 0.0), Vec3::splat(16.0))
-    );
-    assert!(light.right.abs_diff_eq(vec3(0.6, 0.0, 0.0), 1e-6));
-    assert!(light.up.abs_diff_eq(vec3(0.0, 0.0, -0.6), 1e-6));
-    assert!(
-        light
-            .up
-            .cross(light.right)
-            .normalize()
-            .abs_diff_eq(Vec3::NEG_Y, 1e-6)
-    );
+    assert!(light.seen_by_camera);
+    let LightForm::Rectangle { center, right, up } = light.form else {
+        panic!("{light:?}")
+    };
+    assert_eq!(center, dvec3(0.0, 1.99, 0.0));
+    assert!(right.abs_diff_eq(vec3(0.6, 0.0, 0.0), 1e-6));
+    assert!(up.abs_diff_eq(vec3(0.0, 0.0, -0.6), 1e-6));
+    let shines_to = up.cross(right).normalize();
+    assert!(shines_to.abs_diff_eq(Vec3::NEG_Y, 1e-6));
     assert_eq!(scene.dome_lights, []);
 
     let [camera] = &scene.cameras[..] else {
@@ -207,6 +207,141 @@ fn the_room() {
         ("/Render/Settings", Some(0))
     );
     assert_eq!(settings.picture, UVec2::new(960, 540));
+}
+
+/// Every kind of light with nothing but its name, and then one with everything.
+#[test]
+fn lights_have_the_sizes_and_beams_that_usd_says() {
+    let scene = read_text(
+        "lights",
+        r#"(
+            metersPerUnit = 1
+        )
+        def DiskLight "Disk"
+        {
+        }
+        def DistantLight "Distant"
+        {
+        }
+        def RectLight "Rectangle"
+        {
+        }
+        def SphereLight "Sphere"
+        {
+        }
+        def CylinderLight "Tube"
+        {
+        }
+        def CylinderLight "Usual" (
+            prepend apiSchemas = ["ShapingAPI"]
+        )
+        {
+        }
+        def SphereLight "Vast" (
+            prepend apiSchemas = ["ShapingAPI"]
+        )
+        {
+            color3f inputs:color = (1, 0.5, 0.25) (
+                colorSpace = "srgb_rec709_scene"
+            )
+            float inputs:exposure = 1
+            float inputs:intensity = 3
+            float inputs:radius = 2
+            float inputs:shaping:cone:angle = 60
+            float inputs:shaping:cone:softness = 0.25
+            float inputs:shaping:focus = 4
+            color3f inputs:shaping:focusTint = (0, 0.5, 1) (
+                colorSpace = "srgb_rec709_scene"
+            )
+        }"#,
+    );
+    assert_eq!(scene.missing, []);
+    let center = DVec3::ZERO;
+    let sharp = Beam {
+        axis: Vec3::NEG_Z,
+        cone: PI / 2.0,
+        softness: 0.0,
+        focus: 0.0,
+        focus_tint: Vec3::ZERO,
+    };
+    let along = Vec3::X;
+    let expected = [
+        (
+            "/Disk",
+            LightForm::Disk {
+                center,
+                right: Vec3::X,
+                up: Vec3::Y,
+            },
+            None,
+        ),
+        (
+            "/Distant",
+            LightForm::Sun {
+                direction: Vec3::NEG_Z,
+                angle: 0.53f32.to_radians(),
+            },
+            None,
+        ),
+        (
+            "/Rectangle",
+            LightForm::Rectangle {
+                center,
+                right: Vec3::X,
+                up: Vec3::Y,
+            },
+            None,
+        ),
+        (
+            "/Sphere",
+            LightForm::Ball {
+                center,
+                radius: 0.5,
+            },
+            None,
+        ),
+        (
+            "/Tube",
+            LightForm::Tube {
+                center,
+                along,
+                radius: 0.5,
+            },
+            None,
+        ),
+        // Nobody named an angle, and then a `ShapingAPI` keeps the light in front.
+        (
+            "/Usual",
+            LightForm::Tube {
+                center,
+                along,
+                radius: 0.5,
+            },
+            Some(sharp),
+        ),
+    ];
+    let (vast, rest) = scene.lights.split_last().unwrap();
+    assert_eq!(rest.len(), expected.len());
+    for (Light { path, light }, (name, form, beam)) in rest.iter().zip(expected) {
+        assert_eq!((path.as_str(), light.form, light.beam), (name, form, beam));
+        // USD makes distant lights as bright as the sun when nobody says anything.
+        let brightness = if name == "/Distant" { 50_000.0 } else { 1.0 };
+        assert_eq!(light.radiance, Vec3::splat(brightness), "{name}");
+        assert!(light.seen_by_camera);
+    }
+
+    assert_eq!(vast.path, "/Vast");
+    // The curve of sRGB for a half and a quarter.
+    let (half, quarter) = (0.214_041_14, 0.050_876_09);
+    let near = |a: Vec3, b| assert!(a.abs_diff_eq(b, 1e-5), "{a} instead of {b}");
+    near(vast.light.radiance / 6.0, vec3(1.0, half, quarter));
+    let beam = vast.light.beam.unwrap();
+    near(beam.focus_tint, vec3(0.0, half, 1.0));
+    assert_eq!(
+        (beam.axis, beam.softness, beam.focus),
+        (Vec3::NEG_Z, 0.25, 4.0)
+    );
+    assert!((beam.cone - PI / 3.0).abs() < 1e-6);
 }
 
 #[test]
@@ -378,7 +513,7 @@ fn only_what_is_visible_and_meant_for_pictures_is_read() {
 fn what_is_not_shown_is_listed() {
     let scene = read_text(
         "missing",
-        r#"def SphereLight "Bulb"
+        r#"def PluginLight "Bulb"
         {
         }
         def Mesh "Stone" (
@@ -428,7 +563,7 @@ fn what_is_not_shown_is_listed() {
         "{broken:?}"
     );
     let expected = [
-        ("/Bulb", "It is a `sphereLight`, which is not shown yet."),
+        ("/Bulb", "It is a `pluginLight`, which is not shown yet."),
         (
             "/Gray",
             "It is a material, which is not shown yet. Shapes have their own color instead.",
@@ -639,6 +774,12 @@ fn what_is_not_a_number_is_named() {
         {
             float inputs:intensity = inf
         }
+        def SphereLight "Spot" (
+            prepend apiSchemas = ["ShapingAPI"]
+        )
+        {
+            float inputs:shaping:focus = nan
+        }
         def DomeLight "Dome"
         {
             float inputs:exposure = nan
@@ -660,7 +801,7 @@ fn what_is_not_a_number_is_named() {
         ),
         (
             "/Dome",
-            "Its brightness or size is not a number. It is left out.",
+            "Its brightness, size or beam is not a number. It is left out.",
         ),
         (
             "/Place",
@@ -672,9 +813,13 @@ fn what_is_not_a_number_is_named() {
         ),
         (
             "/Rectangle",
-            "Its brightness or size is not a number. It is left out.",
+            "Its brightness, size or beam is not a number. It is left out.",
         ),
         ("/Size", "One of its sizes is not a length. It is left out."),
+        (
+            "/Spot",
+            "Its brightness, size or beam is not a number. It is left out.",
+        ),
     ];
     assert_eq!(
         missing(&scene),

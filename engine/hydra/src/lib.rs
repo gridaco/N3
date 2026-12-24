@@ -30,6 +30,6 @@ mod units;
 
 pub use fill::Filled;
 pub use scene::{
-    Camera, DomeLight, Missing, Object, Projection, RectLight, Scene, Settings, Shape, Values,
+    Camera, DomeLight, Light, Missing, Object, Projection, Scene, Settings, Shape, Values,
 };
 pub use stage::{Error, Stage};

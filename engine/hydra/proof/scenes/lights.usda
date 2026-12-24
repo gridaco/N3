@@ -43,6 +43,45 @@ class Xform "Lamp"
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
+    def DiskLight "Disk"
+    {
+        bool inputs:normalize = 1
+        float inputs:radius = 0.75
+        double3 xformOp:translate = (0, 1, 5)
+        float xformOp:rotateZ = 30
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+    }
+
+    def SphereLight "Ball" (
+        prepend apiSchemas = ["ShapingAPI"]
+    )
+    {
+        color3f inputs:color = (0.5, 1, 0.25)
+        bool inputs:normalize = 1
+        float inputs:radius = 0.25
+        float inputs:shaping:cone:angle = 35
+        float inputs:shaping:cone:softness = 0.75
+        float inputs:shaping:focus = 6
+        color3f inputs:shaping:focusTint = (0.25, 0.5, 1) (
+            colorSpace = "srgb_rec709_scene"
+        )
+    }
+
+    def CylinderLight "Tube"
+    {
+        float inputs:length = 3
+        bool inputs:normalize = 1
+        float inputs:radius = 0.125
+    }
+
+    def DistantLight "Sun" (
+        prepend apiSchemas = ["ShapingAPI"]
+    )
+    {
+        float inputs:angle = 10
+        bool inputs:normalize = 1
+    }
+
     def Camera "Camera"
     {
         float focalLength = 35
@@ -59,11 +98,11 @@ class Xform "Lamp"
 
 def PointInstancer "Points"
 {
-    rel prototypes = [</Points/Rectangle>, </Points/Dome>, </Points/Sphere>]
-    int[] protoIndices = [0, 1, 0, 2]
-    point3f[] positions = [(0, 0, 0), (5, 0, 0), (0, 5, 0), (0, 0, 1)]
-    quath[] orientations = [(1, 0, 0, 0), (0.7071, 0.7071, 0, 0), (0.7071, 0, 0.7071, 0), (1, 0, 0, 0)]
-    float3[] scales = [(1, 1, 1), (2, 2, 2), (3, 1, 1), (1, 1, 1)]
+    rel prototypes = [</Points/Rectangle>, </Points/Dome>, </Points/Sphere>, </Points/Tube>]
+    int[] protoIndices = [0, 1, 0, 2, 3, 2, 3]
+    point3f[] positions = [(0, 0, 0), (5, 0, 0), (0, 5, 0), (0, 0, 1), (0, 0, 2), (0, 0, 3), (0, 0, 4)]
+    quath[] orientations = [(1, 0, 0, 0), (0.7071, 0.7071, 0, 0), (0.7071, 0, 0.7071, 0), (1, 0, 0, 0), (1, 0, 0, 0), (0, 1, 0, 0), (1, 0, 0, 0)]
+    float3[] scales = [(1, 1, 1), (2, 2, 2), (3, 1, 1), (1, 1, 1), (1, 2, 2), (3, 1, 1), (2, 1, 3)]
 
     def RectLight "Rectangle"
     {
@@ -80,6 +119,64 @@ def PointInstancer "Points"
     def SphereLight "Sphere"
     {
     }
+
+    def CylinderLight "Tube"
+    {
+    }
+}
+
+# Lights without a size.
+def "Sizeless"
+{
+    def SphereLight "Point"
+    {
+        bool inputs:normalize = 1
+        float inputs:radius = 0
+        bool treatAsPoint = 1
+    }
+
+    def SphereLight "Dark"
+    {
+        float inputs:radius = 0
+    }
+
+    def CylinderLight "Line"
+    {
+        bool inputs:normalize = 1
+        float inputs:radius = 0
+        bool treatAsLine = 1
+    }
+
+    def DistantLight "Parallel"
+    {
+        float inputs:angle = 0
+    }
+}
+
+# Distant lights take their brightness from a rule of their own, which changes at half the sky.
+def "Skies"
+{
+    def DistantLight "Usual"
+    {
+    }
+
+    def DistantLight "Narrow"
+    {
+        float inputs:angle = 0.5
+        bool inputs:normalize = 1
+    }
+
+    def DistantLight "Wide"
+    {
+        float inputs:angle = 300
+        bool inputs:normalize = 1
+    }
+}
+
+def DomeLight "NarrowDome" (
+    prepend apiSchemas = ["ShapingAPI"]
+)
+{
 }
 
 # Which way is up on a dome: always Y, what the file says, or what the light says.

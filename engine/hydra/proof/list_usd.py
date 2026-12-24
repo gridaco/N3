@@ -307,7 +307,8 @@ class Reader:
             return otherwise if found is None else found
 
         kind = prim.GetTypeName()
-        if kind not in ("RectLight", "DomeLight", "DomeLight_1"):
+        is_dome = kind in ("DomeLight", "DomeLight_1")
+        if not is_dome and kind not in LIGHTS:
             return self.missing(prim, group, kind)
         light = UsdLux.LightAPI(prim)
         color = np.array([light.GetColorAttr().Get(self.time)], "f4")
@@ -316,12 +317,20 @@ class Reader:
         if value("inputs:enableColorTemperature", False):
             radiance = radiance * np.array(UsdLux.BlackbodyTemperatureAsRgb(value("inputs:colorTemperature", 6500.0)))
 
+        # Only a light with a ShapingAPI has a cone. It is 90 degrees wide when nobody says anything.
+        cone = np.clip(value("inputs:shaping:cone:angle", 180.0), 0, 180)
+        softness = np.clip(value("inputs:shaping:cone:softness", 0.0), 0, 1)
+        focus = max(value("inputs:shaping:focus", 0.0), 0.0)
+        beam = None
+        if cone < 180 or softness > 0 or focus > 0:
+            tint = prim.GetAttribute("inputs:shaping:focusTint")
+            tint = self.converted(np.array([tint.Get(self.time)], "f4"), tint)[0] if tint else (0, 0, 0)
+            beam = number(np.radians(cone)), number(softness), number(focus), numbers(tint)
+
         asks_for = {
             "a picture": bool(getattr(value("inputs:texture:file", None), "path", "")),
             "a light profile": bool(getattr(value("inputs:shaping:ies:file", None), "path", "")),
-            "a cone": value("inputs:shaping:cone:angle", 90.0) < 90
-            or value("inputs:shaping:cone:softness", 0.0) > 0
-            or value("inputs:shaping:focus", 0.0) != 0,
+            "a cone": is_dome and beam is not None,
             "other reflections": value("inputs:diffuse", 1.0) != 1 or value("inputs:specular", 1.0) != 1,
             "no shadows": not value("inputs:shadow:enable", True),
             "other shadows": any(value("inputs:shadow:color", (0, 0, 0))) or value("inputs:shadow:distance", -1.0) >= 0,
@@ -329,29 +338,37 @@ class Reader:
                 self.is_for_all(light.GetLightLinkCollectionAPI()) and self.is_for_all(light.GetShadowLinkCollectionAPI())
             ),
             "filters": bool(light.GetFiltersRel().GetForwardedTargets()),
-            "portals": kind != "RectLight" and bool(prim.GetRelationship("portals").GetForwardedTargets()),
+            "portals": is_dome and bool(prim.GetRelationship("portals").GetForwardedTargets()),
         }
         for what in (what for what, asked in asks_for.items() if asked):
             self.missing(prim, group, what)
 
-        for name, place in zip(group.names, self.place(prim, group)):
-            name += group.inside(prim.GetPath())
-            if kind == "RectLight":
-                right, up, back = place[:3, :3]
-                right, up = right * value("inputs:width", 1.0), up * value("inputs:height", 1.0)
-                if np.linalg.det(place[:3, :3]) < 0:
-                    right = -right  # the same rectangle, described so that it still shines along its -Z
-                one = radiance
-                if value("inputs:normalize", False):
-                    one = radiance / (np.linalg.norm(np.cross(right, up)) / self.meters**2)
-                self.line("rectangle", name, numbers(place[3, :3]), numbers(right), numbers(up), numbers(one), "true")
-            else:
+        names = [name + group.inside(prim.GetPath()) for name in group.names]
+        for name, place in zip(names, self.place(prim, group)):
+            if is_dome:
                 turn = place[:3, :3]
                 pole = value("poleAxis", "scene") if kind == "DomeLight_1" else "Y"
                 if pole == "Z" or (pole == "scene" and UsdGeom.GetStageUpAxis(self.stage) == UsdGeom.Tokens.z):
                     turn = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]]) @ turn  # brings the picture's top, +Y, to +Z
-                right, top = (axis / np.linalg.norm(axis) for axis in turn[:2])
-                self.line("dome", name, numbers(right), numbers(top), numbers(radiance), "true")
+                self.line("dome", name, numbers(unit(turn[0])), numbers(unit(turn[1])), numbers(radiance), "true")
+                continue
+
+            form, *sizes = LIGHTS[kind]
+            sizes = [value(f"inputs:{size}", None) for size in sizes]
+            normalize = value("inputs:normalize", False)
+            if not all(sizes) and not normalize and kind != "DistantLight":
+                self.missing(prim, group, "a light without a size")
+                continue
+            word, size, as_it_is, *columns = form(place, *sizes)
+            if not as_it_is:
+                # Copies can be stretched each in its own way, so this has a key of its own.
+                self.line("missing", f"{self.name(prim, group)[0]} (form)", name, "its true form")
+            one = radiance
+            if normalize or not all(sizes):
+                one = radiance / (size if kind == "DistantLight" else size / self.meters**2)
+            seen = str(all(sizes)).lower()  # a size of ours is for nobody to see
+            aim = (numbers(-unit(place[2, :3])), *beam) if beam else "-" * 5
+            self.line(word, name, *(numbers(np.atleast_1d(column)) for column in columns), numbers(one), seen, *aim)
         return None
 
     def is_for_all(self, collection):
@@ -531,6 +548,81 @@ def capsule(bottom, top, height, axis):
 
 def length(directions):
     return np.linalg.norm(directions, axis=1)
+
+
+# ------------------------------------------------------------------------------------ lights
+#
+# Each gives its word in the list, what `normalize` divides by, whether it can be shown as it
+# is, and its columns. Places turn row vectors, so the rows of one are where the axes go.
+
+TINY = 1e-5  # meters or radians, for lights that have no size but give light all the same
+
+
+def rectangle_light(place, width, height):
+    right, up = edge(place[0, :3], width), edge(place[1, :3], height)
+    if np.linalg.det(place[:3, :3]) < 0:
+        right = -right  # the same rectangle, described so that it still shines along its -Z
+    area = np.linalg.norm(np.cross(right, up))
+    return "rectangle", area, is_square(right, up), place[3, :3], right, up - up @ unit(right) * unit(right)
+
+
+def disk_light(place, radius):
+    a, b = 2 * edge(place[0, :3], radius), 2 * edge(place[1, :3], radius)
+    faces = unit(np.cross(a, b))
+    if faces @ place[2, :3] > 0:
+        faces = -faces
+    # Which two widths are named does not matter as long as these sums are the same.
+    widths = [*(a * a + b * b), *(a * np.roll(a, -1) + b * np.roll(b, -1))]
+    return "disk", np.pi / 4 * np.linalg.norm(np.cross(a, b)), True, place[3, :3], faces, widths
+
+
+def sphere_light(place, radius):
+    x, y, z = (edge(axis, radius) for axis in place[:3, :3])
+    round_all_over = all(is_square(a, b) and is_even(a, b) for a, b in ((x, y), (y, z), (z, x)))
+    squares = length(np.array([np.cross(x, y), np.cross(y, z), np.cross(z, x)]))
+    square = np.mean(squares**1.6) ** (1 / 1.6)  # the usual formula for the surface of an egg
+    return "ball", 4 * np.pi * square, round_all_over, place[3, :3], np.sqrt(square)
+
+
+def cylinder_light(place, long, radius):
+    along, y, z = edge(place[0, :3], long), edge(place[1, :3], radius), edge(place[2, :3], radius)
+    round_ends = is_even(y, z) and is_square(y, z) and is_square(along, y) and is_square(along, z)
+    # Seen along the tube its ends are ellipses. The way around one, in many small steps.
+    y, z = (axis - axis @ unit(along) * unit(along) for axis in (y, z))
+    turns = np.arange(1000)[:, None] / 1000 * 2 * np.pi
+    around = 2 * np.pi * length(z * np.cos(turns) - y * np.sin(turns)).mean()
+    return "tube", around * np.linalg.norm(along), round_ends, place[3, :3], along, around / (2 * np.pi)
+
+
+def distant_light(place, angle):
+    half = np.radians(min(angle, 360)) / 2 if angle else TINY / 2
+    size = np.pi * (np.sin(half) ** 2 if half <= np.pi / 2 else 2 - np.sin(half) ** 2)
+    return "sun", size, True, -unit(place[2, :3]), 2 * half
+
+
+LIGHTS = {
+    "RectLight": (rectangle_light, "width", "height"),
+    "DiskLight": (disk_light, "radius"),
+    "SphereLight": (sphere_light, "radius"),
+    "CylinderLight": (cylinder_light, "length", "radius"),
+    "DistantLight": (distant_light, "angle"),
+}
+
+
+def edge(axis, size):
+    return axis * size if size else unit(axis) * TINY
+
+
+def unit(vector):
+    return vector / np.linalg.norm(vector)
+
+
+def is_square(a, b):
+    return abs(unit(a) @ unit(b)) < 1e-5
+
+
+def is_even(a, b):
+    return abs(np.linalg.norm(a) / np.linalg.norm(b) - 1) < 1e-5
 
 
 # -------------------------------------------------------------------------------------- text
