@@ -1,34 +1,53 @@
-//! Reads a Hydra scene and hands it to the renderer.
+//! Reads a Hydra scene, hands it to the renderer and keeps it up to date.
 //!
-//! Hydra is the part of OpenUSD that tells renderers what there is to draw. This crate
-//! asks it for a USD file and answers with plain data in meters, right-handed, with Y up.
-//! [`Scene::fill`] puts that into a scene of the renderer. What gets lost on the way is
-//! listed, with the reason.
+//! Hydra is the part of OpenUSD that tells renderers what there is to draw, and what has
+//! changed. This crate asks it for a USD file. A [`Follower`] keeps a scene of the renderer
+//! the same as the file, and only touches what is different. [`Stage::read`] gives
+//! everything once, as plain data. Both are in meters, right-handed, with Y up, and list
+//! what gets lost on the way, with the reason.
 //!
 //! ```no_run
-//! let scene = n3_hydra::Stage::open("room.usda")?.read()?;
-//! for (index, object) in scene.objects.iter().enumerate() {
-//!     let triangles = scene.shapes[object.shape as usize].triangles.len();
-//!     println!("{}: {triangles} triangles", scene.object_path(index));
-//! }
-//! # Ok::<(), n3_hydra::Error>(())
+//! # fn show(renderer: &n3_render::Renderer) -> Result<(), Box<dyn std::error::Error>> {
+//! let stage = n3_hydra::Stage::open("room.usda")?;
+//! let mut scene = renderer.new_scene()?;
+//! let mut follower = n3_hydra::Follower::new(stage);
+//! follower.update(&mut scene)?;
+//!
+//! // Later, one box moves. Everything else in the scene stays as it is.
+//! let mut place = follower.stage().place_of("/Room/TallBox")?;
+//! place.translation.x += 0.5;
+//! follower.stage().place("/Room/TallBox", place)?;
+//! follower.update(&mut scene)?;
+//! # Ok(())
+//! # }
 //! ```
 
 mod bridge;
 mod cameras;
 mod color;
 mod copies;
+mod difference;
 mod fill;
+mod follow;
+mod follower;
+mod lamps;
 mod lights;
 mod mesh;
+mod name;
 mod polygon;
 mod read;
 mod scene;
+mod shared;
 mod solids;
 mod stage;
+mod surfaces;
+mod target;
+#[cfg(test)]
+mod testing;
+mod things;
 mod units;
 
-pub use fill::Filled;
+pub use follower::Follower;
 pub use scene::{
     Camera, DomeLight, Light, Missing, Object, Projection, Scene, Settings, Shape, Values,
 };

@@ -1,11 +1,18 @@
-// What this crate asks of OpenUSD. The answers are described in bridge.rs.
+// What this crate asks of a Hydra scene, wherever it comes from. The answers are described
+// in bridge.rs.
 #pragma once
 
 #include <memory>
+#include <vector>
 
+#include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/quatf.h>
+#include <pxr/base/gf/quath.h>
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/base/vt/array.h>
+#include <pxr/base/vt/value.h>
+#include <pxr/imaging/hd/dataSource.h>
 #include <pxr/imaging/hd/sceneIndex.h>
-#include <pxr/usd/usd/stage.h>
-#include <pxr/usdImaging/usdImaging/sceneIndex.h>
 
 #include "rust/cxx.h"
 
@@ -13,45 +20,88 @@ namespace n3::hydra {
 
 // Written by cxx from bridge.rs.
 struct Camera;
-struct Copies;
 struct Light;
 struct Mesh;
 struct Prim;
-struct Problem;
+struct Prototype;
 struct RenderSettings;
 struct Solid;
+struct Topology;
 struct Values;
 
-class Scene {
+class Watch;
+
+// Some of the primvars of a thing.
+class Primvars {
   public:
-    explicit Scene(const pxr::UsdStageRefPtr &stage);
+    explicit Primvars(const pxr::HdContainerDataSourceHandle &thing);
 
-    double meters_per_unit() const;
-    rust::String up_axis() const;
-    rust::Vec<Problem> problems() const;
+    bool same(const Primvars &other, rust::Str name) const;
+    Values triples(rust::Str name) const;
+    Values singles(rust::Str name) const;
 
-    void show_frame(double frame) const;
+  private:
+    struct Primvar {
+        pxr::TfToken name;
+        // As the file has it. With indices, these say which value each place gets.
+        pxr::VtValue value;
+        pxr::VtIntArray indices;
+        // Works out one value for each place.
+        pxr::HdSampledDataSourceHandle spread_out;
+        pxr::TfToken spread;
+        pxr::TfToken color_space;
+    };
 
-    rust::Vec<Prim> prims() const;
+    const Primvar &named(rust::Str name) const;
+    template <class Element> pxr::VtArray<Element> list(const Primvar &primvar) const;
 
+    std::vector<Primvar> all_;
+};
+
+// The lists that place the copies of an instancer.
+class Steps {
+  public:
+    explicit Steps(const pxr::HdContainerDataSourceHandle &instancer);
+
+    rust::Slice<const float> translations() const;
+    rust::Slice<const float> scales() const;
+    rust::Slice<const double> matrices() const;
+    size_t turns() const;
+    std::array<float, 4> turn(size_t place) const;
+    rust::Slice<const uint8_t> turns_as_bytes() const;
+
+  private:
+    pxr::VtVec3fArray translations_;
+    pxr::VtVec3fArray scales_;
+    pxr::VtMatrix4dArray matrices_;
+    // At most one of the two has something.
+    pxr::VtQuathArray half_turns_;
+    pxr::VtQuatfArray float_turns_;
+};
+
+class Hydra {
+  public:
+    explicit Hydra(const pxr::HdSceneIndexBaseRefPtr &scene) : scene_(scene) {}
+
+    std::unique_ptr<Watch> watch() const;
+
+    Prim prim(rust::Str path) const;
     Mesh mesh(rust::Str path) const;
     Solid solid(rust::Str path) const;
-    Values triples(rust::Str path, rust::Str name) const;
-    Values singles(rust::Str path, rust::Str name) const;
-    Copies copies(rust::Str instancer) const;
-    rust::Vec<int32_t> copies_of(rust::Str instancer, rust::Str prototype) const;
+    std::unique_ptr<Primvars> primvars(rust::Str path) const;
+    Topology topology(rust::Str instancer) const;
+    rust::Vec<bool> shown(rust::Str instancer) const;
+    std::unique_ptr<Steps> steps(rust::Str instancer) const;
     Light light(rust::Str path) const;
     Camera camera(rust::Str path) const;
     RenderSettings render_settings() const;
 
   private:
-    pxr::UsdStageRefPtr stage_;
-    pxr::UsdImagingSceneIndexRefPtr hydra_;
+    pxr::HdSceneIndexBaseRefPtr scene_;
 };
-
-std::unique_ptr<Scene> open(rust::Str path);
 
 std::array<float, 3> color_of_temperature(float kelvin);
 bool make_linear_rec709(rust::Slice<float> colors, rust::Str from);
+std::array<uint64_t, 2> fingerprint(rust::Slice<const uint8_t> bytes, std::array<uint64_t, 2> before);
 
 } // namespace n3::hydra

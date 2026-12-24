@@ -1,72 +1,89 @@
-//! Puts what was read into a scene of the renderer.
-
-use std::collections::HashMap;
+//! A scene of the renderer as a target, and cameras in the renderer's words.
 
 use glam::{Vec3, Vec4};
 use n3_render as render;
 
-use crate::scene::{Camera, Light, Missing, Projection, Scene, Shape, Values};
+use crate::scene::{Camera, Projection, Shape, Values};
+use crate::target::{Placed, Target};
 
-/// What became of a [`Scene`] in the renderer.
-#[derive(Debug, Clone, Default)]
-pub struct Filled {
-    /// The renderer's name for each of [`Scene::objects`]. The ones it refused have none.
-    pub objects: Vec<Option<render::ObjectId>>,
-    /// What the renderer does not show, or not as the scene has it. [`Scene::missing`]
-    /// does not have these.
-    pub missing: Vec<Missing>,
+impl Target for render::Scene {
+    type Shape = render::ShapeId;
+    type Material = render::MaterialId;
+    type Object = render::ObjectId;
+    type Light = render::LightId;
+
+    fn add_shape(&mut self, shape: Shape) -> Result<render::ShapeId, render::Error> {
+        with_borrowed(&shape, |shape| self.add_shape(shape))
+    }
+
+    fn set_shape(&mut self, id: render::ShapeId, shape: Shape) -> Result<(), render::Error> {
+        with_borrowed(&shape, |shape| self.set_shape(id, shape))
+    }
+
+    fn remove_shape(&mut self, id: render::ShapeId) -> Result<(), render::Error> {
+        Ok(self.remove_shape(id)?)
+    }
+
+    fn add_material(&mut self, color: Option<Vec3>) -> Result<render::MaterialId, render::Error> {
+        self.add_material(matte(color))
+    }
+
+    fn set_material(
+        &mut self,
+        id: render::MaterialId,
+        color: Option<Vec3>,
+    ) -> Result<(), render::Error> {
+        self.set_material(id, matte(color))
+    }
+
+    fn remove_material(&mut self, id: render::MaterialId) -> Result<(), render::Error> {
+        Ok(self.remove_material(id)?)
+    }
+
+    fn add_object(&mut self, object: Placed<Self>) -> Result<render::ObjectId, render::Error> {
+        Ok(self.add_object(object.into())?)
+    }
+
+    fn set_object(
+        &mut self,
+        id: render::ObjectId,
+        object: Placed<Self>,
+    ) -> Result<(), render::Error> {
+        Ok(self.set_object(id, object.into())?)
+    }
+
+    fn remove_object(&mut self, id: render::ObjectId) -> Result<(), render::Error> {
+        Ok(self.remove_object(id)?)
+    }
+
+    fn add_light(&mut self, light: render::Light) -> Result<render::LightId, render::Error> {
+        Ok(self.add_light(light)?)
+    }
+
+    fn set_light(
+        &mut self,
+        id: render::LightId,
+        light: render::Light,
+    ) -> Result<(), render::Error> {
+        Ok(self.set_light(id, light)?)
+    }
+
+    fn remove_light(&mut self, id: render::LightId) -> Result<(), render::Error> {
+        Ok(self.remove_light(id)?)
+    }
+
+    fn set_sky(&mut self, light: Vec3, backdrop: Vec3) -> Result<(), render::Error> {
+        Ok(self.set_sky(render::Sky { light, backdrop })?)
+    }
 }
 
-impl Scene {
-    /// Adds everything to a scene of the renderer. What it refuses is listed and does not
-    /// stop the rest. An error means that nothing more can be added at all.
-    pub fn fill(&self, scene: &mut render::Scene) -> Result<Filled, render::Error> {
-        let mut filled = Filled::default();
-        let mut shapes = Vec::with_capacity(self.shapes.len());
-        for shape in &self.shapes {
-            // A refused shape is reported once for each object that has it.
-            shapes.push(match add_shape(shape, scene) {
-                Ok(id) => Ok(id),
-                Err(render::Error::Scene(reason)) => Err(reason),
-                Err(error) => return Err(error),
-            });
+impl From<Placed<render::Scene>> for render::Object {
+    fn from(object: Placed<render::Scene>) -> Self {
+        Self {
+            shape: object.shape,
+            material: object.material,
+            to_world: object.to_world,
         }
-        // Objects of one color share a material.
-        let mut materials = Materials::default();
-        for (index, object) in self.objects.iter().enumerate() {
-            let material = materials.of_color(object.color, scene)?;
-            let placed = shapes[object.shape as usize].clone().and_then(|shape| {
-                scene.add_object(render::Object {
-                    shape,
-                    material,
-                    to_world: object.to_world,
-                })
-            });
-            filled.objects.push(placed.as_ref().ok().copied());
-            if let Err(reason) = placed {
-                filled.missing.push(Missing {
-                    path: self.object_path(index),
-                    what: format!("The renderer refuses it: {reason}."),
-                });
-            }
-        }
-        for Light { path, light } in &self.lights {
-            if let Err(reason) = scene.add_light(*light) {
-                filled.missing.push(Missing {
-                    path: path.clone(),
-                    what: format!("The renderer refuses it: {reason}."),
-                });
-            }
-        }
-        let domes = self.dome_lights.iter();
-        scene.set_sky(render::Sky {
-            light: domes.clone().map(|dome| dome.radiance).sum(),
-            backdrop: domes
-                .filter(|dome| dome.seen_by_camera)
-                .map(|dome| dome.radiance)
-                .sum(),
-        })?;
-        Ok(filled)
     }
 }
 
@@ -87,43 +104,29 @@ impl Camera {
     }
 }
 
-/// The materials so far, one for each color. Without a color, it is the shape's own.
-#[derive(Default)]
-struct Materials(HashMap<Option<[u32; 3]>, render::MaterialId>);
-
-impl Materials {
-    fn of_color(
-        &mut self,
-        color: Option<Vec3>,
-        scene: &mut render::Scene,
-    ) -> Result<render::MaterialId, render::Error> {
-        let key = color.map(|color| color.to_array().map(f32::to_bits));
-        if let Some(known) = self.0.get(&key) {
-            return Ok(*known);
-        }
-        let mut material = render::Material::matte(color.unwrap_or(Vec3::ONE));
-        if color.is_none() {
-            let own = material.network.add(render::Step::Named {
-                name: DISPLAY_COLOR.into(),
-                otherwise: Vec4::ONE,
-            });
-            material.network.set(render::Setting::BaseColor, own);
-        }
-        let material = scene.add_material(material)?;
-        self.0.insert(key, material);
-        Ok(material)
+/// Without a color, it is the shape's own.
+fn matte(color: Option<Vec3>) -> render::Material {
+    let mut material = render::Material::matte(color.unwrap_or(Vec3::ONE));
+    if color.is_none() {
+        let own = material.network.add(render::Step::Named {
+            name: DISPLAY_COLOR.into(),
+            otherwise: Vec4::ONE,
+        });
+        material.network.set(render::Setting::BaseColor, own);
     }
+    material
 }
 
 /// What the color of a shape is called.
 const DISPLAY_COLOR: &str = "displayColor";
 
-fn add_shape(shape: &Shape, scene: &mut render::Scene) -> Result<render::ShapeId, render::Error> {
+/// Calls `take` with a shape in the renderer's words.
+fn with_borrowed<Taken>(shape: &Shape, take: impl FnOnce(&render::Shape) -> Taken) -> Taken {
     let color = shape.colors.as_ref().map(|colors| {
         let colors = render::NamedValues::Three(borrowed_values(colors));
         (DISPLAY_COLOR, colors)
     });
-    scene.add_shape(&render::Shape {
+    take(&render::Shape {
         points: &shape.points,
         triangles: &shape.triangles,
         normals: shape.normals.as_ref().map(borrowed_values),

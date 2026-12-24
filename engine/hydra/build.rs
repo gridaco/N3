@@ -6,8 +6,13 @@ const OPENUSD: &str = "../../.cache/engine/openusd/26.11.1";
 
 fn main() {
     println!("cargo::rerun-if-changed=src/bridge.rs");
-    println!("cargo::rerun-if-changed=src/hydra.cpp");
-    println!("cargo::rerun-if-changed=src/hydra.h");
+    for header in ["ask.h", "hydra.h", "stage.h", "watch.h"] {
+        println!("cargo::rerun-if-changed=src/{header}");
+    }
+    let sources = ["src/hydra.cpp", "src/stage.cpp", "src/watch.cpp"];
+    for source in sources {
+        println!("cargo::rerun-if-changed={source}");
+    }
 
     let openusd = Path::new(env!("CARGO_MANIFEST_DIR")).join(OPENUSD);
     let library = openusd.join("lib/libusd_ms.dylib");
@@ -20,7 +25,7 @@ fn main() {
     }
 
     cxx_build::bridge("src/bridge.rs")
-        .file("src/hydra.cpp")
+        .files(sources)
         .std("c++17")
         // As system headers, so that their warnings are not ours.
         .flag("-isystem")

@@ -7,7 +7,7 @@ use n3_render as render;
 use n3_render::LightForm;
 
 use crate::bridge;
-use crate::scene::{DomeLight, Light};
+use crate::scene::DomeLight;
 use crate::units::{RIGHT_ANGLE, affine};
 
 const NO_SIZE: &str = "It has no size, so it gives no light.";
@@ -30,12 +30,11 @@ pub enum Kind {
 /// A light, and what is shown instead when it cannot look the way it should. `meters` is
 /// the length of the file's unit.
 pub fn placed(
-    path: String,
     kind: Kind,
     light: &bridge::Light,
     to_world: DAffine3,
     meters: f64,
-) -> Result<(Light, Option<&'static str>), &'static str> {
+) -> Result<(render::Light, Option<&'static str>), &'static str> {
     let angle = light.angle.clamp(0.0, 360.0);
     let sizes: &[f32] = match kind {
         Kind::Rectangle => &[light.width, light.height],
@@ -98,7 +97,7 @@ pub fn placed(
     if !is_finite(&light) {
         return Err(NOT_NUMBERS);
     }
-    Ok((Light { path, light }, instead))
+    Ok((light, instead))
 }
 
 /// What a light gives off towards everyone who can see it, in nits. An intensity of one

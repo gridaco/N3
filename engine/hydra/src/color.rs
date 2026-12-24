@@ -5,11 +5,10 @@ use crate::bridge;
 /// The colors of a shape or of copies, still spread as the file says. The second part says
 /// what about them is not shown.
 pub fn display(
-    hydra: &bridge::Scene,
-    path: &str,
+    primvars: &bridge::Primvars,
 ) -> Result<(bridge::Values, Vec<String>), cxx::Exception> {
     let mut missing = Vec::new();
-    let mut colors = hydra.triples(path, "displayColor")?;
+    let mut colors = primvars.triples("displayColor")?;
     if let Err(what) = make_linear(&mut colors.numbers, &colors.color_space) {
         missing.push(what);
     }
@@ -24,8 +23,8 @@ pub fn display(
         ));
         colors = bridge::Values::default();
     }
-    if hydra
-        .singles(path, "displayOpacity")?
+    if primvars
+        .singles("displayOpacity")?
         .numbers
         .iter()
         .any(|&opacity| opacity < 1.0)

@@ -1,0 +1,293 @@
+//! Scenes that change while somebody follows them. After every change, what was followed
+//! has to be the same as what is read from the beginning.
+
+mod drawn;
+mod edits;
+mod live;
+mod random;
+
+use glam::{DAffine3, Vec3, dvec3};
+
+use live::{Live, Sent, Work};
+
+use crate::stage::Stage;
+use crate::testing::open_text;
+
+const MOVING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/moving.usda");
+
+fn repository(path: &str) -> String {
+    format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn scene_of_the_proof(name: &str) -> String {
+    format!("{}/proof/scenes/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn follow_text(name: &str, text: &str) -> Live {
+    Live::new(open_text(name, text))
+}
+
+/// Everything else stays at zero.
+fn only(change: impl FnOnce(&mut Work, &mut Sent)) -> Work {
+    let (mut work, mut sent) = Default::default();
+    change(&mut work, &mut sent);
+    Work { sent, ..work }
+}
+
+const SHELF: &str = r#"
+def Xform "Shelf"
+{
+    def Mesh "Card"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        color3f[] primvars:displayColor = [(1, 0, 0)]
+    }
+    def Cube "Box"
+    {
+    }
+    def Cube "SameBox"
+    {
+    }
+    def PointInstancer "Books"
+    {
+        rel prototypes = </Shelf/Books/Book>
+        int[] protoIndices = [0, 0, 0, 0]
+        point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]
+        def Xform "Book"
+        {
+            def Cube "Cover"
+            {
+                double size = 0.5
+            }
+            def Cube "Pages"
+            {
+                double size = 0.4
+            }
+        }
+    }
+    def RectLight "Lamp"
+    {
+    }
+}
+"#;
+
+fn shelf(name: &str, text: &str) -> String {
+    format!("over \"Shelf\"\n{{\nover \"{name}\"\n{{\n{text}\n}}\n}}\n")
+}
+
+#[test]
+fn a_box_that_moves_is_one_transform() {
+    let mut live = Live::new(Stage::open(repository("fixtures/usd/n3/room.usda")).unwrap());
+    let scene = live.scene();
+    assert_eq!((scene.objects.len(), scene.shapes.len()), (7, 2));
+    let mut place = live.stage.place_of("/Room/TallBox").unwrap();
+    place.translation.x += 0.25;
+    live.stage.place("/Room/TallBox", place).unwrap();
+    let expected = only(|work, sent| (work.described, sent.objects) = (1, 1));
+    assert_eq!(live.update(), expected);
+    assert_eq!(live.update(), Work::default(), "nothing is new");
+    // The same place once more.
+    live.stage.place("/Room/TallBox", place).unwrap();
+    assert_eq!(live.update(), Work::default());
+}
+
+#[test]
+fn a_parent_that_moves_takes_everything_with_it() {
+    let mut live = follow_text("parent", SHELF);
+    let to_world = DAffine3::from_translation(dvec3(0.0, 1.0, 0.0));
+    live.stage.place("/Shelf", to_world).unwrap();
+    // Three things, two times four books and the lamp.
+    let work = live.update();
+    assert_eq!(work.shapes_read, 0);
+    assert_eq!(
+        work.sent,
+        only(|_, sent| (sent.objects, sent.lights) = (11, 1)).sent
+    );
+}
+
+#[test]
+fn one_copy_moves_alone() {
+    let mut live = follow_text("copy", SHELF);
+    let moved = "point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 9, 0), (3, 0, 0)]";
+    live.stage.overlay(&shelf("Books", moved));
+    let work = live.update();
+    assert_eq!(work.shapes_read, 0);
+    assert_eq!(
+        work.sent,
+        only(|_, sent| sent.objects = 2).sent,
+        "the cover and the pages"
+    );
+
+    live.stage
+        .overlay(&shelf("Books", "int64[] invisibleIds = [2]"));
+    // It goes back to its place and is hidden, all in one.
+    let work = live.update();
+    assert_eq!(work.shapes_read, 0);
+    assert_eq!(work.sent, only(|_, sent| sent.objects = 2).sent);
+}
+
+#[test]
+fn colors_and_points_are_sent_alone() {
+    let mut live = follow_text("card", SHELF);
+    let green = shelf("Card", "color3f[] primvars:displayColor = [(0, 1, 0)]");
+    live.stage.overlay(&green);
+    assert_eq!(live.update(), only(|_, sent| sent.materials = 1));
+
+    let larger = "point3f[] points = [(0, 0, 0), (2, 0, 0), (0, 1, 0)]";
+    live.stage.overlay(&shelf("Card", larger));
+    // The color went back at the same time.
+    let expected = only(|work, sent| {
+        (work.shapes_read, sent.shapes, sent.materials) = (1, 1, 1);
+    });
+    assert_eq!(live.update(), expected);
+}
+
+/// Here OpenUSD tells the instancer only that it has sizes, not that its color is gone. The
+/// book would have the instancer's old one.
+#[test]
+fn a_color_from_above_changes_together_with_something_else() {
+    let text = |color: &str, sizes: &str| {
+        format!(
+            "def Xform \"Group\"\n{{
+                color3f[] primvars:displayColor = {color}
+                def PointInstancer \"Books\"\n{{
+                    rel prototypes = </Group/Books/Book>
+                    int[] protoIndices = [0]
+                    point3f[] positions = [(0, 0, 0)]
+                    {sizes}
+                    def Cube \"Book\"\n{{
+                    }}
+                }}
+            }}\n"
+        )
+    };
+    let mut live = follow_text("inherited", "");
+    live.stage.overlay(&text("[(1, 0, 0)]", ""));
+    live.update();
+    assert_eq!(live.scene().objects[0].color, Some(Vec3::X));
+    live.stage
+        .overlay(&text("None", "float3[] scales = [(2, 2, 2)]"));
+    live.update();
+    assert_eq!(live.scene().objects[0].color, None);
+}
+
+#[test]
+fn hiding_keeps_the_shape() {
+    let mut live = follow_text("hidden", SHELF);
+    let hidden = "over \"Shelf\"\n{\ntoken visibility = \"invisible\"\n}\n";
+    for text in [hidden, "", hidden, ""] {
+        live.stage.overlay(text);
+        let work = live.update();
+        assert_eq!((work.shapes_read, work.sent.shapes), (0, 0));
+        assert_eq!((work.sent.objects, work.sent.lights), (11, 1));
+    }
+    // What changes in the meantime is read when it can be seen again.
+    let size = |box_: &str, shelf: &str| {
+        format!("over \"Shelf\"\n{{\n{shelf}\nover \"{box_}\"\n{{\ndouble size = 5\n}}\n}}\n")
+    };
+    live.stage
+        .overlay(&size("Box", "token visibility = \"invisible\""));
+    assert_eq!(live.update().shapes_read, 0);
+    live.stage.overlay(&size("Box", ""));
+    assert_eq!(live.update().shapes_read, 1);
+}
+
+#[test]
+fn equal_shapes_are_one_whenever_they_are() {
+    let mut live = follow_text("equal", SHELF);
+    let shapes = |live: &Live| live.scene().shapes.len();
+    assert_eq!(
+        shapes(&live),
+        4,
+        "the card, two boxes, the cover and the pages"
+    );
+    live.stage.overlay(&shelf("SameBox", "double size = 7"));
+    let expected = only(|work, sent| (work.shapes_read, sent.shapes, sent.objects) = (1, 1, 1));
+    assert_eq!(live.update(), expected);
+    assert_eq!(shapes(&live), 5);
+
+    // Now it is like the pages. They have a shape already, and nobody needs the other one.
+    live.stage.overlay(&shelf("SameBox", "double size = 0.4"));
+    assert_eq!(live.update(), expected);
+    assert_eq!(shapes(&live), 4);
+}
+
+#[test]
+fn only_what_is_animated_is_read_for_another_frame() {
+    let mut live = follow_text(
+        "frames",
+        r#"
+        def Cube "Still"
+        {
+        }
+        def Sphere "Growing"
+        {
+            double radius.timeSamples = { 0: 1, 10: 2 }
+        }
+        def Cube "Rolling"
+        {
+            double xformOp:rotateX.timeSamples = { 0: 0, 10: 90 }
+            uniform token[] xformOpOrder = ["xformOp:rotateX"]
+        }
+        "#,
+    );
+    // Between two frames of the file.
+    live.stage.show_frame(2.5);
+    let expected = only(|work, sent| {
+        (work.described, work.shapes_read) = (1, 1);
+        (sent.shapes, sent.objects) = (1, 1);
+    });
+    assert_eq!(live.update(), expected);
+    let scene = live.scene();
+    let ball = (0..scene.objects.len()).find(|&index| scene.object_path(index) == "/Growing");
+    let shape = &scene.shapes[scene.objects[ball.unwrap()].shape as usize];
+    let radius = shape
+        .points
+        .iter()
+        .map(|point| point.length())
+        .fold(0.0, f32::max);
+    // The points are rounded one by one.
+    assert!((radius - 1.25).abs() < 1e-6, "{radius}");
+}
+
+#[test]
+fn what_is_below_a_material_is_gone() {
+    let mut live = follow_text("material", "def \"Group\"\n{\ndef Cube \"Box\"\n{\n}\n}\n");
+    assert_eq!(live.scene().objects.len(), 1);
+    // OpenUSD says that everything below is new, but there is nothing any more.
+    live.stage.overlay("def Material \"Group\"\n{\n}\n");
+    live.update();
+    assert_eq!(live.scene().objects.len(), 0);
+}
+
+/// Wherever an update stops, the next one repairs everything.
+#[test]
+fn after_a_failure_it_starts_again() {
+    let mut live = follow_text("failure", SHELF);
+    let before = shelf(
+        "Books",
+        "point3f[] positions = [(0, 0, 0)]\nint[] protoIndices = [0]",
+    );
+    let after = shelf(
+        "SameBox",
+        "double size = 9\ncolor3f[] primvars:displayColor = [(0, 1, 0)]",
+    );
+    let mut failures = 0;
+    loop {
+        live.stage.overlay(&before);
+        live.update();
+        live.stage.overlay(&after);
+        live.target.works_for = Some(failures);
+        let answer = live.follow();
+        live.target.works_for = None;
+        if answer.is_ok() {
+            break;
+        }
+        failures += 1;
+        live.update();
+    }
+    assert!(failures > 5, "only {failures} calls could fail");
+}

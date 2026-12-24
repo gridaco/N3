@@ -8,8 +8,53 @@ pub(crate) use ffi::*;
 
 #[cxx::bridge(namespace = "n3::hydra")]
 mod ffi {
+    /// What is different in a Hydra scene since the last time somebody asked.
+    #[derive(Debug, Clone, Default)]
+    struct Changes {
+        /// These are gone, with everything below them. Something new can be there by now.
+        gone: Vec<String>,
+        /// What is new or different. The first time everything there is, in the order of the
+        /// scene.
+        changed: Vec<Change>,
+        /// What OpenUSD said was wrong with the scene while it went through it. Empty when
+        /// all went well.
+        complaints: String,
+    }
+
+    /// Something that is new or different.
+    #[derive(Debug, Clone, Default)]
+    struct Change {
+        path: String,
+        /// It was not there before, or not in this way.
+        is_new: bool,
+        about: Topics,
+    }
+
+    /// Which questions about a thing have to be asked again.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct Topics {
+        /// [`Hydra::prim`].
+        prim: bool,
+        /// [`Hydra::mesh`] or [`Hydra::solid`].
+        shape: bool,
+        /// [`Hydra::primvars`].
+        primvars: bool,
+        /// [`Hydra::topology`].
+        topology: bool,
+        /// [`Hydra::shown`].
+        shown: bool,
+        /// [`Hydra::steps`].
+        steps: bool,
+        /// [`Hydra::light`].
+        light: bool,
+        /// [`Hydra::camera`].
+        camera: bool,
+        /// [`Hydra::render_settings`].
+        settings: bool,
+    }
+
     /// One entry of the Hydra scene: a shape, a light, a camera, a group.
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, Default, PartialEq)]
     struct Prim {
         /// Where Hydra keeps it. Parts of things that are copied have invented paths here.
         path: String,
@@ -78,21 +123,20 @@ mod ffi {
         axis: String,
     }
 
-    /// How copies are placed. Lists are empty when nothing is said.
+    /// What an instancer makes copies of.
     #[derive(Debug, Clone, Default)]
-    struct Copies {
-        /// Where Hydra keeps the prototypes, or would keep them.
-        prototypes: Vec<String>,
-        /// For native instances, where Hydra keeps each one.
-        locations: Vec<String>,
-        /// False for copies that are not shown.
-        shown: Vec<bool>,
-        translations: Vec<f32>,
-        /// Quaternions as x, y, z, w.
-        rotations: Vec<f32>,
-        scales: Vec<f32>,
-        /// Like [`Prim::matrix`], one after the other.
-        matrices: Vec<f64>,
+    struct Topology {
+        prototypes: Vec<Prototype>,
+        /// For native instances, where Hydra keeps each one. Empty for a point instancer.
+        instances: Vec<String>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct Prototype {
+        /// Where Hydra keeps it, or would keep it.
+        path: String,
+        /// The places of its copies in the lists of the instancer, shown or not.
+        entries: Vec<u32>,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -190,48 +234,136 @@ mod ffi {
 
     extern "Rust" {
         // C++ can only add to a Rust list one by one, so long lists are copied here.
+        fn bools(values: &[bool]) -> Vec<bool>;
         fn ints(values: &[i32]) -> Vec<i32>;
         fn floats(values: &[f32]) -> Vec<f32>;
-        fn doubles(values: &[f64]) -> Vec<f64>;
+        fn places(values: &[i32]) -> Vec<u32>;
     }
 
     unsafe extern "C++" {
         include!("n3-hydra/src/hydra.h");
+        include!("n3-hydra/src/watch.h");
+        include!("n3-hydra/src/stage.h");
 
-        /// A USD stage and the Hydra scene made from it.
-        type Scene;
+        /// A Hydra scene, from a USD file or from a program that hosts us.
+        type Hydra;
 
-        fn open(path: &str) -> Result<UniquePtr<Scene>>;
+        fn watch(&self) -> UniquePtr<Watch>;
 
-        fn meters_per_unit(&self) -> f64;
-        /// `Y` or `Z`.
-        fn up_axis(&self) -> String;
-        fn problems(&self) -> Vec<Problem>;
-
-        /// Shows the scene at a frame of its animation. At first that is the file's first one.
-        fn show_frame(&self, frame: f64);
-
-        /// Everything there is, parents before children.
-        fn prims(&self) -> Result<Vec<Prim>>;
-
+        /// What there is at a path. A group without anything when there is nothing.
+        fn prim(&self, path: &str) -> Prim;
         fn mesh(&self, path: &str) -> Result<Mesh>;
         fn solid(&self, path: &str) -> Result<Solid>;
-        /// Values with three numbers each, for example points, normals or colors.
-        fn triples(&self, path: &str, name: &str) -> Result<Values>;
-        /// Values with one number each.
-        fn singles(&self, path: &str, name: &str) -> Result<Values>;
-        fn copies(&self, instancer: &str) -> Result<Copies>;
-        /// Which copies show this prototype.
-        fn copies_of(&self, instancer: &str, prototype: &str) -> Result<Vec<i32>>;
+        fn primvars(&self, path: &str) -> Result<UniquePtr<Primvars>>;
+        fn topology(&self, instancer: &str) -> Result<Topology>;
+        /// For each copy whether it is shown. Empty when all are.
+        fn shown(&self, instancer: &str) -> Result<Vec<bool>>;
+        fn steps(&self, instancer: &str) -> Result<UniquePtr<Steps>>;
         fn light(&self, path: &str) -> Result<Light>;
         fn camera(&self, path: &str) -> Result<Camera>;
         fn render_settings(&self) -> Result<RenderSettings>;
+    }
 
+    unsafe extern "C++" {
+        /// Notes what changes in a Hydra scene, until somebody asks.
+        type Watch;
+
+        fn changes(self: Pin<&mut Watch>) -> Result<Changes>;
+    }
+
+    unsafe extern "C++" {
+        /// The `points`, `normals`, `displayColor` and `displayOpacity` of a thing. As long as
+        /// the scene has the same ones, holding on to them costs no memory.
+        type Primvars;
+
+        fn same(&self, other: &Primvars, name: &str) -> bool;
+        /// Values with three numbers each: all but the opacity.
+        fn triples(&self, name: &str) -> Result<Values>;
+        /// Values with one number each.
+        fn singles(&self, name: &str) -> Result<Values>;
+    }
+
+    unsafe extern "C++" {
+        /// The lists that place the copies of a point instancer, where OpenUSD has them. A
+        /// list is empty when nothing is said.
+        type Steps;
+
+        /// Three numbers for each copy.
+        fn translations(&self) -> &[f32];
+        fn scales(&self) -> &[f32];
+        /// Like [`Prim::matrix`], one after the other.
+        fn matrices(&self) -> &[f64];
+        /// How many turns there are.
+        fn turns(&self) -> usize;
+        /// A quaternion as x, y, z, w.
+        fn turn(&self, place: usize) -> Result<[f32; 4]>;
+        /// All turns, only good for finding out which are different.
+        fn turns_as_bytes(&self) -> &[u8];
+    }
+
+    unsafe extern "C++" {
+        /// An open USD file.
+        type Stage;
+
+        /// The Hydra scene made from it.
+        fn hydra(&self) -> UniquePtr<Hydra>;
+        fn meters_per_unit(&self) -> f64;
+        /// `Y` or `Z`.
+        fn up_axis(&self) -> String;
+        /// What OpenUSD could not put together.
+        fn problems(&self) -> Vec<Problem>;
+
+        /// Shows the scene at a frame of its animation. At first that is the file's first one.
+        fn show_frame(self: Pin<&mut Stage>, frame: f64);
+        /// Tells Hydra what was changed about the file since the last time.
+        fn hand_on_changes(&self);
+
+        /// Where something is, like [`Prim::matrix`]. It leads to the file's world.
+        fn to_world(&self, path: &str) -> Result<[f64; 16]>;
+        /// The same for what is around something. Refuses what cannot be moved.
+        fn parent_to_world(&self, path: &str) -> Result<[f64; 16]>;
+        /// Puts something elsewhere in what is around it.
+        fn set_to_parent(&self, path: &str, rows: [f64; 16]) -> Result<()>;
+        /// The path of the outermost native instance around something, or its own.
+        fn outermost(&self, path: &str) -> Result<String>;
+
+        /// Lays a text in USD's own format over the file, in place of the last one. Tests
+        /// change scenes with it.
+        #[allow(dead_code)]
+        fn overlay(self: Pin<&mut Stage>, text: &str) -> Result<()>;
+        /// The same file with the same changes, opened as if for the first time, for tests.
+        #[allow(dead_code)]
+        fn again(&self) -> Result<UniquePtr<Stage>>;
+    }
+
+    unsafe extern "C++" {
+        fn open(path: &str) -> Result<UniquePtr<Stage>>;
         /// The color of a glowing body, linear Rec. 709, with a luminance of one.
         fn color_of_temperature(kelvin: f32) -> [f32; 3];
         /// Turns colors into linear Rec. 709. False when OpenUSD does not know the space.
         fn make_linear_rec709(colors: &mut [f32], from: &str) -> bool;
+        /// Two numbers that tell apart everything that is not the same. `before` is the
+        /// fingerprint of what comes before these bytes.
+        fn fingerprint(bytes: &[u8], before: [u64; 2]) -> [u64; 2];
     }
+}
+
+impl Topics {
+    pub const ALL: Self = Self {
+        prim: true,
+        shape: true,
+        primvars: true,
+        topology: true,
+        shown: true,
+        steps: true,
+        light: true,
+        camera: true,
+        settings: true,
+    };
+}
+
+fn bools(values: &[bool]) -> Vec<bool> {
+    values.to_vec()
 }
 
 fn ints(values: &[i32]) -> Vec<i32> {
@@ -242,6 +374,6 @@ fn floats(values: &[f32]) -> Vec<f32> {
     values.to_vec()
 }
 
-fn doubles(values: &[f64]) -> Vec<f64> {
-    values.to_vec()
+fn places(values: &[i32]) -> Vec<u32> {
+    values.iter().map(|&value| value as u32).collect()
 }

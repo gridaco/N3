@@ -1,14 +1,11 @@
 #include "n3-hydra/src/hydra.h"
 
 #include <limits>
-#include <set>
-#include <stdexcept>
 #include <string>
 #include <utility>
 
+#include <pxr/base/arch/hash.h>
 #include <pxr/base/gf/colorSpace.h>
-#include <pxr/base/tf/errorMark.h>
-#include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/capsuleSchema.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
@@ -32,33 +29,23 @@
 #include <pxr/imaging/hd/primOriginSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/purposeSchema.h>
-#include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneGlobalsSchema.h>
-#include <pxr/imaging/hd/sceneIndexPrimView.h>
 #include <pxr/imaging/hd/sphereSchema.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/xformSchema.h>
-#include <pxr/usd/pcp/errors.h>
-#include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdLux/blackbody.h>
 #include <pxr/usd/usdShade/tokens.h>
-#include <pxr/usdImaging/usdImaging/sceneIndexCreateArgsSchema.h>
 #include <pxr/usdImaging/usdImaging/usdRenderSettingsSchema.h>
 
+#include "n3-hydra/src/ask.h"
 #include "n3-hydra/src/bridge.rs.h"
+#include "n3-hydra/src/watch.h"
 
 using namespace pxr;
 
 namespace n3::hydra {
 namespace {
-
-rust::String Text(const std::string &text) {
-    // File names can hold bytes that are not UTF-8, which Rust refuses.
-    return rust::String::lossy(text);
-}
-
-SdfPath PathOf(rust::Str path) { return SdfPath(std::string(path)); }
 
 using Moment = HdSampledDataSource::Time;
 
@@ -89,44 +76,17 @@ template <class Source> rust::Vec<rust::String> Words(const Source &source) {
     return out;
 }
 
-rust::Vec<int32_t> Ints(const VtIntArray &values) { return ints({values.cdata(), values.size()}); }
+// A list as Rust can look at it, where it is.
+rust::Slice<const int32_t> View(const VtIntArray &values) { return {values.cdata(), values.size()}; }
 
-template <class Vector> rust::Vec<float> Floats(const VtArray<Vector> &values) {
-    if (values.empty()) {
-        return {};
-    }
-    return floats({values.cdata()->data(), values.size() * Vector::dimension});
+rust::Slice<const float> Numbers(const VtVec3fArray &values) {
+    return values.empty() ? rust::Slice<const float>()
+                          : rust::Slice<const float>(values.cdata()->data(), values.size() * 3);
 }
 
-std::array<double, 16> Rows(const GfMatrix4d &matrix) {
-    std::array<double, 16> rows;
-    std::copy_n(matrix.data(), 16, rows.begin());
-    return rows;
-}
+rust::Vec<int32_t> Ints(const VtIntArray &values) { return ints(View(values)); }
 
-// What OpenUSD has complained about since the mark was set. Empty when all went well.
-std::string Complaints(TfErrorMark &errors) {
-    std::set<std::string> said; // often the same thing several times
-    std::string text;
-    for (const TfError &error : errors) {
-        const std::string words = TfStringTrimRight(error.GetCommentary(), ".");
-        if (said.insert(words).second) {
-            text += (text.empty() ? "" : "; ") + words;
-        }
-    }
-    errors.Clear();
-    return text;
-}
-
-// Runs something that asks OpenUSD, and turns complaints into an exception.
-template <class Ask> auto OrThrow(Ask ask) {
-    TfErrorMark errors;
-    auto answer = ask();
-    if (!errors.IsClean()) {
-        throw std::runtime_error(Complaints(errors));
-    }
-    return answer;
-}
+rust::Vec<float> Floats(const VtVec3fArray &values) { return floats(Numbers(values)); }
 
 HdContainerDataSourceHandle DataAt(const HdSceneIndexBase &scene, const SdfPath &path) {
     const HdSceneIndexPrim prim = scene.GetPrim(path);
@@ -134,31 +94,6 @@ HdContainerDataSourceHandle DataAt(const HdSceneIndexBase &scene, const SdfPath 
         throw std::runtime_error("Hydra has nothing at " + path.GetString());
     }
     return prim.dataSource;
-}
-
-Prim Describe(const HdSceneIndexBase &scene, const SdfPath &path) {
-    TfErrorMark errors;
-    const HdSceneIndexPrim prim = scene.GetPrim(path);
-    Prim out{};
-    out.path = Text(path.GetString());
-    out.kind = Text(prim.primType.GetString());
-    out.source = Text(HdPrimOriginSchema::GetFromParent(prim.dataSource)
-                          .GetOriginPath(HdPrimOriginSchemaTokens->scenePath)
-                          .GetString());
-    out.matrix = Rows(ValueOr(HdXformSchema::GetFromParent(prim.dataSource).GetMatrix(), GfMatrix4d(1.0), AFRESH));
-    out.visible = ValueOr(HdVisibilitySchema::GetFromParent(prim.dataSource).GetVisibility(), true);
-    out.purpose = Text(HdPurposeSchema::GetFromParent(prim.dataSource).ResolvePurposeValue().GetString());
-    out.material = Text(ValueOr(HdMaterialBindingsSchema::GetFromParent(prim.dataSource)
-                                    .GetMaterialBinding(UsdShadeTokens->full)
-                                    .GetPath(),
-                                SdfPath())
-                            .GetString());
-    out.gives_light = HdLightSchema::GetFromParent(prim.dataSource).IsDefined();
-    const auto copied = HdInstancedBySchema::GetFromParent(prim.dataSource);
-    out.instancers = Words(copied.GetPaths());
-    out.prototypes = Words(copied.GetPrototypeRoots());
-    out.problem = Text(Complaints(errors));
-    return out;
 }
 
 // The values of a primvar in the wanted type, whether the file has a list or a single one.
@@ -170,24 +105,6 @@ template <class Element> VtArray<Element> ListOf(const VtValue &value, const std
         return {VtValue::Cast<Element>(value).template UncheckedGet<Element>()};
     }
     throw std::runtime_error(name + " holds values of the type " + value.GetTypeName());
-}
-
-template <class Element>
-VtArray<Element> Primvar(const HdSceneIndexBase &scene, rust::Str path, rust::Str name, Values &out) {
-    const auto all = HdPrimvarsSchema::GetFromParent(DataAt(scene, PathOf(path)));
-    const std::string word(name);
-    const HdPrimvarSchema primvar = all.GetPrimvar(TfToken(word));
-    const auto source = primvar.GetFlattenedPrimvarValue();
-    if (!source) {
-        return {};
-    }
-    const VtValue value = source->GetValue(0.0f);
-    if (value.IsEmpty()) {
-        return {};
-    }
-    out.spread = Text(ValueOr(primvar.GetInterpolation(), TfToken()).GetString());
-    out.color_space = Text(ValueOr(primvar.GetColorSpace(), TfToken()).GetString());
-    return ListOf<Element>(value, word);
 }
 
 // The light's own data leaves the color spaces out. Hydra also describes a light as a
@@ -215,44 +132,34 @@ bool LightsEverything(const HdContainerDataSourceHandle &data) {
 
 } // namespace
 
-Scene::Scene(const UsdStageRefPtr &stage) : stage_(stage) {
-    hydra_ = UsdImagingSceneIndex::New(HdRetainedContainerDataSource::New(
-        UsdImagingSceneIndexCreateArgsSchema::GetSchemaToken(),
-        UsdImagingSceneIndexCreateArgsSchema::Builder()
-            .SetStage(HdRetainedTypedSampledDataSource<UsdStageRefPtr>::New(stage))
-            .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(true))
-            .Build()));
-    // Hydra itself would start at frame 0.
-    show_frame(stage->GetStartTimeCode());
-}
+std::unique_ptr<Watch> Hydra::watch() const { return std::make_unique<Watch>(scene_); }
 
-double Scene::meters_per_unit() const { return UsdGeomGetStageMetersPerUnit(stage_); }
-
-rust::String Scene::up_axis() const { return Text(UsdGeomGetStageUpAxis(stage_).GetString()); }
-
-rust::Vec<Problem> Scene::problems() const {
-    rust::Vec<Problem> out;
-    for (const PcpErrorBasePtr &error : stage_->GetCompositionErrors()) {
-        out.push_back({Text(error->rootSite.path.GetString()), Text(error->ToString())});
-    }
+Prim Hydra::prim(rust::Str path) const {
+    TfErrorMark errors;
+    const HdSceneIndexPrim prim = scene_->GetPrim(PathOf(path));
+    Prim out{};
+    out.path = rust::String(path.data(), path.size());
+    out.kind = Text(prim.primType.GetString());
+    out.source = Text(HdPrimOriginSchema::GetFromParent(prim.dataSource)
+                          .GetOriginPath(HdPrimOriginSchemaTokens->scenePath));
+    out.matrix = Rows(ValueOr(HdXformSchema::GetFromParent(prim.dataSource).GetMatrix(), GfMatrix4d(1.0), AFRESH));
+    out.visible = ValueOr(HdVisibilitySchema::GetFromParent(prim.dataSource).GetVisibility(), true);
+    out.purpose = Text(HdPurposeSchema::GetFromParent(prim.dataSource).ResolvePurposeValue().GetString());
+    out.material = Text(ValueOr(HdMaterialBindingsSchema::GetFromParent(prim.dataSource)
+                                    .GetMaterialBinding(UsdShadeTokens->full)
+                                    .GetPath(),
+                                SdfPath()));
+    out.gives_light = HdLightSchema::GetFromParent(prim.dataSource).IsDefined();
+    const auto copied = HdInstancedBySchema::GetFromParent(prim.dataSource);
+    out.instancers = Words(copied.GetPaths());
+    out.prototypes = Words(copied.GetPrototypeRoots());
+    out.problem = Text(Complaints(errors));
     return out;
 }
 
-void Scene::show_frame(double frame) const { hydra_->SetTime(UsdTimeCode(frame)); }
-
-rust::Vec<Prim> Scene::prims() const {
+Mesh Hydra::mesh(rust::Str path) const {
     return OrThrow([&] {
-        rust::Vec<Prim> out;
-        for (const SdfPath &path : HdSceneIndexPrimView(hydra_)) {
-            out.push_back(Describe(*hydra_, path));
-        }
-        return out;
-    });
-}
-
-Mesh Scene::mesh(rust::Str path) const {
-    return OrThrow([&] {
-        const auto data = DataAt(*hydra_, PathOf(path));
+        const auto data = DataAt(*scene_, PathOf(path));
         const auto mesh = HdMeshSchema::GetFromParent(data);
         const auto topology = mesh.GetTopology();
         Mesh out{};
@@ -267,9 +174,9 @@ Mesh Scene::mesh(rust::Str path) const {
     });
 }
 
-Solid Scene::solid(rust::Str path) const {
+Solid Hydra::solid(rust::Str path) const {
     return OrThrow([&] {
-        const auto data = DataAt(*hydra_, PathOf(path));
+        const auto data = DataAt(*scene_, PathOf(path));
         Solid out{};
         const auto axis = [&](const HdTokenDataSourceHandle &source) {
             out.axis = Text(ValueOr(source, TfToken("Z")).GetString());
@@ -302,70 +209,152 @@ Solid Scene::solid(rust::Str path) const {
     });
 }
 
-Values Scene::triples(rust::Str path, rust::Str name) const {
-    return OrThrow([&] {
-        Values out{};
-        out.numbers = Floats(Primvar<GfVec3f>(*hydra_, path, name, out));
-        return out;
-    });
+std::unique_ptr<Primvars> Hydra::primvars(rust::Str path) const {
+    return OrThrow([&] { return std::make_unique<Primvars>(DataAt(*scene_, PathOf(path))); });
 }
 
-Values Scene::singles(rust::Str path, rust::Str name) const {
-    return OrThrow([&] {
-        Values out{};
-        const VtFloatArray values = Primvar<float>(*hydra_, path, name, out);
-        out.numbers = floats({values.cdata(), values.size()});
-        return out;
-    });
-}
-
-Copies Scene::copies(rust::Str instancer) const {
-    return OrThrow([&] {
-        const auto data = DataAt(*hydra_, PathOf(instancer));
-        const auto topology = HdInstancerTopologySchema::GetFromParent(data);
-        Copies out{};
-        out.prototypes = Words(topology.GetPrototypes());
-        out.locations = Words(topology.GetInstanceLocations());
-        for (const bool shown : ValueOr(topology.GetMask(), VtBoolArray())) {
-            out.shown.push_back(shown);
+Primvars::Primvars(const HdContainerDataSourceHandle &thing) {
+    const auto given = HdPrimvarsSchema::GetFromParent(thing);
+    for (const TfToken &name :
+         {HdTokens->points, HdTokens->normals, HdTokens->displayColor, HdTokens->displayOpacity}) {
+        const HdPrimvarSchema primvar = given.GetPrimvar(name);
+        const auto values = primvar.GetFlattenedPrimvarValue();
+        if (!values) {
+            continue;
         }
-        const auto primvars = HdPrimvarsSchema::GetFromParent(data);
-        const auto value = [&](const TfToken &name) {
-            const auto source = primvars.GetPrimvar(name).GetPrimvarValue();
-            return source ? source->GetValue(0.0f) : VtValue();
-        };
-        out.translations = Floats(value(HdInstancerTokens->instanceTranslations).GetWithDefault(VtVec3fArray()));
-        out.scales = Floats(value(HdInstancerTokens->instanceScales).GetWithDefault(VtVec3fArray()));
-        const auto turn = [&](const auto &rotations) {
-            VtVec4fArray parts;
-            parts.reserve(rotations.size());
-            for (const auto &rotation : rotations) {
-                const GfVec3f axis(rotation.GetImaginary());
-                parts.emplace_back(axis[0], axis[1], axis[2], float(rotation.GetReal()));
-            }
-            return Floats(parts);
-        };
-        const VtValue rotations = value(HdInstancerTokens->instanceRotations);
-        out.rotations = rotations.IsHolding<VtQuathArray>() ? turn(rotations.UncheckedGet<VtQuathArray>())
-                                                            : turn(rotations.GetWithDefault(VtQuatfArray()));
-        const auto matrices = value(HdInstancerTokens->instanceTransforms).GetWithDefault(VtMatrix4dArray());
-        if (!matrices.empty()) {
-            out.matrices = doubles({matrices.cdata()->data(), matrices.size() * 16});
+        Primvar one;
+        one.name = name;
+        if (primvar.GetPrimvarValue()) {
+            one.value = values->GetValue(0.0f);
+        } else {
+            // Spreading them out takes time, so that waits until somebody wants them.
+            one.value = primvar.GetIndexedPrimvarValue()->GetValue(0.0f);
+            one.indices = ValueOr(primvar.GetIndices(), VtIntArray());
+            one.spread_out = values;
         }
+        one.spread = ValueOr(primvar.GetInterpolation(), TfToken());
+        one.color_space = ValueOr(primvar.GetColorSpace(), TfToken());
+        if (!one.value.IsEmpty()) {
+            all_.push_back(std::move(one));
+        }
+    }
+}
+
+const Primvars::Primvar &Primvars::named(rust::Str name) const {
+    static const Primvar nothing;
+    const std::string word(name);
+    for (const Primvar &primvar : all_) {
+        if (primvar.name == word) {
+            return primvar;
+        }
+    }
+    return nothing;
+}
+
+bool Primvars::same(const Primvars &other, rust::Str name) const {
+    const Primvar &a = named(name);
+    const Primvar &b = other.named(name);
+    // Quick when nothing has changed: a scene hands out the same memory then.
+    return a.spread == b.spread && a.color_space == b.color_space && a.indices == b.indices && a.value == b.value;
+}
+
+template <class Element> VtArray<Element> Primvars::list(const Primvar &primvar) const {
+    if (primvar.value.IsEmpty()) {
+        return {};
+    }
+    const VtValue value = primvar.spread_out ? primvar.spread_out->GetValue(0.0f) : primvar.value;
+    return ListOf<Element>(value, primvar.name.GetString());
+}
+
+Values Primvars::triples(rust::Str name) const {
+    return OrThrow([&] {
+        const Primvar &primvar = named(name);
+        return Values{Floats(list<GfVec3f>(primvar)), Text(primvar.spread.GetString()),
+                      Text(primvar.color_space.GetString())};
+    });
+}
+
+Values Primvars::singles(rust::Str name) const {
+    return OrThrow([&] {
+        const Primvar &primvar = named(name);
+        const VtFloatArray values = list<float>(primvar);
+        return Values{floats({values.cdata(), values.size()}), Text(primvar.spread.GetString()),
+                      Text(primvar.color_space.GetString())};
+    });
+}
+
+Topology Hydra::topology(rust::Str instancer) const {
+    return OrThrow([&] {
+        const auto topology = HdInstancerTopologySchema::GetFromParent(DataAt(*scene_, PathOf(instancer)));
+        const auto prototypes = ValueOr(topology.GetPrototypes(), VtArray<SdfPath>());
+        const auto entries = topology.GetInstanceIndices();
+        Topology out{};
+        for (size_t place = 0; place < prototypes.size() && place < entries.GetNumElements(); ++place) {
+            const VtIntArray list = ValueOr(entries.GetElement(place), VtIntArray());
+            out.prototypes.push_back({Text(prototypes[place]), places(View(list))});
+        }
+        out.instances = Words(topology.GetInstanceLocations());
         return out;
     });
 }
 
-rust::Vec<int32_t> Scene::copies_of(rust::Str instancer, rust::Str prototype) const {
+rust::Vec<bool> Hydra::shown(rust::Str instancer) const {
     return OrThrow([&] {
-        const auto data = DataAt(*hydra_, PathOf(instancer));
-        return Ints(HdInstancerTopologySchema::GetFromParent(data).ComputeInstanceIndicesForProto(PathOf(prototype)));
+        const auto topology = HdInstancerTopologySchema::GetFromParent(DataAt(*scene_, PathOf(instancer)));
+        const VtBoolArray mask = ValueOr(topology.GetMask(), VtBoolArray());
+        return bools({mask.cdata(), mask.size()});
     });
 }
 
-Light Scene::light(rust::Str path) const {
+std::unique_ptr<Steps> Hydra::steps(rust::Str instancer) const {
+    return OrThrow([&] { return std::make_unique<Steps>(DataAt(*scene_, PathOf(instancer))); });
+}
+
+Steps::Steps(const HdContainerDataSourceHandle &instancer) {
+    const auto primvars = HdPrimvarsSchema::GetFromParent(instancer);
+    const auto read = [&](const TfToken &name, auto &...lists) {
+        const auto source = primvars.GetPrimvar(name).GetPrimvarValue();
+        const VtValue value = source ? source->GetValue(0.0f) : VtValue();
+        ((lists = value.GetWithDefault(std::decay_t<decltype(lists)>())), ...);
+    };
+    read(HdInstancerTokens->instanceTranslations, translations_);
+    read(HdInstancerTokens->instanceRotations, half_turns_, float_turns_);
+    read(HdInstancerTokens->instanceScales, scales_);
+    read(HdInstancerTokens->instanceTransforms, matrices_);
+}
+
+rust::Slice<const float> Steps::translations() const { return Numbers(translations_); }
+
+rust::Slice<const float> Steps::scales() const { return Numbers(scales_); }
+
+rust::Slice<const double> Steps::matrices() const {
+    return matrices_.empty() ? rust::Slice<const double>()
+                             : rust::Slice<const double>(matrices_.cdata()->data(), matrices_.size() * 16);
+}
+
+size_t Steps::turns() const { return half_turns_.size() + float_turns_.size(); }
+
+std::array<float, 4> Steps::turn(size_t place) const {
+    if (place >= turns()) {
+        throw std::out_of_range("There are fewer turns than copies");
+    }
+    const auto parts = [](const auto &turn) -> std::array<float, 4> {
+        const auto &axis = turn.GetImaginary();
+        return {float(axis[0]), float(axis[1]), float(axis[2]), float(turn.GetReal())};
+    };
+    return half_turns_.empty() ? parts(float_turns_.cdata()[place]) : parts(half_turns_.cdata()[place]);
+}
+
+rust::Slice<const uint8_t> Steps::turns_as_bytes() const {
+    const auto bytes = [](const auto &list) -> rust::Slice<const uint8_t> {
+        return {reinterpret_cast<const uint8_t *>(list.cdata()), list.size() * sizeof(*list.cdata())};
+    };
+    return half_turns_.empty() ? bytes(float_turns_) : bytes(half_turns_);
+}
+
+Light Hydra::light(rust::Str path) const {
     return OrThrow([&] {
-        const auto data = DataAt(*hydra_, PathOf(path));
+        const auto data = DataAt(*scene_, PathOf(path));
         const auto light = HdLightSchema::GetFromParent(data).GetContainer();
         if (!light) {
             throw std::runtime_error("Hydra has no light at " + std::string(path));
@@ -415,9 +404,9 @@ Light Scene::light(rust::Str path) const {
     });
 }
 
-Camera Scene::camera(rust::Str path) const {
+Camera Hydra::camera(rust::Str path) const {
     return OrThrow([&] {
-        const auto camera = HdCameraSchema::GetFromParent(DataAt(*hydra_, PathOf(path)));
+        const auto camera = HdCameraSchema::GetFromParent(DataAt(*scene_, PathOf(path)));
         Camera out{};
         out.orthographic =
             ValueOr(camera.GetProjection(), HdCameraSchemaTokens->perspective) == HdCameraSchemaTokens->orthographic;
@@ -438,15 +427,15 @@ Camera Scene::camera(rust::Str path) const {
     });
 }
 
-RenderSettings Scene::render_settings() const {
+RenderSettings Hydra::render_settings() const {
     return OrThrow([&] {
         RenderSettings out{};
         const SdfPath path =
-            ValueOr(HdSceneGlobalsSchema::GetFromSceneIndex(hydra_).GetActiveRenderSettingsPrim(), SdfPath());
+            ValueOr(HdSceneGlobalsSchema::GetFromSceneIndex(scene_).GetActiveRenderSettingsPrim(), SdfPath());
         if (path.IsEmpty()) {
             return out;
         }
-        const auto settings = UsdImagingUsdRenderSettingsSchema::GetFromParent(DataAt(*hydra_, path));
+        const auto settings = UsdImagingUsdRenderSettingsSchema::GetFromParent(DataAt(*scene_, path));
         if (!settings.IsDefined()) {
             throw std::runtime_error("There are no render settings at " + path.GetString());
         }
@@ -469,14 +458,6 @@ RenderSettings Scene::render_settings() const {
     });
 }
 
-std::unique_ptr<Scene> open(rust::Str path) {
-    return OrThrow([&] {
-        const UsdStageRefPtr stage = UsdStage::Open(std::string(path));
-        // Without a stage OpenUSD has posted an error, which becomes an exception on the way out.
-        return stage ? std::make_unique<Scene>(stage) : nullptr;
-    });
-}
-
 std::array<float, 3> color_of_temperature(float kelvin) {
     const GfVec3f color = UsdLuxBlackbodyTemperatureAsRgb(kelvin);
     return {color[0], color[1], color[2]};
@@ -493,6 +474,11 @@ bool make_linear_rec709(rust::Slice<float> colors, rust::Str from) {
         GfColorSpace(name).ConvertRGBSpan(ours, {colors.data(), colors.size()});
     }
     return true;
+}
+
+std::array<uint64_t, 2> fingerprint(rust::Slice<const uint8_t> bytes, std::array<uint64_t, 2> before) {
+    const char *data = reinterpret_cast<const char *>(bytes.data());
+    return {ArchHash64(data, bytes.size(), before[0]), ArchHash64(data, bytes.size(), before[1])};
 }
 
 } // namespace n3::hydra

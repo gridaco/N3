@@ -1,0 +1,256 @@
+//! Moving things, and which thing it is that moves.
+
+use glam::{DAffine3, DMat3, DVec3, dvec3};
+
+use super::{box_of, objects, open_text};
+use crate::stage::{Error, Stage};
+
+/// Turned, stretched and somewhere else.
+fn somewhere() -> DAffine3 {
+    let turn = DMat3::from_rotation_y(0.7) * DMat3::from_rotation_x(-0.3);
+    DAffine3::from_mat3_translation(
+        turn * DMat3::from_diagonal(dvec3(2.0, 0.5, 1.5)),
+        dvec3(0.3, -1.2, 4.0),
+    )
+}
+
+/// Up to what rounding does to numbers of this size.
+fn is_same(a: DAffine3, b: DAffine3) -> bool {
+    a.abs_diff_eq(b, 1e-12)
+}
+
+fn refusal(stage: &mut Stage, path: &str) -> String {
+    match stage.place(path, DAffine3::IDENTITY) {
+        Err(error @ Error::Place { .. }) => error.to_string(),
+        other => panic!("{path} is not refused: {other:?}"),
+    }
+}
+
+const HOUSE: &str = r#"(
+    endTimeCode = 10
+    metersPerUnit = 0.01
+    startTimeCode = 0
+    upAxis = "Z"
+)
+def Xform "House"
+{
+    double3 xformOp:translate = (10, 20, 30)
+    float3 xformOp:rotateXYZ = (10, 20, 30)
+    float3 xformOp:scale = (2, 3, 0.5)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+    def Cube "Still"
+    {
+    }
+    def Cube "Busy"
+    {
+        double3 xformOp:translate = (1, 0, 0)
+        double3 xformOp:translate:pivot = (0, 5, 0)
+        float xformOp:rotateX.timeSamples = { 0: 0, 10: 90 }
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:translate:pivot", "xformOp:rotateX", "!invert!xformOp:translate:pivot"]
+    }
+    def Cube "Alone"
+    {
+        double3 xformOp:translate = (1, 0, 0)
+        uniform token[] xformOpOrder = ["!resetXformStack!", "xformOp:translate"]
+    }
+    def "Chair" (
+        instanceable = true
+        references = </Chair>
+    )
+    {
+    }
+    def "SecondChair" (
+        instanceable = true
+        references = </Chair>
+    )
+    {
+    }
+    def PointInstancer "Books"
+    {
+        rel prototypes = </House/Books/Book>
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+        def Cube "Book"
+        {
+        }
+    }
+    def Scope "Things"
+    {
+        def Cube "Thing"
+        {
+        }
+    }
+}
+def Xform "Flat"
+{
+    float3 xformOp:scale = (1, 1, 0)
+    uniform token[] xformOpOrder = ["xformOp:scale"]
+    def Cube "Box"
+    {
+    }
+}
+class Xform "Chair"
+{
+    def Cube "Seat"
+    {
+    }
+    def "Cushion" (
+        instanceable = true
+        references = </Cushion>
+    )
+    {
+    }
+    def PointInstancer "Legs"
+    {
+        rel prototypes = </Chair/Legs/Leg>
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+        def Cube "Leg"
+        {
+        }
+    }
+}
+class Xform "Cushion"
+{
+    def Cube "Fabric"
+    {
+    }
+}
+"#;
+
+#[test]
+fn a_thing_goes_where_it_is_put() {
+    // In centimeters with Z up, in a parent that is turned, stretched and elsewhere.
+    let mut stage = open_text("places", HOUSE);
+    for path in [
+        "/House/Still",
+        "/House/Busy",
+        "/House/Alone",
+        "/House/Things/Thing",
+        "/House",
+    ] {
+        stage.place(path, somewhere()).unwrap();
+        assert!(
+            is_same(stage.place_of(path).unwrap(), somewhere()),
+            "{path}"
+        );
+        // And there it stays, whatever moved it before.
+        stage.show_frame(7.0);
+        assert!(
+            is_same(stage.place_of(path).unwrap(), somewhere()),
+            "{path}"
+        );
+        let scene = stage.read().unwrap();
+        let drawn = objects(&scene).into_iter().find(|(known, _)| known == path);
+        assert!(
+            drawn.is_none_or(|(_, object)| is_same(object.to_world, somewhere())),
+            "{path}"
+        );
+        stage.show_frame(0.0);
+    }
+}
+
+#[test]
+fn where_a_thing_is_counts_in_meters_with_y_up() {
+    let text = r#"(
+    metersPerUnit = 0.01
+    upAxis = "Z"
+)
+def Cube "Box"
+{
+    double3 xformOp:translate = (100, 200, 300)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+"#;
+    let place = open_text("meters", text).place_of("/Box").unwrap();
+    assert!(place.translation.abs_diff_eq(dvec3(1.0, 3.0, -2.0), 1e-15));
+    assert!(
+        place
+            .transform_vector3(DVec3::Z)
+            .abs_diff_eq(dvec3(0.0, 0.01, 0.0), 1e-15)
+    );
+}
+
+#[test]
+fn an_instance_moves_with_everything_in_it() {
+    let mut stage = open_text("instance", HOUSE);
+    let before = stage.read().unwrap();
+    let step = DAffine3::from_translation(dvec3(1.0, 2.0, 3.0));
+    let place = stage.place_of("/House/Chair").unwrap();
+    stage.place("/House/Chair", step * place).unwrap();
+    let after = stage.read().unwrap();
+    let mut moved = Vec::new();
+    for ((path, old), (_, new)) in objects(&before).into_iter().zip(objects(&after)) {
+        let [low, _] = box_of(&before, &old);
+        let [new_low, _] = box_of(&after, &new);
+        if (new_low - low).abs_diff_eq(dvec3(1.0, 2.0, 3.0), 1e-9) {
+            moved.push(path);
+        } else {
+            assert_eq!(new, old, "{path}");
+        }
+    }
+    let expected = ["Cushion/Fabric", "Legs[0]", "Legs[1]", "Seat"];
+    assert_eq!(
+        moved,
+        expected.map(|inside| format!("/House/Chair/{inside}"))
+    );
+}
+
+#[test]
+fn what_cannot_move_is_refused_with_the_reason() {
+    let mut stage = open_text("refused", HOUSE);
+    let refusals = [
+        (
+            "/House/Chair/Seat",
+            "it is part of the instance /House/Chair, which only moves as a whole",
+        ),
+        (
+            "/House/Chair/Cushion/Fabric",
+            "it is part of the instance /House/Chair, which only moves as a whole",
+        ),
+        (
+            "/House/Books[1]",
+            "it is only a number in the lists of a point instancer, and has no place of its own",
+        ),
+        (
+            "/House/Things",
+            "it is a `Scope`, which has no place of its own",
+        ),
+        ("/House/Nothing", "the file has nothing there"),
+        ("not a path", "the file has nothing there"),
+        (
+            "/Flat/Box",
+            "the transform of what is around it cannot be undone",
+        ),
+    ];
+    for (path, why) in refusals {
+        assert_eq!(refusal(&mut stage, path), format!("{path}: {why}"));
+    }
+    let flat = DAffine3::from_scale(dvec3(1.0, 0.0, 1.0));
+    let refused = stage.place("/House/Still", flat).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "/House/Still: Its transform squashes it flat."
+    );
+}
+
+/// People grab what they see, which is always the innermost thing.
+#[test]
+fn the_outermost_instance_is_what_a_person_means() {
+    let stage = open_text("handles", HOUSE);
+    for (seen, meant) in [
+        ("/House/Still", "/House/Still"),
+        ("/House/Things/Thing", "/House/Things/Thing"),
+        ("/House/Chair", "/House/Chair"),
+        ("/House/Chair/Seat", "/House/Chair"),
+        ("/House/Chair/Cushion/Fabric", "/House/Chair"),
+        ("/House/Chair/Legs[1]", "/House/Chair"),
+        ("/House/Books[1]", "/House/Books[1]"),
+        ("/House/Books[1]/Cover", "/House/Books[1]"),
+        ("/House/Books[1][2]/Title", "/House/Books[1]"),
+    ] {
+        assert_eq!(stage.handle(seen).as_deref(), Some(meant), "{seen}");
+    }
+    assert_eq!(stage.handle("/House/Nothing"), None);
+    assert_eq!(stage.handle("not a path"), None);
+}

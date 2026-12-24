@@ -1,5 +1,7 @@
 //! Whole scenes, read the way a program would. The numbers are worked out by hand.
 
+mod places;
+
 use std::f32::consts::PI;
 
 use glam::{DVec3, UVec2, Vec3, dvec3, vec2, vec3};
@@ -7,23 +9,12 @@ use glam::{DVec3, UVec2, Vec3, dvec3, vec2, vec3};
 use n3_render::{Beam, LightForm};
 
 use super::*;
-use crate::scene::{Light, Object, Projection, Values};
+use crate::scene::{Light, Object, Projection};
+use crate::testing::{open_text, try_to_open_text};
 
 /// Reads a scene that is written down in a test.
 fn read_text(name: &str, text: &str) -> Scene {
     open_text(name, text).read().unwrap()
-}
-
-fn open_text(name: &str, text: &str) -> Stage {
-    try_to_open_text(name, text).unwrap()
-}
-
-fn try_to_open_text(name: &str, text: &str) -> Result<Stage, Error> {
-    let path = std::env::temp_dir().join(format!("n3-hydra-{}-{name}.usda", std::process::id()));
-    std::fs::write(&path, format!("#usda 1.0\n{text}")).unwrap();
-    let stage = Stage::open(&path);
-    std::fs::remove_file(&path).unwrap();
-    stage
 }
 
 /// Every object with its path, in alphabetical order.
@@ -142,7 +133,7 @@ fn the_room() {
         } else {
             Vec3::splat(0.7)
         };
-        assert_eq!(shape.colors, Some(Values::Everywhere(color)));
+        assert_eq!((object.color, &shape.colors), (Some(color), &None));
 
         // The walls face the middle of the room, the boxes face away from their own.
         for triangle in &shape.triangles {
@@ -159,8 +150,8 @@ fn the_room() {
             assert!((b - a).cross(c - a).dot(out) > 0.0, "{path}");
         }
     }
-    // Two kinds of walls by color, and one box that is there twice.
-    assert_eq!(scene.shapes.len(), 3);
+    // One wall that is there five times, and one box that is there twice.
+    assert_eq!(scene.shapes.len(), 2);
 
     let [Light { path, light }] = &scene.lights[..] else {
         panic!("{:?}", scene.lights)
@@ -443,26 +434,20 @@ fn the_closest_color_wins() {
     );
     let found: Vec<_> = objects(&scene)
         .into_iter()
-        .map(|(path, object)| {
-            (
-                path,
-                object.color,
-                scene.shapes[object.shape as usize].colors.clone(),
-            )
-        })
+        .map(|(path, object)| (path, object.color))
         .collect();
-    let blue = Some(Values::Everywhere(Vec3::Z));
     let expected = [
-        ("/Plain", None, None),
-        ("/Points[0]/Crown", Some(Vec3::X), None),
-        ("/Points[0]/Trunk", None, blue.clone()),
-        ("/Points[1]/Crown", Some(Vec3::Y), None),
-        ("/Points[1]/Trunk", None, blue),
+        ("/Plain", None),
+        ("/Points[0]/Crown", Some(Vec3::X)),
+        ("/Points[0]/Trunk", Some(Vec3::Z)),
+        ("/Points[1]/Crown", Some(Vec3::Y)),
+        ("/Points[1]/Trunk", Some(Vec3::Z)),
     ];
     assert_eq!(
         found,
-        expected.map(|(path, color, colors)| (path.to_owned(), color, colors))
+        expected.map(|(path, color)| (path.to_owned(), color))
     );
+    assert_eq!(scene.shapes.len(), 2, "the cubes only have other colors");
 }
 
 #[test]

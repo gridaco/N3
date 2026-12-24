@@ -27,10 +27,7 @@ fn light() -> bridge::Light {
 
 /// What the renderer gets, in a file whose unit is a meter.
 fn shown(kind: Kind, light: &bridge::Light, to_world: DAffine3) -> render::Light {
-    placed("/Light".into(), kind, light, to_world, 1.0)
-        .unwrap()
-        .0
-        .light
+    placed(kind, light, to_world, 1.0).unwrap().0
 }
 
 const KINDS: [Kind; 5] = [
@@ -78,9 +75,9 @@ fn sizes_are_in_meters_and_normalize_counts_in_the_files_unit() {
     let turn = DQuat::from_rotation_y(FRAC_PI_2);
     let shown = |kind, stretch| {
         let to_world = DAffine3::from_scale_rotation_translation(0.01 * stretch, turn, place);
-        let (light, instead) = placed("/Light".into(), kind, &light, to_world, 0.01).unwrap();
-        assert_eq!((light.path.as_str(), instead), ("/Light", None));
-        (light.light.form, light.light.radiance)
+        let (light, instead) = placed(kind, &light, to_world, 0.01).unwrap();
+        assert_eq!(instead, None);
+        (light.form, light.radiance)
     };
     let brightness = |radiance: Vec3, area| {
         assert_eq!(radiance, Vec3::splat(radiance.x));
@@ -213,7 +210,7 @@ fn a_light_needs_a_size_and_a_brightness() {
     let refused = |kind, change: fn(&mut bridge::Light)| {
         let mut light = light();
         change(&mut light);
-        placed("/Light".into(), kind, &light, DAffine3::IDENTITY, 1.0).unwrap_err()
+        placed(kind, &light, DAffine3::IDENTITY, 1.0).unwrap_err()
     };
     assert_eq!(refused(Kind::Rectangle, |light| light.width = 0.0), NO_SIZE);
     assert_eq!(
@@ -289,18 +286,18 @@ fn what_is_stretched_out_of_shape_keeps_its_surface() {
         ..light()
     };
     let check = |kind, to_world: DAffine3, area: f64, slack: f64, what: Option<&str>| {
-        let (light, instead) = placed("/Light".into(), kind, &light, to_world, 1.0).unwrap();
+        let (light, instead) = placed(kind, &light, to_world, 1.0).unwrap();
         assert!(
             instead.is_some() == what.is_some()
                 && instead.unwrap_or("").contains(what.unwrap_or("")),
             "{light:?}: {instead:?}"
         );
-        let found = 8.0 / f64::from(light.light.radiance.x);
+        let found = 8.0 / f64::from(light.radiance.x);
         assert!(
             (found / area - 1.0).abs() < slack,
             "{light:?}: {found}, not {area}"
         );
-        light.light.form
+        light.form
     };
     let turn = DAffine3::from_rotation_y(0.3) * DAffine3::from_rotation_x(1.0);
     let skew = |x: DVec3, y: DVec3, z: DVec3| turn * DAffine3::from_mat3(DMat3::from_cols(x, y, z));

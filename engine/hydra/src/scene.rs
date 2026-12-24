@@ -7,7 +7,7 @@
 use glam::{DAffine3, UVec2, Vec2, Vec3};
 use n3_render as render;
 
-use crate::copies::Name;
+use crate::name::Name;
 
 /// A scene at one moment.
 #[derive(Debug, Clone, Default)]
@@ -27,6 +27,8 @@ pub struct Scene {
     /// The names of the objects from one place in the list up to the next. They are worked
     /// out when somebody asks, because a million copies come from a handful of names.
     pub(crate) names: Vec<(usize, Name)>,
+    /// For each object, which copy it is of those with the same name.
+    pub(crate) copies: Vec<u32>,
 }
 
 impl Scene {
@@ -34,17 +36,16 @@ impl Scene {
     ///
     /// Copies have no path of their own there. For a native instance this is the path of
     /// the instance and then the path inside it, `/Room/TallBox/Mesh`. For a copy made by
-    /// a point instancer it is the instancer, the copy's place in its lists and the path
-    /// inside the prototype, `/Shelf/Books[3]/Cover`.
+    /// a point instancer it is the instancer, the number of the copy in its lists and the
+    /// path inside the prototype, `/Shelf/Books[3]/Cover`.
     pub fn object_path(&self, object: usize) -> String {
         assert!(
             object < self.objects.len(),
             "there are only {} objects",
             self.objects.len()
         );
-        let group = self.names.partition_point(|(first, _)| *first <= object) - 1;
-        let (first, name) = &self.names[group];
-        name.text(object - first)
+        let name = self.names.partition_point(|(first, _)| *first <= object) - 1;
+        self.names[name].1.text(self.copies[object] as usize)
     }
 }
 
@@ -61,6 +62,8 @@ pub struct Shape {
     /// Of length one and pointing outside. Without them the triangles are flat, and also
     /// where the file gives a normal without a direction, which is zero here.
     pub normals: Option<Values>,
+    /// Only when they change along the surface. One color for all of it is
+    /// [`Object::color`], so that things of other colors can share the shape.
     pub colors: Option<Values>,
 }
 
@@ -89,8 +92,8 @@ pub struct Object {
     pub shape: u32,
     /// Index into [`Scene::materials`].
     pub material: Option<u32>,
-    /// A color for this object alone, which only a shape without colors can have. When
-    /// both have none, the scene says nothing about the color.
+    /// The color of all of it. Only a shape without colors can have one. When both have
+    /// none, the scene says nothing about the color.
     pub color: Option<Vec3>,
 }
 
@@ -154,7 +157,7 @@ pub struct Settings {
 }
 
 /// Something in the scene that is not shown, or not as the scene has it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Missing {
     pub path: String,
     /// One plain sentence.

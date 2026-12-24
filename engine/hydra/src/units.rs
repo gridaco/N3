@@ -36,6 +36,14 @@ pub fn affine(rows: &[f64; 16]) -> Result<DAffine3, &'static str> {
     usable(DAffine3::from_cols(x, y, z, origin))
 }
 
+/// The other way around.
+pub fn rows(transform: DAffine3) -> [f64; 16] {
+    let [x, y, z, origin] = transform.to_cols_array_2d();
+    let row = |[x, y, z]: [f64; 3], last| [x, y, z, last];
+    let rows = [row(x, 0.0), row(y, 0.0), row(z, 0.0), row(origin, 1.0)];
+    bytemuck::cast(rows)
+}
+
 /// Refuses transforms that something can be seen with, but not shown by us.
 pub fn usable(transform: DAffine3) -> Result<DAffine3, &'static str> {
     let DMat3 {

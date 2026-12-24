@@ -1,0 +1,141 @@
+#include "n3-hydra/src/stage.h"
+
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/usd/pcp/errors.h>
+#include <pxr/usd/usd/editContext.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/xformCache.h>
+#include <pxr/usd/usdGeom/xformable.h>
+#include <pxr/usdImaging/usdImaging/sceneIndexCreateArgsSchema.h>
+
+#include "n3-hydra/src/ask.h"
+#include "n3-hydra/src/bridge.rs.h"
+
+using namespace pxr;
+
+namespace n3::hydra {
+
+Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage) {
+    hydra_ = UsdImagingSceneIndex::New(HdRetainedContainerDataSource::New(
+        UsdImagingSceneIndexCreateArgsSchema::GetSchemaToken(),
+        UsdImagingSceneIndexCreateArgsSchema::Builder()
+            .SetStage(HdRetainedTypedSampledDataSource<UsdStageRefPtr>::New(stage))
+            .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(true))
+            .Build()));
+    // Hydra itself would start at frame 0.
+    show_frame(stage->GetStartTimeCode());
+}
+
+std::unique_ptr<Hydra> Stage::hydra() const { return std::make_unique<Hydra>(hydra_); }
+
+double Stage::meters_per_unit() const { return UsdGeomGetStageMetersPerUnit(stage_); }
+
+rust::String Stage::up_axis() const { return Text(UsdGeomGetStageUpAxis(stage_).GetString()); }
+
+rust::Vec<Problem> Stage::problems() const {
+    rust::Vec<Problem> out;
+    for (const PcpErrorBasePtr &error : stage_->GetCompositionErrors()) {
+        out.push_back({Text(error->rootSite.path), Text(error->ToString())});
+    }
+    return out;
+}
+
+void Stage::show_frame(double frame) {
+    frame_ = UsdTimeCode(frame);
+    hydra_->SetTime(frame_);
+}
+
+void Stage::hand_on_changes() const { hydra_->ApplyPendingUpdates(); }
+
+UsdPrim Stage::something(rust::Str path) const {
+    std::string problem;
+    const UsdPrim prim = SdfPath::IsValidPathString(std::string(path), &problem)
+                             ? stage_->GetPrimAtPath(PathOf(path))
+                             : UsdPrim();
+    if (!prim) {
+        throw std::runtime_error("the file has nothing there");
+    }
+    return prim;
+}
+
+std::array<double, 16> Stage::to_world(rust::Str path) const {
+    return OrThrow([&] { return Rows(UsdGeomXformCache(frame_).GetLocalToWorldTransform(something(path))); });
+}
+
+UsdPrim Stage::movable(rust::Str path) const {
+    const UsdPrim prim = something(path);
+    if (prim.IsInstanceProxy()) {
+        throw std::runtime_error("it is part of the instance " + std::string(outermost(path)) +
+                                 ", which only moves as a whole");
+    }
+    if (!prim.IsA<UsdGeomXformable>()) {
+        const std::string kind = prim.GetTypeName().GetString();
+        throw std::runtime_error("it is " + (kind.empty() ? "only a group" : "a `" + kind + "`") +
+                                 ", which has no place of its own");
+    }
+    return prim;
+}
+
+std::array<double, 16> Stage::parent_to_world(rust::Str path) const {
+    return OrThrow([&] { return Rows(UsdGeomXformCache(frame_).GetParentToWorldTransform(movable(path))); });
+}
+
+void Stage::set_to_parent(rust::Str path, std::array<double, 16> rows) const {
+    // A name of our own, so that whatever the file has stays as it is and is only skipped.
+    static const TfToken ours("n3");
+    static const TfToken name = UsdGeomXformOp::GetOpName(UsdGeomXformOp::TypeTransform, ours);
+    GfMatrix4d matrix;
+    std::copy(rows.begin(), rows.end(), matrix.data());
+    const bool done = OrThrow([&] {
+        const UsdEditContext only_in_memory(stage_, stage_->GetSessionLayer());
+        const UsdPrim prim = movable(path);
+        const UsdGeomXformable thing(prim);
+        bool skips_parent = false;
+        const auto steps = thing.GetOrderedXformOps(&skips_parent);
+        const bool known = !skips_parent && steps.size() == 1 && steps[0].GetOpName() == name;
+        const UsdAttribute before = prim.GetAttribute(name);
+        const UsdGeomXformOp step =
+            before ? UsdGeomXformOp(before) : thing.AddTransformOp(UsdGeomXformOp::PrecisionDouble, ours);
+        // While somebody drags it, this is all that changes.
+        return step.Set(matrix) && (known || thing.SetXformOpOrder({step}));
+    });
+    if (!done) {
+        throw std::runtime_error("OpenUSD does not say why");
+    }
+}
+
+rust::String Stage::outermost(rust::Str path) const {
+    UsdPrim prim = something(path);
+    while (prim.IsInstanceProxy()) {
+        prim = prim.GetParent();
+    }
+    return Text(prim.GetPath());
+}
+
+void Stage::overlay(rust::Str text) {
+    OrThrow([&] {
+        if (!overlay_) {
+            overlay_ = SdfLayer::CreateAnonymous(".usda");
+            stage_->GetSessionLayer()->InsertSubLayerPath(overlay_->GetIdentifier());
+        }
+        return overlay_->ImportFromString(std::string(text));
+    });
+}
+
+std::unique_ptr<Stage> Stage::again() const {
+    return OrThrow([&] {
+        auto stage = std::make_unique<Stage>(UsdStage::Open(stage_->GetRootLayer(), stage_->GetSessionLayer()));
+        stage->show_frame(frame_.GetValue());
+        return stage;
+    });
+}
+
+std::unique_ptr<Stage> open(rust::Str path) {
+    return OrThrow([&] {
+        const UsdStageRefPtr stage = UsdStage::Open(std::string(path));
+        // Without a stage OpenUSD has posted an error, which becomes an exception on the way out.
+        return stage ? std::make_unique<Stage>(stage) : nullptr;
+    });
+}
+
+} // namespace n3::hydra

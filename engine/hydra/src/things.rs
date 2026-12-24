@@ -1,0 +1,342 @@
+//! Everything in a Hydra scene as it was described last, and where it is.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
+use std::rc::Rc;
+
+use glam::DAffine3;
+
+use crate::bridge::{self, Prim, Topics};
+use crate::copies::{Found, Instancer, Instances, Spot, Step};
+use crate::name::Name;
+use crate::units::{affine, shrinks_to_a_point};
+
+/// All paths are where Hydra keeps things, not where they are in the file.
+pub struct Things {
+    all: BTreeMap<String, Thing>,
+    /// How many there have been.
+    count: u64,
+    /// The things that an instancer makes copies of.
+    members: HashMap<String, BTreeSet<String>>,
+    instancers: HashMap<String, Instancer>,
+    world: Instancer,
+    /// How many descriptions were asked for.
+    #[cfg(test)]
+    pub described: usize,
+}
+
+/// One entry of the Hydra scene.
+pub struct Thing {
+    pub prim: Prim,
+    /// What is not shown about it, in plain sentences.
+    pub missing: Vec<String>,
+    /// Counts the things in the order they came. At first this is the order of the file.
+    number: u64,
+    /// For a native instance, the instancer that Hydra made for it and others.
+    stands_in: Option<Rc<str>>,
+}
+
+/// A thing that is shown, and that something has changed about.
+pub struct Visit<'a> {
+    pub hydra: &'a bridge::Hydra,
+    pub prim: &'a Prim,
+    /// What has to be asked again.
+    pub about: Topics,
+    pub found: Found<'a>,
+    /// The number of the update.
+    pub now: u64,
+}
+
+/// The order in which things are handed over. Things that are there once come first, as in
+/// the file. The others follow by name, because Hydra finds the prototypes of native
+/// instances in another order each time.
+pub type Order = (bool, u64, String);
+
+impl Things {
+    /// `to_ours` leads from the scene's world to meters with Y up.
+    pub fn new(to_ours: DAffine3) -> Self {
+        Self {
+            all: BTreeMap::new(),
+            count: 0,
+            members: HashMap::new(),
+            instancers: HashMap::new(),
+            world: Instancer::world(to_ours),
+            #[cfg(test)]
+            described: 0,
+        }
+    }
+
+    pub fn get(&self, path: &str) -> Option<&Thing> {
+        self.all.get(path)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Thing)> {
+        self.all.iter().map(|(path, thing)| (path.as_str(), thing))
+    }
+
+    pub fn instancer(&self, path: &str) -> Option<&Instancer> {
+        self.instancers.get(path)
+    }
+
+    /// Something and everything below it.
+    pub fn at_and_below(&self, path: &str) -> Vec<String> {
+        if path == "/" {
+            return self.all.keys().cloned().collect();
+        }
+        let from = format!("{path}/");
+        // The character after the slash.
+        let to = format!("{path}0");
+        let below = (Bound::Included(from), Bound::Excluded(to));
+        let itself = self.all.get_key_value(path).into_iter();
+        itself
+            .chain(self.all.range(below))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// Takes over the newest description of a thing. Says whether it is different.
+    pub fn describe(&mut self, prim: Prim) -> bool {
+        #[cfg(test)]
+        {
+            self.described += 1;
+        }
+        let path = prim.path.clone();
+        let old = self.all.get(&path).map(|thing| &thing.prim);
+        if old == Some(&prim) {
+            return false;
+        }
+        let before = old.and_then(|old| old.instancers.first()).cloned();
+        let now = prim.instancers.first().cloned();
+        if before != now {
+            self.leave(before.as_deref(), &path);
+            if let Some(now) = now {
+                self.members.entry(now).or_default().insert(path.clone());
+            }
+        }
+        if let Some(thing) = self.all.get_mut(&path) {
+            thing.prim = prim;
+        } else {
+            let thing = Thing {
+                prim,
+                missing: Vec::new(),
+                number: self.count,
+                stands_in: None,
+            };
+            self.count += 1;
+            self.all.insert(path, thing);
+        }
+        true
+    }
+
+    pub fn remove(&mut self, path: &str) {
+        if let Some(thing) = self.all.remove(path) {
+            self.leave(thing.prim.instancers.first().map(String::as_str), path);
+            self.instancers.remove(path);
+        }
+    }
+
+    fn leave(&mut self, instancer: Option<&str>, path: &str) {
+        let Some(instancer) = instancer else { return };
+        if let Some(members) = self.members.get_mut(instancer) {
+            members.remove(path);
+            if members.is_empty() {
+                self.members.remove(instancer);
+            }
+        }
+    }
+
+    pub fn set_missing(&mut self, path: &str, missing: Vec<String>) {
+        let thing = self.all.get_mut(path).expect("it was just looked at");
+        thing.missing = missing;
+    }
+
+    /// The things that an instancer makes copies of.
+    pub fn members(&self, instancer: &str) -> impl Iterator<Item = &String> {
+        self.members.get(instancer).into_iter().flatten()
+    }
+
+    /// The instancer that has to know when a thing changes, because it is an instance.
+    pub fn stands_in(&self, path: &str) -> Option<&str> {
+        self.all.get(path)?.stands_in.as_deref()
+    }
+
+    /// In how many instancers a thing is, one inside the other.
+    pub fn depth(&self, path: &str) -> usize {
+        /// No scene has this many. Only something that is part of itself.
+        const TOO_DEEP: usize = 100;
+        let around = |path: &&str| -> Option<&str> {
+            Some(self.all.get(*path)?.prim.instancers.first()?.as_str())
+        };
+        std::iter::successors(Some(path), around)
+            .take(TOO_DEEP)
+            .count()
+    }
+
+    pub fn order(&self, path: &str) -> Order {
+        let copied = !self.all[path].prim.instancers.is_empty();
+        if copied {
+            (true, 0, self.first_name(path))
+        } else {
+            (false, self.all[path].number, String::new())
+        }
+    }
+
+    /// Where a thing is. `None` when it is not shown, or when it cannot be, and then
+    /// `missing` says why.
+    pub fn find(&self, path: &str, missing: &mut Vec<String>) -> Option<Found<'_>> {
+        let prim = &self.all[path].prim;
+        let instancer = prim.instancers.first().cloned().unwrap_or_default();
+        let prototype = prim.prototypes.first().cloned().unwrap_or_default();
+        let copies = if instancer.is_empty() {
+            self.world.copies("")
+        } else if self.all.contains_key(&instancer) && self.all.contains_key(&prototype) {
+            self.instancers.get(&instancer)?.copies(&prototype)
+        } else {
+            missing.push(format!(
+                "Its copies are made by {instancer}, which is not in the scene. It is left out."
+            ));
+            return None;
+        }?;
+        if !prim.problem.is_empty() {
+            missing.push(format!(
+                "It cannot be read and is left out: {}.",
+                prim.problem
+            ));
+            return None;
+        }
+        let inside = match affine(&prim.matrix) {
+            Ok(inside) => inside,
+            Err(what) => {
+                missing.push(format!("{what} It is left out."));
+                return None;
+            }
+        };
+        let found = Found {
+            copies,
+            name: copies.name(path_inside(prim, self.prototype_of(prim))),
+            spot: Spot {
+                instancer,
+                prototype,
+                inside,
+            },
+        };
+        let is_shown = !shrinks_to_a_point(&inside) && found.first_shown().is_some();
+        is_shown.then_some(found)
+    }
+
+    /// The path of a thing in the file, or of its first copy that is shown.
+    pub fn first_name(&self, path: &str) -> String {
+        if let Some(found) = self.find(path, &mut Vec::new())
+            && let Some(copy) = found.first_shown()
+        {
+            return found.name.text(copy);
+        }
+        path_inside(&self.all[path].prim, None)
+    }
+
+    /// What all copies of a thing are called, shown or not.
+    pub fn name(&self, path: &str) -> Option<Name> {
+        Some(self.find(path, &mut Vec::new())?.name)
+    }
+
+    /// The root of the prototype a thing is part of.
+    fn prototype_of(&self, prim: &Prim) -> Option<&Prim> {
+        let root = self.all.get(prim.prototypes.first()?)?;
+        Some(&root.prim)
+    }
+
+    /// Reads again what is out of date about an instancer. `changed` are the native
+    /// instances that are different, among those that it stands for. Says whether what it
+    /// makes copies of has to look again.
+    pub fn refresh_instancer(
+        &mut self,
+        hydra: &bridge::Hydra,
+        path: &str,
+        about: Topics,
+        changed: &[String],
+        now: u64,
+    ) -> bool {
+        let known = self.instancers.remove(path);
+        let was_there = known.is_some();
+        let mut missing = Vec::new();
+        // An instancer that is hidden hides its copies. It can also have become something else.
+        let prim = &self.all[path].prim;
+        let found = if prim.kind == "instancer" && prim.visible {
+            self.find(path, &mut missing)
+        } else {
+            None
+        };
+        let Some(found) = found else {
+            self.set_missing(path, missing);
+            return was_there;
+        };
+        let about = if was_there { about } else { Topics::ALL };
+        let mut instancer = known.unwrap_or_default();
+        // Instances are part of the same prototype as the instancer that Hydra makes for them.
+        let around = self.prototype_of(prim);
+        let instances = Instances {
+            changed,
+            step: &|path| self.step(path),
+            name: &|path| {
+                let instance = self.all.get(path);
+                instance.map_or(path.to_owned(), |thing| path_inside(&thing.prim, around))
+            },
+        };
+        let refreshed = instancer.refresh(hydra, path, about, &found, &instances, now);
+        let noticed = match refreshed {
+            Ok(noticed) => noticed,
+            Err(error) => {
+                missing.push(format!(
+                    "Its copies cannot be read. They are left out: {error}."
+                ));
+                self.set_missing(path, missing);
+                return was_there;
+            }
+        };
+        missing.extend(instancer.missing());
+        if about.topology {
+            let stands_in: Rc<str> = path.into();
+            for instance in instancer.instances() {
+                if let Some(thing) = self.all.get_mut(instance) {
+                    thing.stands_in = Some(stands_in.clone());
+                }
+            }
+        }
+        self.instancers.insert(path.to_owned(), instancer);
+        self.set_missing(path, missing);
+        noticed
+    }
+
+    /// From the prototype to the instancer, for a native instance.
+    fn step(&self, path: &str) -> Step {
+        let Some(Thing { prim, .. }) = self.all.get(path) else {
+            return Err("It is not in the scene.".to_owned());
+        };
+        if !prim.visible {
+            Ok(None)
+        } else if !prim.problem.is_empty() {
+            Err(format!("It cannot be read: {}.", prim.problem))
+        } else {
+            Ok(Some(affine(&prim.matrix)?))
+        }
+    }
+}
+
+/// The path of a thing in the USD file, counted from its prototype or from the top.
+fn path_inside(prim: &Prim, prototype: Option<&Prim>) -> String {
+    let path = match prototype {
+        // For things that Hydra made up there is only Hydra's own path.
+        _ if prim.source.is_empty() => match prototype {
+            Some(root) => prim.path.strip_prefix(&root.path).unwrap_or(&prim.path),
+            None => return prim.path.clone(),
+        },
+        None => return prim.source.clone(),
+        // Inside a native instance the source already starts there. A dot is the instance.
+        Some(root) if root.source == "." => prim.source.trim_start_matches('.'),
+        Some(root) => prim
+            .source
+            .strip_prefix(&root.source)
+            .unwrap_or(&prim.source),
+    };
+    path.trim_start_matches('/').to_owned()
+}

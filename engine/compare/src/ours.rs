@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use glam::UVec2;
-use n3_hydra::{Filled, Missing, Stage};
-use n3_render::{Camera, Needs, ObjectId, RaySearch, Renderer};
+use n3_hydra::{Follower, Missing, Stage};
+use n3_render::{Camera, Needs, RaySearch, Renderer, Seen};
 
 use crate::{Note, OurError, Picture, View};
 
@@ -82,11 +82,9 @@ impl Ours {
 /// An open scene at one of its frames, and the renderer's copy of it.
 pub(crate) struct OpenScene {
     pub scene: n3_render::Scene,
-    stage: Stage,
-    read: n3_hydra::Scene,
-    filled: Filled,
-    /// Where the camera is among those of the scene.
-    camera: usize,
+    follower: Follower,
+    /// The one of the view, as it is at this frame.
+    camera: n3_hydra::Camera,
 }
 
 impl OpenScene {
@@ -94,37 +92,31 @@ impl OpenScene {
     pub fn new(ours: &Ours, view: &View) -> Result<Self, OurError> {
         let mut stage = Stage::open(&view.scene)?;
         stage.show_frame(view.frame);
-        let read = stage.read()?;
-        let camera = read.cameras.iter().position(|c| c.path == view.camera);
-        let camera = camera.ok_or_else(|| format!("Hydra has no camera {}", view.camera))?;
+        let mut follower = Follower::new(stage);
         let mut scene = ours.renderer.new_scene()?;
-        let filled = read.fill(&mut scene)?;
+        follower.update(&mut scene)?;
         Ok(Self {
+            camera: camera(&follower, &view.camera)?,
             scene,
-            stage,
-            read,
-            filled,
-            camera,
+            follower,
         })
     }
 
-    pub fn show_frame(&mut self, ours: &Ours, frame: f64) -> Result<(), OurError> {
-        self.stage.show_frame(frame);
-        self.read = self.stage.read()?;
-        self.scene = ours.renderer.new_scene()?;
-        self.filled = self.read.fill(&mut self.scene)?;
+    pub fn show_frame(&mut self, frame: f64) -> Result<(), OurError> {
+        self.follower.stage().show_frame(frame);
+        self.follower.update(&mut self.scene)?;
+        self.camera = camera(&self.follower, &self.camera.path)?;
         Ok(())
     }
 
     /// The view's camera for a picture of this size.
     pub fn camera(&self, size: UVec2) -> Camera {
-        let camera = &self.read.cameras[self.camera];
-        camera.for_renderer().for_picture(size)
+        self.camera.for_renderer().for_picture(size)
     }
 
     /// What the camera multiplies the light with.
     pub fn exposure(&self) -> f32 {
-        self.read.cameras[self.camera].exposure
+        self.camera.exposure
     }
 
     /// What a picture has, as the camera shows it.
@@ -134,17 +126,23 @@ impl OpenScene {
         Ok(Picture::new(picture.size().into(), exposed.collect())?)
     }
 
-    /// The USD path of one of its objects.
-    pub fn path(&self, object: ObjectId) -> String {
-        let known = |id: &Option<ObjectId>| *id == Some(object);
-        let at = self.filled.objects.iter().position(known);
-        self.read
-            .object_path(at.expect("every object of the scene was read"))
+    /// The USD path of something in a picture of it.
+    pub fn path(&self, seen: Seen) -> String {
+        let path = self.follower.path(seen);
+        path.expect("everything in the scene comes from the file")
     }
 
     pub fn leaves_out(&self) -> Vec<Note> {
-        notes(self.read.missing.iter().chain(&self.filled.missing))
+        notes(&self.follower.missing())
     }
+}
+
+fn camera(follower: &Follower, path: &str) -> Result<n3_hydra::Camera, OurError> {
+    let mut cameras = follower.cameras().iter();
+    let camera = cameras.find(|camera| camera.path == path);
+    Ok(camera
+        .cloned()
+        .ok_or_else(|| format!("Hydra has no camera {path}"))?)
 }
 
 /// One note for each reason.

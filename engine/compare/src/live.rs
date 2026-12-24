@@ -178,17 +178,17 @@ impl<'a> Watcher<'a> {
         let opened = self.look(Instant::now(), moments)?;
         let on_the_way = self.there_and_back(last_frame)?;
         let change = Instant::now();
-        self.scene.show_frame(self.ours, last_frame)?;
+        self.scene.show_frame(last_frame)?;
         let moved = self.look(change, moments)?;
 
         let finished = self.finish()?;
         let exposure = visible::exposure(&finished);
         let moved = self.judge_all(moved, &finished, exposure)?;
-        self.scene.show_frame(self.ours, on_the_way.frame)?;
+        self.scene.show_frame(on_the_way.frame)?;
         let halfway = self.finish()?;
         let goals = Goals::ON_THE_MOVE;
         let glance = self.judge(on_the_way.photo, &halfway, exposure, goals)?;
-        self.scene.show_frame(self.ours, self.view.frame)?;
+        self.scene.show_frame(self.view.frame)?;
         let before = self.finish()?;
         Ok(Live {
             scene: self.view.name.clone(),
@@ -263,7 +263,7 @@ impl<'a> Watcher<'a> {
                     since: Instant::now(),
                     pictures: pushed.map_or(1, |before| before.pictures + 1),
                 });
-                self.scene.show_frame(self.ours, frame)?;
+                self.scene.show_frame(frame)?;
             }
             self.next_frame()?;
         }
@@ -298,15 +298,11 @@ impl<'a> Watcher<'a> {
     }
 
     fn object(&self, seen: Seen) -> Object {
-        match seen {
-            Seen::Object(id) => Object {
-                path: self.scene.path(id),
-                kind: Kind::Matte,
-            },
-            // All of them together.
-            Seen::Light(_) => Object {
-                path: "/Lights".into(),
-                kind: Kind::Light,
+        Object {
+            path: self.scene.path(seen),
+            kind: match seen {
+                Seen::Object(_) => Kind::Matte,
+                Seen::Light(_) => Kind::Light,
             },
         }
     }

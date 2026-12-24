@@ -1,0 +1,545 @@
+//! Keeps a target the same as a Hydra scene.
+//!
+//! Hydra tells what changed about which thing. Only that is asked again, and only what is
+//! different is passed on. Reading a scene once is the first step of following it, so
+//! there is only one way to understand a scene.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use cxx::UniquePtr;
+use glam::UVec2;
+use n3_render as render;
+
+use crate::Error;
+use crate::bridge::{self, Change, Changes, Prim, Topics};
+use crate::cameras::{Cameras, missing_settings};
+use crate::lamps::Lamps;
+use crate::lights::Kind;
+use crate::scene::{Camera, Missing, Settings};
+use crate::surfaces::Surfaces;
+use crate::target::Target;
+use crate::things::{Things, Visit};
+use crate::units::to_meters_y_up;
+
+pub struct Following<T: Target> {
+    hydra: UniquePtr<bridge::Hydra>,
+    watch: UniquePtr<bridge::Watch>,
+    units: Units,
+    /// Counts the updates.
+    now: u64,
+    /// The last update did not get to its end.
+    has_failed: bool,
+    pub things: Things,
+    pub shown: Shown<T>,
+    /// What OpenUSD said was wrong with the scene as a whole.
+    complaints: String,
+    render_settings: Result<bridge::RenderSettings, String>,
+    settings: Option<Settings>,
+}
+
+/// What the numbers in a scene mean. Hydra does not say it.
+#[derive(Debug, Clone)]
+pub struct Units {
+    /// How long one unit is.
+    pub meters: f64,
+    /// `Y` or `Z`.
+    pub up_axis: String,
+}
+
+/// What the things have become, by where Hydra keeps them.
+pub struct Shown<T: Target> {
+    pub surfaces: Surfaces<T>,
+    pub lamps: Lamps<T>,
+    pub cameras: Cameras,
+    /// Faces of a mesh that are set apart, so that they can have another material.
+    parts: HashSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Surface,
+    Lamp(Kind),
+    Dome,
+    Camera,
+    Part,
+    Nothing,
+}
+
+/// What an update still has to look at.
+#[derive(Default)]
+struct Todo {
+    about: HashMap<String, Topics>,
+    /// With how deep they are nested. The outer ones come first, because they decide where
+    /// the inner ones are.
+    instancers: BTreeSet<(usize, String)>,
+    /// The native instances that are different, by the instancer that stands for them.
+    instances: HashMap<String, Vec<String>>,
+    things: BTreeSet<String>,
+}
+
+impl<T: Target> Following<T> {
+    pub fn new(hydra: UniquePtr<bridge::Hydra>, units: Units) -> Self {
+        Self {
+            watch: hydra.watch(),
+            hydra,
+            now: 0,
+            has_failed: false,
+            things: Things::new(to_meters_y_up(units.meters, &units.up_axis)),
+            shown: Shown {
+                surfaces: Surfaces::default(),
+                lamps: Lamps::new(units.meters),
+                cameras: Cameras::default(),
+                parts: HashSet::new(),
+            },
+            complaints: String::new(),
+            render_settings: Ok(bridge::RenderSettings::default()),
+            settings: None,
+            units,
+        }
+    }
+
+    /// Takes over everything that changed since the last time. Says whether that was
+    /// anything. After an error the next call starts from the beginning.
+    pub fn update(&mut self, target: &mut T) -> Result<bool, Error> {
+        if self.has_failed {
+            self.shown.surfaces.clear(target);
+            self.shown.lamps.clear(target);
+            let hydra = std::mem::replace(&mut self.hydra, UniquePtr::null());
+            *self = Self::new(hydra, self.units.clone());
+        }
+        self.has_failed = true;
+        let changes = self.watch.pin_mut().changes();
+        let changes = changes.map_err(|error| Error::Read {
+            reason: error.to_string(),
+        })?;
+        let is_anything = !changes.gone.is_empty() || !changes.changed.is_empty();
+        if is_anything {
+            self.follow(changes, target)?;
+        }
+        self.has_failed = false;
+        Ok(is_anything)
+    }
+
+    fn follow(&mut self, mut changes: Changes, target: &mut T) -> Result<(), render::Error> {
+        self.now += 1;
+        self.complaints = std::mem::take(&mut changes.complaints);
+        let mut todo = Todo::default();
+        let gone = self.forget(&changes, &mut todo);
+        // Hydra also tells about things that have just gone.
+        let is_there = |change: &Change| change.is_new || self.things.get(&change.path).is_some();
+        changes.changed.retain(is_there);
+        for Change { path, about, .. } in &changes.changed {
+            todo.about.insert(path.clone(), *about);
+            if about.prim && self.things.describe(self.hydra.prim(path)) {
+                self.tell_instancer(path, &mut todo);
+            }
+        }
+        // From here on it is known who is part of what.
+        for Change { path, .. } in &changes.changed {
+            self.add(path, &mut todo);
+        }
+        for path in todo.instances.keys().cloned().collect::<Vec<_>>() {
+            self.add(&path, &mut todo);
+        }
+        for path in &gone {
+            self.add_members(path, &mut todo);
+        }
+        self.follow_instancers(&mut todo);
+
+        let things = std::mem::take(&mut todo.things).into_iter();
+        let mut things: Vec<_> = things
+            .map(|path| (self.things.order(&path), path))
+            .collect();
+        things.sort();
+        for (_, path) in things {
+            let about = todo.about.get(&path).copied().unwrap_or_default();
+            self.visit(&path, about, target)?;
+        }
+        // At the end, so that new things can take over what these have given up.
+        for path in &gone {
+            self.shown.leave(path, Role::Nothing, target)?;
+        }
+        self.shown.surfaces.sweep(target)?;
+        self.shown.lamps.send_sky(target)?;
+        self.shown.cameras.collect(&self.things);
+        let settings = self.render_settings.as_ref().map(|settings| &settings.path);
+        if settings.is_ok_and(|path| gone.contains(path))
+            || changes.changed.iter().any(|change| change.about.settings)
+        {
+            let read = self.hydra.render_settings();
+            self.render_settings = read.map_err(|error| error.to_string());
+        }
+        self.settings = self.find_settings();
+        Ok(())
+    }
+
+    /// Forgets what is gone, and says what that was. Things that came back at once are not.
+    fn forget(&mut self, changes: &Changes, todo: &mut Todo) -> Vec<String> {
+        let new = changes.changed.iter().filter(|change| change.is_new);
+        let new: HashSet<_> = new.map(|change| change.path.as_str()).collect();
+        let mut gone = Vec::new();
+        for path in &changes.gone {
+            for path in self.things.at_and_below(path) {
+                if !new.contains(path.as_str()) {
+                    self.tell_instancer(&path, todo);
+                    self.things.remove(&path);
+                    gone.push(path);
+                }
+            }
+        }
+        gone
+    }
+
+    /// An instance is a thing by itself, but its place counts in the instancer's lists.
+    fn tell_instancer(&self, instance: &str, todo: &mut Todo) {
+        if let Some(instancer) = self.things.stands_in(instance) {
+            let instances = todo.instances.entry(instancer.to_owned()).or_default();
+            instances.push(instance.to_owned());
+        }
+    }
+
+    fn add(&self, path: &str, todo: &mut Todo) {
+        let Some(thing) = self.things.get(path) else {
+            return;
+        };
+        if thing.prim.kind == "instancer" || self.things.instancer(path).is_some() {
+            let depth = self.things.depth(path);
+            todo.instancers.insert((depth, path.to_owned()));
+        }
+        todo.things.insert(path.to_owned());
+    }
+
+    fn add_members(&self, instancer: &str, todo: &mut Todo) {
+        for member in self.things.members(instancer) {
+            self.add(member, todo);
+        }
+    }
+
+    fn follow_instancers(&mut self, todo: &mut Todo) {
+        let mut seen = HashSet::new();
+        while let Some((_, path)) = todo.instancers.pop_first() {
+            // Only something that is part of itself could come up twice.
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let about = todo.about.get(&path).copied().unwrap_or_default();
+            let instances = todo.instances.remove(&path).unwrap_or_default();
+            let (hydra, now) = (&self.hydra, self.now);
+            if self
+                .things
+                .refresh_instancer(hydra, &path, about, &instances, now)
+            {
+                self.add_members(&path, todo);
+            }
+        }
+    }
+
+    fn visit(&mut self, path: &str, about: Topics, target: &mut T) -> Result<(), render::Error> {
+        let prim = &self.things.get(path).expect("it was just described").prim;
+        if prim.kind == "instancer" {
+            return self.shown.leave(path, Role::Nothing, target);
+        }
+        let mut missing = Vec::new();
+        let found = if can_be_shown(prim) {
+            self.things.find(path, &mut missing)
+        } else {
+            None
+        };
+        if let Some(found) = found {
+            let role = role(prim, &mut missing);
+            self.shown.leave(path, role, target)?;
+            let visit = Visit {
+                hydra: &self.hydra,
+                prim,
+                about,
+                found,
+                now: self.now,
+            };
+            self.shown.refresh(role, &visit, &mut missing, target)?;
+        } else {
+            let role = role(prim, &mut Vec::new());
+            self.shown.hide(path, role, about, target)?;
+        }
+        self.things.set_missing(path, missing);
+        Ok(())
+    }
+
+    fn find_settings(&self) -> Option<Settings> {
+        let settings = self.render_settings.as_ref().ok()?;
+        if settings.path.is_empty() {
+            return None;
+        }
+        let side = |pixels: i32| pixels.max(0) as u32;
+        let mut cameras = self.cameras().iter();
+        Some(Settings {
+            path: settings.path.clone(),
+            camera: cameras.position(|camera| camera.path == settings.camera),
+            picture: UVec2::new(side(settings.width), side(settings.height)),
+        })
+    }
+
+    pub fn cameras(&self) -> &[Camera] {
+        self.shown.cameras.list()
+    }
+
+    pub fn settings(&self) -> Option<&Settings> {
+        self.settings.as_ref()
+    }
+
+    /// What is in the scene but not shown, or not as the scene has it.
+    pub fn missing(&self) -> Vec<Missing> {
+        let mut list = Vec::new();
+        let mut materials = BTreeSet::new();
+        for (path, thing) in self.things.iter() {
+            let mut missing = thing.missing.clone();
+            let surface = self.shown.surfaces.get(path);
+            if let Some(surface) = surface.filter(|surface| !surface.is_hidden()) {
+                missing.extend(surface.missing().cloned());
+                if surface.has_shape() && thing.prim.gives_light {
+                    missing.push("It is also a light, but gives off none.".to_owned());
+                }
+                let material = thing.prim.material.as_str();
+                if surface.has_shape() && !material.is_empty() {
+                    if self.things.get(material).is_some() {
+                        materials.insert(material);
+                    } else {
+                        missing.push(format!("Its material {material} is not in the scene."));
+                    }
+                }
+                let mut refused = surface.refused();
+                if let (Some((copy, why)), Some(name)) = (refused.next(), self.things.name(path)) {
+                    list.push(left_out(name.text(copy), why, 1 + refused.count()));
+                }
+            }
+            let instead = self.shown.lamps.instead(path);
+            if let (Some((copy, what)), Some(name)) = (instead, self.things.name(path)) {
+                list.push(Missing {
+                    path: name.text(copy),
+                    what: what.to_owned(),
+                });
+            }
+            if self.shown.parts.contains(path) && !self.has_material_of_its_mesh(&thing.prim) {
+                missing.push("These faces have a material of their own. They have the material of the whole mesh instead.".to_owned());
+            }
+            if let Some(instancer) = self.things.instancer(path) {
+                let broken = instancer.broken();
+                list.extend(broken.map(|(name, count, why)| left_out(name, why, count)));
+                if thing.prim.is_for_pictures() {
+                    missing.extend(self.lost_prototypes(instancer));
+                }
+            }
+            if !missing.is_empty() {
+                let name = self.things.first_name(path);
+                list.extend(missing.into_iter().map(|what| Missing {
+                    path: name.clone(),
+                    what,
+                }));
+            }
+        }
+        for path in materials {
+            let what =
+                "It is a material, which is not shown yet. Shapes have their own color instead.";
+            list.push(Missing {
+                path: self.things.first_name(path),
+                what: what.to_owned(),
+            });
+        }
+        if !self.complaints.is_empty() {
+            list.push(Missing {
+                path: "/".to_owned(),
+                what: format!("OpenUSD finds something wrong: {}.", self.complaints),
+            });
+        }
+        list.extend(self.missing_settings());
+        list.sort();
+        list.dedup();
+        list
+    }
+
+    fn has_material_of_its_mesh(&self, part: &Prim) -> bool {
+        let mesh = part
+            .path
+            .rsplit_once('/')
+            .and_then(|(mesh, _)| self.things.get(mesh));
+        mesh.is_none_or(|mesh| mesh.prim.material == part.material)
+    }
+
+    /// Hydra skips some prototypes, and their copies would be gone without a word: those that
+    /// are kept in a `class`, although USD's documentation recommends that place, and those
+    /// that have the instancer itself in them.
+    fn lost_prototypes(&self, instancer: &crate::copies::Instancer) -> Vec<String> {
+        if instancer.prototypes().next().is_none() && instancer.has_places() {
+            return vec!["It has places for copies, but Hydra finds nothing to copy.".to_owned()];
+        }
+        let is_lost = |root: &&str| {
+            let root = self.things.get(root);
+            root.is_none_or(|root| root.prim.instancers.is_empty())
+        };
+        let lost = instancer.prototypes().filter(is_lost);
+        lost.filter_map(|root| {
+            let count = instancer.count_shown(root);
+            // Hydra puts a name of its own behind the path, one for each instancer.
+            let path = root.rsplit_once("/ForInstancer").map_or(root, |(path, _)| path);
+            (count > 0).then(|| {
+                format!(
+                    "Hydra has nothing at {path}, and skips what is in a `class`. Copies left out: {count}."
+                )
+            })
+        })
+        .collect()
+    }
+
+    fn missing_settings(&self) -> Vec<Missing> {
+        let settings = match &self.render_settings {
+            Ok(settings) => settings,
+            Err(error) => {
+                return vec![Missing {
+                    path: "/".to_owned(),
+                    what: format!("Its render settings cannot be read: {error}."),
+                }];
+            }
+        };
+        let Some(found) = &self.settings else {
+            return Vec::new();
+        };
+        let mut missing: Vec<_> = missing_settings(settings)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if found.camera.is_none() {
+            missing.push(format!(
+                "It asks for the camera `{}`, which is not in the scene.",
+                settings.camera
+            ));
+        }
+        let path = &settings.path;
+        let missing = missing.into_iter();
+        missing
+            .map(|what| Missing {
+                path: path.clone(),
+                what,
+            })
+            .collect()
+    }
+}
+
+/// Several copies that are not shown, for the reason of the first one.
+fn left_out(path: String, why: &str, count: usize) -> Missing {
+    Missing {
+        path,
+        what: format!("{why} Copies left out, with this one: {count}."),
+    }
+}
+
+impl Prim {
+    /// What is only there to work with has another purpose.
+    fn is_for_pictures(&self) -> bool {
+        !matches!(self.purpose.as_str(), "proxy" | "guide")
+    }
+}
+
+/// Whether a thing is shown where it is, or where its copies are.
+fn can_be_shown(prim: &Prim) -> bool {
+    match prim.kind.as_str() {
+        // Groups, and things that only count once something else names them.
+        "" | "instancer" | "material" | "renderSettings" | "renderProduct" | "renderVar" => false,
+        // A camera takes pictures even when it is hidden itself.
+        "camera" => true,
+        _ => prim.visible && prim.is_for_pictures(),
+    }
+}
+
+fn role(prim: &Prim, missing: &mut Vec<String>) -> Role {
+    if prim.instancers.len() > 1 {
+        // Never seen from a USD file, which gives every instancer prototypes of its own.
+        let what = "Several instancers copy it. Only the copies of the first are shown.";
+        missing.push(what.to_owned());
+    }
+    let kind = prim.kind.as_str();
+    // `geometry` is Hydra's word for `default`.
+    if !matches!(prim.purpose.as_str(), "geometry" | "render") && kind != "camera" {
+        missing.push(format!(
+            "Its purpose `{}` is unknown to USD. It is left out.",
+            prim.purpose
+        ));
+        return Role::Nothing;
+    }
+    match kind {
+        "mesh" | "sphere" | "cube" | "cylinder" | "cone" | "capsule" | "plane" => Role::Surface,
+        "rectLight" => Role::Lamp(Kind::Rectangle),
+        "diskLight" => Role::Lamp(Kind::Disk),
+        "sphereLight" => Role::Lamp(Kind::Sphere),
+        "cylinderLight" => Role::Lamp(Kind::Cylinder),
+        "distantLight" => Role::Lamp(Kind::Distant),
+        "domeLight" => Role::Dome,
+        "camera" => Role::Camera,
+        "geomSubset" => Role::Part,
+        _ => {
+            missing.push(format!("It is a `{kind}`, which is not shown yet."));
+            Role::Nothing
+        }
+    }
+}
+
+impl<T: Target> Shown<T> {
+    fn refresh(
+        &mut self,
+        role: Role,
+        visit: &Visit,
+        missing: &mut Vec<String>,
+        target: &mut T,
+    ) -> Result<(), render::Error> {
+        match role {
+            Role::Surface => self.surfaces.refresh(visit, target)?,
+            Role::Lamp(kind) => self.lamps.refresh(visit, kind, missing, target)?,
+            Role::Dome => self.lamps.refresh_dome(visit, missing),
+            Role::Camera => self.cameras.refresh(visit, missing),
+            Role::Part => {
+                self.parts.insert(visit.prim.path.clone());
+            }
+            Role::Nothing => {}
+        }
+        Ok(())
+    }
+
+    /// Takes a thing out of sight.
+    fn hide(
+        &mut self,
+        path: &str,
+        role: Role,
+        about: Topics,
+        target: &mut T,
+    ) -> Result<(), render::Error> {
+        // Everything else is read again in no time.
+        let keeps = if role == Role::Surface {
+            role
+        } else {
+            Role::Nothing
+        };
+        self.leave(path, keeps, target)?;
+        self.surfaces.hide_all(path, about, target)
+    }
+
+    /// Takes away what a thing was before, except in the role that it keeps.
+    fn leave(&mut self, path: &str, keeps: Role, target: &mut T) -> Result<(), render::Error> {
+        if keeps != Role::Surface {
+            self.surfaces.remove(path, target)?;
+        }
+        if !matches!(keeps, Role::Lamp(_)) {
+            self.lamps.remove(path, target)?;
+        }
+        if keeps != Role::Dome {
+            self.lamps.remove_dome(path);
+        }
+        if keeps != Role::Camera {
+            self.cameras.remove(path);
+        }
+        if keeps != Role::Part {
+            self.parts.remove(path);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

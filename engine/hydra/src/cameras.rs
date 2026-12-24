@@ -1,10 +1,83 @@
 //! Where a camera is, and what is in its picture.
 
+use std::collections::HashMap;
+
 use glam::{DAffine3, dvec2};
 
 use crate::bridge;
 use crate::scene::{Camera, Projection};
+use crate::things::{Things, Visit};
 use crate::units::Frame;
+
+/// The cameras of a scene, kept up to date.
+#[derive(Default)]
+pub struct Cameras {
+    /// By where Hydra keeps them.
+    all: HashMap<String, Filmed>,
+    list: Vec<Camera>,
+    /// The list does not have the latest ones.
+    has_changed: bool,
+}
+
+struct Filmed {
+    camera: bridge::Camera,
+    copies: Vec<(usize, Camera)>,
+}
+
+impl Cameras {
+    /// Reads a camera again if it is out of date.
+    pub fn refresh(&mut self, visit: &Visit, missing: &mut Vec<String>) {
+        self.has_changed = true;
+        let path = &visit.prim.path;
+        let known = self.all.remove(path).map(|known| known.camera);
+        let read = match known.filter(|_| !visit.about.camera) {
+            Some(known) => Ok(known),
+            None => visit.hydra.camera(path),
+        };
+        let lens = match read {
+            Ok(lens) => lens,
+            Err(error) => {
+                missing.push(format!("It cannot be read and is left out: {error}."));
+                return;
+            }
+        };
+        for (_, place) in visit.found.places().take(1) {
+            let what = self::missing(&lens, place.to_world);
+            missing.extend(what.into_iter().map(str::to_owned));
+        }
+        let copies = visit
+            .found
+            .each(|path, to_world| camera(path, &lens, to_world));
+        let copies = copies.unwrap_or_else(|what| {
+            missing.push(what);
+            Vec::new()
+        });
+        let filmed = Filmed {
+            camera: lens,
+            copies,
+        };
+        self.all.insert(path.clone(), filmed);
+    }
+
+    pub fn remove(&mut self, path: &str) {
+        self.has_changed |= self.all.remove(path).is_some();
+    }
+
+    /// Makes the list again if there is anything new.
+    pub fn collect(&mut self, things: &Things) {
+        if !std::mem::take(&mut self.has_changed) {
+            return;
+        }
+        let mut all: Vec<_> = self.all.iter().collect();
+        all.sort_by_cached_key(|(path, _)| things.order(path));
+        let copies = all.into_iter().flat_map(|(_, filmed)| &filmed.copies);
+        self.list = copies.map(|(_, camera)| camera.clone()).collect();
+    }
+
+    pub fn list(&self) -> &[Camera] {
+        &self.list
+    }
+}
 
 /// `to_world` leads from the file's unit to meters. A camera that is stretched sees more:
 /// USD gives all its lengths in its own space.

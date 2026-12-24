@@ -10,8 +10,8 @@ use std::path::Path;
 
 use exr::prelude::{ReadChannels, ReadLayers};
 use glam::{DVec3, UVec2, Vec3, vec3};
-use n3_hydra::Stage;
-use n3_render::{Needs, RaySearch, Renderer};
+use n3_hydra::{Follower, Stage};
+use n3_render::{Light, Needs, RaySearch, Renderer, Seen};
 
 /// How far all light of a picture together may be off. The one that comes closest to this is
 /// the narrow cone of `rect` 19, where theirs is 0.12% darker than USD's formula, summed up
@@ -46,7 +46,7 @@ fn light_is_as_bright_as_in_the_pictures_of_others() {
     ] {
         let mut stage = Stage::open(folder.join(format!("{light}.usda"))).unwrap();
         stage.show_frame(f64::from(frame));
-        let ours = cells(&draw(&mut renderer, stage.read().unwrap()));
+        let ours = cells(&draw(&mut renderer, stage));
         let file = folder.join(format!("embree/{light}-embree.{frame:04}.exr"));
         let theirs = cells(&read(&file)).map(|cell| cell / rounding(light, frame));
 
@@ -78,20 +78,26 @@ fn renderer() -> Renderer {
     Renderer::new(&device, &queue, RaySearch::Software).unwrap()
 }
 
-fn draw(renderer: &mut Renderer, mut read: n3_hydra::Scene) -> Vec<Vec3> {
-    let [light] = &mut read.lights[..] else {
-        panic!("{:?}", read.lights)
-    };
-    let of_light = read
-        .missing
-        .iter()
-        .find(|missing| missing.path == light.path);
-    assert_eq!(of_light, None);
-    // The others show only light that arrives directly, from lights that nobody sees.
-    light.light.seen_by_camera = false;
+fn draw(renderer: &mut Renderer, stage: Stage) -> Vec<Vec3> {
     let mut scene = renderer.new_scene().unwrap();
-    assert_eq!(read.fill(&mut scene).unwrap().missing, []);
-    let camera = read.cameras.iter().find(|c| c.path == "/cameras/camera1");
+    let mut follower = Follower::new(stage);
+    follower.update(&mut scene).unwrap();
+    let [id] = follower.lights("/")[..] else {
+        panic!("there is not one light")
+    };
+    let path = follower.path(Seen::Light(id)).unwrap();
+    let missing = follower.missing();
+    assert_eq!(missing.iter().find(|missing| missing.path == path), None);
+    // The others show only light that arrives directly, from lights that nobody sees.
+    let light = *scene.light(id).unwrap();
+    let hidden = Light {
+        seen_by_camera: false,
+        ..light
+    };
+    scene.set_light(id, hidden).unwrap();
+
+    let mut cameras = follower.cameras().iter();
+    let camera = cameras.find(|camera| camera.path == "/cameras/camera1");
     let size = UVec2::splat(256);
     let camera = camera.unwrap().for_renderer().for_picture(size);
     let mut picture = renderer.new_picture(size, camera).unwrap();
