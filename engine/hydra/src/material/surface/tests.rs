@@ -1,0 +1,701 @@
+//! Whole materials against the settings that a person would write for them.
+
+use std::slice::from_ref;
+
+use glam::{DAffine3, DMat3, Vec3, Vec4, dvec3, vec3, vec4};
+use n3_render::{OpenPbr, Setting};
+
+use super::*;
+use crate::material::library::library;
+use crate::material::network::{Given, Link, Node};
+use crate::material::steps::Act;
+use crate::material::testing::{Album, World, file, link, make, node, numbers, text};
+use crate::material::value::Kind;
+
+/// How a material looks at one place, and what is missing.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    settings: OpenPbr,
+    normal: Option<Vec3>,
+    coat_normal: Option<Vec3>,
+    tangent: Option<Vec3>,
+    missing: Vec<String>,
+}
+
+fn network(nodes: Vec<Node>) -> Network {
+    let surface = Some(Link {
+        node: 0,
+        output: "out".into(),
+    });
+    Network {
+        nodes,
+        surface,
+        ..Default::default()
+    }
+}
+
+/// A file in centimeters whose Z is up.
+fn surroundings() -> Surroundings {
+    let turned = DMat3::from_cols(
+        dvec3(1.0, 0.0, 0.0),
+        dvec3(0.0, 0.0, -1.0),
+        dvec3(0.0, 1.0, 0.0),
+    );
+    Surroundings {
+        axes: Axes::new(DAffine3::from_mat3(0.01 * turned)),
+        meters: 0.01,
+    }
+}
+
+fn world() -> World {
+    World {
+        named: vec![
+            ("st".into(), vec4(0.3, 0.6, 0.0, 1.0)),
+            ("dirt".into(), Vec4::splat(0.25)),
+            ("paint".into(), vec4(0.1, 0.2, 0.3, 1.0)),
+        ],
+        normal: Vec3::Y,
+        tangent: vec4(1.0, 0.0, 0.0, 1.0),
+        pixel: vec4(1.0, 0.5, 0.75, 0.4),
+        ..Default::default()
+    }
+}
+
+fn see(network: &Network) -> Seen {
+    let (look, missing) = look(network, library(), &mut Album::default(), &surroundings());
+    let look = look.expect("the surface is known");
+    let made = make(&look.steps, &world());
+    let mut seen = Seen {
+        settings: look.settings,
+        normal: None,
+        coat_normal: None,
+        tangent: None,
+        missing,
+    };
+    for (setting, wire) in look.made {
+        let value = made[wire.0 as usize];
+        if put(&mut seen.settings, setting, value) {
+            continue;
+        }
+        let direction = Some(value.truncate());
+        match setting {
+            Setting::Normal => seen.normal = direction,
+            Setting::CoatNormal => seen.coat_normal = direction,
+            _ => seen.tangent = direction,
+        }
+    }
+    seen
+}
+
+fn one(identifier: &str, inputs: &[(&str, Given)]) -> Seen {
+    see(&network(vec![node(identifier, inputs)]))
+}
+
+#[track_caller]
+fn check(seen: &Seen, expected: OpenPbr) {
+    assert_eq!(seen.missing, [""; 0]);
+    assert_close(&seen.settings, &expected);
+}
+
+/// The numbers one by one, because some of them were worked out.
+#[track_caller]
+fn assert_close(settings: &OpenPbr, expected: &OpenPbr) {
+    let [a, b] = [settings, expected].map(|settings| format!("{settings:#?}"));
+    for (a, b) in a.lines().zip(b.lines()) {
+        let number = |line: &str| {
+            let line = line.trim_end_matches(',');
+            line.rsplit([' ', '('])
+                .next()
+                .and_then(|number| number.parse::<f32>().ok())
+        };
+        let same = match (number(a), number(b)) {
+            (Some(a), Some(b)) => (a - b).abs() <= 1e-5 * b.abs().max(1.0),
+            _ => a == b,
+        };
+        assert!(same, "{a} instead of {b} in {settings:#?}");
+    }
+}
+
+const PREVIEW: &str = "UsdPreviewSurface";
+const OPEN_PBR: &str = "ND_open_pbr_surface_surfaceshader";
+const STANDARD: &str = "ND_standard_surface_surfaceshader";
+
+/// UsdPreviewSurface as it is without any setting: a dark gray plastic.
+fn plastic() -> OpenPbr {
+    OpenPbr {
+        base_color: Vec3::splat(0.18),
+        specular_roughness: 0.5,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_surface_without_settings_has_those_of_its_definition() {
+    check(&one(PREVIEW, &[]), plastic());
+    check(&one("ND_UsdPreviewSurface_surfaceshader", &[]), plastic());
+    check(&one(OPEN_PBR, &[]), OpenPbr::default());
+    let standard = OpenPbr {
+        specular_roughness: 0.2,
+        ..Default::default()
+    };
+    check(&one(STANDARD, &[]), standard);
+    let first = OpenPbr {
+        base_weight: 0.8,
+        base_color: Vec3::ONE,
+        ..standard
+    };
+    check(&one("ND_standard_surface_surfaceshader_100", &[]), first);
+}
+
+#[test]
+fn a_varnished_metal_in_usd() {
+    let given = [
+        ("diffuseColor", numbers(&[1.0, 0.7, 0.3])),
+        ("metallic", numbers(&[1.0])),
+        ("roughness", numbers(&[0.2])),
+        ("clearcoat", numbers(&[0.5])),
+        ("clearcoatRoughness", numbers(&[0.1])),
+        ("ior", numbers(&[1.6])),
+        ("occlusion", numbers(&[0.0])),
+        ("emissiveColor", numbers(&[0.0, 2.0, 0.0])),
+    ];
+    let expected = OpenPbr {
+        base_color: vec3(1.0, 0.7, 0.3),
+        base_metalness: 1.0,
+        specular_roughness: 0.2,
+        // It shines out of a coat as it does out of air.
+        specular_ior: 1.6 * 1.3,
+        coat_weight: 0.5,
+        coat_roughness: 0.1,
+        coat_ior: 1.6,
+        coat_darkening: 0.0,
+        emission_luminance: 1.0,
+        emission_color: vec3(0.0, 2.0, 0.0),
+        ..Default::default()
+    };
+    check(&one(PREVIEW, &given), expected);
+    check(&one("ND_UsdPreviewSurface_surfaceshader", &given), expected);
+}
+
+#[test]
+fn a_shine_of_its_own_color() {
+    let with = |color: &[f32]| {
+        let given = [
+            ("useSpecularWorkflow", numbers(&[1.0])),
+            ("specularColor", numbers(color)),
+            // Means nothing here.
+            ("metallic", numbers(&[1.0])),
+            ("ior", numbers(&[1.8])),
+        ];
+        one(PREVIEW, &given)
+    };
+    // Four times as much light as usual comes back head-on, and half as much blue.
+    let expected = OpenPbr {
+        specular_weight: 4.0,
+        specular_color: vec3(1.0, 1.0, 0.5),
+        ..plastic()
+    };
+    check(&with(&[0.16, 0.16, 0.08]), expected);
+    let matte = OpenPbr {
+        specular_weight: 0.0,
+        specular_color: Vec3::ZERO,
+        ..plastic()
+    };
+    check(&with(&[0.0; 3]), matte);
+    // The same from the shape.
+    let nodes = vec![
+        node(
+            PREVIEW,
+            &[
+                ("useSpecularWorkflow", numbers(&[1.0])),
+                ("specularColor", link(1, "result")),
+            ],
+        ),
+        node("UsdPrimvarReader_float3", &[("varname", text("paint"))]),
+    ];
+    let expected = OpenPbr {
+        specular_weight: 0.3 / 0.04,
+        specular_color: vec3(1.0 / 3.0, 2.0 / 3.0, 1.0),
+        ..plastic()
+    };
+    check(&see(&network(nodes)), expected);
+}
+
+#[test]
+fn see_through_parts_in_usd() {
+    let shine = "Where it is see-through its shine and its glow fade as well. USD keeps them.";
+    let with = |inputs: &[(&str, Given)]| {
+        let seen = one(PREVIEW, inputs);
+        (seen.settings.geometry_opacity, !seen.missing.is_empty())
+    };
+    let opacity = ("opacity", numbers(&[0.4]));
+    assert_eq!(one(PREVIEW, from_ref(&opacity)).missing, [shine]);
+    assert_eq!(with(from_ref(&opacity)), (0.4, true));
+    let mode = |mode| [opacity.clone(), ("opacityMode", mode)];
+    assert_eq!(with(&mode(text("transparent"))), (0.4, true));
+    assert_eq!(with(&mode(text("presence"))), (0.4, false));
+    // MaterialX counts them.
+    assert_eq!(with(&mode(numbers(&[0.0]))), (0.4, true));
+    assert_eq!(with(&mode(numbers(&[1.0]))), (0.4, false));
+    // Nothing is lost without any shine.
+    assert_eq!(
+        with(&[opacity.clone(), ("ior", numbers(&[1.0]))]),
+        (0.4, false)
+    );
+    // Cut out, whatever the mode is.
+    let cut = |threshold: f32| [opacity.clone(), ("opacityThreshold", numbers(&[threshold]))];
+    assert_eq!(with(&cut(0.0)), (0.4, true));
+    assert_eq!(with(&cut(0.3)), (1.0, false));
+    assert_eq!(with(&cut(0.4)), (1.0, false));
+    assert_eq!(with(&cut(0.5)), (0.0, false));
+    // A picture's alpha of 0.4.
+    let leaf = |threshold: f32| {
+        see(&network(vec![
+            node(
+                PREVIEW,
+                &[
+                    ("opacity", link(1, "a")),
+                    ("opacityThreshold", numbers(&[threshold])),
+                ],
+            ),
+            node("UsdUVTexture", &[("file", file("color alpha", ""))]),
+        ]))
+    };
+    assert_eq!(leaf(0.3).settings.geometry_opacity, 1.0);
+    assert_eq!(leaf(0.5).settings.geometry_opacity, 0.0);
+    assert_eq!(leaf(0.0).settings.geometry_opacity, 0.4);
+    assert_eq!(leaf(0.0).missing, [shine]);
+}
+
+/// The most common material there is: a picture for each setting.
+#[test]
+fn pictures_for_everything_in_usd() {
+    let picture = |output| ("file", file("color alpha", output));
+    let place = ("st", link(1, "result"));
+    let nodes = vec![
+        node(
+            PREVIEW,
+            &[
+                ("diffuseColor", link(2, "rgb")),
+                ("roughness", link(3, "g")),
+                ("metallic", link(3, "b")),
+                ("normal", link(4, "rgb")),
+                ("clearcoat", numbers(&[1.0])),
+            ],
+        ),
+        node("UsdPrimvarReader_float2", &[("varname", text("st"))]),
+        node("UsdUVTexture", &[picture("auto"), place.clone()]),
+        node("UsdUVTexture", &[picture("raw"), place.clone()]),
+        node(
+            "UsdUVTexture",
+            &[
+                picture("raw"),
+                place,
+                ("scale", numbers(&[2.0, 2.0, 2.0, 1.0])),
+                ("bias", numbers(&[-1.0, -1.0, -1.0, 0.0])),
+            ],
+        ),
+    ];
+    let network = network(nodes);
+    let seen = see(&network);
+    let expected = OpenPbr {
+        base_color: vec3(1.0, 0.5, 0.75),
+        base_metalness: 0.75,
+        specular_roughness: 0.5,
+        specular_ior: 1.5 * 1.5,
+        coat_weight: 1.0,
+        coat_roughness: 0.01,
+        coat_ior: 1.5,
+        coat_darkening: 0.0,
+        ..Default::default()
+    };
+    check(&seen, expected);
+    // Leans along the picture, and stays halfway upright.
+    let leaning = vec3(1.0, 0.5, 0.0).normalize();
+    for normal in [seen.normal, seen.coat_normal] {
+        assert!(normal.unwrap().distance(leaning) < 1e-6, "{normal:?}");
+    }
+    let (look, _) = look(&network, library(), &mut Album::default(), &surroundings());
+    let steps = look.unwrap().steps;
+    let count = |is: fn(&Act) -> bool| steps.iter().filter(|step| is(&step.act)).count();
+    assert_eq!(
+        count(|act| matches!(act, Act::Picture { .. })),
+        1,
+        "it is the same picture"
+    );
+    assert_eq!(
+        count(|act| matches!(act, Act::Tangent(places) if &**places == "st")),
+        1
+    );
+    // The other ones: the place, two numbers of the picture, the way it leans, and the normal.
+    assert_eq!(steps.len(), 7, "{steps:#?}");
+}
+
+/// Lengths are in centimeters in this file.
+#[test]
+fn open_pbr_has_the_same_settings() {
+    let given = [
+        ("base_weight", numbers(&[0.9])),
+        ("base_color", numbers(&[0.1, 0.2, 0.3])),
+        ("base_diffuse_roughness", numbers(&[0.11])),
+        ("base_metalness", numbers(&[0.12])),
+        ("specular_weight", numbers(&[0.13])),
+        ("specular_color", numbers(&[0.4, 0.5, 0.6])),
+        ("specular_roughness", numbers(&[0.14])),
+        ("specular_ior", numbers(&[1.15])),
+        ("specular_roughness_anisotropy", numbers(&[0.16])),
+        ("transmission_weight", numbers(&[0.17])),
+        ("transmission_color", numbers(&[0.7, 0.8, 0.9])),
+        ("transmission_depth", numbers(&[18.0])),
+        ("transmission_scatter", numbers(&[0.11, 0.12, 0.13])),
+        ("transmission_scatter_anisotropy", numbers(&[0.19])),
+        ("transmission_dispersion_scale", numbers(&[0.2])),
+        ("transmission_dispersion_abbe_number", numbers(&[21.0])),
+        ("subsurface_weight", numbers(&[0.22])),
+        ("subsurface_color", numbers(&[0.14, 0.15, 0.16])),
+        ("subsurface_radius", numbers(&[2.3])),
+        ("subsurface_radius_scale", numbers(&[0.17, 0.18, 0.19])),
+        ("subsurface_scatter_anisotropy", numbers(&[0.24])),
+        ("fuzz_weight", numbers(&[0.25])),
+        ("fuzz_color", numbers(&[0.21, 0.22, 0.23])),
+        ("fuzz_roughness", numbers(&[0.26])),
+        ("coat_weight", numbers(&[0.27])),
+        ("coat_color", numbers(&[0.24, 0.25, 0.26])),
+        ("coat_roughness", numbers(&[0.28])),
+        ("coat_roughness_anisotropy", numbers(&[0.29])),
+        ("coat_ior", numbers(&[1.3])),
+        ("coat_darkening", numbers(&[0.31])),
+        ("thin_film_weight", numbers(&[0.32])),
+        ("thin_film_thickness", numbers(&[0.33])),
+        ("thin_film_ior", numbers(&[1.34])),
+        ("emission_luminance", numbers(&[35.0])),
+        ("emission_color", numbers(&[0.27, 0.28, 0.29])),
+        ("geometry_opacity", numbers(&[0.36])),
+        ("geometry_thin_walled", numbers(&[1.0])),
+        ("geometry_normal", numbers(&[1.0, 0.0, 0.0])),
+        ("geometry_coat_normal", numbers(&[0.0, 1.0, 0.0])),
+        ("geometry_tangent", numbers(&[0.0, 0.0, 1.0])),
+    ];
+    let expected = OpenPbr {
+        base_weight: 0.9,
+        base_color: vec3(0.1, 0.2, 0.3),
+        base_diffuse_roughness: 0.11,
+        base_metalness: 0.12,
+        specular_weight: 0.13,
+        specular_color: vec3(0.4, 0.5, 0.6),
+        specular_roughness: 0.14,
+        specular_roughness_anisotropy: 0.16,
+        specular_ior: 1.15,
+        transmission_weight: 0.17,
+        transmission_color: vec3(0.7, 0.8, 0.9),
+        transmission_depth: 0.18,
+        transmission_scatter: vec3(0.11, 0.12, 0.13),
+        transmission_scatter_anisotropy: 0.19,
+        transmission_dispersion_scale: 0.2,
+        transmission_dispersion_abbe_number: 21.0,
+        subsurface_weight: 0.22,
+        subsurface_color: vec3(0.14, 0.15, 0.16),
+        subsurface_radius: 0.023,
+        subsurface_radius_scale: vec3(0.17, 0.18, 0.19),
+        subsurface_scatter_anisotropy: 0.24,
+        fuzz_weight: 0.25,
+        fuzz_color: vec3(0.21, 0.22, 0.23),
+        fuzz_roughness: 0.26,
+        coat_weight: 0.27,
+        coat_color: vec3(0.24, 0.25, 0.26),
+        coat_roughness: 0.28,
+        coat_roughness_anisotropy: 0.29,
+        coat_ior: 1.3,
+        coat_darkening: 0.31,
+        thin_film_weight: 0.32,
+        thin_film_thickness: 0.33,
+        thin_film_ior: 1.34,
+        emission_luminance: 35.0,
+        emission_color: vec3(0.27, 0.28, 0.29),
+        geometry_opacity: 0.36,
+        geometry_thin_walled: true,
+    };
+    let seen = one(OPEN_PBR, &given);
+    check(&seen, expected);
+    // Y of the file points away from us, and its Z up.
+    assert_eq!(seen.normal, Some(Vec3::X));
+    assert_eq!(seen.coat_normal, Some(Vec3::NEG_Z));
+    assert_eq!(seen.tangent, Some(Vec3::Y));
+}
+
+#[test]
+fn a_car_in_standard_surface() {
+    let given = [
+        ("base", numbers(&[0.5])),
+        ("base_color", numbers(&[0.25, 0.04, 0.01])),
+        ("specular", numbers(&[0.6])),
+        ("specular_color", numbers(&[0.0, 0.0, 0.0])),
+        ("specular_roughness", numbers(&[0.4])),
+        ("specular_IOR", numbers(&[1.4])),
+        ("coat", numbers(&[0.5])),
+        ("coat_color", numbers(&[1.0, 0.5, 0.5])),
+        ("coat_roughness", numbers(&[0.2])),
+        ("coat_IOR", numbers(&[1.6])),
+        ("coat_affect_color", numbers(&[1.0])),
+        ("coat_affect_roughness", numbers(&[1.0])),
+        ("sheen", numbers(&[0.1])),
+        ("sheen_roughness", numbers(&[1.0])),
+        ("opacity", numbers(&[1.0, 0.0, 0.0])),
+        ("thin_film_thickness", numbers(&[250.0])),
+        ("emission", numbers(&[3.0])),
+    ];
+    let expected = OpenPbr {
+        base_weight: 0.5,
+        // To the power of 1.5, because half of the coat is there.
+        base_color: vec3(0.125, 0.008, 0.001),
+        specular_weight: 0.6,
+        specular_color: Vec3::ZERO,
+        // A tenth of the way to 1.
+        specular_roughness: 0.46,
+        // It shines out of a coat as it does out of air.
+        specular_ior: 1.4 * 1.3,
+        coat_weight: 0.5,
+        coat_color: vec3(1.0, 0.5, 0.5),
+        coat_roughness: 0.2,
+        coat_ior: 1.6,
+        coat_darkening: 0.0,
+        fuzz_weight: 0.1,
+        fuzz_roughness: 1.0,
+        thin_film_weight: 1.0,
+        thin_film_thickness: 0.25,
+        thin_film_ior: 1.5,
+        emission_luminance: 3.0,
+        geometry_opacity: 0.2722287,
+        ..Default::default()
+    };
+    check(&one(STANDARD, &given), expected);
+}
+
+#[test]
+fn metal_glass_and_skin_in_standard_surface() {
+    let metal = [
+        ("metalness", numbers(&[1.0])),
+        ("specular", numbers(&[0.5])),
+        ("base_color", numbers(&[0.9, 0.6, 0.2])),
+        ("coat", numbers(&[1.0])),
+        ("coat_roughness", numbers(&[0.0])),
+        ("coat_affect_color", numbers(&[1.0])),
+        ("specular_anisotropy", numbers(&[0.5])),
+        ("specular_rotation", numbers(&[0.25])),
+    ];
+    let expected = OpenPbr {
+        base_color: vec3(0.9, 0.6, 0.2),
+        base_metalness: 1.0,
+        specular_roughness: 0.2,
+        specular_roughness_anisotropy: 0.5,
+        specular_ior: 1.5 * 1.5,
+        coat_weight: 1.0,
+        coat_ior: 1.5,
+        coat_darkening: 0.0,
+        ..Default::default()
+    };
+    let seen = one(STANDARD, &metal);
+    check(&seen, expected);
+    // A quarter of a turn, clockwise when seen from above.
+    let tangent = seen.tangent.unwrap();
+    assert!(tangent.distance(Vec3::Z) < 1e-6, "{tangent}");
+
+    let glass = [
+        ("transmission", numbers(&[1.0])),
+        ("transmission_color", numbers(&[0.5, 0.6, 0.7])),
+        ("transmission_depth", numbers(&[3.0])),
+        ("transmission_dispersion", numbers(&[40.0])),
+        ("coat", numbers(&[1.0])),
+        ("thin_walled", numbers(&[1.0])),
+    ];
+    let expected = OpenPbr {
+        specular_roughness: 0.2,
+        transmission_weight: 1.0,
+        transmission_color: vec3(0.5, 0.6, 0.7),
+        transmission_depth: 0.03,
+        transmission_dispersion_scale: 1.0,
+        transmission_dispersion_abbe_number: 40.0,
+        coat_weight: 1.0,
+        coat_roughness: 0.1,
+        coat_ior: 1.5,
+        coat_darkening: 0.0,
+        geometry_thin_walled: true,
+        ..Default::default()
+    };
+    check(&one(STANDARD, &glass), expected);
+
+    let skin = [
+        ("subsurface", numbers(&[0.3])),
+        ("subsurface_color", numbers(&[0.8, 0.5, 0.4])),
+        ("subsurface_radius", numbers(&[1.0, 0.4, 0.2])),
+        ("subsurface_scale", numbers(&[2.0])),
+        ("subsurface_anisotropy", numbers(&[0.7])),
+    ];
+    let expected = OpenPbr {
+        specular_roughness: 0.2,
+        subsurface_weight: 0.3,
+        subsurface_color: vec3(0.8, 0.5, 0.4),
+        subsurface_radius: 0.02,
+        subsurface_radius_scale: vec3(1.0, 0.4, 0.2),
+        subsurface_scatter_anisotropy: 0.7,
+        ..Default::default()
+    };
+    check(&one(STANDARD, &skin), expected);
+}
+
+#[test]
+fn a_surface_that_only_shines() {
+    let given = [
+        ("emission", numbers(&[2.0])),
+        ("emission_color", numbers(&[0.1, 0.2, 0.3])),
+        ("opacity", numbers(&[0.5])),
+    ];
+    let expected = OpenPbr {
+        base_weight: 0.0,
+        specular_weight: 0.0,
+        emission_luminance: 2.0,
+        emission_color: vec3(0.1, 0.2, 0.3),
+        geometry_opacity: 0.5,
+        ..Default::default()
+    };
+    check(&one("ND_surface_unlit", &given), expected);
+    let seen = one("ND_surface_unlit", &[("transmission", numbers(&[0.5]))]);
+    assert_eq!(
+        seen.missing,
+        ["The light that its unlit surface lets through is left out."]
+    );
+}
+
+/// Changes one setting after the other, and looks whether anything becomes different. What is
+/// left out has to be listed.
+#[test]
+fn no_setting_is_forgotten() {
+    for identifier in [
+        OPEN_PBR,
+        STANDARD,
+        "ND_UsdPreviewSurface_surfaceshader",
+        "ND_surface_unlit",
+    ] {
+        let definition = library().definition(identifier).unwrap();
+        // With a bit of every layer, so that all of them count.
+        let mut names: Vec<_> = definition.inputs.iter().collect();
+        names.extend(
+            library()
+                .definition("ND_standard_surface_surfaceshader_100")
+                .unwrap()
+                .inputs
+                .iter(),
+        );
+        let names: Vec<_> = names
+            .into_iter()
+            .filter(|input| definition.input(&input.name).is_some())
+            .collect();
+        let value = |kind: Kind, [a, b, c]: [f32; 3]| match kind {
+            Kind::Integer | Kind::Boolean => numbers(&[f32::from(a > 0.5)]),
+            kind => numbers(&[a, b, c][..kind.count().unwrap()]),
+        };
+        let given: Vec<(&str, Given)> = names
+            .iter()
+            .filter(|input| input.kind != Kind::Boolean && input.kind != Kind::Integer)
+            .map(|input| (&input.name[..], value(input.kind, [0.4, 0.3, 0.2])))
+            .collect();
+        let before = one(identifier, &given);
+        for input in names {
+            let mut given = given.clone();
+            given.retain(|(name, _)| *name != input.name);
+            // Below the threshold.
+            let other = if input.name == "opacity" {
+                [0.1; 3]
+            } else {
+                [0.7, 0.2, 0.6]
+            };
+            given.push((&input.name, value(input.kind, other)));
+            let after = one(identifier, &given);
+            // Occlusion is only for programs that do not follow light, and USD's own shine
+            // counts only when it is asked for.
+            let is_known = match &input.name[..] {
+                "occlusion" | "specularColor" => true,
+                // Means nothing beside a threshold.
+                "opacityMode" => true,
+                // Nobody has connected it.
+                "displacement" => true,
+                // These are listed whatever they are.
+                "geometry_coat_tangent" | "transmission_extra_roughness" => {
+                    !after.missing.is_empty()
+                }
+                "transmission" | "transmission_color" => !after.missing.is_empty(),
+                _ => false,
+            };
+            assert!(
+                is_known || after != before,
+                "{} of {identifier}",
+                input.name
+            );
+        }
+    }
+}
+
+#[test]
+fn whatever_else_a_material_has_is_listed() {
+    let mut network = network(vec![
+        node(PREVIEW, &[]),
+        node(
+            "ND_displacement_float",
+            &[("displacement", numbers(&[0.0]))],
+        ),
+    ]);
+    let other = |node| {
+        Some(Link {
+            node,
+            output: "out".into(),
+        })
+    };
+    network.displacement = other(1);
+    assert_eq!(see(&network).missing, [""; 0]);
+    network.nodes[1] = node(
+        "ND_displacement_float",
+        &[("displacement", numbers(&[0.5]))],
+    );
+    assert_eq!(
+        see(&network).missing,
+        ["Its bumps that move the surface itself are left out."]
+    );
+    // USD's surface can have them as well.
+    network.displacement = other(0);
+    assert_eq!(see(&network).missing, [""; 0]);
+    network.nodes[0] = node(PREVIEW, &[("displacement", numbers(&[0.5]))]);
+    assert_eq!(see(&network).missing.len(), 1);
+    network.displacement = None;
+    network.volume = other(1);
+    assert_eq!(
+        see(&network).missing,
+        ["What fills the inside of its shapes, such as fog, is left out."]
+    );
+}
+
+#[test]
+fn unknown_surfaces_have_no_look() {
+    let network = network(vec![node("ND_surface", &[])]);
+    let (look, missing) = look(&network, library(), &mut Album::default(), &surroundings());
+    assert_eq!(look, None);
+    assert_eq!(
+        missing,
+        ["Its node `ND_surface` is not a surface that can be shown."]
+    );
+}
+
+/// Tests have 2 MB of stack, like all threads except the first one.
+#[test]
+fn a_surface_that_waits_for_itself_is_still_shown() {
+    for (identifier, input) in [
+        ("ND_standard_surface_surfaceshader", "base_color"),
+        ("ND_open_pbr_surface_surfaceshader", "base_color"),
+        ("ND_surface_unlit", "emission_color"),
+        ("UsdPreviewSurface", "diffuseColor"),
+    ] {
+        let itself = network(vec![node(identifier, &[(input, link(0, "out"))])]);
+        let (look, missing) = look(&itself, library(), &mut Album::default(), &surroundings());
+        assert!(look.is_some(), "{identifier}: {missing:?}");
+        assert_eq!(missing.len(), 1, "{identifier}: {missing:?}");
+    }
+}

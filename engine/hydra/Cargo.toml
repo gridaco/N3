@@ -12,6 +12,7 @@ bytemuck.workspace = true
 cxx.workspace = true
 glam.workspace = true
 n3-render = { path = "../render" }
+roxmltree.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

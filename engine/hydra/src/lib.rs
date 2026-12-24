@@ -32,6 +32,8 @@ mod follow;
 mod follower;
 mod lamps;
 mod lights;
+#[expect(dead_code, reason = "nothing reads materials from files yet")]
+mod material;
 mod mesh;
 mod name;
 mod polygon;
