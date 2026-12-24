@@ -27,8 +27,8 @@ impl Needs {
             // Scenes live in a few very large buffers.
             max_buffer_size: most.max_buffer_size,
             max_storage_buffer_binding_size: most.max_storage_buffer_binding_size,
-            // Seven for the scene and seven for the paths.
-            max_storage_buffers_per_shader_stage: 14,
+            // Seven for the scene and eight for the paths.
+            max_storage_buffers_per_shader_stage: 15,
             ..Default::default()
         };
         if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {

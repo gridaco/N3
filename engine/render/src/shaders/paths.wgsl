@@ -10,6 +10,9 @@
 //                              and the lamp it picked?
 //   finish                     what the paths found goes into the picture
 //
+// Paths end at different times. So `count` runs in between and makes the next passes
+// visit only the ones that go on.
+//
 // Searching is kept apart from shading. Both stay small, and rays go through memory in
 // between, where tests can look at them.
 
@@ -49,12 +52,10 @@ struct Path {
     padding: u32,
 }
 
-// The path is done.
-const ENDED = 0xffffffffu;
 // Its cell lies beyond the edge of the picture.
-const OUTSIDE = 0xfffffffeu;
+const OUTSIDE = 0xffffffffu;
 // Something went wrong on the way. It does not count.
-const BROKEN = 0xfffffffdu;
+const BROKEN = 0xfffffffeu;
 
 // Light that reaches a path from a lamp, unless something is in its way.
 struct ShadowRay {
@@ -62,9 +63,20 @@ struct ShadowRay {
     // Zero: there is no such light.
     distance: f32,
     direction: vec3f,
-    padding: u32,
+    path: u32,
     light: vec3f,
-    padding_too: u32,
+    padding: u32,
+}
+
+// The work that waits for the passes of this round, and for the next round.
+struct Waiting {
+    paths: u32,
+    shadow_rays: u32,
+    // Which half of `list` names the paths of this round. The other half fills up.
+    half: u32,
+    next_paths: atomic<u32>,
+    next_shadow_rays: atomic<u32>,
+    list: array<u32>,
 }
 
 struct FirstHit {
@@ -91,6 +103,17 @@ const FARTHEST = 3.4028234e38;
 @group(1) @binding(6) var<storage, read_write> film: array<vec4f>;
 @group(1) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
 @group(1) @binding(8) var<storage, read_write> receipt: Receipt;
+@group(1) @binding(9) var<storage, read_write> waiting: Waiting;
+
+// The path that number `at` of this round is about.
+fn path_at(at: u32) -> u32 {
+    return waiting.list[waiting.half * slice.count + at];
+}
+
+fn path_goes_on(path: u32) {
+    let at = atomicAdd(&waiting.next_paths, 1u);
+    waiting.list[(1u - waiting.half) * slice.count + at] = path;
+}
 
 // Cells run through the picture in blocks of 8 by 8, so neighbors work together.
 fn pixel_of(cell: u32) -> vec2u {

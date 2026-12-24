@@ -144,6 +144,8 @@ impl Renderer {
             paths,
             hits,
             shadow_rays,
+            round,
+            ..
         } = &self.waiting;
         let buffers = [
             view,
@@ -155,6 +157,7 @@ impl Renderer {
             film,
             first_hits,
             receipt,
+            round,
         ];
         self.gpu.bind_group("picture", &self.path_layout, &buffers)
     }
@@ -175,33 +178,58 @@ impl Renderer {
             timestamp_writes: slice.ticket.stopwatch.on_pass(),
         });
         pass.set_bind_group(1, picture, &[]);
-        let workgroups = slice.ticket.paths.div_ceil(64);
-        let mut run = |step: &wgpu::ComputePipeline, group: &wgpu::BindGroup| {
+        let Waiting { workgroups, .. } = &self.waiting;
+        let mut run = |step: &wgpu::ComputePipeline, group: &wgpu::BindGroup, visits: Visits| {
             pass.set_pipeline(step);
             pass.set_bind_group(0, group, &[]);
-            pass.dispatch_workgroups(workgroups, 1, 1);
+            match visits {
+                Visits::Once => pass.dispatch_workgroups(1, 1, 1),
+                Visits::Slice => {
+                    pass.dispatch_workgroups(slice.ticket.paths.div_ceil(64), 1, 1);
+                }
+                Visits::Paths => pass.dispatch_workgroups_indirect(workgroups, 0),
+                Visits::ShadowRays => pass.dispatch_workgroups_indirect(workgroups, 12),
+            }
         };
         let steps = &self.steps;
-        run(&steps.begin, &scene.tables);
+        let count = &self.waiting.count;
+        // Forgets what an unfinished slice may have left behind.
+        run(&steps.count, count, Visits::Once);
+        run(&steps.begin, &scene.tables, Visits::Slice);
         if slice.looks {
-            run(&steps.look, &scene.search);
+            run(&steps.look, &scene.search, Visits::Slice);
         }
+        run(&steps.count, count, Visits::Once);
         // The camera sees one surface, and every bounce leads to one more.
         for _ in 0..=slice.bounces {
-            run(&steps.search, &scene.search);
-            run(&steps.shade, &scene.tables);
-            run(&steps.shadow, &scene.search);
+            run(&steps.search, &scene.search, Visits::Paths);
+            run(&steps.shade, &scene.tables, Visits::Paths);
+            run(&steps.count, count, Visits::Once);
+            run(&steps.shadow, &scene.search, Visits::ShadowRays);
         }
         // The last stretch only picks up light.
-        run(&steps.search, &scene.search);
-        run(&steps.shade, &scene.tables);
-        run(&steps.finish, &scene.tables);
+        run(&steps.search, &scene.search, Visits::Paths);
+        run(&steps.shade, &scene.tables, Visits::Paths);
+        run(&steps.finish, &scene.tables, Visits::Slice);
     }
+}
+
+/// What a step works on.
+#[derive(Debug, Clone, Copy)]
+enum Visits {
+    Once,
+    /// Every path of the slice.
+    Slice,
+    /// The paths that go on.
+    Paths,
+    /// The shadow rays of this round.
+    ShadowRays,
 }
 
 /// What happens to paths, one small program for each step. `paths.wgsl` tells the story.
 #[derive(Debug)]
 struct Steps {
+    count: wgpu::ComputePipeline,
     begin: wgpu::ComputePipeline,
     look: wgpu::ComputePipeline,
     search: wgpu::ComputePipeline,
@@ -218,6 +246,12 @@ impl Steps {
         path_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let paths = include_str!("shaders/paths.wgsl");
+        let counting = Program::new(
+            gpu,
+            "count",
+            &[&count_layout(gpu), path_layout],
+            &[RAY_SHADER, paths, include_str!("shaders/count.wgsl")],
+        );
         let (enables, search_shader) = search.shader();
         let searching = Program::new(
             gpu,
@@ -244,6 +278,7 @@ impl Steps {
             ],
         );
         Self {
+            count: counting.step(gpu, "count"),
             begin: shading.step(gpu, "begin"),
             look: searching.step(gpu, "look"),
             search: searching.step(gpu, "search"),
@@ -294,27 +329,43 @@ struct Waiting {
     paths: wgpu::Buffer,
     hits: wgpu::Buffer,
     shadow_rays: wgpu::Buffer,
+    /// Which paths take part in this round and in the next.
+    round: wgpu::Buffer,
+    /// How many workgroups that takes: three numbers for the paths, then three for the
+    /// shadow rays.
+    workgroups: wgpu::Buffer,
+    /// Lets the `count` step write `workgroups`. The other steps must not hold a buffer
+    /// that says how often they run.
+    count: wgpu::BindGroup,
 }
 
 impl Waiting {
-    /// The sizes of `Path`, `Hit` and `ShadowRay` in the shaders.
+    /// The sizes of `Path`, `Hit`, `ShadowRay` and the start of `Waiting` in the shaders.
     const PATH: u64 = 64;
     const HIT: u64 = 24;
     const SHADOW_RAY: u64 = 48;
+    const ROUND: u64 = 20;
 
     fn new(gpu: &Gpu, paths: u32) -> Self {
-        let buffer = |label, size| {
+        let buffer = |label, size, usage| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                size: size * u64::from(paths),
-                usage: wgpu::BufferUsages::STORAGE,
+                size,
+                usage: wgpu::BufferUsages::STORAGE | usage,
                 mapped_at_creation: false,
             })
         };
+        let paths = u64::from(paths);
+        let none = wgpu::BufferUsages::empty();
+        let workgroups = buffer("workgroups", 2 * 12, wgpu::BufferUsages::INDIRECT);
         Self {
-            paths: buffer("waiting paths", Self::PATH),
-            hits: buffer("waiting hits", Self::HIT),
-            shadow_rays: buffer("waiting shadow rays", Self::SHADOW_RAY),
+            paths: buffer("waiting paths", Self::PATH * paths, none),
+            hits: buffer("waiting hits", Self::HIT * paths, none),
+            shadow_rays: buffer("waiting shadow rays", Self::SHADOW_RAY * paths, none),
+            // Two lists that name paths, one for this round and one for the next.
+            round: buffer("round", Self::ROUND + 2 * 4 * paths, none),
+            count: gpu.bind_group("count", &count_layout(gpu), &[&workgroups]),
+            workgroups,
         }
     }
 
@@ -322,6 +373,15 @@ impl Waiting {
     fn room(&self) -> u32 {
         (self.paths.size() / Self::PATH) as u32
     }
+}
+
+/// Matches the first bind group in `count.wgsl`.
+fn count_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("count"),
+            entries: &storage_entries(0..1, false),
+        })
 }
 
 /// Matches the second bind group in `paths.wgsl`.
@@ -338,7 +398,7 @@ fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     };
     let mut entries = vec![uniform(0), uniform(1)];
     entries.extend(storage_entries(2..3, true));
-    entries.extend(storage_entries(3..9, false));
+    entries.extend(storage_entries(3..10, false));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("paths"),

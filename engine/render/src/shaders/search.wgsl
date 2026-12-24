@@ -28,10 +28,14 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(64)
 fn search(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= slice.count || paths[id.x].surfaces >= BROKEN {
+    if id.x >= waiting.paths {
         return;
     }
-    let ray = ray_of(paths[id.x]);
+    let path = path_at(id.x);
+    if paths[path].surfaces == BROKEN {
+        return;
+    }
+    let ray = ray_of(paths[path]);
     var hit = NOTHING_MET;
     let sound = is_sound(ray);
     if sound {
@@ -39,18 +43,17 @@ fn search(@builtin(global_invocation_id) id: vec3u) {
     }
     hits[id.x] = hit;
     if !sound || hit.gave_up == 1u {
-        paths[id.x].surfaces = BROKEN;
+        paths[path].surfaces = BROKEN;
     }
 }
 
 // Hands out the light of lamps, where nothing is in its way.
 @compute @workgroup_size(64)
 fn shadow(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= slice.count || shadow_rays[id.x].distance <= 0.0 {
+    if id.x >= waiting.shadow_rays {
         return;
     }
     let to_light = shadow_rays[id.x];
-    shadow_rays[id.x].distance = 0.0;
     let ray = Ray(to_light.origin, 0.0, to_light.direction, to_light.distance);
     var hit = NOTHING_MET;
     let sound = is_sound(ray);
@@ -58,8 +61,8 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
         hit = any_hit(ray);
     }
     if !sound || hit.gave_up == 1u {
-        paths[id.x].surfaces = BROKEN;
+        paths[to_light.path].surfaces = BROKEN;
     } else if hit.distance < 0.0 {
-        paths[id.x].found += to_light.light;
+        paths[to_light.path].found += to_light.light;
     }
 }

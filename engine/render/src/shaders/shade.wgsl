@@ -13,7 +13,6 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count {
         return;
     }
-    shadow_rays[id.x].distance = 0.0;
     var path: Path;
     let pixel = pixel_of(slice.first_cell + id.x);
     if any(pixel >= view.size) {
@@ -29,6 +28,7 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path.direction = sight.direction;
     path.carries = vec3f(1.0);
     paths[id.x] = path;
+    path_goes_on(id.x);
 }
 
 fn dice_of(pixel: u32) -> Dice {
@@ -44,45 +44,52 @@ fn spread_by_filter(u: f32) -> f32 {
 
 @compute @workgroup_size(64)
 fn shade(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= slice.count || paths[id.x].surfaces >= BROKEN {
+    if id.x >= waiting.paths {
         return;
     }
-    var path = paths[id.x];
-    shadow_rays[id.x] = follow(&path, hits[id.x]);
-    paths[id.x] = path;
+    let index = path_at(id.x);
+    if paths[index].surfaces == BROKEN {
+        return;
+    }
+    var path = paths[index];
+    var to_light: ShadowRay;
+    if follow(&path, hits[id.x], &to_light) {
+        path_goes_on(index);
+    }
+    paths[index] = path;
+    if to_light.distance > 0.0 {
+        to_light.path = index;
+        shadow_rays[atomicAdd(&waiting.next_shadow_rays, 1u)] = to_light;
+    }
 }
 
 // Collects the light on the way to what the path met, and sends it on from there.
-// Returns the ray that has to reach a lamp.
-fn follow(path: ptr<function, Path>, hit: Hit) -> ShadowRay {
-    var to_light: ShadowRay;
+// `to_light` becomes the ray that has to reach a lamp. False: the path ends here.
+fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay>) -> bool {
     let ray = ray_of(*path);
     let reach = select(hit.distance, ray.t_max, hit.distance < 0.0);
     let from_camera = (*path).surfaces == 0u;
     (*path).found += (*path).carries * light_on_the_way(ray, reach, from_camera, (*path).density);
     if hit.distance < 0.0 {
         (*path).found += (*path).carries * select(surroundings.sky, surroundings.backdrop, from_camera);
-        (*path).surfaces = ENDED;
-        return to_light;
+        return false;
     }
     // The last stretch only picks up light.
     if (*path).surfaces > view.max_bounces {
-        (*path).surfaces = ENDED;
-        return to_light;
+        return false;
     }
 
     let surface = surface_at(ray, hit);
     let dice = dice_of((*path).pixel);
     let first_roll = ROLLS_PER_SURFACE * (*path).surfaces;
     let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
-    to_light = light_from_lights(surface, choice.x, roll(dice, first_roll + ROLL_PLACE_ON_LIGHT));
-    to_light.light *= (*path).carries;
+    *to_light = light_from_lights(surface, choice.x, roll(dice, first_roll + ROLL_PLACE_ON_LIGHT));
+    (*to_light).light *= (*path).carries;
 
     let next = on_matte_hemisphere(roll(dice, first_roll + ROLL_DIRECTION), surface.normal);
     let cosine = dot(next, surface.normal);
     if cosine <= 0.0 || dot(next, surface.facing) <= 0.0 {
-        (*path).surfaces = ENDED;
-        return to_light;
+        return false;
     }
     (*path).carries *= surface.base_color;
     if !from_camera {
@@ -91,8 +98,7 @@ fn follow(path: ptr<function, Path>, hit: Hit) -> ShadowRay {
         let most = max((*path).carries.x, max((*path).carries.y, (*path).carries.z));
         let survives = min(1.0, sqrt(most));
         if choice.y >= survives {
-            (*path).surfaces = ENDED;
-            return to_light;
+            return false;
         }
         (*path).carries /= survives;
     }
@@ -100,7 +106,7 @@ fn follow(path: ptr<function, Path>, hit: Hit) -> ShadowRay {
     (*path).direction = next;
     (*path).density = cosine / PI;
     (*path).surfaces += 1u;
-    return to_light;
+    return true;
 }
 
 // Lights that the ray crosses before it reaches a surface. They do not stop it.
