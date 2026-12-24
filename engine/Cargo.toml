@@ -26,7 +26,6 @@ glam = { version = "=0.34.4", features = ["bytemuck"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 lexopt = "=0.3.2"
 nv-flip = "=0.2.0"
-obvhs = { version = "=0.4.0", features = ["small_bvh2_node"] }
 pollster = "=1.0.3"
 rfd = "=0.18.0"
 serde = { version = "=1.0.230", features = ["derive"] }

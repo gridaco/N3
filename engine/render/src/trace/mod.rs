@@ -5,6 +5,7 @@
 
 mod hardware;
 mod software;
+mod tree;
 
 use glam::{Affine3A, Mat4, Vec3};
 
