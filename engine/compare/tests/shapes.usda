@@ -1,0 +1,155 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """Rules of USD that are easy to get wrong, seen by a flat camera, so that every pixel can be worked out by hand.
+One unit is 20 pixels, and the origin is in the middle. For drawing.rs."""
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # Its own space is twice as large: it shows 8 by 4 units, and only what is 9 to 12 units away.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 20
+        float2 clippingRange = (4.5, 6)
+        float exposure = 1
+        double3 xformOp:translate = (0, 0, 10)
+        float3 xformOp:scale = (2, 2, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    # Above: three planes, turned to the camera. All are 1.6 units across and 0.4 units up.
+    def Plane "PlaneX"
+    {
+        uniform token axis = "X"
+        double width = 1.6
+        double length = 0.4
+        double3 xformOp:translate = (-2.5, 1.2, 0)
+        float xformOp:rotateY = -90
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+
+    def Plane "PlaneY"
+    {
+        uniform token axis = "Y"
+        double width = 1.6
+        double length = 0.4
+        double3 xformOp:translate = (0, 1.2, 0)
+        float xformOp:rotateX = 90
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def Plane "PlaneZ"
+    {
+        uniform token axis = "Z"
+        double width = 1.6
+        double length = 0.4
+        double3 xformOp:translate = (2.5, 1.2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # In the middle: three things that nobody may see.
+    def Plane "TooNear"
+    {
+        double width = 0.6
+        double length = 0.6
+        double3 xformOp:translate = (-1, 0, 4.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Plane "TooFar"
+    {
+        double width = 0.6
+        double length = 0.6
+        double3 xformOp:translate = (0, 0, -5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def PointInstancer "CopiesOfAGuide"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(1, 0, 0)]
+        rel prototypes = </Scene/Guides/Helper>
+    }
+
+    def Scope "Guides"
+    {
+        uniform token purpose = "guide"
+
+        def Cube "Helper"
+        {
+            double size = 0.6
+        }
+    }
+
+    # Below: two meshes whose second face is only a line, and a copy of something that waits in a class.
+    def Mesh "ColorPerFace" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        point3f[] points = [
+            (-3, -1.6, 0), (-2, -1.6, 0), (-2, -0.8, 0), (-3, -0.8, 0), (-1, -1.6, 0), (-1, -0.8, 0),
+        ]
+        int[] faceVertexCounts = [4, 2, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 1, 2, 1, 4, 5, 2]
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+            interpolation = "uniform"
+        )
+        rel material:binding = </Scene/Unknown>
+    }
+
+    def Mesh "ColorPerCorner"
+    {
+        uniform token subdivisionScheme = "none"
+        uniform token orientation = "leftHanded"
+        point3f[] points = [
+            (0, -1.6, 0), (1, -1.6, 0), (1, -0.8, 0), (0, -0.8, 0), (2, -1.6, 0), (2, -0.8, 0),
+        ]
+        int[] faceVertexCounts = [4, 2, 4]
+        int[] faceVertexIndices = [3, 2, 1, 0, 2, 1, 2, 5, 4, 1]
+        color3f[] primvars:displayColor = [
+            (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0),
+            (0, 1, 0), (0, 1, 0),
+            (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1),
+        ] (
+            interpolation = "faceVarying"
+        )
+    }
+
+    # What an instancer is for says nothing about its prototypes.
+    def PointInstancer "Copies"
+    {
+        uniform token purpose = "guide"
+        int[] protoIndices = [0]
+        point3f[] positions = [(3, -1.2, 0)]
+        rel prototypes = </Scene/Prototypes/Box>
+    }
+
+    class "Prototypes"
+    {
+        def Cube "Box"
+        {
+            double size = 0.6
+        }
+    }
+
+    def Material "Unknown"
+    {
+        token outputs:surface.connect = </Scene/Unknown/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "NobodyKnowsThis"
+            token outputs:surface
+        }
+    }
+
+    def DomeLight "Sky"
+    {
+    }
+}

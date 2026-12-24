@@ -1,0 +1,24 @@
+[package]
+name = "n3-compare"
+description = "Draws a USD scene with our renderer and with Cycles, measures the difference and lays out one sheet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph.workspace = true
+exr.workspace = true
+glam.workspace = true
+image.workspace = true
+lexopt.workspace = true
+n3-hydra = { path = "../hydra" }
+n3-render = { path = "../render" }
+nv-flip.workspace = true
+pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true

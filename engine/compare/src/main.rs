@@ -1,0 +1,127 @@
+//! `n3-compare`: see `HELP`.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use lexopt::prelude::*;
+use n3_compare::{
+    Angle, Cycles, Goals, How, Look, Note, OurError, Ours, Picture, Request, View, compare,
+    compare_with_known,
+};
+
+const HELP: &str = "\
+Compares our pictures of a USD scene with Cycles.
+
+  n3-compare sheet SCENE [options]    Draw it with both, measure ours and lay out a sheet.
+  n3-compare known SCENE --value 0.5  The same for a scene that must have one value everywhere.
+  n3-compare draw SCENE [options]     Only draw with Cycles, and say where the picture is.
+
+What to draw. The scene decides what is not said:
+  --camera PATH              USD path of the camera
+  --size WIDTHxHEIGHT        in pixels
+  --frame NUMBER             moment of an animated scene
+  --front                    stand in front of a scene without a camera, not over its corner
+  --samples NUMBER           paths of light through each pixel (256)
+  --bounces NUMBER           how often light may change direction (16)
+  --threads NUMBER           processor cores for Blender (2)
+
+For a sheet:
+  --out FOLDER               where sheet.png and numbers.json go (.cache/engine/sheets/SCENE)
+  --reference-samples NUMBER for the Cycles picture to match (eight times --samples)
+
+For a drawing:
+  --seed NUMBER              other random numbers (0)
+  --artist                   Blender's usual settings instead of exact ones
+";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut arguments = lexopt::Parser::from_env();
+    let (mut command, mut scene) = (None, None);
+    let mut request = Request::new(PathBuf::new());
+    let (mut seed, mut look, mut threads) = (0, Look::Fair, 2);
+    let (mut reference_samples, mut out) = (None, None);
+    let mut value = None;
+    while let Some(argument) = arguments.next()? {
+        match argument {
+            Long("camera") => request.camera = Some(arguments.value()?.string()?),
+            Long("size") => request.size = Some(arguments.value()?.parse_with(size)?),
+            Long("frame") => request.frame = Some(arguments.value()?.parse()?),
+            Long("front") => request.angle = Angle::Front,
+            Long("samples") => request.samples = arguments.value()?.parse()?,
+            Long("bounces") => request.bounces = arguments.value()?.parse()?,
+            Long("threads") => threads = arguments.value()?.parse()?,
+            Long("reference-samples") => reference_samples = Some(arguments.value()?.parse()?),
+            Long("out") => out = Some(PathBuf::from(arguments.value()?)),
+            Long("value") => value = Some(arguments.value()?.parse()?),
+            Long("seed") => seed = arguments.value()?.parse()?,
+            Long("artist") => look = Look::Artist,
+            Long("help") | Short('h') => {
+                print!("{HELP}");
+                return Ok(());
+            }
+            Value(word) if command.is_none() => command = Some(word.string()?),
+            Value(path) if scene.is_none() => scene = Some(PathBuf::from(path)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let (Some(command), Some(scene)) = (command, scene) else {
+        return Err("say what to do and with which scene; --help explains".into());
+    };
+    request.scene = scene;
+    let mut cycles = Cycles::pinned()?;
+    cycles.threads = threads;
+    cycles.on_wait = |line| eprintln!("{line}");
+    let view = cycles.open(&request)?;
+    let out = out.unwrap_or_else(|| cycles.cache().join("sheets").join(&view.name));
+    let mut leaves_out = Vec::new();
+    let ours = |view: &View| -> Result<Picture, OurError> {
+        let drawing = Ours::open()?.draw(view)?;
+        eprintln!(
+            "Ours: {} samples in {:.1} seconds.",
+            view.samples, drawing.seconds
+        );
+        for Note { text, paths } in &drawing.leaves_out {
+            eprintln!("Ours leaves out: {text} ({} of them)", paths.len());
+        }
+        leaves_out = drawing.leaves_out;
+        Ok(drawing.picture)
+    };
+    match command.as_str() {
+        "sheet" => {
+            let many = reference_samples.unwrap_or(view.samples * 8);
+            let mut comparison = compare(&cycles, &view, many, Goals::FINISHED, ours)?;
+            comparison.numbers.ours_leaves_out = leaves_out;
+            comparison.write(&out)?;
+            println!("{}", out.join("sheet.png").display());
+        }
+        "known" => {
+            let value = value.ok_or("say what every pixel must be, like --value 0.5")?;
+            let mut known = compare_with_known(&cycles, &view, value, Goals::FINISHED, ours)?;
+            known.numbers.ours_leaves_out = leaves_out;
+            known.write(&out)?;
+            println!("{}", out.join("sheet.png").display());
+        }
+        "draw" => {
+            let drawing = cycles.draw(&view, How::new(look, seed))?;
+            println!("{}", drawing.folder.display());
+        }
+        other => return Err(format!("{other} is nothing this can do; --help explains").into()),
+    }
+    Ok(())
+}
+
+fn size(text: &str) -> Result<[u32; 2], String> {
+    let parts = text.split_once('x');
+    let parts = parts.and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]));
+    parts.ok_or_else(|| "write the size like 960x540".to_owned())
+}

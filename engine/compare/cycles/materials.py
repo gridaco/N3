@@ -1,0 +1,439 @@
+"""USD materials as Cycles nodes: UsdPreviewSurface, OpenPBR, Autodesk Standard Surface and the unlit surface.
+
+Defaults come from the shader definitions that ship with USD and MaterialX. A setting
+that the scene changes and nothing here reads is noted by its name.
+"""
+
+import math
+import os
+import tempfile
+from typing import NamedTuple
+
+import bpy
+import numpy as np
+import OpenImageIO
+from pxr import Ar, Gf, Sdf, Sdr, Usd, UsdShade
+
+from . import rules
+from .nodes import Nodes, is_socket
+
+# Two families of layered materials that mean the same things by different names.
+OPENPBR = {
+    "weight": "base_weight", "color": "base_color", "matte roughness": "base_diffuse_roughness",
+    "metal": "base_metalness", "shine": "specular_weight", "shine color": "specular_color",
+    "roughness": "specular_roughness", "refraction": "specular_ior",
+    "glass": "transmission_weight", "glass color": "transmission_color", "glass depth": "transmission_depth",
+    "inside": "subsurface_weight", "inside color": "subsurface_color",
+    "coat": "coat_weight", "coat color": "coat_color", "coat roughness": "coat_roughness", "coat refraction": "coat_ior",
+    "glow": "emission_luminance", "glow color": "emission_color",
+    "solid": "geometry_opacity", "normal": "geometry_normal",
+}  # fmt: skip
+STANDARD = {
+    "weight": "base", "color": "base_color", "matte roughness": "diffuse_roughness",
+    "metal": "metalness", "shine": "specular", "shine color": "specular_color",
+    "roughness": "specular_roughness", "refraction": "specular_IOR",
+    "glass": "transmission", "glass color": "transmission_color", "glass depth": "transmission_depth",
+    "inside": "subsurface", "inside color": "subsurface_color",
+    "coat": "coat", "coat color": "coat_color", "coat roughness": "coat_roughness", "coat refraction": "coat_IOR",
+    "glow": "emission", "glow color": "emission_color",
+    "solid": "opacity", "normal": "normal",
+}  # fmt: skip
+
+EDGES = {  # what a picture shows beyond its edge: USD's and MaterialX's words, and Blender's
+    "repeat": "REPEAT", "periodic": "REPEAT", "clamp": "EXTEND", "mirror": "MIRROR",
+    "black": "CLIP", "constant": "CLIP", "useMetadata": "CLIP",
+}  # fmt: skip
+PLAIN_NUMBERS = ("raw", "Raw", "data", "lin_rec709_scene", "lin_rec709", "")  # numbers that need no conversion
+SCREEN_COLORS = ("sRGB", "srgb_texture", "srgb_rec709_scene")
+
+
+class Surface(NamedTuple):
+    material: bpy.types.Material
+    solid: object  # 1 where the surface hides what is behind it, 0 where it does not; a number or a socket
+    kind: str  # matte, shiny or glass
+    fallbacks: dict = {}  # what to use where a shape brings no value of this name
+
+
+class Materials:
+    def __init__(self, scene):
+        self.scene, self.made = scene, {}
+        self.of_lights = []
+
+    def get(self, bound):
+        """The Cycles material for a USD material, or for none: a matte surface in the shape's display color."""
+        prim = bound.GetPrim() if bound else None
+        if prim and prim.IsInstanceProxy():
+            prim = prim.GetPrimInPrototype()
+        key = prim.GetPath() if prim else None
+        if key not in self.made:
+            material = bpy.data.materials.new(prim.GetName() if prim else "display color")
+            material.node_tree.nodes.clear()
+            self.made[key] = Network(self.scene, material).build(prim)
+        return self.made[key]
+
+    def hole(self):
+        if "hole" not in self.made:
+            material = bpy.data.materials.new("hole")
+            material.node_tree.nodes.clear()
+            nodes = Nodes(material.node_tree)
+            nodes.finish(nodes.add("BsdfTransparent").outputs[0])
+            self.made["hole"] = Surface(material, 0.0, "matte")
+        return self.made["hole"]
+
+    def all(self):
+        return [*self.made.values(), *self.of_lights]
+
+
+class Network(Nodes):
+    """Reads one USD material and builds its nodes."""
+
+    def __init__(self, scene, material):
+        super().__init__(material.node_tree)
+        self.scene, self.material = scene, material
+        self.fallbacks = {}
+        self.read = {}  # shader -> names of the settings that were looked at
+        self.places = "st"  # the picture places used last; a bump map needs those of its own picture
+
+    def build(self, prim):
+        if prim is None:
+            return self.plain()
+        material = UsdShade.Material(prim)
+        source = material.ComputeSurfaceSource("mtlx")[0]  # the MaterialX version wins over the preview
+        kind = source.GetIdAttr().Get() if source else None
+        surfaces = {
+            "UsdPreviewSurface": self.preview,
+            "ND_UsdPreviewSurface_surfaceshader": self.preview,
+            "ND_open_pbr_surface_surfaceshader": lambda shader: self.layered(shader, OPENPBR),
+            "ND_standard_surface_surfaceshader": lambda shader: self.layered(shader, STANDARD),
+            "ND_surface_unlit": self.unlit,
+        }
+        if kind not in surfaces:
+            self.scene.note("Some materials cannot be read; their shapes have their plain display color.", prim)
+            return self.plain()
+        solid, look = surfaces[kind](source)
+        self.report_unread()
+        for what, other in (("Bumps that move the surface itself", material.ComputeDisplacementSource("mtlx")[0]),
+                            ("Fog and other fillings of a shape", material.ComputeVolumeSource("mtlx")[0])):  # fmt: skip
+            if other and other.GetPath() != source.GetPath():
+                self.scene.note(f"{what} are left out.", prim)
+        return Surface(self.material, solid, look, self.fallbacks)
+
+    # ------------------------------------------------------------- surfaces
+
+    def plain(self):
+        """The color that a shape has without a material, or white."""
+        self.fallbacks["displayColor"] = (1, 1, 1)
+        self.finish(self.matte(self.add("Attribute", attribute_name="displayColor").outputs["Color"]))
+        return Surface(self.material, 1.0, "matte", self.fallbacks)
+
+    def matte(self, color):
+        node = self.add("BsdfDiffuse")
+        self.put(color, node.inputs["Color"])
+        node.inputs["Roughness"].default_value = 0
+        return node.outputs[0]
+
+    def principled(self, **inputs):
+        node = self.add("BsdfPrincipled")
+        for name, value in inputs.items():
+            if value is not None:
+                self.put(value, node.inputs[name.replace("_", " ")])
+        return node.outputs[0]
+
+    def preview(self, shader):
+        """UsdPreviewSurface, the material every USD program knows."""
+        value = lambda name: self.value(shader, name)
+        value("occlusion")  # made for renderers that do not follow light; the definition tells path tracers to ignore it
+        refraction, shine, tint = value("ior"), 0.5, (1, 1, 1)
+        if value("useSpecularWorkflow") == 1:
+            metal, color = 0.0, value("specularColor")
+            value("metallic")  # has no meaning here
+            if is_socket(color):
+                self.scene.note("A picture that drives the color of the shine is left out.", shader.GetPrim())
+            elif max(color) == 0:
+                shine = 0.0  # a black shine means a matte surface
+            else:
+                refraction = rules.refraction_for_shine(max(color))
+                tint = tuple(channel / max(color) for channel in color)
+        else:
+            metal = value("metallic")
+        normal = self.bump(value("normal"))
+        solid, cut = value("opacity"), value("opacityThreshold")
+        if cut > 0:
+            solid = self.math("SUBTRACT", 1.0, self.math("LESS_THAN", solid, cut)) if is_socket(solid) else float(solid >= cut)
+        look = "matte" if metal == 0 and value("clearcoat") == 0 and (shine == 0 or refraction == 1) else "shiny"
+        if value("opacityMode") in ("transparent", 0) and look == "shiny" and cut == 0 and (is_socket(solid) or solid < 1):
+            self.scene.note("See-through parts of a shiny surface lose their shine.", shader.GetPrim())
+        self.finish(
+            self.principled(
+                Base_Color=value("diffuseColor"), Metallic=metal, Roughness=value("roughness"), IOR=refraction,
+                Specular_IOR_Level=shine, Specular_Tint=tint, Coat_Weight=value("clearcoat"),
+                Coat_Roughness=value("clearcoatRoughness"), Coat_IOR=value("ior"), Alpha=solid,
+                Emission_Color=value("emissiveColor"), Emission_Strength=1.0, Normal=normal, Coat_Normal=normal,
+            )  # fmt: skip
+        )
+        return solid, look
+
+    def bump(self, direction):
+        """A normal in the surface's own space, from -1 to 1. Blender wants it as a color from 0 to 1."""
+        if not is_socket(direction):
+            return None
+        node = self.add("NormalMap", uv_map=self.places)
+        self.put(self.vector("MULTIPLY_ADD", direction, 0.5, 0.5), node.inputs["Color"])
+        return node.outputs["Normal"]
+
+    def layered(self, shader, names):
+        """OpenPBR and Standard Surface."""
+        value = lambda name: self.value(shader, names[name])
+        color, weight = value("color"), value("weight")
+        if weight != 1:
+            color = self.scaled(color, weight)
+        inside, glass = value("inside"), value("glass")
+        if is_socket(inside) or inside > 0:  # Cycles has one color for the matte part and for the light scattered inside
+            color = self.mixed(inside, color, value("inside color"))
+        depth, tint = value("glass depth"), value("glass color")
+        clear = is_socket(glass) or glass > 0
+        if clear:  # colored by the way through it, or, without a depth, by its surface
+            color = (1, 1, 1) if depth > 0 else tint
+        coat = value("coat")
+        if names is OPENPBR and (is_socket(coat) or coat > 0) and self.value(shader, "coat_darkening") != 0:
+            self.scene.note("The darkening under a clear coat is left out.", shader.GetPrim())
+        radius, reach = (1, 1, 1), 1.0
+        if is_socket(inside) or inside > 0:
+            radius, reach = self.reach(shader, names)
+        solid = value("solid")
+        if isinstance(solid, Gf.Vec3f):  # Standard Surface can be see-through per color, Blender cannot
+            solid = sum(solid) / 3
+        shine = value("shine")
+        self.finish(
+            self.principled(
+                Base_Color=color, Diffuse_Roughness=value("matte roughness"), Metallic=value("metal"),
+                Roughness=value("roughness"), IOR=value("refraction"), Alpha=solid,
+                Specular_IOR_Level=self.math("MULTIPLY", shine, 0.5) if is_socket(shine) else shine / 2,
+                Specular_Tint=value("shine color"), Transmission_Weight=glass,
+                Subsurface_Weight=inside, Subsurface_Radius=radius, Subsurface_Scale=reach,
+                Coat_Weight=coat, Coat_Roughness=value("coat roughness"), Coat_IOR=value("coat refraction"),
+                Coat_Tint=value("coat color"), Emission_Color=value("glow color"), Emission_Strength=value("glow"),
+                Normal=value("normal"),
+            ),  # fmt: skip
+            self.absorption(tint, depth) if clear and depth > 0 else None,
+        )
+        plain = value("metal") == 0 and coat == 0 and (shine == 0 or value("refraction") == 1)
+        return solid, "glass" if clear else "matte" if plain else "shiny"
+
+    def reach(self, shader, names):
+        """How far light travels inside a material, as a ratio per color and a length in meters."""
+        if names is OPENPBR:
+            ratio, length = self.value(shader, "subsurface_radius_scale"), self.value(shader, "subsurface_radius")
+        else:
+            ratio, length = self.value(shader, "subsurface_radius"), self.value(shader, "subsurface_scale")
+        return ratio, length * self.scene.meters
+
+    def absorption(self, tint, depth):
+        """Colored glass: white light has the color `tint` after a way of `depth`, in scene units."""
+        loss = -np.log(np.array(tint, float)) / (depth * self.scene.meters)
+        node = self.add("VolumeAbsorption")
+        self.put(tuple(1 - loss / loss.max()), node.inputs["Color"])
+        node.inputs["Density"].default_value = loss.max()
+        return node.outputs[0]
+
+    def unlit(self, shader):
+        """Seen as it is by the camera, in mirrors and through glass. It gives no light to matte things."""
+        value = lambda name: self.value(shader, name)
+        direct = self.math("SUBTRACT", 1.0, self.add("LightPath").outputs["Is Diffuse Ray"])
+        glow = self.add("Emission")
+        self.put(value("emission_color"), glow.inputs["Color"])
+        self.put(self.math("MULTIPLY", value("emission"), direct), glow.inputs["Strength"])
+        solid = value("opacity")
+        self.finish(self.blend(solid, self.add("BsdfTransparent").outputs[0], glow.outputs[0]))
+        self.material.cycles.emission_sampling = "NONE"
+        return solid, "matte"
+
+    # --------------------------------------------------------------- values
+
+    def value(self, shader, name):
+        """A setting: a plain value, or the socket of what is connected to it."""
+        self.read.setdefault(shader.GetPath(), (shader, set()))[1].add(name)
+        definition = Sdr.Registry().GetShaderNodeByIdentifier(shader.GetIdAttr().Get())
+        default = definition.GetShaderInput(name).GetDefaultValue()
+        setting = shader.GetInput(name)
+        made = setting.GetValueProducingAttributes() if setting else ()  # may sit further up, on the material itself
+        if not made:
+            return default
+        if UsdShade.Output.IsOutput(made[0]):
+            found = self.node(UsdShade.Shader(made[0].GetPrim()), made[0].GetBaseName())
+            return default if found is None else found
+        found = made[0].Get(self.scene.time)
+        space = Usd.ColorSpaceAPI.ComputeColorSpaceName(made[0], None)
+        if isinstance(found, Gf.Vec3f) and space and "color" in str(made[0].GetTypeName()):
+            found = Gf.ColorSpace(Gf.ColorSpaceNames.LinearRec709).Convert(Gf.ColorSpace(space), found).GetRGB()
+        return default if found is None else found
+
+    def scaled(self, color, weight):
+        if is_socket(color) or is_socket(weight):
+            return self.vector("MULTIPLY", color, self.join(weight, weight, weight) if is_socket(weight) else weight)
+        return tuple(channel * weight for channel in color)
+
+    def mixed(self, amount, under, over):
+        if is_socket(amount):
+            return self.vector("ADD", self.scaled(under, self.math("SUBTRACT", 1.0, amount)), self.scaled(over, amount))
+        if amount == 1:
+            return over
+        if is_socket(under) or is_socket(over):
+            return self.vector("ADD", self.scaled(under, 1 - amount), self.scaled(over, amount))
+        return tuple(u + (o - u) * amount for u, o in zip(under, over))
+
+    def report_unread(self):
+        """Note the settings that the scene changes and nothing looked at."""
+        for shader, looked_at in self.read.values():
+            definition = Sdr.Registry().GetShaderNodeByIdentifier(shader.GetIdAttr().Get())
+            for setting in shader.GetInputs():
+                known = definition.GetShaderInput(setting.GetBaseName())
+                if known is None or setting.GetBaseName() in looked_at:  # an unknown setting means nothing in USD either
+                    continue
+                made = setting.GetValueProducingAttributes()
+                changed = made and made[0].Get(self.scene.time) not in (None, known.GetDefaultValue())
+                if changed or (made and UsdShade.Output.IsOutput(made[0])):
+                    words = setting.GetBaseName().replace("_", " ")
+                    self.scene.note(f"The material setting “{words}” is left out.", shader.GetPrim())
+
+    # ---------------------------------------------------------------- nodes
+
+    def node(self, shader, output):
+        """The socket for one output of a connected node."""
+        kind = shader.GetIdAttr().Get() if shader else None
+        value = lambda name: self.value(shader, name)
+        if kind == "UsdUVTexture":
+            picture = self.picture(shader, value("sourceColorSpace"), value("wrapS"), value("wrapT"), "st")
+            if picture is None:
+                return self.channel(tuple(value("fallback")), output)
+            value("fallback")
+            return self.adjusted(picture, output, value("scale"), value("bias"))
+        if kind in ("ND_image_color3", "ND_image_vector3", "ND_image_float"):
+            made = shader.GetInput("file").GetValueProducingAttributes()
+            space = made[0].GetColorSpace() if made else ""
+            picture = self.picture(shader, space, value("uaddressmode"), value("vaddressmode"), "texcoord")
+            return value("default") if picture is None else picture.outputs["Color"]
+        if kind == "ND_normalmap_vector2":
+            direction = value("in")
+            node = self.add("NormalMap", uv_map=self.places)
+            self.put(direction, node.inputs["Color"])
+            return node.outputs["Normal"]
+        if kind == "UsdPrimvarReader_float3":
+            name = str(value("varname"))
+            self.fallbacks[name] = tuple(value("fallback"))
+            return self.add("Attribute", attribute_name=name).outputs["Color"]
+        words = kind.removeprefix("ND_").replace("_", " ") if kind else "unknown"
+        self.scene.note(f"Material steps of the kind “{words}” are left out.", shader.GetPrim())
+        return None
+
+    def channel(self, value, output):
+        """One output of a picture that is not there: r, g, b, a or rgb."""
+        return value[:3] if output == "rgb" else value["rgba".index(output)]
+
+    def adjusted(self, picture, output, scale, bias):
+        plain = tuple(scale) == (1, 1, 1, 1) and tuple(bias) == (0, 0, 0, 0)
+        if output == "a":
+            if not see_through(picture.image):
+                return scale[3] + bias[3]
+            alpha = picture.outputs["Alpha"]
+            return alpha if plain else self.math("ADD", self.math("MULTIPLY", alpha, scale[3]), bias[3])
+        color = picture.outputs["Color"]
+        if not plain:
+            color = self.vector("MULTIPLY_ADD", color, tuple(scale)[:3], tuple(bias)[:3])
+        if output == "rgb":
+            return color
+        parts = self.add("SeparateColor")
+        self.put(color, parts.inputs[0])
+        return parts.outputs["rgb".index(output)]
+
+    def picture(self, shader, space, across, along, places):
+        """A picture on the surface, or nothing when its file is missing."""
+        asset = self.value(shader, "file")
+        image = load_picture(self.scene, shader.GetPrim(), asset, space)
+        if image is None:
+            self.read[shader.GetPath()][1].add(places)
+            return None
+        if across != along:
+            self.scene.note("A picture that ends differently at its sides and at its top ends the same way everywhere.", shader.GetPrim())
+        node = self.add("TexImage", image=image, extension=EDGES[across])
+        self.place(shader, places, node)
+        return node
+
+    def place(self, shader, name, node):
+        """Where on the surface the picture lies: the shape's own places, perhaps moved, turned and scaled."""
+        self.read.setdefault(shader.GetPath(), (shader, set()))[1].add(name)
+        setting = shader.GetInput(name)
+        source = setting.GetConnectedSources()[0] if setting else ()
+        giver = UsdShade.Shader(source[0].source.GetPrim()) if source else None
+        kind = giver.GetIdAttr().Get() if giver else None
+        if kind == "UsdTransform2d":
+            value = lambda name: self.value(giver, name)
+            moved = self.add("Mapping")
+            self.put((*value("scale"), 1), moved.inputs["Scale"])
+            self.put((0, 0, math.radians(value("rotation"))), moved.inputs["Rotation"])
+            self.put((*value("translation"), 0), moved.inputs["Location"])
+            self.place(giver, "in", moved)
+            return self.put(moved.outputs[0], node.inputs["Vector"])
+        names = {"UsdPrimvarReader_float2": "varname", "ND_geompropvalue_vector2": "geomprop"}
+        places = str(self.value(giver, names[kind])) if kind in names else "st"  # the name USD uses unless told otherwise
+        if kind and kind not in (*names, "ND_texcoord_vector2"):
+            self.scene.note("A picture lies differently on its shape than the scene asks.", shader.GetPrim())
+        self.places = places
+        self.put(self.add("UVMap", uv_map=places).outputs[0], node.inputs["Vector"])
+
+
+# ------------------------------------------------------------------- pictures
+
+
+def load_picture(scene, prim, asset, space):
+    """A picture file as a Blender image, with its numbers turned into light the way the scene asks."""
+    path = (asset.resolvedPath or asset.path) if asset else ""
+    if "<UDIM>" in path:  # one picture per square of the surface, numbered in the file name
+        layer = prim.GetAttribute("inputs:file").GetPropertyStack()[0].layer
+        path = Sdf.ComputeAssetPathRelativeToLayer(layer, asset.path)
+        tiles = [n for n in range(1001, 2000) if os.path.exists(path.replace("<UDIM>", str(n)))]
+    else:
+        tiles = []
+    first = unpacked(path.replace("<UDIM>", str(tiles[0])) if tiles else path)
+    if not os.path.isfile(first):
+        scene.note("A picture file is missing.", prim)
+        return None
+    image = bpy.data.images.load(first, check_existing=False)
+    if tiles:
+        image.source = "TILED"
+        for tile in tiles[1:]:
+            image.tiles.new(tile)
+    image.alpha_mode = "CHANNEL_PACKED"  # color and see-through are read as they are, not multiplied
+    if space == "auto":
+        space = "sRGB" if made_for_screens(first) else "raw"
+    if space not in SCREEN_COLORS + PLAIN_NUMBERS:
+        scene.note(f"A picture in the color space “{space}” is read as plain numbers.", prim)
+    image.colorspace_settings.name = "sRGB" if space in SCREEN_COLORS else "Non-Color"
+    return image
+
+
+def see_through(image):
+    """Whether any part of a picture is less than solid. Many files carry such a channel and do not use it."""
+    if image.source == "TILED":
+        return True  # not looked at; it only costs time
+    pixels = OpenImageIO.ImageBuf(bpy.path.abspath(image.filepath))
+    return pixels.spec().nchannels in (2, 4) and pixels.get_pixels(OpenImageIO.FLOAT)[..., -1].min() < 1
+
+
+def made_for_screens(path):
+    """USD's rule for a picture whose color space nobody names: what the file says, else 8-bit color pictures are sRGB."""
+    spec = OpenImageIO.ImageInput.open(path).spec()
+    says = "sRGB" in spec.get_string_attribute("ICCProfile:profile_description") or spec.get_int_attribute("Exif:ColorSpace") == 1
+    return says or (spec.format == OpenImageIO.UINT8 and spec.nchannels >= 3)
+
+
+def unpacked(path):
+    """Blender cannot read a picture inside a .usdz package, so it is copied out first."""
+    if "[" not in path:
+        return path
+    data = Ar.GetResolver().OpenAsset(Ar.ResolvedPath(path))
+    if not data:
+        return ""
+    with tempfile.NamedTemporaryFile(dir=bpy.app.tempdir, suffix=os.path.splitext(path.rstrip("]"))[1], delete=False) as file:
+        file.write(bytes(data.GetBuffer()))
+    return file.name

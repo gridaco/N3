@@ -1,0 +1,60 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """Copies inside copies on a grid, seen by a flat camera, so that every pixel's object and
+distance can be worked out by hand. One unit is 20 pixels. Row 2 is hidden. For drawing.rs."""
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 80
+        float verticalAperture = 40
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (3.5, 1.5, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def PointInstancer "Rows"
+    {
+        int[] protoIndices = [0, 0, 0, 0]
+        point3f[] positions = [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 3, 0)]
+        int64[] invisibleIds = [2]
+        rel prototypes = </Scene/Rows/Row>
+
+        def PointInstancer "Row"
+        {
+            int[] protoIndices = [0, 1, 0, 1, 0, 1, 0, 1]
+            point3f[] positions = [
+                (0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (5, 0, 0), (6, 0, 0), (7, 0, 0),
+            ]
+            rel prototypes = [</Scene/Rows/Row/Box>, </Scene/Rows/Row/Ball>]
+
+            def Cube "Box"
+            {
+                double size = 0.6
+            }
+
+            def Sphere "Ball"
+            {
+                double radius = 0.3
+            }
+        }
+    }
+
+    def BasisCurves "Hair"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(0, 0, 1), (1, 1, 1)]
+        float[] widths = [0.1]
+    }
+
+    def DomeLight "Sky"
+    {
+    }
+}

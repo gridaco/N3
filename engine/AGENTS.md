@@ -39,4 +39,4 @@ section, about the repository's boundaries, applies here.
 ## Commands
 
 `just engine verify` runs what a commit has to pass; `just engine` lists the rest.
-- Downloads, builds and rendered pictures go to `.cache/engine/`, which Git ignores.
+Downloads, builds and rendered pictures go to `.cache/engine/`, which Git ignores.
