@@ -9,7 +9,7 @@ use glam::{Affine3A, DVec3, UVec2, Vec3};
 
 use crate::gpu::Gpu;
 use crate::trace::rows;
-use crate::{Camera, Error, ObjectId};
+use crate::{Camera, Error, ObjectId, Projection};
 
 use pace::{MOST_PATHS, Pace};
 use receipts::{Receipts, Ticket};
@@ -63,7 +63,8 @@ struct ViewRow {
     far: f32,
     max_bounces: u32,
     seed: u32,
-    padding: [u32; 2],
+    parallel: u32,
+    padding: u32,
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -273,7 +274,8 @@ impl Picture {
             far: self.camera.far,
             max_bounces: self.bounces,
             seed: self.seed,
-            padding: [0; 2],
+            parallel: (self.camera.projection == Projection::Parallel).into(),
+            padding: 0,
         };
         self.gpu
             .queue

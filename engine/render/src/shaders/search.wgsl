@@ -17,7 +17,8 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count || any(pixel >= view.size) {
         return;
     }
-    let hit = closest_hit(Ray(eye(), view.near, seen_through(vec2f(pixel) + 0.5), view.far));
+    let sight = sight_through(vec2f(pixel) + 0.5);
+    let hit = closest_hit(Ray(sight.origin, view.near, sight.direction, view.far));
     var seen = FirstHit(FARTHEST, 0u);
     if hit.distance >= 0.0 {
         seen = FirstHit(hit.distance, hit.object + 1u);

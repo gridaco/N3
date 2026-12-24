@@ -24,8 +24,9 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path.pixel = pixel.y * view.size.x + pixel.x;
     let u = roll(dice_of(path.pixel), ROLL_PLACE_IN_PIXEL);
     let place = vec2f(pixel) + 0.5 + vec2f(spread_by_filter(u.x), spread_by_filter(u.y));
-    path.origin = eye();
-    path.direction = seen_through(place);
+    let sight = sight_through(place);
+    path.origin = sight.origin;
+    path.direction = sight.direction;
     path.carries = vec3f(1.0);
     paths[id.x] = path;
 }
@@ -60,7 +61,7 @@ fn follow(path: ptr<function, Path>, hit: Hit) -> ShadowRay {
     let from_camera = (*path).surfaces == 0u;
     (*path).found += (*path).carries * light_on_the_way(ray, reach, from_camera, (*path).density);
     if hit.distance < 0.0 {
-        (*path).found += (*path).carries * surroundings.sky;
+        (*path).found += (*path).carries * select(surroundings.sky, surroundings.backdrop, from_camera);
         (*path).surfaces = ENDED;
         return to_light;
     }

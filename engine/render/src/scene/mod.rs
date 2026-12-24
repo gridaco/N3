@@ -67,6 +67,25 @@ pub struct Object {
     pub to_world: DAffine3,
 }
 
+/// What there is where nothing else is. The same in every direction.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Sky {
+    /// What it gives to surfaces.
+    pub light: Vec3,
+    /// What the camera sees there.
+    pub backdrop: Vec3,
+}
+
+impl Sky {
+    /// A sky that looks as bright as it is.
+    pub fn even(radiance: Vec3) -> Self {
+        Self {
+            light: radiance,
+            backdrop: radiance,
+        }
+    }
+}
+
 /// Everything there is to draw, kept on the graphics card.
 ///
 /// Lengths are meters, coordinates are right-handed and Y is up. Colors are linear with
@@ -86,7 +105,7 @@ pub struct Scene {
     materials: Table<Material, MaterialRow>,
     objects: Table<Object, ObjectRow>,
     lights: Table<RectangleLight, LightRow>,
-    sky: Vec3,
+    sky: Sky,
     surroundings: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     /// What the shaders read. Dropped when a change made it wrong.
@@ -119,7 +138,7 @@ impl Scene {
             materials: Table::new(gpu, "materials"),
             objects: Table::new(gpu, "objects"),
             lights: Table::new(gpu, "lights"),
-            sky: Vec3::ZERO,
+            sky: Sky::default(),
             surroundings: gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("surroundings"),
                 size: size_of::<SurroundingsRow>() as u64,
@@ -191,10 +210,10 @@ impl Scene {
         Ok(())
     }
 
-    /// Light that comes evenly from every direction where nothing else is.
-    pub fn set_sky(&mut self, radiance: Vec3) {
+    /// Without one it is black.
+    pub fn set_sky(&mut self, sky: Sky) {
         self.changed();
-        self.sky = radiance;
+        self.sky = sky;
     }
 
     /// Different after every change, so pictures know when to start over.
@@ -250,8 +269,10 @@ impl Scene {
             }
         })?;
         let surroundings = SurroundingsRow {
-            sky: self.sky.into(),
+            sky: self.sky.light.into(),
             light_count: self.lights.items.len() as u32,
+            backdrop: self.sky.backdrop.into(),
+            padding: 0,
         };
         gpu.queue
             .write_buffer(&self.surroundings, 0, bytemuck::bytes_of(&surroundings));

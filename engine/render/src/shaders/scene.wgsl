@@ -39,6 +39,9 @@ struct Surroundings {
     // Light from everywhere that nothing else covers.
     sky: vec3f,
     light_count: u32,
+    // What the camera sees there.
+    backdrop: vec3f,
+    padding: u32,
 }
 
 @group(0) @binding(0) var<storage, read> points: array<vec4f>;

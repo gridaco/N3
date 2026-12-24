@@ -7,7 +7,9 @@ use glam::{DAffine3, DVec3, UVec2, Vec2, Vec3, dvec3, uvec2, vec2, vec3};
 use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
 use crate::scene::arriving;
-use crate::{BaseColor, FirstHit, Material, Object, RectangleLight, Shape, Values};
+use crate::{
+    BaseColor, FirstHit, Material, Object, Projection, RectangleLight, Shape, Sky, Values,
+};
 
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();
@@ -104,7 +106,8 @@ impl Shot {
     fn camera(&self) -> Camera {
         let to_camera = glam::dcamera::rh::view::look_at_affine3(self.eye, self.target, DVec3::Y);
         let aspect = self.size.x as f32 / self.size.y as f32;
-        Camera::centered(to_camera.inverse(), self.half_width, aspect)
+        let to_world = to_camera.inverse();
+        Camera::centered(to_world, Projection::Perspective, self.half_width, aspect)
     }
 
     /// Draws the scene and checks that nothing broke on the way.
@@ -165,7 +168,7 @@ fn a_white_ball_vanishes() {
             let mut renderer = renderer(search);
             let normals = smooth.then_some(Values::Points(&mesh.0));
             let mut scene = scene_with(&renderer, &mesh, normals, Vec3::ONE, DAffine3::IDENTITY);
-            scene.set_sky(Vec3::splat(0.5));
+            scene.set_sky(Sky::even(Vec3::splat(0.5)));
             let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 16);
             let on_ball = hits.iter().filter(|hit| hit.object.is_some()).count();
             assert!(on_ball > 8_000, "the ball covers only {on_ball} pixels");
@@ -197,7 +200,7 @@ fn an_open_white_box_vanishes() {
     for search in searches() {
         let mut renderer = renderer(search);
         let mut scene = scene_with(&renderer, &mesh, None, Vec3::ONE, DAffine3::IDENTITY);
-        scene.set_sky(Vec3::splat(0.5));
+        scene.set_sky(Sky::even(Vec3::splat(0.5)));
         // At every surface about four of five paths stay inside.
         let (colors, _) = shot.draw(&mut renderer, &mut scene, 100, 16);
         let error = largest_error(&colors, Vec3::splat(0.5));
@@ -218,7 +221,7 @@ fn a_closed_box_is_dark() {
                 * turned
                 * DAffine3::from_scale(DVec3::splat(side));
             let mut scene = scene_with(&renderer, &mesh, None, Vec3::ONE, to_world);
-            scene.set_sky(Vec3::ONE);
+            scene.set_sky(Sky::even(Vec3::ONE));
             let shot = Shot {
                 eye: center + side * dvec3(0.1, 0.05, 0.2),
                 target: center - side * DVec3::Z,
@@ -231,6 +234,63 @@ fn a_closed_box_is_dark() {
                 lit, 0,
                 "{search:?}: light leaks into a {side} m box at {center}"
             );
+        }
+    }
+}
+
+/// A sky can light a scene without being seen.
+#[test]
+fn the_backdrop_is_only_for_the_camera() {
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 7.0),
+        target: DVec3::ZERO,
+        half_width: 0.2,
+        size: uvec2(32, 32),
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = scene_with(&renderer, &ball(64), None, Vec3::ONE, DAffine3::IDENTITY);
+        let backdrop = vec3(0.0, 0.1, 0.2);
+        scene.set_sky(Sky {
+            light: Vec3::splat(0.5),
+            backdrop,
+        });
+        let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 4);
+        assert_eq!((colors[0], hits[0].object), (backdrop, None));
+        let middle = 16 * 32 + 16;
+        assert!(hits[middle].object.is_some());
+        assert!((colors[middle] - 0.5).abs().max_element() < 1e-6);
+    }
+}
+
+/// Side by side lines of sight show everything in its true size, however far away it is.
+#[test]
+fn parallel_sight_keeps_sizes() {
+    let size = uvec2(64, 32);
+    for search in searches() {
+        for away in [2.0, 200.0] {
+            let mut renderer = renderer(search);
+            let turned = DAffine3::from_rotation_y(0.8);
+            let mut scene = scene_with(&renderer, &cube(), None, Vec3::ONE, turned);
+            scene.set_sky(Sky::even(Vec3::ONE));
+            let to_world = turned * DAffine3::from_translation(dvec3(0.0, 0.0, away));
+            let camera = Camera::centered(to_world, Projection::Parallel, 2.0, 2.0);
+            let mut picture = renderer.new_picture(size, camera).unwrap();
+            renderer.finish(&mut scene, &mut picture, 1).unwrap();
+            for (i, hit) in picture.read_first_hits().unwrap().iter().enumerate() {
+                // The picture shows four by two meters, and the box is one meter wide.
+                let place = (uvec2(i as u32 % 64, i as u32 / 64).as_vec2() + 0.5) / 16.0;
+                let on_box = (place - vec2(2.0, 1.0)).abs().max_element() < 0.5;
+                assert_eq!(
+                    hit.object.is_some(),
+                    on_box,
+                    "{search:?}, {away}, pixel {i}"
+                );
+                if on_box {
+                    let right = away as f32 - 0.5;
+                    assert!((hit.depth - right).abs() < 1e-4 * right, "{hit:?}");
+                }
+            }
         }
     }
 }
@@ -403,7 +463,7 @@ fn a_shape_that_does_not_fit_changes_nothing() {
             to_world,
         })
         .unwrap();
-    scene.set_sky(Vec3::ONE);
+    scene.set_sky(Sky::even(Vec3::ONE));
     let shot = Shot {
         eye: dvec3(0.0, 0.0, 5.0),
         target: DVec3::ZERO,

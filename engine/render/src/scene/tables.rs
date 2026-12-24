@@ -106,6 +106,8 @@ impl LightRow {
 pub(super) struct SurroundingsRow {
     pub sky: [f32; 3],
     pub light_count: u32,
+    pub backdrop: [f32; 3],
+    pub padding: u32,
 }
 
 /// A direction in one word: a point on an octahedron unfolded into a square, 16 bits a

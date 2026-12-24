@@ -23,6 +23,8 @@ struct View {
     far: f32,
     max_bounces: u32,
     seed: u32,
+    // 1: lines of sight run side by side. 0: they start in one point.
+    parallel: u32,
 }
 
 // The part of the picture these passes work on.
@@ -98,17 +100,24 @@ fn pixel_of(cell: u32) -> vec2u {
     return 8u * vec2u(block % blocks, block / blocks) + inside;
 }
 
-fn eye() -> vec3f {
-    return vec3f(view.to_world[0].w, view.to_world[1].w, view.to_world[2].w);
+// The line along which the camera sees a place in the picture. One unit of its direction
+// is one meter straight ahead, which is what near, far and depth are measured in.
+struct Sight {
+    origin: vec3f,
+    direction: vec3f,
 }
 
-// The direction in which the camera sees a place in the picture. One unit of it is one
-// meter straight ahead, which is what near, far and depth are measured in.
-fn seen_through(place: vec2f) -> vec3f {
+fn sight_through(place: vec2f) -> Sight {
     let share = place / vec2f(view.size);
     let window = mix(view.window_low, view.window_high, vec2f(share.x, 1.0 - share.y));
-    let d = vec4f(window, -1.0, 0.0);
-    return vec3f(dot(view.to_world[0], d), dot(view.to_world[1], d), dot(view.to_world[2], d));
+    if view.parallel == 1u {
+        return Sight(camera_to_world(vec4f(window, 0.0, 1.0)), camera_to_world(vec4f(0.0, 0.0, -1.0, 0.0)));
+    }
+    return Sight(camera_to_world(vec4f(0.0, 0.0, 0.0, 1.0)), camera_to_world(vec4f(window, -1.0, 0.0)));
+}
+
+fn camera_to_world(v: vec4f) -> vec3f {
+    return vec3f(dot(view.to_world[0], v), dot(view.to_world[1], v), dot(view.to_world[2], v));
 }
 
 fn ray_of(path: Path) -> Ray {

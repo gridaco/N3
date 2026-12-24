@@ -13,13 +13,13 @@ mod renderer;
 mod scene;
 mod trace;
 
-pub use camera::Camera;
+pub use camera::{Camera, Projection};
 pub use error::{Error, SceneError};
 pub use gpu::Needs;
 pub use picture::{FirstHit, Picture};
 pub use renderer::Renderer;
 pub use scene::{
-    BaseColor, Material, MaterialId, Object, ObjectId, RectangleLight, Scene, Shape, ShapeId,
+    BaseColor, Material, MaterialId, Object, ObjectId, RectangleLight, Scene, Shape, ShapeId, Sky,
     Values,
 };
 pub use trace::RaySearch;
