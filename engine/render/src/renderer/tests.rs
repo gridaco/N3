@@ -11,8 +11,12 @@ use crate::{
     BaseColor, FirstHit, Material, Object, Projection, RectangleLight, Seen, Shape, Sky, Values,
 };
 
+mod camera;
+mod changes;
 mod far;
 mod limits;
+mod numbers;
+mod surfaces;
 
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();
