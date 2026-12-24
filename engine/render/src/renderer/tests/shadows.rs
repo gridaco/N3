@@ -1,6 +1,6 @@
 //! Lamps with something in front of them, behind them or around them.
 
-use super::floor::{Off, floor, off_on_floor};
+use super::floor::{FloorPicture, Off, floor};
 use super::lights::{seen, unseen};
 use super::*;
 use crate::LightForm;
@@ -74,7 +74,7 @@ fn room_shot() -> Shot {
         eye: dvec3(0.0, 1.5, 2.0),
         target: dvec3(0.0, 0.0, 0.3),
         half_width: 0.6,
-        size: uvec2(32, 24),
+        size: uvec2(128, 96),
     }
 }
 
@@ -82,10 +82,19 @@ fn room_shot() -> Shot {
 #[test]
 fn a_lamp_in_the_ceiling_lights_the_floor() {
     let shot = room_shot();
-    for search in searches() {
-        let mut renderer = renderer(search);
-        for from_afar in [false, true] {
-            for form in lamps_in_the_ceiling() {
+    for form in lamps_in_the_ceiling() {
+        // The upper half of a round lamp is hidden.
+        let spots: Vec<_> = spots(&form, 64)
+            .into_iter()
+            .filter(|spot| spot.place.y <= HEIGHT)
+            .collect();
+        let right = FloorPicture::new(&shot, |point| {
+            let arrives: f64 = spots.iter().map(|spot| spot.gives(point, DVec3::Y)).sum();
+            Vec3::splat(arrives as f32 / PI)
+        });
+        for search in searches() {
+            let mut renderer = renderer(search);
+            for from_afar in [false, true] {
                 let mut scene =
                     scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
                 put_square(&mut scene, HEIGHT * DVec3::Y, 100.0, Vec3::ZERO);
@@ -94,19 +103,11 @@ fn a_lamp_in_the_ceiling_lights_the_floor() {
                     look_from_afar(&mut renderer, &mut scene);
                 }
                 let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
-                // The upper half of a round lamp is hidden.
-                let spots: Vec<_> = spots(&form, 64)
-                    .into_iter()
-                    .filter(|spot| spot.place.y <= HEIGHT)
-                    .collect();
-                let off = off_on_floor(&shot, &colors, |point| {
-                    let arrives: f64 = spots.iter().map(|spot| spot.gives(point, DVec3::Y)).sum();
-                    Vec3::splat(arrives as f32 / PI)
-                });
+                let off = right.compare(&colors);
                 let limits = Off {
-                    total: 0.0005,
-                    typical: 0.01,
-                    worst: 0.03,
+                    total: 0.001,
+                    typical: 0.003,
+                    worst: 0.02,
                 };
                 assert!(
                     off.within(&limits),
@@ -198,7 +199,8 @@ fn a_lamp_above_the_ceiling_gives_nothing() {
         let mut renderer = renderer(search);
         for form in lamps {
             let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
-            put_square(&mut scene, HEIGHT * DVec3::Y, 100.0, Vec3::ONE);
+            // Wider than the floor, or the sun would shine on its rim.
+            put_square(&mut scene, HEIGHT * DVec3::Y, 110.0, Vec3::ONE);
             scene.add_light(seen(form, Vec3::ONE)).unwrap();
             for shot in [&room_shot(), &up] {
                 let (colors, hits) = shot.draw(&mut renderer, &mut scene, 2, 16);
@@ -210,8 +212,41 @@ fn a_lamp_above_the_ceiling_gives_nothing() {
     }
 }
 
+/// A lamp in a copy of a scene that is `side` times as large and has its middle elsewhere.
+fn in_copy(form: LightForm, middle: DVec3, side: f32) -> LightForm {
+    let at = |place: DVec3| middle + f64::from(side) * place;
+    match form {
+        LightForm::Rectangle { center, right, up } => LightForm::Rectangle {
+            center: at(center),
+            right: side * right,
+            up: side * up,
+        },
+        LightForm::Disk { center, right, up } => LightForm::Disk {
+            center: at(center),
+            right: side * right,
+            up: side * up,
+        },
+        LightForm::Ball { center, radius } => LightForm::Ball {
+            center: at(center),
+            radius: side * radius,
+        },
+        LightForm::Tube {
+            center,
+            along,
+            radius,
+        } => LightForm::Tube {
+            center: at(center),
+            along: side * along,
+            radius: side * radius,
+        },
+        LightForm::Sun { .. } => form,
+    }
+}
+
 /// Lamps of all forms and strengths, some large and close, above a plate that keeps light
-/// from the floor. Each point of the floor receives what is known for every lamp alone.
+/// from the floor. Each point of the floor receives what is known for every lamp alone. That
+/// is the same for copies of the scene as small as a coin or as large as a country, and for
+/// those that are far away from zero.
 #[test]
 fn several_lamps_and_a_plate() {
     let lamps = [
@@ -258,39 +293,61 @@ fn several_lamps_and_a_plate() {
         eye: dvec3(0.0, 0.8, 1.6),
         target: dvec3(0.0, 0.0, 0.4),
         half_width: 0.4,
-        size: uvec2(32, 24),
+        size: uvec2(128, 96),
     };
     let (height, side) = (0.9, 1.0);
     let spots: Vec<_> = lamps
         .iter()
         .flat_map(|&(form, radiance)| spots(&form, 48).into_iter().map(move |s| (s, radiance)))
         .collect();
+    let right = FloorPicture::new(&shot, |point| {
+        let arrives = |(spot, radiance): &(Spot, Vec3)| {
+            let at_plate = point.lerp(spot.place, height / spot.place.y);
+            let in_shadow = at_plate.x.abs().max(at_plate.z.abs()) < f64::from(side) / 2.0;
+            if in_shadow {
+                return Vec3::ZERO;
+            }
+            spot.gives(point, DVec3::Y) as f32 * radiance
+        };
+        spots.iter().map(arrives).sum::<Vec3>() / PI
+    });
     for search in searches() {
         let mut renderer = renderer(search);
-        let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
-        put_square(&mut scene, height * DVec3::Y, side, Vec3::ZERO);
-        for (form, radiance) in lamps {
-            scene.add_light(unseen(form, radiance)).unwrap();
-        }
-        let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
-        let off = off_on_floor(&shot, &colors, |point| {
-            let arrives = |(spot, radiance): &(Spot, Vec3)| {
-                let at_plate = point.lerp(spot.place, height / spot.place.y);
-                let in_shadow = at_plate.x.abs().max(at_plate.z.abs()) < f64::from(side) / 2.0;
-                if in_shadow {
-                    return Vec3::ZERO;
-                }
-                spot.gives(point, DVec3::Y) as f32 * radiance
+        for (away, size) in [
+            (0.0, 1.0),
+            (0.0, 0.01),
+            (0.0, 1e5),
+            (1e7, 1.0),
+            (1e5, 100.0),
+        ] {
+            let middle = dvec3(away, -0.7 * away, 0.4 * away);
+            let at = |place: DVec3| middle + f64::from(size) * place;
+            let to_world = DAffine3::from_translation(middle)
+                * DAffine3::from_scale(DVec3::splat(size.into()));
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, to_world);
+            put_square(&mut scene, at(height * DVec3::Y), size * side, Vec3::ZERO);
+            for (form, radiance) in lamps {
+                let form = in_copy(form, middle, size);
+                scene.add_light(unseen(form, radiance)).unwrap();
+            }
+            let shot = Shot {
+                eye: at(shot.eye),
+                target: at(shot.target),
+                ..shot
             };
-            spots.iter().map(arrives).sum::<Vec3>() / PI
-        });
-        // One of the lamps is so close that the choice between them leaves more noise.
-        let limits = Off {
-            total: 0.001,
-            typical: 0.05,
-            worst: 0.3,
-        };
-        assert!(off.within(&limits), "{search:?}: {off:?}");
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
+            let off = right.compare(&colors);
+            // One of the lamps is so close that the choice between them leaves more noise.
+            let limits = Off {
+                total: 0.0015,
+                typical: 0.03,
+                worst: 0.2,
+            };
+            assert!(
+                off.within(&limits),
+                "{search:?}, {size} times as large, {away} m away: {off:?}"
+            );
+        }
     }
 }
 

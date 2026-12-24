@@ -119,8 +119,8 @@ fn points_on_a_light_are_spread_evenly() {
             dvec3(0.0, 0.0, 3.0),
         ),
         (
-            "a thin strip",
-            rectangle(dvec3(0.0, 1.0, 0.0), 0.001 * Vec3::Z, 2.0 * Vec3::X),
+            "a line",
+            rectangle(dvec3(0.0, 1.0, 0.0), 1e-5 * Vec3::Z, 2.0 * Vec3::X),
             dvec3(0.2, 0.0, 0.1),
         ),
         (
@@ -149,8 +149,8 @@ fn points_on_a_light_are_spread_evenly() {
             dvec3(0.3, 1.299, -1.0),
         ),
         (
-            "a tiny ball",
-            ball(dvec3(0.5, 0.2, 3.0), 1e-4),
+            "a point",
+            ball(dvec3(0.5, 0.2, 3.0), 1e-5),
             dvec3(0.0, 0.0, 3.0),
         ),
         (
@@ -179,8 +179,8 @@ fn points_on_a_light_are_spread_evenly() {
             dvec3(0.1, 0.0, 1.7),
         ),
         (
-            "a thin tube",
-            tube(dvec3(0.0, 1.0, 0.0), 2.0 * Vec3::X, 1e-4),
+            "a tube like a line",
+            tube(dvec3(0.0, 1.0, 0.0), 2.0 * Vec3::X, 1e-5),
             dvec3(0.2, 0.0, 0.1),
         ),
         (

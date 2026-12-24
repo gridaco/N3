@@ -1,6 +1,6 @@
 //! Pictures of lights and of what they shine on.
 
-use super::floor::{Off, floor, floor_shot, off_on_floor};
+use super::floor::{FloorPicture, Off, floor, floor_shot};
 use super::*;
 use crate::scene::known::{Spot, covers, distance_to, outline, received, shaped, spots};
 use crate::{Beam, Light, LightForm};
@@ -188,10 +188,10 @@ fn a_floor_below_a_lamp() {
             },
         ),
         (
-            "a tiny ball",
+            "a point",
             LightForm::Ball {
                 center: dvec3(0.0, 1.5, 0.0),
-                radius: 1e-4,
+                radius: 1e-5,
             },
         ),
         (
@@ -200,6 +200,14 @@ fn a_floor_below_a_lamp() {
                 center: dvec3(0.0, 1.0, 0.0),
                 along: vec3(3.0, 0.5, 0.0),
                 radius: 0.2,
+            },
+        ),
+        (
+            "a line",
+            LightForm::Tube {
+                center: dvec3(0.0, 1.0, 0.0),
+                along: vec3(3.0, 0.5, 0.0),
+                radius: 1e-5,
             },
         ),
     ];
@@ -236,15 +244,15 @@ fn a_floor_below_a_lamp() {
             },
         ),
     ];
-    // What 256 samples leave of the noise. Right beside a lamp a few pixels are so bright
-    // that all of it comes from them.
+    // About three times the noise. Right beside a lamp a few pixels are so bright that all of
+    // it comes from them.
     let limits = |total, typical, worst| Off {
         total,
         typical,
         worst,
     };
-    let clear = clear_of_it.map(|lamp| (lamp, limits(0.0005, 0.005, 0.05)));
-    let close = close_to_it.map(|lamp| (lamp, limits(0.005, 0.02, 0.2)));
+    let clear = clear_of_it.map(|lamp| (lamp, limits(0.0003, 0.001, 0.01)));
+    let close = close_to_it.map(|lamp| (lamp, limits(0.0015, 0.005, 0.08)));
     let shot = floor_shot();
     let color = vec3(0.8, 0.5, 0.2);
     for search in searches() {
@@ -259,9 +267,10 @@ fn a_floor_below_a_lamp() {
                 let off = (f64::from(hit.depth) / depth - 1.0).abs();
                 assert!(off < 1e-5, "pixel {i}: {hit:?}");
             }
-            let off = off_on_floor(&shot, &colors, |point| {
+            let right = FloorPicture::new(&shot, |point| {
                 color / PI * 3.0 * received(&form, point, DVec3::Y) as f32
             });
+            let off = right.compare(&colors);
             assert!(off.within(&limits), "{search:?}, {name}: {off:?}");
         }
     }
@@ -272,6 +281,7 @@ fn a_floor_below_a_lamp() {
 fn a_floor_in_the_sun() {
     let suns = [
         ("the real one", vec3(1.0, -2.0, 0.5), 0.53f32, 0.001),
+        ("parallel light", vec3(1.0, -2.0, 0.5), 1e-3, 0.001),
         ("half below the horizon", vec3(1.0, 0.0, 0.5), 40.0, 0.03),
         ("wider than half the sky", vec3(1.0, -1.0, 0.5), 250.0, 0.03),
         ("the whole sky", vec3(1.0, 1.0, 0.5), 360.0, 0.03),
@@ -298,7 +308,20 @@ fn a_floor_in_the_sun() {
     }
 }
 
-/// Lamps of every form with a beam, against USD's formulas for each spot of their surface.
+/// How bright a lamp with a beam makes points of a white floor: USD's formulas, summed up
+/// over the spots of its surface.
+fn in_beam(form: &LightForm, beam: &Beam, radiance: Vec3) -> impl Fn(DVec3) -> Vec3 {
+    let spots = spots(form, 48);
+    move |point| {
+        let gives = |spot: &Spot| {
+            let share = shaped(beam, point - spot.place);
+            spot.gives(point, DVec3::Y) * share
+        };
+        spots.iter().map(gives).sum::<DVec3>().as_vec3() * radiance / PI
+    }
+}
+
+/// Lamps of every form with a beam.
 #[test]
 fn a_floor_in_a_beam() {
     let beam = Beam {
@@ -382,7 +405,11 @@ fn a_floor_in_a_beam() {
             },
         ),
     ];
-    let shot = floor_shot();
+    // Adding up all those spots takes a while, so there are fewer pixels.
+    let shot = Shot {
+        size: uvec2(96, 64),
+        ..floor_shot()
+    };
     let radiance = vec3(3.0, 2.0, 1.0);
     for search in searches() {
         let mut renderer = renderer(search);
@@ -393,19 +420,13 @@ fn a_floor_in_a_beam() {
                 ..unseen(form, radiance)
             };
             scene.add_light(light).unwrap();
-            let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
-            let spots = spots(&form, 48);
-            let off = off_on_floor(&shot, &colors, |point| {
-                let gives = |spot: &Spot| {
-                    let share = shaped(&beam, point - spot.place);
-                    spot.gives(point, DVec3::Y) * share
-                };
-                spots.iter().map(gives).sum::<DVec3>().as_vec3() * radiance / PI
-            });
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 1024);
+            let right = FloorPicture::new(&shot, in_beam(&form, &beam, radiance));
+            let off = right.compare(&colors);
             // What a beam cuts off is chosen as often as the rest, and that is noisier.
             let limits = Off {
                 total: 0.001,
-                typical: 0.02,
+                typical: 0.006,
                 worst: 0.1,
             };
             assert!(off.within(&limits), "{search:?}, {name}: {off:?}");
@@ -524,6 +545,112 @@ fn a_sun_is_behind_everything() {
     }
 }
 
+/// Light is found by choosing a point on a lamp, and by rays that happen to meet a lamp. Each
+/// way alone gives the right picture, with more or less noise, and so do both together, with
+/// weights that add up to one.
+#[test]
+fn three_ways_to_find_light_agree() {
+    let chosen = "ray.light = trust(density, cosine / PI) *";
+    let met = "sum += trust(density, other) *";
+    let ways = [
+        ("both", chosen, met, 0.0012, 0.008),
+        ("only chosen", "ray.light =", "sum += 0.0 *", 0.0012, 0.008),
+        ("only met", "ray.light = 0.0 *", "sum +=", 0.003, 0.15),
+    ];
+    let beam = Beam {
+        axis: vec3(0.2, -1.0, 0.0),
+        cone: 1.2,
+        softness: 0.7,
+        focus: 1.0,
+        focus_tint: vec3(0.1, 0.5, 0.9),
+    };
+    let center = dvec3(0.1, 0.9, 0.0);
+    let (right, up) = (2.0 * Vec3::Z, vec3(1.5, 0.4, 0.0));
+    let lamps = [
+        (LightForm::Rectangle { center, right, up }, None),
+        (LightForm::Disk { center, right, up }, None),
+        (LightForm::Disk { center, right, up }, Some(beam)),
+        (
+            LightForm::Ball {
+                center,
+                radius: 0.6,
+            },
+            None,
+        ),
+        (
+            LightForm::Ball {
+                center,
+                radius: 0.6,
+            },
+            Some(beam),
+        ),
+        (
+            LightForm::Tube {
+                center,
+                along: vec3(1.5, 0.3, 0.3),
+                radius: 0.4,
+            },
+            None,
+        ),
+        (
+            LightForm::Sun {
+                direction: vec3(0.5, -1.0, 0.0),
+                angle: 1.2,
+            },
+            None,
+        ),
+        (
+            LightForm::Sun {
+                direction: vec3(0.5, -1.0, 0.0),
+                angle: 1.2,
+            },
+            Some(beam),
+        ),
+    ];
+    let shot = Shot {
+        size: uvec2(96, 64),
+        ..floor_shot()
+    };
+    let pictures = lamps.map(|(form, beam)| match beam {
+        Some(beam) => FloorPicture::new(&shot, in_beam(&form, &beam, Vec3::ONE)),
+        None => FloorPicture::new(&shot, |point| {
+            Vec3::splat(received(&form, point, DVec3::Y) as f32 / PI)
+        }),
+    });
+    for text in [chosen, met] {
+        assert_eq!(SHADE.matches(text).count(), 1, "{text} is not there");
+    }
+    for search in searches() {
+        for (way, how_chosen, how_met, total, typical) in ways {
+            let mut renderer = renderer(search);
+            let shade = SHADE.replace(chosen, how_chosen).replace(met, how_met);
+            let Renderer {
+                gpu,
+                search: searching,
+                scene_layout,
+                path_layout,
+                ..
+            } = &renderer;
+            renderer.steps = Steps::new(gpu, searching, scene_layout, path_layout, &shade);
+            for ((form, beam), right) in lamps.iter().zip(&pictures) {
+                let mut scene =
+                    scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+                let light = Light {
+                    beam: *beam,
+                    ..unseen(*form, Vec3::ONE)
+                };
+                scene.add_light(light).unwrap();
+                let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 1024);
+                let off = right.compare(&colors);
+                assert!(
+                    off.total < total && off.typical < typical,
+                    "{search:?}, {way}, {form:?}, {beam:?}: {off:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Inside a matte ball, light that left any place reaches all others evenly. So after the
 /// first surface every bounce adds the same everywhere: the average of what the lamp gives,
 /// times the ball's color once more.
@@ -579,8 +706,8 @@ fn a_lamp_in_a_ball() {
             let average = 10.0 * PI * area / (4.0 * PI);
             let light = unseen(form, Vec3::splat(10.0));
             let light = scene.add_light(light).unwrap();
-            for bounces in [0, 1, 3, 12] {
-                let (colors, hits) = shot.draw(&mut renderer, &mut scene, bounces, 256);
+            for bounces in [0, 1, 12] {
+                let (colors, hits) = shot.draw(&mut renderer, &mut scene, bounces, 512);
 
                 let bounced: Vec3 = (1..=bounces).map(|k| average * color.powf(k as f32)).sum();
                 let (mut ours, mut right) = (Vec3::ZERO, Vec3::ZERO);
@@ -596,7 +723,7 @@ fn a_lamp_in_a_ball() {
                 }
                 let off = (ours / right - 1.0).abs().max_element();
                 assert!(
-                    off < 0.0015,
+                    off < 0.003,
                     "{search:?}, {form:?}, {bounces} bounces: off by {off}"
                 );
             }

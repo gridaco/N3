@@ -20,8 +20,16 @@ pub(super) fn floor_shot() -> Shot {
         eye: dvec3(0.0, 6.0, 8.0),
         target: DVec3::ZERO,
         half_width: 0.4,
-        size: uvec2(48, 32),
+        size: uvec2(192, 128),
     }
+}
+
+/// What a picture of the floor should show.
+pub(super) struct FloorPicture {
+    size: UVec2,
+    /// Pixels where a light ends have none, because some places in them are bright and
+    /// others dark, and a few places cannot stand for all.
+    pixels: Vec<Option<Vec3>>,
 }
 
 /// How far a picture is from what is right, as shares.
@@ -29,7 +37,7 @@ pub(super) fn floor_shot() -> Shot {
 pub(super) struct Off {
     /// All pixels together.
     pub total: f32,
-    /// At a typical pixel, and at the worst one.
+    /// At a typical spot of a few pixels, and at the worst one.
     pub typical: f32,
     pub worst: f32,
 }
@@ -40,58 +48,74 @@ impl Off {
     }
 }
 
-/// Compares a picture of the floor with how bright its points should be.
-pub(super) fn off_on_floor(
-    shot: &Shot,
-    colors: &[Vec3],
-    brightness: impl Fn(DVec3) -> Vec3,
-) -> Off {
-    let brightness = |place: Vec2| {
-        let ahead = shot.ahead(place);
-        brightness(shot.eye - shot.eye.y / ahead.y * ahead)
-    };
-    let (mut ours, mut right) = (Vec3::ZERO, Vec3::ZERO);
-    let (mut worst, mut squares, mut count) = (0.0f32, 0.0, 0.0);
-    for (i, color) in colors.iter().enumerate() {
-        let middle = shot.middle_of(i);
-        // Where a light ends on the floor, some places in a pixel are bright and others dark.
-        // A few of them cannot stand for all.
-        let dark = |x: f32, y: f32| brightness(middle + vec2(x, y)) == Vec3::ZERO;
-        let reach = [-1.5, 0.0, 1.5];
-        let count_dark = reach
-            .iter()
-            .flat_map(|&x| reach.map(|y| dark(x, y)))
-            .filter(|dark| *dark)
-            .count();
-        if count_dark % 9 != 0 {
-            continue;
+impl FloorPicture {
+    /// `brightness` tells how bright a point of the floor is.
+    pub fn new(shot: &Shot, brightness: impl Fn(DVec3) -> Vec3) -> Self {
+        // Samples of a pixel also land on its neighbors, so there are two more on each side.
+        let wide = shot.size + 4;
+        let middles: Vec<Vec3> = (0..wide.element_product())
+            .map(|i| {
+                let place = uvec2(i % wide.x, i / wide.x).as_vec2() - 1.5;
+                let ahead = shot.ahead(place);
+                brightness(shot.eye - shot.eye.y / ahead.y * ahead)
+            })
+            .collect();
+        // Weights that spread as far as samples do are enough for what changes smoothly.
+        let beside = spread_of_samples() / 2.0;
+        let weights = [0.0, beside, 1.0 - 2.0 * beside, beside, 0.0];
+        let of_pixel = |i: u32| {
+            let corner = i / shot.size.x * wide.x + i % shot.size.x;
+            let (mut sum, mut dark) = (Vec3::ZERO, 0);
+            for (y, down) in (0..).zip(weights) {
+                for (x, across) in (0..).zip(weights) {
+                    let middle = middles[(corner + y * wide.x + x) as usize];
+                    sum += down * across * middle;
+                    dark += u32::from(middle == Vec3::ZERO);
+                }
+            }
+            (dark % 25 == 0).then_some(sum)
+        };
+        Self {
+            size: shot.size,
+            pixels: (0..shot.size.element_product()).map(of_pixel).collect(),
         }
-        let expected = through_filter(|x, y| brightness(middle + vec2(x, y)));
-        ours += color;
-        right += expected;
-        let off = (color - expected).abs().max_element() / expected.max_element().max(0.01);
-        worst = worst.max(off);
-        squares += off * off;
-        count += 1.0;
     }
-    Off {
-        total: (ours / right - 1.0).abs().max_element(),
-        typical: (squares / count).sqrt(),
-        worst,
+
+    pub fn compare(&self, colors: &[Vec3]) -> Off {
+        const SIDE: u32 = 4;
+        let columns = self.size.x / SIDE;
+        let mut spots = vec![(Vec3::ZERO, Vec3::ZERO); (columns * self.size.y / SIDE) as usize];
+        for (i, (ours, right)) in (0..).zip(colors.iter().zip(&self.pixels)) {
+            if let Some(right) = right {
+                let spot = i / self.size.x / SIDE * columns + i % self.size.x / SIDE;
+                let (all_ours, all_right) = &mut spots[spot as usize];
+                *all_ours += ours;
+                *all_right += right;
+            }
+        }
+        // Where hardly any light should be, a share of it says little.
+        let (ours, right) = spots
+            .iter()
+            .copied()
+            .reduce(|a, b| (a.0 + b.0, a.1 + b.1))
+            .unwrap();
+        let least = 0.03 * right.max_element() / spots.len() as f32;
+        let off = |(ours, right): &(Vec3, Vec3)| {
+            (ours - right).abs().max_element() / right.max_element().max(least)
+        };
+        let squares: f32 = spots.iter().map(|spot| off(spot).powi(2)).sum();
+        Off {
+            total: (ours / right - 1.0).abs().max_element(),
+            typical: (squares / spots.len() as f32).sqrt(),
+            worst: spots.iter().map(off).fold(0.0, f32::max),
+        }
     }
 }
 
-/// What a pixel shows of something that changes smoothly. Samples land around its middle as
-/// often as the filter says, and with weights like that five places in a row are enough.
-fn through_filter(brightness: impl Fn(f32, f32) -> Vec3) -> Vec3 {
-    let places = [-1.0f32, -0.5, 0.0, 0.5, 1.0];
-    let weights = places.map(|x| filter::window(x.into()) as f32);
-    let all: f32 = weights.iter().sum();
-    let mut sum = Vec3::ZERO;
-    for (x, across) in places.iter().zip(weights) {
-        for (y, down) in places.iter().zip(weights) {
-            sum += across * down * brightness(*x, *y);
-        }
-    }
-    sum / (all * all)
+/// The mean square of how far samples land from the middle of their pixel, along one side.
+fn spread_of_samples() -> f32 {
+    let places = (-150..=150).map(|i| f64::from(i) / 100.0);
+    let all: f64 = places.clone().map(filter::window).sum();
+    let squares: f64 = places.map(|x| x * x * filter::window(x)).sum();
+    (squares / all) as f32
 }

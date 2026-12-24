@@ -52,7 +52,7 @@ impl Renderer {
             gpu.queue
                 .write_buffer(&filter, 0, bytemuck::cast_slice(&table));
             Self {
-                steps: Steps::new(&gpu, &search, &scene_layout, &path_layout),
+                steps: Steps::new(&gpu, &search, &scene_layout, &path_layout, SHADE),
                 waiting: Waiting::new(&gpu, 1),
                 painter: Painter::new(&gpu),
                 gpu: gpu.clone(),
@@ -255,6 +255,8 @@ enum Visits {
     ShadowRays,
 }
 
+const SHADE: &str = include_str!("shaders/shade.wgsl");
+
 /// What happens to paths, one small program for each step. `paths.wgsl` tells the story.
 #[derive(Debug)]
 struct Steps {
@@ -269,11 +271,13 @@ struct Steps {
 }
 
 impl Steps {
+    /// `shade` is [`SHADE`], or what a test makes of it.
     fn new(
         gpu: &Gpu,
         search: &Search,
         scene_layout: &wgpu::BindGroupLayout,
         path_layout: &wgpu::BindGroupLayout,
+        shade: &str,
     ) -> Self {
         let paths = include_str!("shaders/paths.wgsl");
         let counting = Program::new(
@@ -305,7 +309,7 @@ impl Steps {
                 scene::LIGHT_SHADER,
                 scene::SHADER,
                 paths,
-                include_str!("shaders/shade.wgsl"),
+                shade,
             ],
         );
         Self {
