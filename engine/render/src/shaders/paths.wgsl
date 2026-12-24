@@ -28,6 +28,8 @@ struct View {
     seed: u32,
     // 1: lines of sight run side by side. 0: they start in one point.
     parallel: u32,
+    // How far apart in the picture tiles are that follow each other.
+    tile_step: u32,
 }
 
 // The part of the picture these passes work on.
@@ -115,12 +117,15 @@ fn path_goes_on(path: u32) {
     waiting.list[(1u - waiting.half) * slice.count + at] = path;
 }
 
-// Cells run through the picture in blocks of 8 by 8, so neighbors work together.
+// Tiles of 32 by 32 pixels are spread over the picture. In a tile, blocks of 8 by 8 follow
+// each other, one for each group of threads.
 fn pixel_of(cell: u32) -> vec2u {
-    let blocks = (view.size.x + 7u) / 8u;
+    let tiles = (view.size + 31u) / 32u;
+    let tile = cell / 1024u * view.tile_step % (tiles.x * tiles.y);
     let block = cell / 64u;
-    let inside = vec2u(cell % 8u, (cell / 8u) % 8u);
-    return 8u * vec2u(block % blocks, block / blocks) + inside;
+    return 32u * vec2u(tile % tiles.x, tile / tiles.x)
+        + 8u * vec2u(block % 4u, block / 4u % 4u)
+        + vec2u(cell % 8u, cell / 8u % 8u);
 }
 
 // The line along which the camera sees a place in the picture. One unit of its direction

@@ -2,6 +2,7 @@
 
 mod pace;
 mod receipts;
+mod tiles;
 
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use crate::{Camera, Error, ObjectId, Projection};
 
 use pace::{MOST_PATHS, Pace};
 use receipts::{Receipts, Ticket};
+use tiles::{CELLS_PER_TILE, step_between, tiles_in};
 
 /// Two slices at a time keep the card busy while the processor prepares the next one.
 const SLICES_AT_ONCE: usize = 2;
@@ -64,7 +66,7 @@ struct ViewRow {
     max_bounces: u32,
     seed: u32,
     parallel: u32,
-    padding: u32,
+    tile_step: u32,
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -187,10 +189,9 @@ impl Picture {
         ]
     }
 
-    /// Cells come in blocks of 8 by 8. The ones beyond the edge stay empty.
+    /// Pixels, and some more beyond the edge that stay empty.
     fn cells(&self) -> u32 {
-        let blocks = self.size.map(|side| side.div_ceil(8));
-        64 * blocks.x * blocks.y
+        CELLS_PER_TILE * tiles_in(self.size)
     }
 
     /// The largest slice this picture will ever ask for.
@@ -275,7 +276,7 @@ impl Picture {
             max_bounces: self.bounces,
             seed: self.seed,
             parallel: (self.camera.projection == Projection::Parallel).into(),
-            padding: 0,
+            tile_step: step_between(tiles_in(self.size)),
         };
         self.gpu
             .queue
