@@ -146,8 +146,6 @@ fn colors_and_points_are_sent_alone() {
     assert_eq!(live.update(), expected);
 }
 
-/// Here OpenUSD tells the instancer only that it has sizes, not that its color is gone. The
-/// book would have the instancer's old one.
 /// Nothing takes more time than smoothing a mesh.
 #[test]
 fn a_smooth_mesh_is_smoothed_again_when_its_shape_changes() {
@@ -184,6 +182,8 @@ fn a_smooth_mesh_is_smoothed_again_when_its_shape_changes() {
     );
 }
 
+/// Here OpenUSD tells the instancer only that it has sizes, not that its color is gone. The
+/// book would have the instancer's old one.
 #[test]
 fn a_color_from_above_changes_together_with_something_else() {
     let text = |color: &str, sizes: &str| {

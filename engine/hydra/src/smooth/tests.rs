@@ -1,6 +1,7 @@
 use std::collections::HashSet;
+use std::f32::consts::TAU;
 
-use glam::vec3;
+use glam::{Vec2, vec3};
 
 use super::*;
 use crate::testing::distance;
@@ -38,6 +39,18 @@ fn cube(smoothing: &str) -> (bridge::Mesh, Vec<Vec3>) {
         mesh(smoothing, &[4; 6], corners.as_flattened()),
         points.collect(),
     )
+}
+
+/// Its corners add up to zero.
+fn tetrahedron(smoothing: &str) -> (bridge::Mesh, [Vec3; 4]) {
+    let corners = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+    let points = [
+        vec3(1.0, 1.0, 1.0),
+        vec3(-1.0, -1.0, 1.0),
+        vec3(1.0, -1.0, -1.0),
+        vec3(-1.0, 1.0, -1.0),
+    ];
+    (mesh(smoothing, &[3; 4], corners.as_flattened()), points)
 }
 
 /// A flat square of `n` times `n` faces, from 0 to `n`.
@@ -83,11 +96,10 @@ impl Chance {
 /// faces meet.
 fn ring(smoothing: &str, around: usize, across: usize) -> (bridge::Mesh, Vec<Vec3>) {
     let mut chance = Chance(7);
-    let turn = std::f32::consts::TAU;
     let points = (0..around * across).map(|i| {
         let (u, v) = (
-            (i / across) as f32 / around as f32 * turn,
-            (i % across) as f32 / across as f32 * turn,
+            (i / across) as f32 / around as f32 * TAU,
+            (i % across) as f32 / across as f32 * TAU,
         );
         let bump = vec3(chance.next(), chance.next(), chance.next()) * 0.7 / around as f32;
         let out = 1.0 + 0.4 * v.cos();
@@ -113,6 +125,22 @@ fn ring(smoothing: &str, around: usize, across: usize) -> (bridge::Mesh, Vec<Vec
         }
     }
     (mesh(smoothing, &counts, &corners), points)
+}
+
+/// An open cone with straight sides. Its wide end bends more than its narrow one. Every second
+/// face begins at another corner, so they lie both ways.
+fn cone() -> (bridge::Mesh, Vec<Vec3>) {
+    let around = |(radius, height): (f32, f32)| {
+        (0..6).map(move |i| (Vec2::from_angle(i as f32 * TAU / 6.0) * radius).extend(height))
+    };
+    let points = [(1.0, 0.0), (0.2, 2.0)].into_iter().flat_map(around);
+    let corners = (0..6).flat_map(|i| {
+        let mut face = [i, (i + 1) % 6, 6 + (i + 1) % 6, 6 + i];
+        face.rotate_left(i as usize % 2);
+        face
+    });
+    let corners: Vec<_> = corners.collect();
+    (mesh("catmullClark", &[4; 6], &corners), points.collect())
 }
 
 /// Cuts every edge equally often.
@@ -217,6 +245,25 @@ fn a_cube_becomes_round() {
 }
 
 #[test]
+fn points_close_to_a_corner_are_exact_too() {
+    // Towards a point where n faces meet, the surface repeats itself ever smaller. Halfway
+    // to it, everything is (5 + c + sqrt((9 + c) * (1 + c))) / 16 times as far from it, with
+    // c = cos(tau / n). That is only a half where n is 4. At a corner of a cube it is 0.41.
+    let (cage, points) = cube("catmullClark");
+    let smooth = evenly(64, &cage, &points, &[]);
+    // The points of the edge that goes down from there, without the corner itself.
+    let is_below = |point: &&Vec3| {
+        (point.x - point.y).abs() < 1e-6 && (0.0..point.x - 1e-4).contains(&point.z)
+    };
+    let along = smooth.points.iter().filter(is_below);
+    let mut along: Vec<_> = along.map(|point| point.distance(points[6] / 2.0)).collect();
+    along.sort_by(f32::total_cmp);
+    let part = along[0] / along[1];
+    let expected = (4.5 + 4.25_f32.sqrt()) / 16.0;
+    assert!((part - expected).abs() < 0.005, "{part} is not {expected}");
+}
+
+#[test]
 fn what_is_symmetric_stays_so() {
     let (cage, points) = cube("catmullClark");
     let smooth = evenly(6, &cage, &points, &[]);
@@ -265,21 +312,27 @@ fn triangles_become_smooth_by_loops_rule() {
     }
     assert_closed(&smooth);
 
-    let tetrahedron = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
-    let points = [
-        vec3(1.0, 1.0, 1.0),
-        vec3(-1.0, -1.0, 1.0),
-        vec3(1.0, -1.0, -1.0),
-        vec3(-1.0, 1.0, -1.0),
-    ];
-    let smooth = evenly(
-        4,
-        &mesh("loop", &[3; 4], tetrahedron.as_flattened()),
-        &points,
-        &[],
-    );
+    let (cage, points) = tetrahedron("loop");
+    let smooth = evenly(4, &cage, &points, &[]);
     for corner in points {
         assert_eq!(at(&smooth, corner / 5.0).len(), 1);
+    }
+}
+
+#[test]
+fn the_rule_for_triangles_can_be_chosen() {
+    // One round by hand. It puts a corner c at 7/27 c. The middles of the faces at it add up
+    // to c / 3, and those of its edges to 2/3 c. As for the cube, it ends up at
+    // (9 * 7/27 + 4 * 2/3 + 1/3) / 24 = 2/9 of c. The other rule puts the middle of an edge
+    // closer to those of its faces, with 0.47 of each instead of a quarter. Then those of the
+    // edges add up to 28/75 c, and it ends up at 13/75 of c.
+    for (rule, part) in [("catmullClark", 2.0 / 9.0), ("smooth", 13.0 / 75.0)] {
+        let (mut cage, points) = tetrahedron("catmullClark");
+        cage.rules.triangles = rule.to_owned();
+        let smooth = evenly(4, &cage, &points, &[]);
+        for corner in points {
+            assert_eq!(at(&smooth, corner * part).len(), 1, "{rule}");
+        }
     }
 }
 
@@ -500,17 +553,18 @@ fn values_follow_the_surface() {
         .flat_map(|&corner| points[corner as usize].to_array())
         .collect();
     let by_face: Vec<f32> = (0..cage.counts.len()).map(|face| face as f32).collect();
-    let two: Vec<f32> = points.iter().flat_map(|point| [point.y, point.x]).collect();
+    let other = |point: &Vec3| [point.y, point.x, point.z, 1.0];
+    let four: Vec<f32> = points.iter().flat_map(other).collect();
     let lists = [
         values("vertex", numbers),
         values("faceVarying", &at_corners),
         values("uniform", &by_face),
         values("constant", &[1.0, 2.0]),
-        values("vertex", &two),
+        values("vertex", &four),
         values("varying", numbers),
         values("", &[]),
     ];
-    let widths = [3, 3, 1, 2, 2, 3, 3];
+    let widths = [3, 3, 1, 2, 4, 3, 3];
     let mut all: Vec<_> = widths
         .into_iter()
         .zip(&lists)
@@ -554,7 +608,7 @@ fn values_follow_the_surface() {
     );
     assert_eq!(out[3].numbers, [1.0, 2.0]);
     for (value, point) in out[4].numbers.as_chunks().0.iter().zip(&smooth.points) {
-        assert_eq!(*value, [point.y, point.x]);
+        assert_eq!(*value, other(point));
     }
     assert!(out[6].numbers.is_empty());
 
@@ -616,6 +670,52 @@ fn values_at_corners_can_jump() {
 }
 
 #[test]
+fn each_word_makes_values_at_corners_linear_in_one_more_place() {
+    // Four squares meet in the middle. There the value of the first one is 1, and all others
+    // are 0, so it only stays 1 where it is linear. Squares with the same number share it.
+    let places = [
+        ("a corner", [0, 1, 1, 1], 2.0 / 3.0),
+        ("three values meet", [0, 0, 1, 2], 2.0 / 3.0),
+        ("others have a corner", [0, 0, 0, 1], 2.0 / 3.0),
+        ("an edge", [0, 0, 1, 1], 2.0 / 3.0),
+        ("no edge", [0, 0, 0, 0], 4.0 / 9.0),
+    ];
+    let words = [
+        "none",
+        "cornersOnly",
+        "cornersPlus1",
+        "cornersPlus2",
+        "boundaries",
+        "all",
+    ];
+    let (mut cage, points) = grid(2);
+    const MIDDLE: i32 = 4;
+    for (linear, word) in words.into_iter().enumerate() {
+        cage.rules.face_varying = word.to_owned();
+        for (number, (place, shares, smooth)) in places.into_iter().enumerate() {
+            let corners = cage.corners.iter().enumerate();
+            let indices = corners.map(|(corner, point)| shares[corner / 4] * 9 + point);
+            let indices: Vec<_> = indices.collect();
+            let numbers: Vec<_> = indices.iter().map(|&i| f32::from(i == MIDDLE)).collect();
+            let list = values("faceVarying", &numbers);
+            let list = Given {
+                indices: &indices,
+                ..given(1, &list)
+            };
+            let made = evenly(1, &cage, &points, &[list]);
+            let middle = at(&made, points[MIDDLE as usize]);
+            let mut corners = made.mesh.corners.iter().enumerate();
+            let corner = corners.position(|(corner, &point)| {
+                made.faces[corner / 3] == 0 && middle.contains(&(point as usize))
+            });
+            let found = made.values[0].as_ref().unwrap().numbers[corner.unwrap()];
+            let expected = if number < linear { 1.0 } else { smooth };
+            assert!((found - expected).abs() < 1e-6, "{word}, {place}: {found}");
+        }
+    }
+}
+
+#[test]
 fn linear_values_stay_linear() {
     // The cube becomes round, but its values stay on its sides.
     let (mut cage, points) = cube("catmullClark");
@@ -644,39 +744,67 @@ fn linear_values_stay_linear() {
 }
 
 #[test]
+fn values_are_smooth_on_flat_meshes_too() {
+    // Away from an outline, the rule makes x * x + 1/3 of the squares of 0, 1, 2 and so on.
+    // The shape alone would not need any cuts.
+    let (cage, points) = grid(4);
+    let squares: Vec<f32> = points.iter().map(|point| point.x * point.x).collect();
+    let list = values("vertex", &squares);
+    let smooth = smooth(&cage, &points, &[given(1, &list)]).unwrap();
+    let numbers = &smooth.values[0].as_ref().unwrap().numbers;
+    for corners in triangles(&smooth) {
+        let middle = |of: &dyn Fn(usize) -> f32| corners.map(of).iter().sum::<f32>() / 3.0;
+        let x = middle(&|point| smooth.points[point].x);
+        let found = middle(&|point| numbers[point]);
+        if (1.0..3.0).contains(&x) {
+            let expected = x * x + 1.0 / 3.0;
+            assert!((found - expected).abs() < 0.01, "{found} at {x}");
+        }
+    }
+    assert!(smooth.faces.len() <= FINE.always);
+}
+
+/// Cuts a surface so that it is off by a part of its size, and sees whether that is so.
+fn as_needed((cage, points): (bridge::Mesh, Vec<Vec3>), part: f64) -> Smooth {
+    let fineness = Fineness {
+        off: part,
+        cuts: 1,
+        ..FINE
+    };
+    let coarse = smooth_as(&cage, &points, &[], &fineness).unwrap();
+    let corners: Vec<_> = triangles(&coarse)
+        .into_iter()
+        .map(|corners| corners.map(|point| coarse.points[point]))
+        .collect();
+    let nearest = |point: &Vec3| {
+        corners
+            .iter()
+            .map(|&corners| distance(*point, corners))
+            .fold(f32::MAX, f32::min)
+    };
+    let fine = evenly(16, &cage, &points, &[]);
+    let worst = fine.points.iter().map(nearest).fold(0.0, f32::max);
+    let off = Faces::of(&cage).off(&points, part) as f32;
+    assert!(
+        (0.5 * off..2.0 * off).contains(&worst),
+        "{}: {worst} of {off}",
+        cage.smoothing
+    );
+    coarse
+}
+
+#[test]
 fn there_are_as_many_triangles_as_the_eye_needs() {
-    for (cage, points) in [
+    for closed in [
         cube("catmullClark"),
         ring("catmullClark", 8, 6),
         ring("loop", 8, 6),
         ring("bilinear", 8, 6),
     ] {
-        let coarse = Fineness {
-            off: 1.0 / 300.0,
-            cuts: 1,
-            ..FINE
-        };
-        let coarse = smooth_as(&cage, &points, &[], &coarse).unwrap();
-        assert_closed(&coarse);
-        let off = Faces::of(&cage).off(&points, 1.0 / 300.0) as f32;
-        let corners: Vec<_> = triangles(&coarse)
-            .into_iter()
-            .map(|corners| corners.map(|point| coarse.points[point]))
-            .collect();
-        let fine = evenly(16, &cage, &points, &[]);
-        let nearest = |point: &Vec3| {
-            corners
-                .iter()
-                .map(|&corners| distance(*point, corners))
-                .fold(f32::MAX, f32::min)
-        };
-        let worst = fine.points.iter().map(nearest).fold(0.0, f32::max);
-        assert!(
-            (0.5 * off..2.0 * off).contains(&worst),
-            "{}: {worst} of {off}",
-            cage.smoothing
-        );
+        assert_closed(&as_needed(closed, 1.0 / 300.0));
     }
+    // Its faces have many cuts at one end, fewer at the other, and none at the sides.
+    as_needed(cone(), 1.0 / 3000.0);
 }
 
 #[test]
@@ -846,9 +974,10 @@ fn odd_meshes_do_no_harm() {
     // All points in one place, which has no size, and a mesh far away from zero, where
     // numbers are rounded so much that it is not smooth at all.
     let (cage, points) = ring("catmullClark", 60, 40);
+    let zero = vec![Vec3::ZERO; points.len()];
     let one_place = vec![vec3(0.1, 0.2, 0.3); points.len()];
     let far: Vec<_> = points.iter().map(|&point| point * 1e-3 + 1e3).collect();
-    for points in [one_place, far] {
+    for points in [zero, one_place, far] {
         let smooth = super::smooth(&cage, &points, &[]).unwrap();
         assert!(
             smooth.faces.len() < 4 * cage.corners.len(),

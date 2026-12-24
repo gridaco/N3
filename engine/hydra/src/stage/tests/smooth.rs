@@ -120,6 +120,26 @@ fn the_file_says_what_happens_at_an_outline() {
 }
 
 #[test]
+fn the_file_chooses_the_rule_for_triangles() {
+    // `smooth.rs` works out by hand where the corners go.
+    for (rule, part) in [("catmullClark", 2.0 / 9.0), ("smooth", 13.0 / 75.0)] {
+        let text = format!(
+            r#"def Mesh "Stone"
+            {{
+                int[] faceVertexCounts = [3, 3, 3, 3]
+                int[] faceVertexIndices = [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2]
+                point3f[] points = [(1, 1, 1), (-1, -1, 1), (1, -1, -1), (-1, 1, -1)]
+                uniform token triangleSubdivisionRule = "{rule}"
+            }}"#
+        );
+        let scene = read_text("triangles", &text);
+        let points = &only_shape(&scene).points;
+        let corner = Vec3::splat(part);
+        assert!(points.iter().any(|p| p.distance(corner) < 1e-6), "{rule}");
+    }
+}
+
+#[test]
 fn colors_become_smooth_where_the_file_says_so() {
     let red_in_the_middle = |colors: &str| {
         let scene = read_text(
@@ -147,6 +167,12 @@ fn colors_become_smooth_where_the_file_says_so() {
         matches!(smooth[..], [red] if (red - 7.0 / 6.0).abs() < 1e-6),
         "{smooth:?}"
     );
+    let linear = red_in_the_middle(
+        r#"[(0, 0, 0), (1, 0, 0), (3, 0, 0)] ( interpolation = "faceVarying" )
+        int[] primvars:displayColor:indices = [0, 1, 1, 0, 1, 2, 2, 1]
+        uniform token faceVaryingLinearInterpolation = "all""#,
+    );
+    assert_eq!(linear, [1.0]);
     let each_face_alone = red_in_the_middle(
         r#"[
             (0, 0, 0), (1, 0, 0), (1, 0, 0), (0, 0, 0), (1, 0, 0), (3, 0, 0), (3, 0, 0), (1, 0, 0)
@@ -198,6 +224,7 @@ fn rocks_are_like_their_twins_in_the_museum() {
             box_of(&scene, object),
         )
     };
+    // The file says how far aside the twins stand.
     for (piece, aside) in [("CatmullClark", 0.94), ("Loop", 0.52), ("Bilinear", 0.52)] {
         let (points, triangles, _) = rock(format!("/subdivision/Pieces/{piece}/Live/Body/Rock"));
         let (twin, _, [low, high]) = rock(format!("/subdivision/Pieces/{piece}/Reference/Rock"));
