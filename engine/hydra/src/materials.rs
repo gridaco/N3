@@ -1,10 +1,11 @@
 //! Materials and their pictures, on the way from Hydra to a target.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use glam::{DAffine3, Vec3};
+use glam::{DAffine3, Vec3, Vec4};
 use n3_render::Error;
 
 use crate::material::{Axes, Library, Look, Network, Node, Surroundings, Wants, look};
@@ -17,8 +18,11 @@ use crate::{bridge, networks};
 pub struct Materials<T: Target> {
     /// By where Hydra keeps them.
     all: HashMap<String, Known<T>>,
-    /// Things of one color share a material.
-    matte: Shared<Option<[u32; 3]>, T::Material>,
+    /// Those that the scene does not have as such. Things for which they would be equal share
+    /// one.
+    made: Shared<Made, T::Material>,
+    /// Why the renderer did not want all of some of them.
+    refused: HashMap<T::Material, String>,
     pictures: Pictures<T>,
     /// The nodes of MaterialX. Reading them takes a moment, so that waits until a material
     /// has one.
@@ -29,6 +33,15 @@ pub struct Materials<T: Target> {
     /// How many materials were read.
     #[cfg(test)]
     pub read: usize,
+}
+
+/// What a material is made from.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Made {
+    /// Only this color. Without one, it is the shape's own.
+    Matte(Option<[u32; 3]>),
+    /// From a material of the scene, and values of these names that a copy brings along.
+    With(String, Vec<(Arc<str>, [u32; 4])>),
 }
 
 /// A material that something has.
@@ -42,17 +55,18 @@ struct Known<T: Target> {
     missing: Vec<String>,
     /// Its name in the target.
     id: Option<T::Material>,
-    /// Why the renderer did not want all of it.
-    refused: Option<String>,
     /// How many pieces of surfaces have it.
     users: usize,
+    /// How many of these are not hidden.
+    shown: usize,
 }
 
 impl<T: Target> Materials<T> {
     pub fn new(to_ours: DAffine3, meters: f64) -> Self {
         Self {
             all: HashMap::new(),
-            matte: Shared::default(),
+            made: Shared::default(),
+            refused: HashMap::new(),
             pictures: Pictures::default(),
             library: None,
             surroundings: Surroundings {
@@ -80,12 +94,20 @@ impl<T: Target> Materials<T> {
         }
         let known = self.all.get_mut(path).expect("it was just read");
         known.users += 1;
+        known.shown += 1;
         Ok(known.wants())
     }
 
     /// One piece less has it.
-    pub fn release(&mut self, path: &str) {
-        self.known(path).users -= 1;
+    pub fn release(&mut self, path: &str, was_shown: bool) {
+        let known = self.known(path);
+        known.users -= 1;
+        known.shown -= usize::from(was_shown);
+    }
+
+    /// One of the pieces that have it is hidden now. It stays, but wants to know nothing.
+    pub fn hide(&mut self, path: &str) {
+        self.known(path).shown -= 1;
     }
 
     fn known(&mut self, path: &str) -> &mut Known<T> {
@@ -96,8 +118,23 @@ impl<T: Target> Materials<T> {
 
     /// What is not shown of it.
     pub fn missing(&self, path: &str) -> impl Iterator<Item = &String> {
-        let known = self.all.get(path).into_iter();
-        known.flat_map(|known| known.missing.iter().chain(&known.refused))
+        let known = self.all.get(path);
+        let is_it = move |id| {
+            let made_from = |made: &Made| matches!(made, Made::With(from, _) if from == path);
+            known.is_some_and(|known| known.id == Some(id))
+                || self.made.key(id).is_some_and(made_from)
+        };
+        let refused = self.refused.iter().filter(move |(id, _)| is_it(**id));
+        let missing = known.into_iter().flat_map(|known| &known.missing);
+        missing.chain(refused.map(|(_, why)| why))
+    }
+
+    /// The names of all values that they want to know about the shapes that are shown.
+    pub fn wanted(&self) -> BTreeSet<Arc<str>> {
+        let shown = self.all.values().filter(|known| known.shown > 0);
+        shown
+            .flat_map(|known| known.wants.values.iter().cloned())
+            .collect()
     }
 
     /// Where all are that something has.
@@ -115,7 +152,7 @@ impl<T: Target> Materials<T> {
             .values()
             .map(|known| self.pictures.ids(&known.pictures));
         (
-            looks.chain(self.matte.ids()).collect(),
+            looks.chain(self.made.ids()).collect(),
             used.flatten().collect(),
         )
     }
@@ -141,20 +178,29 @@ impl<T: Target> Materials<T> {
             let wanted = known.wants();
             *known = Known {
                 id: known.id,
-                refused: known.refused.take(),
                 users: known.users,
+                shown: known.shown,
                 ..new
             };
             if known.wants() != wanted {
                 others.insert(path);
             }
-            match known.id {
-                Some(id) if known.look.is_none() => {
-                    self.retired.push(id);
-                    known.id = None;
-                }
-                Some(_) if !is_same => known.send(&self.pictures, target)?,
-                _ => {}
+            let Some(look) = known.look.clone() else {
+                self.retired.extend(known.id.take());
+                continue;
+            };
+            if is_same {
+                continue;
+            }
+            if let Some(id) = known.id {
+                self.send(path, &look, Some(id), target)?;
+            }
+            let made = self.made.iter().filter_map(|(made, id)| match made {
+                Made::With(from, brought) if from == path => Some((look.with(&back(brought)), id)),
+                _ => None,
+            });
+            for (look, id) in made.collect::<Vec<_>>() {
+                self.send(path, &look, Some(id), target)?;
             }
         }
         Ok(others)
@@ -162,11 +208,36 @@ impl<T: Target> Materials<T> {
 
     /// Its name in the target. Only for materials that can be shown.
     pub fn id(&mut self, path: &str, target: &mut T) -> Result<T::Material, Error> {
-        let known = self.all.get_mut(path).expect("something has it");
-        if known.id.is_none() {
-            known.send(&self.pictures, target)?;
+        let known = self.known(path);
+        if let Some(id) = known.id {
+            return Ok(id);
         }
-        Ok(known.id.expect("it was just sent"))
+        let look = known.look.clone().expect("there is something to show");
+        let id = self.send(path, &look, None, target)?;
+        self.known(path).id = Some(id);
+        Ok(id)
+    }
+
+    /// The same for copies that bring values of these names, which their shape does not have.
+    pub fn with(
+        &mut self,
+        path: &str,
+        brought: &[(Arc<str>, Vec4)],
+        target: &mut T,
+    ) -> Result<T::Material, Error> {
+        let bits = |value: &Vec4| value.to_array().map(f32::to_bits);
+        let values = brought
+            .iter()
+            .map(|(name, value)| (name.clone(), bits(value)));
+        let key = Made::With(path.to_owned(), values.collect());
+        if let Some(known) = self.made.find(&key) {
+            return Ok(known);
+        }
+        let look = self.known(path).look.as_ref();
+        let look = look.expect("there is something to show").with(brought);
+        let id = self.send(path, &look, None, target)?;
+        self.made.add(key, id);
+        Ok(id)
     }
 
     fn read(
@@ -185,8 +256,8 @@ impl<T: Target> Materials<T> {
             pictures: Vec::new(),
             missing: Vec::new(),
             id: None,
-            refused: None,
             users: 0,
+            shown: 0,
         };
         let networks = match hydra.networks(path) {
             Ok(networks) => networks,
@@ -252,23 +323,23 @@ impl<T: Target> Materials<T> {
 
     /// The material for things that only have a color. Without one, it is the shape's own.
     pub fn matte(&mut self, color: Option<Vec3>, target: &mut T) -> Result<T::Material, Error> {
-        let key = color.map(bits);
-        if let Some(known) = self.matte.find(&key) {
+        let key = Made::Matte(color.map(bits));
+        if let Some(known) = self.made.find(&key) {
             return Ok(known);
         }
         let material = target.add_material(Material::Matte(color))?;
-        self.matte.add(key, material);
+        self.made.add(key, material);
         Ok(material)
     }
 
-    /// One more thing has it.
-    pub fn take_matte(&mut self, id: T::Material) {
-        self.matte.take(id);
+    /// One more thing has one of those that the scene does not have as such.
+    pub fn take_made(&mut self, id: T::Material) {
+        self.made.take(id);
     }
 
     /// One less thing has it.
-    pub fn release_matte(&mut self, id: T::Material) {
-        self.matte.release(id);
+    pub fn release_made(&mut self, id: T::Material) {
+        self.made.release(id);
     }
 
     /// Changes the color of all `users` things that have one color. That takes one change
@@ -280,55 +351,34 @@ impl<T: Target> Materials<T> {
         users: usize,
         target: &mut T,
     ) -> Result<bool, Error> {
-        let (old, key) = (Some(bits(old)), Some(bits(new)));
-        let Some(id) = self.matte.find(&old) else {
+        let [old, key] = [old, new].map(|color| Made::Matte(Some(bits(color))));
+        let Some(id) = self.made.find(&old) else {
             return Ok(false);
         };
-        if self.matte.users(id) != users || self.matte.find(&key).is_some() {
+        if self.made.users(id) != users || self.made.find(&key).is_some() {
             return Ok(false);
         }
         target.set_material(id, Material::Matte(Some(new)))?;
-        self.matte.rename(id, key);
+        self.made.rename(id, key);
         Ok(true)
     }
 
-    /// Takes away what nobody uses any more.
-    pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
-        self.retired.extend(self.matte.take_unused());
-        for (_, known) in self.all.extract_if(|_, known| known.users == 0) {
-            self.pictures.release(&known.pictures);
-            self.retired.extend(known.id);
-        }
-        remove_all(&mut self.retired, |id| target.remove_material(id))?;
-        self.pictures.sweep(target)
-    }
-
-    /// Takes everything away, as far as it is there.
-    pub fn clear(&self, target: &mut T) -> Result<(), Error> {
-        let looks = self.all.values().filter_map(|known| known.id);
-        let retired = self.retired.iter().copied();
-        for id in looks.chain(self.matte.ids()).chain(retired) {
-            if_there(target.remove_material(id))?;
-        }
-        self.pictures.clear(target)
-    }
-}
-
-impl<T: Target> Known<T> {
-    fn wants(&self) -> Option<Rc<Wants>> {
-        self.look.is_some().then(|| self.wants.clone())
-    }
-
-    /// Passes it on, or as much of it as the renderer wants.
-    fn send(&mut self, pictures: &Pictures<T>, target: &mut T) -> Result<(), Error> {
-        let look = self.look.as_ref().expect("there is something to send");
-        let pictures = pictures.ids(&self.pictures);
+    /// Passes a look on, or as much of it as the renderer wants. The pictures are those of a
+    /// material of the scene.
+    fn send(
+        &mut self,
+        path: &str,
+        look: &Look,
+        id: Option<T::Material>,
+        target: &mut T,
+    ) -> Result<T::Material, Error> {
+        let pictures = self.pictures.ids(&self.all[path].pictures);
         let mut send = |look: &Look| {
             let material = Material::Look {
                 look,
                 pictures: &pictures,
             };
-            refused(match self.id {
+            refused(match id {
                 Some(id) => target.set_material(id, material).map(|()| id),
                 None => target.add_material(material),
             })
@@ -342,18 +392,59 @@ impl<T: Target> Known<T> {
         ] {
             match send(look)? {
                 Ok(id) => {
-                    let is_all = instead.is_empty();
-                    self.refused = (!is_all).then(|| format!("{why} {instead}"));
-                    self.id = Some(id);
-                    return Ok(());
+                    if instead.is_empty() {
+                        self.refused.remove(&id);
+                    } else {
+                        self.refused.insert(id, format!("{why} {instead}"));
+                    }
+                    return Ok(id);
                 }
                 Err(reason) => why = reason,
             }
         }
         unreachable!("nothing is wrong with the settings that the renderer starts with")
     }
+
+    /// Takes away what nobody uses any more.
+    pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
+        self.retired.extend(self.made.take_unused());
+        for (_, known) in self.all.extract_if(|_, known| known.users == 0) {
+            self.pictures.release(&known.pictures);
+            self.retired.extend(known.id);
+        }
+        remove_all(&mut self.retired, |id| {
+            self.refused.remove(&id);
+            target.remove_material(id)
+        })?;
+        self.pictures.sweep(target)
+    }
+
+    /// Takes everything away, as far as it is there.
+    pub fn clear(&self, target: &mut T) -> Result<(), Error> {
+        let looks = self.all.values().filter_map(|known| known.id);
+        let retired = self.retired.iter().copied();
+        for id in looks.chain(self.made.ids()).chain(retired) {
+            if_there(target.remove_material(id))?;
+        }
+        self.pictures.clear(target)
+    }
+}
+
+impl<T: Target> Known<T> {
+    fn wants(&self) -> Option<Rc<Wants>> {
+        self.look.is_some().then(|| self.wants.clone())
+    }
 }
 
 pub fn bits(color: Vec3) -> [u32; 3] {
     color.to_array().map(f32::to_bits)
+}
+
+/// The values that a material was made with.
+fn back(brought: &[(Arc<str>, [u32; 4])]) -> Vec<(Arc<str>, Vec4)> {
+    let value = |bits: [u32; 4]| Vec4::from_array(bits.map(f32::from_bits));
+    let values = brought.iter();
+    values
+        .map(|(name, bits)| (name.clone(), value(*bits)))
+        .collect()
 }

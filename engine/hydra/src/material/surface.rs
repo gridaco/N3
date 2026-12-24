@@ -10,6 +10,7 @@ mod unlit;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use glam::Vec4;
 use n3_render::{OpenPbr, Setting};
 
 use super::library::Library;
@@ -49,6 +50,19 @@ impl Look {
             };
         }
         wants
+    }
+
+    /// The same for a copy that brings some of the values that its shape does not have.
+    pub fn with(&self, brought: &[(Arc<str>, Vec4)]) -> Self {
+        let mut look = self.clone();
+        for step in &mut look.steps {
+            if let Act::Named { name, otherwise } = &mut step.act
+                && let Some((_, value)) = brought.iter().find(|(known, _)| known == name)
+            {
+                *otherwise = *value;
+            }
+        }
+        look
     }
 
     /// Without what changes along the surface, for when that is too much for the renderer.

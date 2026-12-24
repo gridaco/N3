@@ -44,7 +44,8 @@ where
                 };
                 let is_there = self.things.get(material).is_some();
                 let material = is_there.then(|| {
-                    *materials.entry(material).or_insert_with(|| {
+                    let made = look.map(|_| placed.material);
+                    *materials.entry((material, made)).or_insert_with(|| {
                         let look = look.map(|(look, used)| {
                             let used = used.iter().map(|&picture| {
                                 *pictures.entry(picture).or_insert_with(|| {

@@ -6,37 +6,17 @@
 //! all pairs of a copy of the instancer and an entry in its lists, and a million of them
 //! fit into a few thousand entries.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cxx::UniquePtr;
-use glam::{DAffine3, DMat3, DQuat, DVec3, Vec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3, Vec3, Vec4};
 
 use crate::bridge::{self, Topics};
-use crate::color;
+use crate::brought::{Brought, HandedDown};
 use crate::difference::{Difference, compare};
 use crate::name::{Layout, Name};
 use crate::units::{affine, shrinks_to_a_point, usable};
-use crate::values::{DISPLAY_COLOR, DISPLAY_OPACITY};
-
-/// Where a copy is, and what it brings along.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Place {
-    pub to_world: DAffine3,
-    /// For shapes that have no color of their own.
-    pub color: Option<Vec3>,
-}
-
-impl Place {
-    /// The place of something inside this one.
-    fn around(self, inner: Self) -> Self {
-        Self {
-            to_world: self.to_world * inner.to_world,
-            // The closest color wins, as with everything that is passed down in USD.
-            color: inner.color.or(self.color),
-        }
-    }
-}
 
 /// Where a thing is, apart from how often and where its prototype is.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +37,7 @@ pub struct Found<'a> {
 
 impl Found<'_> {
     /// Where the copies are that are shown.
-    pub fn places(&self) -> impl Iterator<Item = (usize, Place)> {
+    pub fn places(&self) -> impl Iterator<Item = (usize, DAffine3)> {
         let places = self.lookup(self.copies.len());
         (0..self.copies.len()).filter_map(move |copy| Some((copy, places.at(copy)?)))
     }
@@ -69,7 +49,7 @@ impl Found<'_> {
         make: impl Fn(String, DAffine3) -> Result<Made, &'static str>,
     ) -> Result<Vec<(usize, Made)>, String> {
         self.places()
-            .map(|(copy, place)| Ok((copy, make(self.name.text(copy), place.to_world)?)))
+            .map(|(copy, to_world)| Ok((copy, make(self.name.text(copy), to_world)?)))
             .collect::<Result<_, &str>>()
             .map_err(|what| format!("{what} It is left out."))
     }
@@ -127,6 +107,11 @@ impl<'a> Copies<'a> {
         }
     }
 
+    /// Where the instancer is that makes them. Nothing for the world.
+    pub fn instancer(&self) -> Option<&'a Spot> {
+        self.instancer.spot.as_ref()
+    }
+
     fn lookup(&self, count: usize) -> Places<'a> {
         let Self {
             instancer,
@@ -151,13 +136,13 @@ impl<'a> Copies<'a> {
 /// Looks up where copies are.
 pub struct Places<'a> {
     copies: Copies<'a>,
-    steps: Option<Vec<Option<Place>>>,
+    steps: Option<Vec<Option<DAffine3>>>,
     inside: DAffine3,
 }
 
 impl Places<'_> {
     /// `None` for a copy that is not shown.
-    pub fn at(&self, copy: usize) -> Option<Place> {
+    pub fn at(&self, copy: usize) -> Option<DAffine3> {
         let Copies {
             instancer,
             prototype,
@@ -171,10 +156,25 @@ impl Places<'_> {
                 instancer.lists.place(entry as usize)
             }
         };
-        let place = around.around(step?);
-        Some(Place {
-            to_world: place.to_world * self.inside,
-            ..place
+        Some(around * step? * self.inside)
+    }
+}
+
+/// What the copies of a thing have from the instancers that make them.
+pub struct Passed<'a>(
+    /// The copies of the thing, those of the instancer that makes them, and so on.
+    pub Vec<Copies<'a>>,
+);
+
+impl Passed<'_> {
+    /// Under this name. The closest one wins, as with everything that is passed down in USD.
+    pub fn value(&self, name: &str, copy: usize) -> Option<Vec4> {
+        let mut copy = copy;
+        self.0.iter().find_map(|copies| {
+            let entries = &copies.prototype.entries;
+            let entry = entries[copy % entries.len()] as usize;
+            copy /= entries.len();
+            copies.instancer.lists.value(name, entry)
         })
     }
 }
@@ -185,7 +185,7 @@ pub struct Instancer {
     /// Where the instancer was the last time.
     spot: Option<Spot>,
     /// Where its own copies are. `None` for those that are not shown.
-    outer: Vec<Option<Place>>,
+    outer: Vec<Option<DAffine3>>,
     lists: Lists,
     /// Like [`Layout::instances`].
     names: Arc<[String]>,
@@ -207,6 +207,18 @@ struct Prototype {
     changed_in: u64,
 }
 
+/// What an instancer has to look at again.
+pub struct Again<'a> {
+    pub hydra: &'a bridge::Hydra,
+    /// Where Hydra keeps the instancer.
+    pub path: &'a str,
+    pub about: Topics,
+    /// The names of the values that its copies bring for somebody.
+    pub asked: &'a BTreeSet<Arc<str>>,
+    /// The number of the update.
+    pub now: u64,
+}
+
 /// What an instancer has to know about the native instances that it stands for.
 pub struct Instances<'a> {
     /// The ones that could be different since the last time.
@@ -219,10 +231,7 @@ pub struct Instances<'a> {
 #[derive(Debug, PartialEq)]
 pub struct Instance {
     pub step: Step,
-    /// The one color that it hands down to everything in it.
-    pub color: Option<Vec3>,
-    /// What is not shown about the color.
-    pub missing: Vec<String>,
+    pub handed_down: HandedDown,
 }
 
 /// From the prototype to the instancer, for one copy. `None` when the copy is hidden.
@@ -236,15 +245,11 @@ impl Instancer {
             ..Default::default()
         };
         Self {
-            outer: vec![Some(Place {
-                to_world: to_ours,
-                color: None,
-            })],
+            outer: vec![Some(to_ours)],
             lists: Lists {
                 read: vec![Instance {
                     step: Ok(Some(DAffine3::IDENTITY)),
-                    color: None,
-                    missing: Vec::new(),
+                    handed_down: HandedDown::default(),
                 }],
                 ..Default::default()
             },
@@ -264,13 +269,17 @@ impl Instancer {
     /// again where they are, or what they are called.
     pub fn refresh(
         &mut self,
-        hydra: &bridge::Hydra,
-        path: &str,
-        about: Topics,
+        again: &Again,
         found: &Found,
         instances: &Instances,
-        now: u64,
     ) -> Result<bool, cxx::Exception> {
+        let &Again {
+            hydra,
+            path,
+            about,
+            now,
+            ..
+        } = again;
         let mut entries: Option<BTreeMap<String, Arc<[u32]>>> = None;
         let mut paths = None;
         if about.topology {
@@ -292,7 +301,7 @@ impl Instancer {
             );
             paths = Some(topology.instances);
         }
-        let lists = self.lists.refresh(hydra, path, about, paths, instances)?;
+        let lists = self.lists.refresh(again, paths, instances)?;
 
         let outer = found.since(self.spot.as_ref(), now);
         if let Some(before) = &outer.before {
@@ -348,18 +357,23 @@ impl Instancer {
         &self.lists.instances
     }
 
-    /// What is not shown about its lists.
-    pub fn missing(&self) -> Vec<String> {
-        self.lists.missing()
+    /// What is not shown about the values under these names that its copies bring.
+    pub fn missing(&self, wanted: &BTreeSet<Arc<str>>) -> Vec<String> {
+        self.lists.brought.missing(self.lists.count, wanted)
     }
 
-    /// What is not shown about its native instances, each only once, for the first of them.
-    pub fn missing_of_instances(&self) -> impl Iterator<Item = (String, &str)> {
+    /// The same for its native instances, each only once, for the first of them.
+    pub fn missing_of_instances(
+        &self,
+        wanted: &BTreeSet<Arc<str>>,
+    ) -> impl Iterator<Item = (String, &str)> {
         let mut first = BTreeMap::new();
         for (entry, instance) in self.lists.read.iter().enumerate() {
             if matches!(instance.step, Ok(Some(_))) {
-                for what in &instance.missing {
-                    first.entry(what.as_str()).or_insert(entry);
+                for (name, what) in &instance.handed_down.missing {
+                    if wanted.contains(name) {
+                        first.entry(what.as_str()).or_insert(entry);
+                    }
                 }
             }
         }
@@ -439,23 +453,28 @@ struct Lists {
     read: Vec<Instance>,
     entry_of: HashMap<String, usize>,
     /// For a point instancer. Native instances bring their own.
-    colors: Colors,
+    brought: Brought,
 }
 
 impl Lists {
     /// Reads again what is out of date. Says which entries are different.
     fn refresh(
         &mut self,
-        hydra: &bridge::Hydra,
-        instancer: &str,
-        about: Topics,
+        again: &Again,
         paths: Option<Vec<String>>,
         instances: &Instances,
     ) -> Result<Difference, cxx::Exception> {
+        let &Again {
+            hydra,
+            path,
+            about,
+            asked,
+            ..
+        } = again;
         let mut changed = Vec::new();
         let mut before = None;
         let mut all = false;
-        let had_colors = self.colors.fit(self.count);
+        let unfit = self.brought.unfit(self.count);
         if let Some(paths) = paths.filter(|paths| *paths != self.instances) {
             let known = self.replace_instances(paths, instances.read);
             changed.extend((0..known.len()).filter(|&entry| known[entry].is_none()));
@@ -472,7 +491,7 @@ impl Lists {
         }
         if self.instances.is_empty() {
             if about.steps {
-                let new = hydra.steps(instancer)?;
+                let new = hydra.steps(path)?;
                 if let Some(old) = &self.points {
                     all |= compare_steps(old, &new, &mut changed);
                 }
@@ -480,18 +499,18 @@ impl Lists {
                 self.points = Some(new);
             }
             if about.shown {
-                let old = std::mem::replace(&mut self.shown, hydra.shown(instancer)?);
+                let old = std::mem::replace(&mut self.shown, hydra.shown(path)?);
                 let was_shown = |entry| old.get(entry) != Some(&false);
                 let entries = 0..old.len().max(self.shown.len());
                 changed.extend(entries.filter(|&entry| was_shown(entry) != self.is_shown(entry)));
             }
             if about.primvars {
-                all |= self.colors.refresh(hydra, instancer, &mut changed)?;
+                all |= self.brought.refresh(hydra, path, asked, &mut changed)?;
             }
         } else {
             self.count = self.instances.len();
         }
-        all |= had_colors != self.colors.fit(self.count);
+        all |= unfit != self.brought.unfit(self.count);
         if all {
             changed = (0..self.end).collect();
         } else {
@@ -522,13 +541,16 @@ impl Lists {
     }
 
     /// Where a copy is, seen from the instancer.
-    fn place(&self, entry: usize) -> Option<Place> {
-        let to_world = self.step(entry).ok()??;
-        let color = match self.read.get(entry) {
-            Some(instance) => instance.color,
-            None => self.colors.of(entry, self.count),
-        };
-        Some(Place { to_world, color })
+    fn place(&self, entry: usize) -> Option<DAffine3> {
+        self.step(entry).ok()?
+    }
+
+    /// What a copy brings along under this name.
+    fn value(&self, name: &str, entry: usize) -> Option<Vec4> {
+        match self.read.get(entry) {
+            Some(instance) => instance.handed_down.value(name),
+            None => self.brought.value(name, entry, self.count),
+        }
     }
 
     /// Whether the mask lets a copy of a point instancer through.
@@ -544,18 +566,6 @@ impl Lists {
             Some(points) => Some(step_of(points, entry)?),
         };
         Ok(step.filter(|step| !shrinks_to_a_point(step)))
-    }
-
-    fn missing(&self) -> Vec<String> {
-        let mut missing = self.colors.missing.clone();
-        if !self.colors.fit(self.count) {
-            missing.push(format!(
-                "It has {} colors, but needs {}. They are not used.",
-                self.colors.given.len(),
-                self.count
-            ));
-        }
-        missing
     }
 }
 
@@ -604,61 +614,4 @@ fn compare_steps(old: &bridge::Steps, new: &bridge::Steps, changed: &mut Vec<usi
         // Otherwise half precision has become single precision, or the other way around.
         || width != new_width
         || compare(old_turns, new_turns, width.max(1), changed)
-}
-
-/// The colors that a point instancer has for its copies.
-#[derive(Default)]
-struct Colors {
-    from: Option<UniquePtr<bridge::Primvars>>,
-    /// One for all copies, or one for each. Empty when they bring none.
-    given: Vec<Vec3>,
-    one_each: bool,
-    /// What about them is not shown.
-    missing: Vec<String>,
-}
-
-impl Colors {
-    /// Adds the entries that are different. Says whether all are.
-    fn refresh(
-        &mut self,
-        hydra: &bridge::Hydra,
-        instancer: &str,
-        changed: &mut Vec<usize>,
-    ) -> Result<bool, cxx::Exception> {
-        let names = [DISPLAY_COLOR, DISPLAY_OPACITY];
-        let new = hydra.primvars(instancer, &names)?;
-        // Hydra often says that all of them could have changed, when a list has.
-        let same = |old: &bridge::Primvars| names.iter().all(|name| old.same(&new, name));
-        if self.from.as_ref().is_some_and(|old| same(old)) {
-            return Ok(false);
-        }
-        let (read, missing) = color::display(&new);
-        let old = std::mem::replace(
-            &mut self.given,
-            bytemuck::cast_slice(&read.numbers).to_vec(),
-        );
-        let had_one_each = self.one_each;
-        self.one_each = !matches!(read.spread.as_str(), "" | "constant");
-        (self.from, self.missing) = (Some(new), missing);
-        if had_one_each && self.one_each {
-            Ok(compare(&old, &self.given, 1, changed))
-        } else {
-            Ok(old != self.given)
-        }
-    }
-
-    /// Whether there are as many as needed.
-    fn fit(&self, count: usize) -> bool {
-        !self.one_each || self.given.len() == count
-    }
-
-    fn of(&self, entry: usize, count: usize) -> Option<Vec3> {
-        if !self.one_each {
-            self.given.first().copied()
-        } else if self.fit(count) {
-            self.given.get(entry).copied()
-        } else {
-            None
-        }
-    }
 }

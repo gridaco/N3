@@ -243,6 +243,21 @@ const INSTANCER: &[Idea] = &[
             "color3f[] primvars:displayColor = [(0, 0, 1)]",
         ],
     ),
+    (
+        "dirt",
+        &[
+            "color3f[] primvars:dirt = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1)] (\ninterpolation = \"vertex\"\n)",
+            "color3f[] primvars:dirt = [(1, 0, 0), (0, 1, 0)] (\ninterpolation = \"vertex\"\n)",
+            "color3f[] primvars:dirt = [(0, 0.5, 1)]",
+        ],
+    ),
+    (
+        "uv",
+        &[
+            "texCoord2f[] primvars:uv = [(0, 0), (1, 0), (1, 1), (0, 1), (0.5, 0.5)] (\ninterpolation = \"vertex\"\n)",
+            "float[] primvars:uv = [0.25]",
+        ],
+    ),
 ];
 
 const LIGHT: &[Idea] = &[

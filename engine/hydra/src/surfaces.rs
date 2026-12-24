@@ -5,13 +5,14 @@ mod reading;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use cxx::UniquePtr;
-use glam::{DAffine3, Vec3};
+use glam::{DAffine3, Vec3, Vec4Swizzles};
 use n3_render::Error;
 
 use crate::bridge::{self, Primvars, Topics};
-use crate::copies::{Place, Spot};
+use crate::copies::{Passed, Spot};
 use crate::material::Wants;
 use crate::materials::{Materials, bits};
 use crate::scene::{NamedValues, Shape, Values};
@@ -61,6 +62,8 @@ struct Piece<T: Target> {
     /// What the material wants to know about the shape. Nothing when there is no material
     /// that can be shown, and only the color counts.
     wants: Option<Rc<Wants>>,
+    /// Which of these values the shape does not have. Its copies may bring them.
+    lacks: Vec<Arc<str>>,
     /// `None` when there is nothing to see, or when it cannot be shown.
     shape: Option<T::Shape>,
     /// Only the color counts, and it changes along the surface, so it is part of the shape.
@@ -73,8 +76,8 @@ enum Copy<T: Target> {
     Hidden,
     Shown {
         object: T::Object,
-        /// Its material, if that is only a color.
-        matte: Option<T::Material>,
+        /// Its material, unless it is one that the scene has.
+        made: Option<T::Material>,
     },
     /// The renderer does not want it, for this reason.
     Refused(Box<str>),
@@ -185,8 +188,9 @@ impl<T: Target> Surfaces<T> {
                 self.materials.take(material, visit.hydra, target)?
             });
         }
-        for piece in &surface.pieces {
-            piece.release_material(&mut self.materials);
+        let was_shown = !surface.is_hidden();
+        for piece in surface.pieces.iter().filter(|piece| piece.has_material()) {
+            self.materials.release(&piece.material, was_shown);
         }
         // The faces of a part that is gone now belong to another piece.
         surface.unread.faces |= surface.pieces.len() != groups.len();
@@ -236,6 +240,9 @@ impl<T: Target> Surfaces<T> {
                     let named = shape.as_ref().and_then(|shape| shape.named(DISPLAY_COLOR));
                     let has_colors = piece.wants.is_none() && named.is_some();
                     *tell |= mem::replace(&mut piece.has_colors, has_colors) != has_colors;
+                    let lacks = piece.lacks(shape.as_ref());
+                    *tell |= lacks != piece.lacks;
+                    piece.lacks = lacks;
                     *tell |= self.set_shape(piece, shape, missing, target)?;
                 }
                 self.set_color(surface, color, tell, target)?;
@@ -263,14 +270,14 @@ impl<T: Target> Surfaces<T> {
                 };
                 piece.copies = before.iter().map(&mut take).collect();
             }
-            let color = surface.color;
+            let (color, passed) = (surface.color, &visit.passed);
             if tell {
                 for copy in 0..piece.copies.len() {
-                    self.show(piece, color, copy, places.at(copy), target)?;
+                    self.show(piece, color, copy, places.at(copy), passed, target)?;
                 }
             } else {
                 for &copy in &copies.changed {
-                    self.show(piece, color, copy, places.at(copy), target)?;
+                    self.show(piece, color, copy, places.at(copy), passed, target)?;
                 }
             }
         }
@@ -330,8 +337,9 @@ impl<T: Target> Surfaces<T> {
         }
         // With a color of its own, all copies have the same material.
         if let (Some(old), Some(new)) = (old, color) {
-            let copies = surface.pieces.iter().flat_map(|piece| &piece.copies);
-            let has_one = |copy: &&Copy<T>| matches!(copy, Copy::Shown { matte: Some(_), .. });
+            let colored = surface.pieces.iter().filter(|piece| piece.wants.is_none());
+            let copies = colored.flat_map(|piece| &piece.copies);
+            let has_one = |copy: &&Copy<T>| matches!(copy, Copy::Shown { made: Some(_), .. });
             let users = copies.filter(has_one).count();
             if self.materials.recolor(old, new, users, target)? {
                 return Ok(());
@@ -348,44 +356,53 @@ impl<T: Target> Surfaces<T> {
         piece: &mut Piece<T>,
         color: Option<Vec3>,
         copy: usize,
-        place: Option<Place>,
+        to_world: Option<DAffine3>,
+        passed: &Passed,
         target: &mut T,
     ) -> Result<(), Error> {
-        let copy = &mut piece.copies[copy];
-        let (Some(place), Some(shape)) = (place, piece.shape) else {
-            return self.hide(copy, target);
+        let (Some(to_world), Some(shape)) = (to_world, piece.shape) else {
+            return self.hide(&mut piece.copies[copy], target);
         };
-        let (material, matte) = if piece.wants.is_some() {
-            (self.materials.id(&piece.material, target)?, None)
+        let materials = &mut self.materials;
+        let brought = piece.lacks.iter().filter_map(|name| {
+            let value = passed.value(name, copy)?;
+            Some((name.clone(), value))
+        });
+        let brought: Vec<_> = brought.collect();
+        let (material, made) = if piece.wants.is_some() && brought.is_empty() {
+            (materials.id(&piece.material, target)?, None)
         } else {
-            let color = if piece.has_colors {
-                None
+            let made = if piece.wants.is_some() {
+                materials.with(&piece.material, &brought, target)?
+            } else if piece.has_colors {
+                materials.matte(None, target)?
             } else {
-                color.or(place.color)
+                let its_own = || Some(passed.value(DISPLAY_COLOR, copy)?.xyz());
+                materials.matte(color.or_else(its_own), target)?
             };
-            let matte = self.materials.matte(color, target)?;
-            (matte, Some(matte))
+            (made, Some(made))
         };
         let placed = Placed {
             shape,
             material,
-            to_world: place.to_world,
+            to_world,
         };
+        let copy = &mut piece.copies[copy];
         let answer = match *copy {
             Copy::Shown { object, .. } => target.set_object(object, placed).map(|()| object),
             _ => target.add_object(placed),
         };
         match refused(answer)? {
             Ok(object) => {
-                if let Some(matte) = matte {
-                    self.materials.take_matte(matte);
+                if let Some(made) = made {
+                    self.materials.take_made(made);
                 }
-                let before = mem::replace(copy, Copy::Shown { object, matte });
+                let before = mem::replace(copy, Copy::Shown { object, made });
                 if let Copy::Shown {
-                    matte: Some(matte), ..
+                    made: Some(made), ..
                 } = before
                 {
-                    self.materials.release_matte(matte);
+                    self.materials.release_made(made);
                 }
             }
             Err(why) => {
@@ -397,10 +414,10 @@ impl<T: Target> Surfaces<T> {
     }
 
     fn hide(&mut self, copy: &mut Copy<T>, target: &mut T) -> Result<(), Error> {
-        if let Copy::Shown { object, matte } = *copy {
+        if let Copy::Shown { object, made } = *copy {
             target.remove_object(object)?;
-            if let Some(matte) = matte {
-                self.materials.release_matte(matte);
+            if let Some(made) = made {
+                self.materials.release_made(made);
             }
         }
         *copy = Copy::Hidden;
@@ -424,7 +441,11 @@ impl<T: Target> Surfaces<T> {
             return Ok(());
         };
         surface.note(about);
-        surface.spot = None;
+        if surface.spot.take().is_some() {
+            for piece in surface.pieces.iter().filter(|piece| piece.has_material()) {
+                self.materials.hide(&piece.material);
+            }
+        }
         let done = self.hide_copies(&mut surface, target);
         self.all.insert(path.to_owned(), surface);
         done
@@ -439,8 +460,11 @@ impl<T: Target> Surfaces<T> {
             self.all.insert(path.to_owned(), surface);
             return Err(error);
         }
-        for piece in surface.pieces {
-            piece.release_material(&mut self.materials);
+        for piece in &surface.pieces {
+            if piece.has_material() {
+                self.materials
+                    .release(&piece.material, !surface.is_hidden());
+            }
             if let Some(shape) = piece.shape {
                 self.shapes.release(shape);
             }
@@ -474,16 +498,26 @@ impl<T: Target> Piece<T> {
             material: String::new(),
             parts: Vec::new(),
             wants: None,
+            lacks: Vec::new(),
             shape: None,
             has_colors: false,
             copies: (0..copies).map(|_| Copy::Hidden).collect(),
         }
     }
 
-    fn release_material(&self, materials: &mut Materials<T>) {
-        if !self.material.is_empty() {
-            materials.release(&self.material);
-        }
+    fn lacks(&self, shape: Option<&Shape>) -> Vec<Arc<str>> {
+        let (Some(wants), Some(shape)) = (&self.wants, shape) else {
+            return Vec::new();
+        };
+        let values = wants.values.iter();
+        values
+            .filter(|name| shape.named(name).is_none())
+            .cloned()
+            .collect()
+    }
+
+    fn has_material(&self) -> bool {
+        !self.material.is_empty()
     }
 }
 
@@ -585,12 +619,6 @@ impl<T: Target> Surface<T> {
         let seen = self.pieces.iter().filter(|piece| piece.shape.is_some());
         seen.map(|piece| piece.material.as_str())
             .filter(|material| !material.is_empty())
-    }
-
-    /// Whether one of its materials shows the colors of the shape.
-    pub fn hands_on_colors(&self) -> bool {
-        let mut wants = self.pieces.iter().filter_map(|piece| piece.wants.as_ref());
-        wants.any(|wants| wants.values.contains(DISPLAY_COLOR))
     }
 }
 

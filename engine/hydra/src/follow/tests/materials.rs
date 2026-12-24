@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{Vec3, Vec4, vec4};
 use n3_render::wgpu::TextureFormat;
 
 use super::live::Live;
@@ -761,4 +761,348 @@ def Material "All"
         .iter()
         .filter(|step| matches!(step.act, Act::Named { .. }));
     assert_eq!(named.count(), 3);
+}
+
+/// What the material of a thing shows for a value that the shape does not have.
+fn shown(scene: &Scene, path: &str, name: &str) -> Vec4 {
+    let mut objects = (0..scene.objects.len()).filter(|&index| scene.object_path(index) == path);
+    let object = &scene.objects[objects.next().expect("it is there")];
+    assert!(scene.shapes[object.shape as usize].named(name).is_none());
+    let material = &scene.materials[object.material.unwrap() as usize];
+    let (look, _) = material.look.as_ref().unwrap();
+    let mut steps = look.steps.iter();
+    let value = steps.find_map(|step| match &step.act {
+        Act::Named {
+            name: known,
+            otherwise,
+        } if **known == *name => Some(*otherwise),
+        _ => None,
+    });
+    value.expect("the material asks for it")
+}
+
+const GREEN: Vec4 = vec4(0.0, 1.0, 0.0, 1.0);
+const BLUE: Vec4 = vec4(0.0, 0.0, 1.0, 1.0);
+
+#[test]
+fn copies_show_the_values_that_they_bring() {
+    let mut live = live();
+    let bead = |live: &Live| shown(&live.scene(), "/Room/Napkins[2]", "displayColor");
+    let without = bead(&live);
+    let colors = |values: &str| {
+        format!("color3f[] primvars:displayColor = [{values}] (\ninterpolation = \"vertex\"\n)")
+    };
+    let one = |materials| only(|_, sent| (sent.materials, sent.objects) = (materials, 1));
+    for (values, expected, work) in [
+        // The bead now has a material of its own, made from the one in the scene.
+        ("(0, 0, 0), (0, 0, 0), (0, 0, 1), (0, 0, 0)", BLUE, one(1)),
+        // One comes and one goes. The colors of the others do not matter.
+        ("(1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 0)", GREEN, one(2)),
+        ("(1, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0)", GREEN, one(0)),
+    ] {
+        say(&mut live, "/Room/Napkins", &colors(values));
+        let done = live.update();
+        assert_eq!(done.sent.materials, work.sent.materials, "{values}");
+        assert_eq!((done.materials_read, done.shapes_read), (0, 0));
+        assert_eq!(bead(&live), expected);
+    }
+    // What they bring does not change when the material does.
+    let rough = "over \"Surface\"\n{\nfloat inputs:roughness = 0.75\n}\n";
+    let both = |values: &str| {
+        let napkins = format!("over \"Napkins\"\n{{\n{}\n}}\n", colors(values));
+        let looks = format!("over \"Colored\"\n{{\n{rough}\n}}\n");
+        format!("over \"Room\"\n{{\n{napkins}}}\nover \"Looks\"\n{{\n{looks}}}\n")
+    };
+    live.stage
+        .overlay(&both("(1, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0)"));
+    let done = live.update();
+    assert_eq!(bead(&live), GREEN);
+    assert_eq!((done.materials_read, done.sent.objects), (1, 0));
+
+    say(&mut live, "/Room/Napkins", &colors("(1, 0, 0), (0, 1, 0)"));
+    live.update();
+    assert_eq!(bead(&live), without);
+    let missing = live.scene().missing;
+    let missing: Vec<_> = missing
+        .iter()
+        .map(|it| (&it.path[..], &it.what[..]))
+        .collect();
+    let wrong = "It has 2 colors, but needs 4. They are not used.";
+    assert_eq!(missing, [("/Room/Napkins", wrong)]);
+}
+
+/// A material that asks for a color and for a number, and things in all kinds of copies.
+const WORN: &str = r#"
+def Material "Worn"
+{
+    token outputs:surface.connect = </Worn/Surface.outputs:surface>
+    def Shader "Surface"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </Worn/Color.outputs:result>
+        float inputs:roughness.connect = </Worn/Wear.outputs:result>
+        token outputs:surface
+    }
+    def Shader "Color"
+    {
+        uniform token info:id = "UsdPrimvarReader_float3"
+        string inputs:varname = "displayColor"
+        float3 outputs:result
+    }
+    def Shader "Wear"
+    {
+        uniform token info:id = "UsdPrimvarReader_float"
+        float inputs:fallback = 0.125
+        string inputs:varname = "wear"
+        float outputs:result
+    }
+}
+def PointInstancer "Shelves"
+{
+    rel prototypes = </Shelves/Shelf>
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (0, 5, 0)]
+    float[] primvars:wear = [0.25, 0.5] (
+        interpolation = "vertex"
+    )
+    color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+        interpolation = "vertex"
+    )
+    def Xform "Shelf"
+    {
+        def Sphere "Clock" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </Worn>
+        }
+        def PointInstancer "Books"
+        {
+            rel prototypes = [</Thin>, </Thick>]
+            int[] protoIndices = [0, 1]
+            point3f[] positions = [(1, 0, 0), (3, 0, 0)]
+            color3f[] primvars:displayColor = [(0, 0, 1)] (
+                interpolation = "constant"
+            )
+        }
+    }
+}
+def Cube "Thin" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Worn>
+}
+def Cube "Thick" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    float primvars:wear = 0.75
+    rel material:binding = </Worn>
+}
+def Xform "Chair"
+{
+    def Sphere "Seat" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </Worn>
+    }
+}
+def Xform "Room"
+{
+    float primvars:wear = 0.625
+    def Xform "Left" (
+        instanceable = true
+        prepend references = </Chair>
+    )
+    {
+    }
+    def Xform "Right" (
+        instanceable = true
+        prepend references = </Chair>
+    )
+    {
+        float primvars:wear = 0.875
+    }
+}
+"#;
+
+#[test]
+fn the_closest_value_wins() {
+    let mut live = follow_text("worn", WORN);
+    let scene = live.scene();
+    assert_eq!(scene.missing, []);
+    let wear = |path: &str| shown(&scene, path, "wear").x;
+    let color = |path: &str| shown(&scene, path, "displayColor");
+    assert_eq!(wear("/Shelves[0]/Clock"), 0.25);
+    assert_eq!(wear("/Shelves[1]/Clock"), 0.5);
+    assert_eq!(color("/Shelves[1]/Clock"), GREEN);
+    // The books have a color of their own, but no wear.
+    assert_eq!(wear("/Shelves[1]/Books[0]"), 0.5);
+    assert_eq!(color("/Shelves[1]/Books[0]"), BLUE);
+    // This one has its own wear.
+    assert_eq!(at(&scene, "/Shelves[0]/Books[1]")[0].1, ["wear"]);
+    assert_eq!(color("/Shelves[0]/Books[1]"), BLUE);
+    // Instances have what is said about them and around them.
+    assert_eq!(wear("/Room/Left/Seat"), 0.625);
+    assert_eq!(wear("/Room/Right/Seat"), 0.875);
+    // What they are made from is there, too, and has nothing.
+    assert_eq!((wear("/Chair/Seat"), wear("/Thin")), (0.125, 0.125));
+
+    say(&mut live, "/Room/Left", "float primvars:wear = 0.375");
+    live.update();
+    assert_eq!(shown(&live.scene(), "/Room/Left/Seat", "wear").x, 0.375);
+    say(&mut live, "/Shelves/Shelf/Clock", "float primvars:wear = 1");
+    live.update();
+    assert_eq!(at(&live.scene(), "/Shelves[1]/Clock")[0].1, ["wear"]);
+}
+
+/// The same as for colors, see `one_color_is_handed_down`.
+#[test]
+fn one_value_is_handed_down() {
+    let worn = |kind: &str, name: &str| {
+        let binding = "prepend apiSchemas = [\"MaterialBindingAPI\"]";
+        format!("def {kind} \"{name}\" (\n{binding}\n)\n{{\nrel material:binding = </Worn>\n}}")
+    };
+    let chair = |name: &str, has: &str| {
+        let made_of = "instanceable = true\nreferences = </Chair>";
+        format!("def Xform \"{name}\" (\n{made_of}\n)\n{{\n{has}\n}}")
+    };
+    let several = "float[] primvars:wear = [0.25, 0.75] (\ninterpolation = \"vertex\"\n)";
+    let group = format!(
+        r#"def Xform "Old"
+        {{
+            float primvars:wear = 0.5
+            {box_in_it}
+            {chair}
+            {odd_chair}
+            {gray_chair}
+            def Scope "Mixed"
+            {{
+                {several}
+                {ball}
+            }}
+            def PointInstancer "Trees"
+            {{
+                rel prototypes = </Old/Trees/Prototypes/Tree>
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+                {several}
+                def Scope "Prototypes"
+                {{
+                    {tree}
+                }}
+            }}
+        }}"#,
+        box_in_it = worn("Cube", "Box"),
+        chair = chair("Chair", ""),
+        odd_chair = chair("OddChair", several),
+        gray_chair = chair(
+            "GrayChair",
+            "color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (\ncolorSpace = \"srgb_rec709_scene\"\n)"
+        ),
+        ball = worn("Sphere", "Ball"),
+        tree = worn("Cube", "Tree"),
+    );
+    let scene = follow_text("handed-down", &format!("{WORN}{group}")).scene();
+    assert_eq!(scene.missing, []);
+    // Hydra hands it to the shape, unless it is in an instance.
+    assert_eq!(at(&scene, "/Old/Box")[0].1, ["wear"]);
+    let wear = |path: &str| shown(&scene, path, "wear").x;
+    assert_eq!(wear("/Old/Chair/Seat"), 0.5);
+    assert_eq!(wear("/Old/Trees[0]"), 0.25);
+    assert_eq!(wear("/Old/Trees[1]"), 0.75);
+    // Several values end what comes from above. Then the material has a value of its own.
+    assert_eq!(wear("/Old/Mixed/Ball"), 0.125);
+    assert_eq!(wear("/Old/OddChair/Seat"), 0.125);
+    // The curve of sRGB makes the gray this dark.
+    let gray = ((0.5f32 + 0.055) / 1.055).powf(2.4);
+    let color = shown(&scene, "/Old/GrayChair/Seat", "displayColor");
+    assert!(
+        color.abs_diff_eq(vec4(gray, gray, gray, 1.0), 1e-6),
+        "{color}"
+    );
+}
+
+/// What is hidden keeps its material, but then nobody sees what is wrong with the values for it.
+#[test]
+fn values_of_copies_only_matter_for_what_is_shown() {
+    let bound = "prepend apiSchemas = [\"MaterialBindingAPI\"]";
+    let rest = format!(
+        r#"def Cube "Box" (
+            {bound}
+        )
+        {{
+            rel material:binding = </Worn>
+        }}
+        def PointInstancer "Balls"
+        {{
+            rel prototypes = </Balls/Ball>
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(3, 0, 0), (6, 0, 0)]
+            float[] primvars:wear = [0.1, 0.2, 0.3] (
+                interpolation = "vertex"
+            )
+            def Sphere "Ball"
+            {{
+            }}
+        }}
+        def Xform "Stool"
+        {{
+            def Cube "Seat"
+            {{
+            }}
+        }}
+        def "Left" (
+            instanceable = true
+            references = </Stool>
+        )
+        {{
+            string primvars:wear = "much"
+        }}"#
+    );
+    // Only the material is needed of this.
+    let (worn, _) = WORN.split_once("def PointInstancer").unwrap();
+    let mut live = follow_text("worn-hidden", &format!("{worn}{rest}"));
+    let complain = |live: &Live| {
+        let missing = live.scene().missing.into_iter();
+        missing.map(|missing| missing.path).collect::<Vec<_>>()
+    };
+    let both = ["/Balls", "/Left"];
+    assert_eq!(complain(&live), both, "{:?}", live.scene().missing);
+    let binding = "rel material:binding = None";
+    for hidden in ["token visibility = \"invisible\"", binding] {
+        say(&mut live, "/Box", hidden);
+        live.update();
+        assert!(complain(&live).is_empty(), "{:?}", live.scene().missing);
+        say(&mut live, "/Box", "");
+        live.update();
+        assert_eq!(complain(&live), both);
+    }
+    let gone = "over \"Box\" (\nactive = false\n)\n{\n}";
+    live.stage.overlay(gone);
+    live.update();
+    assert!(complain(&live).is_empty(), "{:?}", live.scene().missing);
+}
+
+#[test]
+fn copies_are_asked_when_a_material_wants_to_know() {
+    let mut live = follow_text("worn-later", WORN);
+    let bare = "float primvars:age = 0.25\nfloat primvars:wear = None";
+    say(&mut live, "/Room", bare);
+    live.update();
+    let wear = |live: &Live, name| shown(&live.scene(), "/Room/Left/Seat", name).x;
+    assert_eq!(wear(&live, "wear"), 0.125);
+    // Also when it has asked for the same before, and for something else since then.
+    for (name, value) in [("age", 0.25), ("wear", 0.125), ("age", 0.25)] {
+        let text = format!(
+            "over \"Room\"\n{{\n{bare}\n}}\nover \"Worn\"\n{{\nover \"Wear\"\n{{\n{}\n}}\n}}\n",
+            format_args!("string inputs:varname = \"{name}\"")
+        );
+        live.stage.overlay(&text);
+        let done = live.update();
+        assert_eq!(wear(&live, name), value);
+        assert_eq!(done.materials_read, 1);
+    }
 }

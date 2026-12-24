@@ -19,7 +19,8 @@ pub struct Scene {
     /// Each shape once, however many objects have it.
     pub shapes: Vec<Shape>,
     pub objects: Vec<Object>,
-    /// The materials that objects have.
+    /// The materials that objects have. One is there several times when it shows values that
+    /// copies bring along, such as a color for each.
     pub materials: Vec<Material>,
     pub lights: Vec<Light>,
     pub dome_lights: Vec<DomeLight>,

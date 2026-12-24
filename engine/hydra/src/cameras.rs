@@ -41,8 +41,8 @@ impl Cameras {
                 return;
             }
         };
-        for (_, place) in visit.found.places().take(1) {
-            let what = self::missing(&lens, place.to_world);
+        for (_, to_world) in visit.found.places().take(1) {
+            let what = self::missing(&lens, to_world);
             missing.extend(what.into_iter().map(str::to_owned));
         }
         let copies = visit

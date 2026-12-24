@@ -54,7 +54,7 @@ class Below : public HdContainerDataSource {
                 .Build();
         const HdPrimvarsSchema above = HdPrimvarsSchema::GetFromParent(above_);
         std::vector<TfToken> names;
-        for (const TfToken &name : {HdTokens->displayColor, HdTokens->displayOpacity}) {
+        for (const TfToken &name : above.GetPrimvarNames()) {
             const HdPrimvarSchema primvar = above.GetPrimvar(name);
             if (primvar.IsDefined() && !IsOneForAll(primvar)) {
                 names.push_back(name);

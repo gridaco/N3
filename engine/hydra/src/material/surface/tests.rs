@@ -674,6 +674,39 @@ fn whatever_else_a_material_has_is_listed() {
 }
 
 #[test]
+fn a_copy_can_bring_what_its_shape_does_not_have() {
+    let network = network(vec![
+        node(
+            PREVIEW,
+            &[
+                ("roughness", link(1, "result")),
+                ("metallic", link(2, "result")),
+            ],
+        ),
+        node(
+            "UsdPrimvarReader_float",
+            &[("varname", text("wear")), ("fallback", numbers(&[0.5]))],
+        ),
+        node("UsdPrimvarReader_float", &[("varname", text("gold"))]),
+    ]);
+    let (look, _) = look(&network, library(), &mut Album::default(), &surroundings());
+    let mut look = look.unwrap();
+    let brought = [("wear", 0.25), ("nobody asks", 1.0)];
+    let brought = brought.map(|(name, value)| (name.into(), Vec4::splat(value)));
+    let other = look.with(&brought);
+    let wear = Act::Named {
+        name: "wear".into(),
+        otherwise: Vec4::splat(0.5),
+    };
+    let wear = look.steps.iter_mut().find(|step| step.act == wear);
+    wear.unwrap().act = Act::Named {
+        name: "wear".into(),
+        otherwise: Vec4::splat(0.25),
+    };
+    assert_eq!(look, other, "nothing else is different");
+}
+
+#[test]
 fn unknown_surfaces_have_no_look() {
     let network = network(vec![node("ND_surface", &[])]);
     let (look, missing) = look(&network, library(), &mut Album::default(), &surroundings());

@@ -24,13 +24,13 @@ impl<Key, Id> Default for Shared<Key, Id> {
     }
 }
 
-impl<Key: Copy + Eq + Hash, Id: Copy + Eq + Hash> Shared<Key, Id> {
+impl<Key: Clone + Eq + Hash, Id: Copy + Eq + Hash> Shared<Key, Id> {
     pub fn find(&self, key: &Key) -> Option<Id> {
         self.known.get(key).copied()
     }
 
     pub fn add(&mut self, key: Key, id: Id) {
-        self.known.insert(key, id);
+        self.known.insert(key.clone(), id);
         self.uses.insert(id, (key, 0));
         self.idle.push(id);
     }
@@ -39,7 +39,7 @@ impl<Key: Copy + Eq + Hash, Id: Copy + Eq + Hash> Shared<Key, Id> {
     pub fn rename(&mut self, id: Id, key: Key) {
         let (old, _) = self.uses.get_mut(&id).expect("only known ones are used");
         self.known.remove(old);
-        *old = key;
+        *old = key.clone();
         self.known.insert(key, id);
     }
 
@@ -65,15 +65,25 @@ impl<Key: Copy + Eq + Hash, Id: Copy + Eq + Hash> Shared<Key, Id> {
     pub fn take_unused(&mut self) -> Vec<Id> {
         let mut unused = std::mem::take(&mut self.idle);
         // One that was idle several times is only there the first time.
-        unused.retain(|id| match self.uses.get(id) {
-            Some(&(key, 0)) => {
-                self.uses.remove(id);
-                self.known.remove(&key);
-                true
+        unused.retain(|id| {
+            let is_used = |(_, users): &(Key, usize)| *users > 0;
+            if self.uses.get(id).is_none_or(is_used) {
+                return false;
             }
-            _ => false,
+            let (key, _) = self.uses.remove(id).expect("it was just found");
+            self.known.remove(&key);
+            true
         });
         unused
+    }
+
+    /// What the thing is made from.
+    pub fn key(&self, id: Id) -> Option<&Key> {
+        self.uses.get(&id).map(|(key, _)| key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, Id)> {
+        self.known.iter().map(|(key, id)| (key, *id))
     }
 
     pub fn ids(&self) -> impl Iterator<Item = Id> {

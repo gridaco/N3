@@ -3,15 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use glam::{DAffine3, Vec3};
+use glam::DAffine3;
 
 use crate::bridge::{self, Prim, Topics};
-use crate::color;
-use crate::copies::{Found, Instance, Instancer, Instances, Spot, Step};
+use crate::brought::HandedDown;
+use crate::copies::{Again, Copies, Found, Instance, Instancer, Instances, Passed, Spot, Step};
 use crate::name::Name;
 use crate::units::{affine, shrinks_to_a_point};
-use crate::values::{DISPLAY_COLOR, DISPLAY_OPACITY};
+use crate::values::DISPLAY_COLOR;
 
 /// All paths are where Hydra keeps things, not where they are in the file.
 pub struct Things {
@@ -22,6 +23,9 @@ pub struct Things {
     members: HashMap<String, BTreeSet<String>>,
     instancers: HashMap<String, Instancer>,
     world: Instancer,
+    /// The names of the values that copies can bring for somebody. Nothing else is read. It
+    /// only ever gets longer.
+    pub asked: BTreeSet<Arc<str>>,
     /// How many descriptions were asked for.
     #[cfg(test)]
     pub described: usize,
@@ -45,6 +49,8 @@ pub struct Visit<'a> {
     /// What has to be asked again.
     pub about: Topics,
     pub found: Found<'a>,
+    /// What its copies have that its shape may not have.
+    pub passed: Passed<'a>,
     /// The parts of a mesh, by name.
     pub parts: Vec<&'a Prim>,
     /// The number of the update.
@@ -56,6 +62,9 @@ pub struct Visit<'a> {
 /// instances in another order each time.
 pub type Order = (bool, u64, String);
 
+/// No scene has this many instancers inside each other. Only something that is part of itself.
+const TOO_DEEP: usize = 100;
+
 impl Things {
     /// `to_ours` leads from the scene's world to meters with Y up.
     pub fn new(to_ours: DAffine3) -> Self {
@@ -65,6 +74,7 @@ impl Things {
             members: HashMap::new(),
             instancers: HashMap::new(),
             world: Instancer::world(to_ours),
+            asked: BTreeSet::from([DISPLAY_COLOR.into()]),
             #[cfg(test)]
             described: 0,
         }
@@ -80,6 +90,11 @@ impl Things {
 
     pub fn instancer(&self, path: &str) -> Option<&Instancer> {
         self.instancers.get(path)
+    }
+
+    /// All instancers, by where Hydra keeps them.
+    pub fn instancers(&self) -> impl Iterator<Item = (&String, &Instancer)> {
+        self.instancers.iter()
     }
 
     /// Something and everything below it.
@@ -181,8 +196,6 @@ impl Things {
 
     /// In how many instancers a thing is, one inside the other.
     pub fn depth(&self, path: &str) -> usize {
-        /// No scene has this many. Only something that is part of itself.
-        const TOO_DEEP: usize = 100;
         let around = |path: &&str| -> Option<&str> {
             Some(self.all.get(*path)?.prim.instancers.first()?.as_str())
         };
@@ -247,6 +260,25 @@ impl Things {
         is_shown.then_some(found)
     }
 
+    /// What the copies of a thing have from all instancers around them.
+    pub fn passed<'a>(&'a self, found: &Found<'a>) -> Passed<'a> {
+        let around = |copies: &Copies<'a>| {
+            let Spot {
+                instancer,
+                prototype,
+                ..
+            } = copies.instancer()?;
+            self.instancers.get(instancer)?.copies(prototype)
+        };
+        let is_copied = !found.spot.instancer.is_empty();
+        let first = is_copied.then_some(found.copies);
+        Passed(
+            std::iter::successors(first, around)
+                .take(TOO_DEEP)
+                .collect(),
+        )
+    }
+
     /// The path of a thing in the file, or of its first copy that is shown.
     pub fn first_name(&self, path: &str) -> String {
         if let Some(found) = self.find(path, &mut Vec::new())
@@ -293,7 +325,13 @@ impl Things {
             self.set_missing(path, missing);
             return was_there;
         };
-        let about = if was_there { about } else { Topics::ALL };
+        let again = Again {
+            hydra,
+            path,
+            about: if was_there { about } else { Topics::ALL },
+            asked: &self.asked,
+            now,
+        };
         let mut instancer = known.unwrap_or_default();
         // Instances are part of the same prototype as the instancer that Hydra makes for them.
         let around = self.prototype_of(prim);
@@ -305,8 +343,7 @@ impl Things {
                 instance.map_or(path.to_owned(), |thing| path_inside(&thing.prim, around))
             },
         };
-        let refreshed = instancer.refresh(hydra, path, about, &found, &instances, now);
-        let noticed = match refreshed {
+        let noticed = match instancer.refresh(&again, &found, &instances) {
             Ok(noticed) => noticed,
             Err(error) => {
                 missing.push(format!(
@@ -316,8 +353,7 @@ impl Things {
                 return was_there;
             }
         };
-        missing.extend(instancer.missing());
-        if about.topology {
+        if again.about.topology {
             let stands_in: Rc<str> = path.into();
             for instance in instancer.instances() {
                 if let Some(thing) = self.all.get_mut(instance) {
@@ -330,22 +366,11 @@ impl Things {
         noticed
     }
 
-    /// Reads a native instance. Hydra also has a list with the colors of all of them, but not
-    /// what color space each is in.
+    /// Reads a native instance.
     fn instance(&self, hydra: &bridge::Hydra, path: &str) -> Instance {
-        let read = hydra.primvars(path, &[DISPLAY_COLOR, DISPLAY_OPACITY]);
-        let (color, missing) = match read.map(|primvars| color::display(&primvars)) {
-            Ok((colors, missing)) if matches!(colors.spread.as_str(), "" | "constant") => {
-                (colors.numbers.first_chunk().copied(), missing)
-            }
-            // USD only hands down what is one for all.
-            Ok(_) => (None, Vec::new()),
-            Err(error) => (None, vec![format!("Its color cannot be read: {error}.")]),
-        };
         Instance {
             step: self.step(path),
-            color: color.map(Vec3::from_array),
-            missing,
+            handed_down: HandedDown::read(hydra, path, &self.asked),
         }
     }
 

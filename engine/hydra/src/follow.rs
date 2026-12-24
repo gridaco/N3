@@ -5,6 +5,7 @@
 //! there is only one way to understand a scene.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use cxx::UniquePtr;
 use glam::UVec2;
@@ -21,6 +22,7 @@ use crate::surfaces::Surfaces;
 use crate::target::Target;
 use crate::things::{Thing, Things, Visit};
 use crate::units::to_meters_y_up;
+use crate::values::DISPLAY_COLOR;
 
 pub struct Following<T: Target> {
     hydra: UniquePtr<bridge::Hydra>,
@@ -156,16 +158,8 @@ impl<T: Target> Following<T> {
         self.follow_instancers(&mut todo);
         self.follow_parts(&changes, &gone, &mut todo);
         self.follow_materials(&changes, &gone, &mut todo, target)?;
-
-        let things = std::mem::take(&mut todo.things).into_iter();
-        let mut things: Vec<_> = things
-            .map(|path| (self.things.order(&path), path))
-            .collect();
-        things.sort();
-        for (_, path) in things {
-            let about = todo.about.get(&path).copied().unwrap_or_default();
-            self.visit(&path, about, target)?;
-        }
+        self.visit_all(todo, target)?;
+        self.ask_copies(target)?;
         // At the end, so that new things can take over what these have given up.
         for path in &gone {
             self.shown.leave(path, Role::Nothing, target)?;
@@ -200,7 +194,7 @@ impl<T: Target> Following<T> {
         gone
     }
 
-    /// An instance is a thing by itself, but its place and its color count in the
+    /// An instance is a thing by itself, but its place and what it hands down count in the
     /// instancer's lists.
     fn tell_instancer(&self, instance: &str, todo: &mut Todo) {
         if let Some(instancer) = self.things.stands_in(instance) {
@@ -287,6 +281,53 @@ impl<T: Target> Following<T> {
         Ok(())
     }
 
+    /// What materials want to know can also come with the copies of a thing. All materials are
+    /// known once all things were looked at, so this is like one more update. A name that
+    /// nobody wants any more stays, because people hide and show things again and again.
+    fn ask_copies(&mut self, target: &mut T) -> Result<(), render::Error> {
+        let wanted = self.wanted();
+        if wanted.is_subset(&self.things.asked) {
+            return Ok(());
+        }
+        self.things.asked.extend(wanted);
+        self.now += 1;
+        let mut todo = Todo::default();
+        for (path, instancer) in self.things.instancers() {
+            let about = Topics {
+                primvars: true,
+                ..Default::default()
+            };
+            todo.about.insert(path.clone(), about);
+            let instances = instancer.instances().to_vec();
+            todo.instances.insert(path.clone(), instances);
+            self.add(path, &mut todo);
+        }
+        self.follow_instancers(&mut todo);
+        self.visit_all(todo, target)
+    }
+
+    /// The names of the values that somebody wants to know about what is shown.
+    fn wanted(&self) -> BTreeSet<Arc<str>> {
+        let mut wanted = self.shown.surfaces.materials.wanted();
+        // Things without a material show it.
+        wanted.insert(DISPLAY_COLOR.into());
+        wanted
+    }
+
+    fn visit_all(&mut self, todo: Todo, target: &mut T) -> Result<(), render::Error> {
+        let Todo { about, things, .. } = todo;
+        let things = things.into_iter();
+        let mut things: Vec<_> = things
+            .map(|path| (self.things.order(&path), path))
+            .collect();
+        things.sort();
+        for (_, path) in things {
+            let about = about.get(&path).copied().unwrap_or_default();
+            self.visit(&path, about, target)?;
+        }
+        Ok(())
+    }
+
     fn visit(&mut self, path: &str, about: Topics, target: &mut T) -> Result<(), render::Error> {
         let prim = &self.things.get(path).expect("it was just described").prim;
         if prim.kind == "instancer" {
@@ -305,6 +346,7 @@ impl<T: Target> Following<T> {
                 hydra: &self.hydra,
                 prim,
                 about,
+                passed: self.things.passed(&found),
                 found,
                 parts: self.things.parts(prim),
                 now: self.now,
@@ -344,6 +386,7 @@ impl<T: Target> Following<T> {
     pub fn missing(&self) -> Vec<Missing> {
         let mut list = Vec::new();
         let mut materials = BTreeSet::new();
+        let wanted = self.wanted();
         for (path, thing) in self.things.iter() {
             let mut missing = thing.missing.clone();
             let surface = self.shown.surfaces.get(path);
@@ -358,9 +401,6 @@ impl<T: Target> Following<T> {
                     } else {
                         missing.push(format!("Its material {material} is not in the scene."));
                     }
-                }
-                if surface.hands_on_colors() && self.brings_colors(path) {
-                    missing.push("Its copies have colors of their own, which its material would show. They all look the same.".to_owned());
                 }
                 let mut refused = surface.refused();
                 if let (Some((copy, why)), Some(name)) = (refused.next(), self.things.name(path)) {
@@ -377,7 +417,8 @@ impl<T: Target> Following<T> {
             if let Some(instancer) = self.things.instancer(path) {
                 let broken = instancer.broken();
                 list.extend(broken.map(|(name, count, why)| left_out(name, why, count)));
-                let instances = instancer.missing_of_instances();
+                missing.extend(instancer.missing(&wanted));
+                let instances = instancer.missing_of_instances(&wanted);
                 list.extend(instances.map(|(path, what)| Missing {
                     path,
                     what: what.to_owned(),
@@ -411,16 +452,6 @@ impl<T: Target> Following<T> {
         list.sort();
         list.dedup();
         list
-    }
-
-    /// Whether the copies of a thing have colors of their own.
-    fn brings_colors(&self, path: &str) -> bool {
-        let found = self.things.find(path, &mut Vec::new());
-        found.is_some_and(|found| {
-            let place = |copy| found.lookup(1).at(copy);
-            let first = found.first_shown().and_then(place);
-            first.is_some_and(|place| place.color.is_some())
-        })
     }
 
     /// Hydra skips some prototypes, and their copies would be gone without a word: those that
