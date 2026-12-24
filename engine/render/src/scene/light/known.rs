@@ -13,7 +13,8 @@ use crate::LightForm;
 /// The light of radiance one that a surface at `point` receives from what it can see of
 /// the light. That is the part above the plane through the point.
 pub(crate) fn received(form: &LightForm, point: DVec3, normal: DVec3) -> f64 {
-    arriving(&above(&outline(form, point), normal)).dot(normal)
+    // Sums over an outline with this many corners are right to a millionth.
+    arriving(&above(&outline(form, point, 64), normal)).dot(normal)
 }
 
 /// The light of radiance one that arrives from inside an outline: each direction, summed up.
@@ -59,8 +60,8 @@ pub(crate) fn covers(outline: &[DVec3], direction: DVec3) -> bool {
 }
 
 /// The corners of a light as seen from a point, counted from there and against the clock.
-/// None where it does not shine.
-pub(crate) fn outline(form: &LightForm, point: DVec3) -> Vec<DVec3> {
+/// None where it does not shine. Round edges get about as many corners as `round` says.
+pub(crate) fn outline(form: &LightForm, point: DVec3, round: u32) -> Vec<DVec3> {
     match *form {
         LightForm::Rectangle { center, right, up } => {
             let to_center = center - point;
@@ -78,7 +79,7 @@ pub(crate) fn outline(form: &LightForm, point: DVec3) -> Vec<DVec3> {
             if to_center.dot(up.cross(right)) >= 0.0 {
                 return Vec::new();
             }
-            ring(to_center, right, up)
+            ring(to_center, right, up, round)
         }
         LightForm::Ball { center, radius } => {
             // The lines of sight that just touch the ball do so along a circle.
@@ -92,7 +93,12 @@ pub(crate) fn outline(form: &LightForm, point: DVec3) -> Vec<DVec3> {
             let right = ahead.any_orthonormal_vector();
             let up = ahead.cross(right);
             let radius = radius * cosine;
-            ring(to_center * cosine * cosine, radius * right, radius * up)
+            ring(
+                to_center * cosine * cosine,
+                radius * right,
+                radius * up,
+                round,
+            )
         }
         LightForm::Tube {
             center,
@@ -113,45 +119,47 @@ pub(crate) fn outline(form: &LightForm, point: DVec3) -> Vec<DVec3> {
             // two lines in between just touch the tube.
             let side = (radius / away).acos();
             let near = |i: u32| {
-                let turn = side * (2.0 * f64::from(i) / f64::from(STEPS) - 1.0);
+                let turn = side * (2.0 * f64::from(i) / f64::from(round) - 1.0);
                 to_center + radius * (turn.sin() * aside - turn.cos() * ahead)
             };
-            let there = (0..=STEPS).map(|i| near(i) - half);
-            let back = (0..=STEPS).rev().map(|i| near(i) + half);
+            let there = (0..=round).map(|i| near(i) - half);
+            let back = (0..=round).rev().map(|i| near(i) + half);
             there.chain(back).collect()
         }
     }
 }
 
-/// How far outside a light's surface a place is, and where the light faces there.
-pub(crate) fn off_surface(form: &LightForm, place: DVec3) -> (f64, DVec3) {
+/// How far along a line it meets a light, if it leads into the light's outline.
+pub(crate) fn distance_to(form: &LightForm, start: DVec3, direction: DVec3) -> f64 {
+    let round = |to_center: DVec3, direction: DVec3, radius: f32| {
+        let (a, b) = (direction.length_squared(), direction.dot(to_center));
+        let c = to_center.length_squared() - f64::from(radius).powi(2);
+        // The first of two solutions, where the line goes in.
+        (b - (b * b - a * c).sqrt()) / a
+    };
     match *form {
         LightForm::Rectangle { center, right, up } | LightForm::Disk { center, right, up } => {
-            let facing = up.as_dvec3().cross(right.as_dvec3()).normalize();
-            ((place - center).dot(facing), facing)
+            let facing = up.as_dvec3().cross(right.as_dvec3());
+            (center - start).dot(facing) / direction.dot(facing)
         }
-        LightForm::Ball { center, radius } => {
-            let outward = place - center;
-            (outward.length() - f64::from(radius), outward.normalize())
-        }
+        LightForm::Ball { center, radius } => round(center - start, direction, radius),
         LightForm::Tube {
             center,
             along,
             radius,
         } => {
-            let outward = (place - center).reject_from(along.as_dvec3());
-            (outward.length() - f64::from(radius), outward.normalize())
+            // Seen along its axis, the tube is a circle.
+            let flat = |v: DVec3| v.reject_from(along.as_dvec3());
+            round(flat(center - start), flat(direction), radius)
         }
     }
 }
 
-const STEPS: u32 = 128;
-
 /// An ellipse as a polygon. Its corners are a little outside, so that it has the same area.
-fn ring(center: DVec3, right: DVec3, up: DVec3) -> Vec<DVec3> {
-    let step = TAU / f64::from(STEPS);
+fn ring(center: DVec3, right: DVec3, up: DVec3, corners: u32) -> Vec<DVec3> {
+    let step = TAU / f64::from(corners);
     let larger = (step / step.sin()).sqrt();
-    (0..STEPS)
+    (0..corners)
         .map(|i| {
             let at = larger * DVec2::from_angle(step * f64::from(i));
             center + at.x * right + at.y * up

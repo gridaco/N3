@@ -148,11 +148,21 @@ struct LightInSight {
     light: u32,
 }
 
+// Lamps often lie in the surface of a ceiling. Rounding must not put them behind it, so a ray
+// that gets this far has reached its lamp. The same share as in pbrt.
+const ALMOST_THERE = 0.9999;
+
+// Where a ray that gets as far as `reach` crosses a light. Negative when it does not.
+fn cross_in_reach(light: Light, ray: Ray, reach: f32) -> f32 {
+    let distance = cross_light(light, ray);
+    return select(-1.0, distance, ALMOST_THERE * distance < reach);
+}
+
 // The closest light on a line of sight. To the camera, lights are solid.
 fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
-    var closest = LightInSight(reach, NO_LIGHT);
+    var closest = LightInSight(FARTHEST, NO_LIGHT);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
-        let distance = cross_light(lights[i], ray);
+        let distance = cross_in_reach(lights[i], ray, reach);
         if lights[i].seen_by_camera == 1u && distance >= 0.0 && distance < closest.distance {
             closest = LightInSight(distance, i);
         }
@@ -166,8 +176,8 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
     var sum = vec3f(0.0);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
         let light = lights[i];
-        let distance = cross_light(light, ray);
-        if distance < 0.0 || distance >= reach {
+        let distance = cross_in_reach(light, ray, reach);
+        if distance < 0.0 {
             continue;
         }
         // `light_from_lights` could have found it as well.
@@ -191,8 +201,10 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
         return ray;
     }
     ray.origin = leave(surface, towards.direction);
-    ray.direction = towards.direction;
-    ray.distance = towards.distance;
+    // From there, the same point on the light is in a slightly different direction.
+    let way = surface.position - ray.origin + towards.distance * towards.direction;
+    ray.direction = normalize(way);
+    ray.distance = ALMOST_THERE * length(way);
     let density = towards.density / f32(count);
     // `light_on_the_way` could have found it as well.
     ray.light = trust(density, cosine / PI) * surface.base_color * cosine / PI / density * light.radiance;

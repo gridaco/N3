@@ -1,7 +1,8 @@
 //! Pictures of lights and of what they shine on.
 
+use super::floor::{Off, floor, floor_shot, off_on_floor};
 use super::*;
-use crate::scene::known::{covers, off_surface, outline, received};
+use crate::scene::known::{covers, distance_to, outline, received};
 use crate::{Light, LightForm};
 
 /// USD promises that a light of one nit gives a pixel value of one.
@@ -83,9 +84,9 @@ fn lights_are_solid_to_the_camera() {
         dvec3(-3.0, -1.2, -2.4),
     ];
     for search in searches() {
+        let mut renderer = renderer(search);
         for form in forms {
             for eye in around {
-                let mut renderer = renderer(search);
                 let mut scene = renderer.new_scene();
                 scene.set_sky(Sky::even(Vec3::Z));
                 let light = Light {
@@ -96,7 +97,7 @@ fn lights_are_solid_to_the_camera() {
                 let light = scene.add_light(light).unwrap();
                 let shot = shot(eye);
                 let (colors, hits) = shot.draw(&mut renderer, &mut scene, 0, 4);
-                let outline = outline(&form, eye);
+                let outline = outline(&form, eye, 1000);
                 for (i, (color, hit)) in colors.iter().zip(&hits).enumerate() {
                     let middle = shot.middle_of(i);
                     let ahead = shot.ahead(middle);
@@ -104,9 +105,9 @@ fn lights_are_solid_to_the_camera() {
                     let name = format!("{search:?}, {form:?} from {eye}, pixel {i}: {hit:?}");
                     assert_eq!(hit.seen, inside.then_some(Seen::Light(light)), "{name}");
                     if inside {
-                        let place = eye + f64::from(hit.depth) * ahead;
-                        let (off, facing) = off_surface(&form, place);
-                        assert!(off.abs() < 1e-6 && facing.dot(ahead) < 0.0, "{name}");
+                        let off = f64::from(hit.depth) / distance_to(&form, eye, ahead) - 1.0;
+                        // Looking along the tube, single precision keeps no more than this.
+                        assert!(off.abs() < 1e-5, "{name}: off by {off}");
                     }
                     // Samples land up to a pixel and a half from the middle.
                     let corners = [(-1.5, -1.5), (1.5, -1.5), (1.5, 1.5), (-1.5, 1.5)];
@@ -123,96 +124,6 @@ fn lights_are_solid_to_the_camera() {
             }
         }
     }
-}
-
-/// A large floor at height zero.
-fn floor() -> Mesh {
-    let corner = |x: f32, z: f32| vec3(50.0 * x, 0.0, 50.0 * z);
-    let points = vec![
-        corner(-1.0, -1.0),
-        corner(-1.0, 1.0),
-        corner(1.0, 1.0),
-        corner(1.0, -1.0),
-    ];
-    (points, vec![[0, 1, 2], [0, 2, 3]])
-}
-
-/// A look down at the middle of the floor.
-fn floor_shot() -> Shot {
-    Shot {
-        eye: dvec3(0.0, 6.0, 8.0),
-        target: DVec3::ZERO,
-        half_width: 0.4,
-        size: uvec2(64, 48),
-    }
-}
-
-/// How far a picture is from what is right, as shares.
-#[derive(Debug, Clone, Copy)]
-struct Off {
-    /// All pixels together.
-    total: f32,
-    /// At a typical pixel, and at the worst one.
-    typical: f32,
-    worst: f32,
-}
-
-impl Off {
-    fn within(&self, limits: &Off) -> bool {
-        self.total < limits.total && self.typical < limits.typical && self.worst < limits.worst
-    }
-}
-
-/// Compares a picture of the floor with how bright its points should be.
-fn off_on_floor(shot: &Shot, colors: &[Vec3], brightness: impl Fn(DVec3) -> Vec3) -> Off {
-    let brightness = |place: Vec2| {
-        let ahead = shot.ahead(place);
-        brightness(shot.eye - shot.eye.y / ahead.y * ahead)
-    };
-    let (mut ours, mut right) = (Vec3::ZERO, Vec3::ZERO);
-    let (mut worst, mut squares, mut count) = (0.0f32, 0.0, 0.0);
-    for (i, color) in colors.iter().enumerate() {
-        let middle = shot.middle_of(i);
-        // Where a light ends on the floor, some places in a pixel are bright and others dark.
-        // A few of them cannot stand for all.
-        let dark = |x: f32, y: f32| brightness(middle + vec2(x, y)) == Vec3::ZERO;
-        let reach = [-1.5, 0.0, 1.5];
-        let count_dark = reach
-            .iter()
-            .flat_map(|&x| reach.map(|y| dark(x, y)))
-            .filter(|dark| *dark)
-            .count();
-        if count_dark % 9 != 0 {
-            continue;
-        }
-        let expected = through_filter(|x, y| brightness(middle + vec2(x, y)));
-        ours += color;
-        right += expected;
-        let off = (color - expected).abs().max_element() / expected.max_element().max(0.01);
-        worst = worst.max(off);
-        squares += off * off;
-        count += 1.0;
-    }
-    Off {
-        total: (ours / right - 1.0).abs().max_element(),
-        typical: (squares / count).sqrt(),
-        worst,
-    }
-}
-
-/// What a pixel shows of something that changes smoothly. Samples land around its middle as
-/// often as the filter says, and with weights like that five places in a row are enough.
-fn through_filter(brightness: impl Fn(f32, f32) -> Vec3) -> Vec3 {
-    let places = [-1.0f32, -0.5, 0.0, 0.5, 1.0];
-    let weights = places.map(|x| filter::window(x.into()) as f32);
-    let all: f32 = weights.iter().sum();
-    let mut sum = Vec3::ZERO;
-    for (x, across) in places.iter().zip(weights) {
-        for (y, down) in places.iter().zip(weights) {
-            sum += across * down * brightness(*x, *y);
-        }
-    }
-    sum / (all * all)
 }
 
 /// A matte floor below a light has a known brightness at every point.
@@ -319,13 +230,13 @@ fn a_floor_below_a_lamp() {
     let shot = floor_shot();
     let color = vec3(0.8, 0.5, 0.2);
     for search in searches() {
+        let mut renderer = renderer(search);
         for ((name, form), limits) in clear.into_iter().chain(close) {
             let light = Light {
                 form,
                 radiance: Vec3::splat(3.0),
                 seen_by_camera: false,
             };
-            let mut renderer = renderer(search);
             let mut scene = scene_with(&renderer, &floor(), None, color, DAffine3::IDENTITY);
             scene.add_light(light).unwrap();
             let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 256);
@@ -390,6 +301,8 @@ fn a_lamp_in_a_ball() {
         size: uvec2(64, 64),
     };
     for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = scene_with(&renderer, &mesh, None, color, DAffine3::IDENTITY);
         for (form, area) in lamps {
             // All light that leaves the lamp, spread over the ball.
             let average = 10.0 * PI * area / (4.0 * PI);
@@ -398,10 +311,8 @@ fn a_lamp_in_a_ball() {
                 radiance: Vec3::splat(10.0),
                 seen_by_camera: false,
             };
+            let light = scene.add_light(light).unwrap();
             for bounces in [0, 1, 3, 12] {
-                let mut renderer = renderer(search);
-                let mut scene = scene_with(&renderer, &mesh, None, color, DAffine3::IDENTITY);
-                scene.add_light(light).unwrap();
                 let (colors, hits) = shot.draw(&mut renderer, &mut scene, bounces, 256);
 
                 let bounced: Vec3 = (1..=bounces).map(|k| average * color.powf(k as f32)).sum();
@@ -422,6 +333,7 @@ fn a_lamp_in_a_ball() {
                     "{search:?}, {form:?}, {bounces} bounces: off by {off}"
                 );
             }
+            scene.remove_light(light).unwrap();
         }
     }
 }

@@ -201,7 +201,7 @@ fn points_on_a_light_are_spread_evenly() {
             covered += share;
             arrived += share * answer.direction.as_dvec3();
         }
-        let outline = outline(&form, point);
+        let outline = outline(&form, point, 128);
         let right = solid_angle(&outline);
         let off = (covered / right - 1.0).abs();
         assert!(off < 1e-3, "{name}: covers {covered} instead of {right}");
@@ -219,12 +219,12 @@ fn the_known_answers_are_right() {
 
     let above_point = disk(point + 1.5 * DVec3::Y, 2.0 * Vec3::Z, 2.0 * Vec3::X);
     near(received(&above_point, point, DVec3::Y), PI / 3.25);
-    let covered = solid_angle(&outline(&above_point, point));
+    let covered = solid_angle(&outline(&above_point, point, 128));
     near(covered, TAU * (1.0 - 1.5 / 3.25f64.sqrt()));
     let to_center = dvec3(1.0, 2.0, 2.0);
     let above_point = ball(point + to_center, 1.8);
     near(received(&above_point, point, to_center / 3.0), PI * 0.36);
-    let covered = solid_angle(&outline(&above_point, point));
+    let covered = solid_angle(&outline(&above_point, point, 128));
     near(covered, TAU * (1.0 - (1.0 - 0.36f64).sqrt()));
 
     let center = point + to_center;
@@ -258,7 +258,7 @@ fn from_behind_or_inside_there_is_no_light() {
         (tube(center, 0.5 * Vec3::Y, 0.1), behind),
     ];
     for (form, point) in cases {
-        assert!(outline(&form, point).is_empty());
+        assert!(outline(&form, point, 128).is_empty());
         for answer in directions_to(form, point, 4) {
             assert_eq!(answer.density, 0.0, "{form:?}");
         }

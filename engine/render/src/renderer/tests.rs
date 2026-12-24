@@ -8,7 +8,9 @@ use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
 use crate::{BaseColor, FirstHit, Material, Object, Projection, Seen, Shape, Sky, Values};
 
+mod floor;
 mod lights;
+mod shadows;
 
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();
