@@ -14,7 +14,7 @@ use n3_hydra::Stage;
 use n3_render::{Needs, RaySearch, Renderer};
 
 /// How far all light of a picture together may be off. The one that comes closest to this is
-/// the narrow cone of `rect` 19, where theirs is 0.14% darker than USD's formula, summed up
+/// the narrow cone of `rect` 19, where theirs is 0.12% darker than USD's formula, summed up
 /// over the lamp. The others are within 0.1% of ours.
 const TOTAL: f64 = 0.0025;
 /// How far the usual place in a picture may be off.
@@ -89,13 +89,12 @@ fn draw(renderer: &mut Renderer, mut read: n3_hydra::Scene) -> Vec<Vec3> {
     assert_eq!(of_light, None);
     // The others show only light that arrives directly, from lights that nobody sees.
     light.light.seen_by_camera = false;
-    let mut scene = renderer.new_scene();
+    let mut scene = renderer.new_scene().unwrap();
     assert_eq!(read.fill(&mut scene).unwrap().missing, []);
     let camera = read.cameras.iter().find(|c| c.path == "/cameras/camera1");
     let size = UVec2::splat(256);
-    let mut picture = renderer
-        .new_picture(size, camera.unwrap().for_picture(size))
-        .unwrap();
+    let camera = camera.unwrap().for_renderer().for_picture(size);
+    let mut picture = renderer.new_picture(size, camera).unwrap();
     picture.set_bounces(0);
     renderer.finish(&mut scene, &mut picture, 256).unwrap();
     picture.read_color().unwrap()
