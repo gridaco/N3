@@ -25,6 +25,9 @@ again after a change here, or for a newer version of Adobe's code.
 
 - Panes without an inside (`geometry_thin_walled`) lose light when they are rough, up to
   half of it, and give too much at a flat angle.
+- Light has only three wavelengths: 620, 540 and 450 nanometers for red, green and blue. A
+  prism splits it into these three and not into a whole rainbow, and a film of more than about a
+  micrometer has stronger colors than a real one.
 - White plastic under a thin film loses up to 4% of the light at a flat angle. All other
   white materials keep it within about 2%.
 

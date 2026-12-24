@@ -65,6 +65,10 @@ impl Material {
 /// thickness of the thin film, which is in micrometers. Numbers beyond what a setting can be
 /// count as the closest one that it can be.
 ///
+/// Light has only three wavelengths here: 620, 540 and 450 nanometers for red, green and blue.
+/// So glass with dispersion splits it into these three and not into a whole rainbow, and a film
+/// of more than about a micrometer has stronger colors than a real one.
+///
 /// The default is the one of the specification, a light gray plastic.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenPbr {
