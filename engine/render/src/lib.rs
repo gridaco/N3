@@ -21,7 +21,7 @@ pub use live::LivePicture;
 pub use picture::{FirstHit, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
-    BaseColor, LightId, Material, MaterialId, Object, ObjectId, RectangleLight, Scene, Shape,
+    BaseColor, Light, LightForm, LightId, Material, MaterialId, Object, ObjectId, Scene, Shape,
     ShapeId, Sky, Values,
 };
 pub use trace::RaySearch;

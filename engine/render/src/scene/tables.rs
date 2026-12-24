@@ -3,7 +3,7 @@
 use glam::{DVec3, Vec3};
 
 use super::shape::Values;
-use super::{BaseColor, Key, Material, RectangleLight};
+use super::{BaseColor, Key, Light, LightForm, Material};
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -86,7 +86,7 @@ impl MaterialRow {
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(super) struct LightRow {
-    corner: [f32; 3],
+    center: [f32; 3],
     width: f32,
     right: [f32; 3],
     height: f32,
@@ -99,14 +99,14 @@ pub(super) struct LightRow {
 }
 
 impl LightRow {
-    pub fn new(name: Key, light: &RectangleLight, origin: DVec3) -> Self {
-        let center = (light.center - origin).as_vec3();
+    pub fn new(name: Key, light: &Light, origin: DVec3) -> Self {
+        let LightForm::Rectangle { center, right, up } = light.form;
         Self {
-            corner: (center - 0.5 * (light.right + light.up)).into(),
-            width: light.right.length(),
-            right: light.right.normalize().into(),
-            height: light.up.length(),
-            up: light.up.normalize().into(),
+            center: (center - origin).as_vec3().into(),
+            width: right.length(),
+            right: right.normalize().into(),
+            height: up.length(),
+            up: up.normalize().into(),
             seen_by_camera: light.seen_by_camera.into(),
             radiance: light.radiance.into(),
             index: name.index,

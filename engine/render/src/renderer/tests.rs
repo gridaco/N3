@@ -6,9 +6,9 @@ use glam::{DAffine3, DVec3, UVec2, Vec2, Vec3, dvec3, uvec2, vec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
-use crate::scene::arriving;
+use crate::scene::known::received;
 use crate::{
-    BaseColor, FirstHit, Material, Object, Projection, RectangleLight, Seen, Shape, Sky, Values,
+    BaseColor, FirstHit, Light, LightForm, Material, Object, Projection, Seen, Shape, Sky, Values,
 };
 
 fn renderer(search: RaySearch) -> Renderer {
@@ -267,10 +267,12 @@ fn the_backdrop_is_only_for_the_camera() {
 /// USD promises that a light of one nit gives a pixel value of one.
 #[test]
 fn a_lamp_is_as_bright_as_it_says_and_hides_what_is_behind() {
-    let facing_us = |z: f64, size: f32, radiance: f32, seen_by_camera| RectangleLight {
-        center: dvec3(0.0, 0.0, z),
-        right: -size * Vec3::X,
-        up: size * Vec3::Y,
+    let facing_us = |z: f64, size: f32, radiance: f32, seen_by_camera| Light {
+        form: LightForm::Rectangle {
+            center: dvec3(0.0, 0.0, z),
+            right: -size * Vec3::X,
+            up: size * Vec3::Y,
+        },
         radiance: Vec3::splat(radiance),
         seen_by_camera,
     };
@@ -358,10 +360,9 @@ fn a_floor_below_a_lamp() {
     let spread: Vec<f32> = steps.iter().skip(64).step_by(128).copied().collect();
     for search in searches() {
         for (center, right, up) in lamps {
-            let light = RectangleLight {
-                center,
-                right,
-                up,
+            let form = LightForm::Rectangle { center, right, up };
+            let light = Light {
+                form,
                 radiance: Vec3::splat(3.0),
                 seen_by_camera: false,
             };
@@ -373,7 +374,7 @@ fn a_floor_below_a_lamp() {
             let depth_at = |place: Vec2| -shot.eye.y / shot.ahead(place).y;
             let light_at = |place: Vec2| {
                 let point = shot.eye + depth_at(place) * shot.ahead(place);
-                color / PI * 3.0 * arriving(&light, point).dot(DVec3::Y) as f32
+                color / PI * 3.0 * received(&form, point, DVec3::Y) as f32
             };
             let (mut ours, mut right) = (Vec3::ZERO, Vec3::ZERO);
             let (mut worst, mut squares) = (0.0f32, 0.0);
@@ -412,10 +413,13 @@ fn a_floor_below_a_lamp() {
 fn a_lamp_in_a_ball() {
     let mesh = ball(256);
     let color = vec3(0.8, 0.5, 0.2);
-    let light = RectangleLight {
+    let form = LightForm::Rectangle {
         center: dvec3(0.1, 0.3, -0.2),
         right: 0.4 * Vec3::X,
         up: 0.3 * Vec3::Z,
+    };
+    let light = Light {
+        form,
         radiance: Vec3::splat(10.0),
         seen_by_camera: false,
     };
@@ -442,7 +446,7 @@ fn a_lamp_in_a_ball() {
                     (place.length() - 1.0).abs() < 1e-3,
                     "{place} is not on the ball"
                 );
-                let straight = 10.0 * arriving(&light, place).dot(-place.normalize()) as f32;
+                let straight = 10.0 * received(&form, place, -place.normalize()) as f32;
                 ours += seen;
                 right += color / PI * (straight + bounced);
             }

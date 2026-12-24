@@ -1,8 +1,7 @@
-// Lights with a shape. They never cast shadows.
+// Lights with a form. They never cast shadows.
 
 struct Light {
-    // One corner, and the two sides that start there.
-    corner: vec3f,
+    center: vec3f,
     width: f32,
     // Unit directions of the sides. The light shines to the side of cross(up, right).
     right: vec3f,
@@ -27,10 +26,10 @@ fn cross_light(light: Light, origin: vec3f, direction: vec3f) -> f32 {
     if approach >= 0.0 {
         return -1.0;
     }
-    let distance = dot(light.corner - origin, normal) / approach;
-    let local = origin + distance * direction - light.corner;
+    let distance = dot(light.center - origin, normal) / approach;
+    let local = origin + distance * direction - light.center;
     let at = vec2f(dot(local, light.right), dot(local, light.up));
-    let inside = all(at >= vec2f(0.0)) && all(at <= vec2f(light.width, light.height));
+    let inside = all(abs(at) <= 0.5 * vec2f(light.width, light.height));
     return select(-1.0, distance, inside && distance > 0.0);
 }
 
@@ -57,10 +56,11 @@ const SMALL_SOLID_ANGLE = 1e-4;
 
 fn seen_from(light: Light, position: vec3f) -> SeenRectangle {
     var seen: SeenRectangle;
-    let to_corner = light.corner - position;
-    seen.height = -dot(to_corner, shining_side(light));
-    seen.low = vec2f(dot(to_corner, light.right), dot(to_corner, light.up));
-    seen.high = seen.low + vec2f(light.width, light.height);
+    let to_center = light.center - position;
+    seen.height = -dot(to_center, shining_side(light));
+    let middle = vec2f(dot(to_center, light.right), dot(to_center, light.up));
+    seen.low = middle - 0.5 * vec2f(light.width, light.height);
+    seen.high = middle + 0.5 * vec2f(light.width, light.height);
     if seen.height <= 0.0 {
         return seen;
     }
