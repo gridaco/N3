@@ -3,14 +3,16 @@
 use std::time::Instant;
 
 use glam::UVec2;
-use n3_hydra::{Missing, Stage};
-use n3_render::{Needs, RaySearch, Renderer};
+use n3_hydra::{Filled, Missing, Stage};
+use n3_render::{Camera, Needs, ObjectId, RaySearch, Renderer};
 
 use crate::{Note, OurError, Picture, View};
 
 /// Our renderer, on the graphics card of this computer.
 pub struct Ours {
-    renderer: Renderer,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) renderer: Renderer,
 }
 
 /// Our picture of a view.
@@ -42,49 +44,118 @@ impl Ours {
             }))?;
         Ok(Self {
             renderer: Renderer::new(&device, &queue, search)?,
+            device,
+            queue,
         })
     }
 
     pub fn draw(&mut self, view: &View) -> Result<OurDrawing, OurError> {
+        let mut scene = OpenScene::new(self, view)?;
+        let start = Instant::now();
+        let picture = self.finish(&mut scene, view)?;
+        let seconds = start.elapsed().as_secs_f64();
+        Ok(OurDrawing {
+            picture: scene.exposed(&picture)?,
+            leaves_out: scene.leaves_out(),
+            seconds,
+        })
+    }
+
+    /// Draws a scene as it is now, with all samples that the view asks for.
+    pub(crate) fn finish(
+        &mut self,
+        scene: &mut OpenScene,
+        view: &View,
+    ) -> Result<n3_render::Picture, OurError> {
+        let size = UVec2::from(view.size);
+        let mut picture = self.renderer.new_picture(size, scene.camera(size))?;
+        picture.set_bounces(view.bounces);
+        self.renderer
+            .finish(&mut scene.scene, &mut picture, view.samples)?;
+        match picture.broken_samples() {
+            0 => Ok(picture),
+            broken => Err(format!("{broken} samples went wrong").into()),
+        }
+    }
+}
+
+/// An open scene at one of its frames, and the renderer's copy of it.
+pub(crate) struct OpenScene {
+    pub scene: n3_render::Scene,
+    stage: Stage,
+    read: n3_hydra::Scene,
+    filled: Filled,
+    /// Where the camera is among those of the scene.
+    camera: usize,
+}
+
+impl OpenScene {
+    /// The scene of a view, at its frame.
+    pub fn new(ours: &Ours, view: &View) -> Result<Self, OurError> {
         let mut stage = Stage::open(&view.scene)?;
         stage.show_frame(view.frame);
         let read = stage.read()?;
-        let camera = read.cameras.iter().find(|c| c.path == view.camera);
+        let camera = read.cameras.iter().position(|c| c.path == view.camera);
         let camera = camera.ok_or_else(|| format!("Hydra has no camera {}", view.camera))?;
-        let mut scene = self.renderer.new_scene()?;
+        let mut scene = ours.renderer.new_scene()?;
         let filled = read.fill(&mut scene)?;
-
-        let size = UVec2::from(view.size);
-        let seen = camera.for_renderer().for_picture(size);
-        let mut picture = self.renderer.new_picture(size, seen)?;
-        picture.set_bounces(view.bounces);
-        let start = Instant::now();
-        self.renderer
-            .finish(&mut scene, &mut picture, view.samples)?;
-        let seconds = start.elapsed().as_secs_f64();
-        if picture.broken_samples() > 0 {
-            return Err(format!("{} samples went wrong", picture.broken_samples()).into());
-        }
-
-        let colors = picture.read_color()?.into_iter();
-        let exposed = colors.map(|color| (camera.exposure * color).to_array());
-        Ok(OurDrawing {
-            picture: Picture::new(view.size, exposed.collect())?,
-            leaves_out: notes([read.missing, filled.missing].concat()),
-            seconds,
+        Ok(Self {
+            scene,
+            stage,
+            read,
+            filled,
+            camera,
         })
+    }
+
+    pub fn show_frame(&mut self, ours: &Ours, frame: f64) -> Result<(), OurError> {
+        self.stage.show_frame(frame);
+        self.read = self.stage.read()?;
+        self.scene = ours.renderer.new_scene()?;
+        self.filled = self.read.fill(&mut self.scene)?;
+        Ok(())
+    }
+
+    /// The view's camera for a picture of this size.
+    pub fn camera(&self, size: UVec2) -> Camera {
+        let camera = &self.read.cameras[self.camera];
+        camera.for_renderer().for_picture(size)
+    }
+
+    /// What the camera multiplies the light with.
+    pub fn exposure(&self) -> f32 {
+        self.read.cameras[self.camera].exposure
+    }
+
+    /// What a picture has, as the camera shows it.
+    pub fn exposed(&self, picture: &n3_render::Picture) -> Result<Picture, OurError> {
+        let colors = picture.read_color()?.into_iter();
+        let exposed = colors.map(|color| (self.exposure() * color).to_array());
+        Ok(Picture::new(picture.size().into(), exposed.collect())?)
+    }
+
+    /// The USD path of one of its objects.
+    pub fn path(&self, object: ObjectId) -> String {
+        let known = |id: &Option<ObjectId>| *id == Some(object);
+        let at = self.filled.objects.iter().position(known);
+        self.read
+            .object_path(at.expect("every object of the scene was read"))
+    }
+
+    pub fn leaves_out(&self) -> Vec<Note> {
+        notes(self.read.missing.iter().chain(&self.filled.missing))
     }
 }
 
 /// One note for each reason.
-fn notes(missing: Vec<Missing>) -> Vec<Note> {
+fn notes<'a>(missing: impl IntoIterator<Item = &'a Missing>) -> Vec<Note> {
     let mut notes: Vec<Note> = Vec::new();
     for Missing { path, what } in missing {
-        match notes.iter_mut().find(|note| note.text == what) {
-            Some(note) => note.paths.push(path),
+        match notes.iter_mut().find(|note| note.text == *what) {
+            Some(note) => note.paths.push(path.clone()),
             None => notes.push(Note {
-                text: what,
-                paths: vec![path],
+                text: what.clone(),
+                paths: vec![path.clone()],
             }),
         }
     }
@@ -136,7 +207,7 @@ mod tests {
             path: path.into(),
             what: what.into(),
         });
-        let notes = notes(missing.to_vec());
+        let notes = notes(&missing);
         assert_eq!(notes.len(), 2);
         assert_eq!((&*notes[0].text, notes[0].paths.len()), ("No hair.", 2));
         assert_eq!(notes[1].paths, ["/B"]);

@@ -29,6 +29,22 @@ impl Goals {
         },
         visible: 0.02,
     };
+
+    /// For what a window shows one second after a change.
+    pub const AFTER_A_SECOND: Self = Self::quick(0.05);
+
+    /// For what it shows while things move.
+    pub const ON_THE_MOVE: Self = Self::quick(0.1);
+
+    const fn quick(goal: f64) -> Self {
+        Self {
+            brightness: BrightnessGoal {
+                matte: goal,
+                shiny_or_glass: goal,
+            },
+            visible: goal,
+        }
+    }
 }
 
 /// What went wrong inside our own renderer.

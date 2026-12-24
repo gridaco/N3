@@ -1,0 +1,164 @@
+//! A window that nobody sees. It works like the viewer's, at the same pace.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use glam::UVec2;
+use n3_render::{Camera, LivePicture, Scene};
+
+use crate::{OurError, Ours, Picture};
+
+/// Most screens show sixty pictures a second.
+const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+/// Four numbers of four bytes, so nothing is rounded.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+const PIXEL: u32 = 16;
+
+pub struct Window {
+    live: LivePicture,
+    screen: wgpu::Texture,
+    /// When the screen shows the next picture.
+    next: Instant,
+}
+
+/// What was on the screen at one moment, still on the card.
+pub struct Photo {
+    device: wgpu::Device,
+    size: UVec2,
+    buffer: wgpu::Buffer,
+    bytes_per_row: u32,
+    /// For each pixel. None when it shows what was there before the last change.
+    pub samples: u32,
+    /// The size it was drawn at. While things move it is painted larger than that.
+    pub drawn: UVec2,
+}
+
+impl Window {
+    pub fn open(ours: &Ours, size: UVec2, camera: Camera, bounces: u32) -> Result<Self, OurError> {
+        let screen = ours.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("screen"),
+            size: extent(size),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let mut live = ours.renderer.new_live_picture(size, camera)?;
+        live.set_bounces(bounces);
+        Ok(Self {
+            live,
+            screen,
+            next: Instant::now(),
+        })
+    }
+
+    /// See [`LivePicture::is_ready_for_changes`].
+    pub fn is_ready_for_changes(&self) -> bool {
+        self.live.is_ready_for_changes()
+    }
+
+    /// Whether the last frame showed what it was asked for, and not what was there before.
+    pub fn is_up_to_date(&self) -> bool {
+        self.live.best().is_some()
+    }
+
+    /// Does what the viewer does for each picture of the screen: the renderer goes on for
+    /// the time it usually gets, and the best picture so far is painted. Then waits for the
+    /// screen to be ready for the next one.
+    pub fn frame(
+        &mut self,
+        ours: &mut Ours,
+        scene: &mut Scene,
+        camera: Camera,
+    ) -> Result<(), OurError> {
+        self.live.set_camera(camera);
+        let budget = self.live.usual_budget(scene);
+        self.live.advance(&mut ours.renderer, scene, budget)?;
+        if let Some(best) = self.live.best() {
+            let mut encoder = ours.device.create_command_encoder(&Default::default());
+            let screen = self.screen.create_view(&Default::default());
+            ours.renderer.paint(best, &mut encoder, &screen, FORMAT);
+            ours.queue.submit([encoder.finish()]);
+        }
+        // Who comes late for one picture of the screen has to wait for the one after it.
+        let now = Instant::now();
+        while self.next <= now {
+            self.next += FRAME;
+        }
+        thread::sleep(self.next - now);
+        Ok(())
+    }
+
+    /// Waits until the card has painted the last frame.
+    pub fn wait_for_the_card(&self, ours: &Ours) -> Result<(), OurError> {
+        ours.device.poll(wgpu::PollType::wait_indefinitely())?;
+        Ok(())
+    }
+
+    /// Keeps what the window shows. The card copies it and nobody waits for that, so the
+    /// window goes on as if nothing had happened.
+    pub fn photo(&self, ours: &Ours) -> Photo {
+        let best = self.live.best();
+        let size = self.live.size();
+        let bytes_per_row = (size.x * PIXEL).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = ours.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("photo"),
+            size: u64::from(bytes_per_row) * u64::from(size.y),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ours.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.screen.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: None,
+                },
+            },
+            extent(size),
+        );
+        ours.queue.submit([encoder.finish()]);
+        Photo {
+            device: ours.device.clone(),
+            size,
+            buffer,
+            bytes_per_row,
+            samples: best.map_or(0, |best| best.samples()),
+            drawn: best.map_or(size, |best| best.size()),
+        }
+    }
+}
+
+fn extent(size: UVec2) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: size.x,
+        height: size.y,
+        depth_or_array_layers: 1,
+    }
+}
+
+impl Photo {
+    /// Waits for the card and multiplies the light with the camera's exposure.
+    pub fn develop(self, exposure: f32) -> Result<Picture, OurError> {
+        self.buffer.map_async(wgpu::MapMode::Read, .., |_| {});
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        let bytes = self.buffer.get_mapped_range(..)?;
+        let rows = bytes.chunks_exact(self.bytes_per_row as usize);
+        let values: Vec<f32> = rows
+            .flat_map(|row| row[..(self.size.x * PIXEL) as usize].as_chunks().0)
+            .map(|value| exposure * f32::from_le_bytes(*value))
+            .collect();
+        let (pixels, _) = values.as_chunks();
+        let colors = pixels
+            .iter()
+            .map(|&[red, green, blue, _]| [red, green, blue]);
+        Ok(Picture::new(self.size.into(), colors.collect())?)
+    }
+}

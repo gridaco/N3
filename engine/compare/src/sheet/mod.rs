@@ -4,6 +4,7 @@
 //! next to its goal and next to what chance alone does.
 
 mod known;
+mod live;
 mod page;
 mod raster;
 
@@ -11,6 +12,7 @@ use std::path::Path;
 
 use image::RgbImage;
 pub(crate) use known::write_known;
+pub(crate) use live::write_live;
 use page::{
     AMBER, BLUE, Color, FAINT, GRAY, GREEN, INK, MARGIN, Page, RED, WASH, WIDTH, bold, plain,
 };
@@ -791,13 +793,7 @@ fn objects(
 fn not_compared(page: &mut Page, name: &str, [ours, cycles]: [&Vec<Note>; 2], limits: &[&str]) {
     page.text(MARGIN, page.y + 30.0, "What is not compared", HEADING);
     page.y += 66.0;
-    if !ours.is_empty() {
-        let about = format!("{name} cannot show these things yet, so they may look different:");
-        page.text(MARGIN, page.y, &about, NOTE);
-        page.y += 44.0;
-        bullets(page, left_out(ours).into_iter());
-        page.y += 14.0;
-    }
+    cannot_show(page, name, ours);
     let about = match cycles.is_empty() {
         true => "Cycles draws everything that is in this scene.",
         false => {
@@ -818,6 +814,17 @@ fn not_compared(page: &mut Page, name: &str, [ours, cycles]: [&Vec<Note>; 2], li
     page.y += 56.0;
     bullets(page, limits.iter().map(|limit| (*limit).to_owned()));
     page.y -= 30.0;
+}
+
+fn cannot_show(page: &mut Page, name: &str, notes: &[Note]) {
+    if notes.is_empty() {
+        return;
+    }
+    let about = format!("{name} cannot show these things yet, so they may look different:");
+    page.text(MARGIN, page.y, &about, NOTE);
+    page.y += 44.0;
+    bullets(page, left_out(notes).into_iter());
+    page.y += 14.0;
 }
 
 /// One line for each kind of thing that ours leaves out, the most frequent first.
