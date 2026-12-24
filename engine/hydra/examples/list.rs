@@ -149,17 +149,18 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
     }
     writeln!(
         out,
-        "# dome\tpath\tX axis\tY axis\tradiance\tseen by camera"
+        "# dome\tpath\tX axis\tY axis\tradiance\tseen by camera\thas a picture"
     )?;
     for dome in &scene.dome_lights {
         let [x, y] = [dome.to_world.matrix3.x_axis, dome.to_world.matrix3.y_axis]
             .map(|axis| numbers(axis.normalize()));
         writeln!(
             out,
-            "dome\t{}\t{x}\t{y}\t{}\t{}",
+            "dome\t{}\t{x}\t{y}\t{}\t{}\t{}",
             dome.path,
             numbers(dome.radiance.as_dvec3()),
-            dome.seen_by_camera
+            dome.seen_by_camera,
+            dome.has_picture()
         )?;
     }
     writeln!(

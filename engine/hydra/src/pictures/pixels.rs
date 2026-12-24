@@ -65,6 +65,30 @@ impl Raw {
         }
     }
 
+    /// Repeats the numbers of a gray picture, so that each pixel has a color.
+    pub fn in_color(self) -> Self {
+        fn repeat<T: Copy>(numbers: Vec<T>, channels: usize) -> Vec<T> {
+            let pixels = numbers.chunks_exact(channels);
+            pixels
+                .flat_map(|pixel| [pixel[0]; 2].into_iter().chain(pixel.iter().copied()))
+                .collect()
+        }
+        let channels = self.channels;
+        if channels >= 3 {
+            return self;
+        }
+        let numbers = match self.numbers {
+            Numbers::Bytes(all) => Numbers::Bytes(repeat(all, channels)),
+            Numbers::Shorts(all) => Numbers::Shorts(repeat(all, channels)),
+            Numbers::Floats(all) => Numbers::Floats(repeat(all, channels)),
+        };
+        Self {
+            numbers,
+            channels: channels + 2,
+            ..self
+        }
+    }
+
     /// The pixels for the graphics card. Says so when the color space is unknown.
     pub fn pixels(self, meaning: Meaning) -> (Pixels, Result<(), String>) {
         let (size, channels) = (self.size, self.channels);

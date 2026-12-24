@@ -188,6 +188,7 @@ def DomeLight "OldDome"
 
 def DomeLight_1 "SceneDome"
 {
+    asset inputs:texture:file = @../../../../fixtures/usd/museum/lights/environment/dome/textures/sky.png@
 }
 
 def DomeLight_1 "YDome"
@@ -197,7 +198,15 @@ def DomeLight_1 "YDome"
 
 def DomeLight_1 "ZDome"
 {
+    asset inputs:texture:file = @../../../../fixtures/usd/museum/lights/environment/dome/textures/sky.png@
+    token inputs:texture:format = "latlong"
     uniform token poleAxis = "Z"
+}
+
+def DomeLight "ShinyBallDome"
+{
+    asset inputs:texture:file = @../../../../fixtures/usd/museum/lights/environment/dome/textures/sky.png@
+    token inputs:texture:format = "mirroredBall"
 }
 
 # What is not shown yet.

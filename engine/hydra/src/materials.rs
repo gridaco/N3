@@ -23,7 +23,8 @@ pub struct Materials<T: Target> {
     made: Shared<Made, T::Material>,
     /// Why the renderer did not want all of some of them.
     refused: HashMap<T::Material, String>,
-    pictures: Pictures<T>,
+    /// Skies use them too.
+    pub pictures: Pictures<T>,
     /// The nodes of MaterialX. Reading them takes a moment, so that waits until a material
     /// has one.
     library: Option<Result<Rc<Library>, String>>,

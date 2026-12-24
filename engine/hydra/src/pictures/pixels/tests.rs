@@ -32,6 +32,18 @@ fn assert_close(found: &[f32], expected: &[f32]) {
 }
 
 #[test]
+fn gray_can_become_a_color() {
+    let made = |channels, bytes: &[u8]| {
+        let raw = raw(channels, Numbers::Bytes(bytes.to_vec())).in_color();
+        (raw.channels, raw.numbers)
+    };
+    let bytes = |all: &[u8]| Numbers::Bytes(all.to_vec());
+    assert_eq!(made(1, &[1, 2]), (3, bytes(&[1, 1, 1, 2, 2, 2])));
+    assert_eq!(made(2, &[1, 9]), (4, bytes(&[1, 1, 1, 9])));
+    assert_eq!(made(3, &[1, 2, 3]), (3, bytes(&[1, 2, 3])));
+}
+
+#[test]
 fn bytes_stay_bytes() {
     let made = |channels, bytes: &[u8], meaning| {
         let (pixels, known) = raw(channels, Numbers::Bytes(bytes.to_vec())).pixels(meaning);

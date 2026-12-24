@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::follow::Following;
 use crate::scene::{Light, Material, Object, Scene};
-use crate::target::{Plain, PlainMaterial, Target};
+use crate::target::{self, Plain, PlainMaterial, Target};
 
 /// For everything that keeps its things in the lists of [`Plain`].
 impl<T> Following<T>
@@ -23,6 +23,15 @@ where
         surfaces.sort_by_cached_key(|(path, _)| self.things.order(path));
         let (mut shapes, mut materials) = (HashMap::new(), HashMap::new());
         let mut pictures = HashMap::new();
+        let mut place_of_picture = |picture: usize| {
+            *pictures.entry(picture).or_insert_with(|| {
+                let pixels = plain.pictures[picture].take();
+                scene
+                    .pictures
+                    .push(pixels.expect("every picture is there once"));
+                scene.pictures.len() - 1
+            })
+        };
         for (path, surface) in surfaces {
             let Some(name) = self.things.name(path) else {
                 continue;
@@ -47,14 +56,7 @@ where
                     let made = look.map(|_| placed.material);
                     *materials.entry((material, made)).or_insert_with(|| {
                         let look = look.map(|(look, used)| {
-                            let used = used.iter().map(|&picture| {
-                                *pictures.entry(picture).or_insert_with(|| {
-                                    let pixels = plain.pictures[picture].take();
-                                    let pixels = pixels.expect("every picture is there once");
-                                    scene.pictures.push(pixels);
-                                    scene.pictures.len() - 1
-                                })
-                            });
+                            let used = used.iter().map(|&picture| place_of_picture(picture));
                             (look.as_ref().clone(), used.collect())
                         });
                         let path = self.things.first_name(material);
@@ -75,14 +77,21 @@ where
         let mut lights: Vec<_> = self.shown.lamps.sent().collect();
         lights.sort_by_cached_key(|(path, copy, _)| (self.things.order(path), *copy));
         let lights = lights.into_iter().filter_map(|(path, copy, light)| {
-            Some(Light {
-                path: self.things.name(path)?.text(copy),
-                light: plain.lights[light].take()?,
-            })
+            let Some(target::Light::Lamp(light)) = plain.lights[light].take() else {
+                return None;
+            };
+            let path = self.things.name(path)?.text(copy);
+            Some(Light { path, light })
         });
         scene.lights = lights.collect();
-        scene.dome_lights = self.shown.lamps.domes().cloned().collect();
-        scene.dome_lights.sort_by(|a, b| a.path.cmp(&b.path));
+        let known = &self.shown.surfaces.materials.pictures;
+        let mut domes: Vec<_> = self.shown.lamps.domes().cloned().collect();
+        domes.sort_by(|a, b| a.path.cmp(&b.path));
+        for dome in &mut domes {
+            let picture = dome.picture.map(|number| known.id(number));
+            dome.picture = picture.map(&mut place_of_picture);
+        }
+        scene.dome_lights = domes;
         scene
     }
 }

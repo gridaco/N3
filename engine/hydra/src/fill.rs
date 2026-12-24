@@ -11,7 +11,7 @@ use crate::material::{Act, Look};
 use crate::pictures::Pixels;
 use crate::scene::{Camera, NamedValues, Projection, Shape, Values};
 use crate::tangents;
-use crate::target::{Material, Placed, Target};
+use crate::target::{Light, Material, Placed, Target};
 use crate::values::DISPLAY_COLOR;
 
 impl Target for render::Scene {
@@ -80,16 +80,12 @@ impl Target for render::Scene {
         Ok(self.remove_object(id)?)
     }
 
-    fn add_light(&mut self, light: render::Light) -> Result<render::LightId, render::Error> {
-        Ok(self.add_light(light)?)
+    fn add_light(&mut self, light: Light<Self>) -> Result<render::LightId, render::Error> {
+        Ok(self.add_light(light.into())?)
     }
 
-    fn set_light(
-        &mut self,
-        id: render::LightId,
-        light: render::Light,
-    ) -> Result<(), render::Error> {
-        Ok(self.set_light(id, light)?)
+    fn set_light(&mut self, id: render::LightId, light: Light<Self>) -> Result<(), render::Error> {
+        Ok(self.set_light(id, light.into())?)
     }
 
     fn remove_light(&mut self, id: render::LightId) -> Result<(), render::Error> {
@@ -107,6 +103,25 @@ impl From<Placed<render::Scene>> for render::Object {
             shape: object.shape,
             material: object.material,
             to_world: object.to_world,
+        }
+    }
+}
+
+impl From<Light<render::Scene>> for render::Light {
+    fn from(light: Light<render::Scene>) -> Self {
+        match light {
+            Light::Lamp(light) => light,
+            Light::Sky {
+                picture,
+                to_world,
+                radiance,
+                seen_by_camera,
+            } => Self {
+                form: render::LightForm::Dome { picture, to_world },
+                radiance,
+                beam: None,
+                seen_by_camera,
+            },
         }
     }
 }

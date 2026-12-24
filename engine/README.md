@@ -20,7 +20,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   describes them, with textures, patterns, fine relief and holes.
 - **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
   changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, copies,
-  cameras, lamps, and what moves over time.
+  cameras, lamps, skies, and what moves over time. Materials can come as UsdPreviewSurface or
+  from MaterialX, with their pictures and networks.
 - **Live pictures.** While something moves, the renderer draws half the width and height with one
   path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
   soon as it stands still, more and more light comes in, and Intel's noise remover takes over. Both
@@ -32,8 +33,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 
 ## What is missing
 
-- Materials and skies from USD files. The renderer knows them, but the reader only hands over
-  plain colors so far.
+- Some of MaterialX: hair, flakes, cells, materials put together from single layers, and bumps
+  that move the surface itself.
 - Curves, points and volumes.
 - Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet. On the first
   two, pictures keep their noise while something moves.

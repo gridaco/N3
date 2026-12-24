@@ -1,15 +1,15 @@
 //! A scene that is open and followed into plain data, with a count of what that takes.
 
 use glam::Vec3;
-use n3_render::{Error, Light};
+use n3_render::Error;
 
 use crate::bridge;
 use crate::follow::Following;
 use crate::pictures::Pixels;
-use crate::scene::{Material, Scene, Shape};
+use crate::scene::{DomeLight, Material, Scene, Shape};
 use crate::stage::Stage;
 use crate::surfaces::fingerprint;
-use crate::target::{self, Placed, Plain, Target};
+use crate::target::{self, Light, Placed, Plain, Target};
 
 pub struct Live {
     pub stage: Stage,
@@ -101,10 +101,13 @@ impl Live {
         }
         let (plain, scene) = (&self.target.plain, self.scene());
         assert_eq!(there(&plain.objects), scene.objects.len());
-        assert_eq!(there(&plain.lights), scene.lights.len());
+        let skies = scene.dome_lights.iter().filter(|dome| dome.has_picture());
+        assert_eq!(there(&plain.lights), scene.lights.len() + skies.count());
         let surfaces = &self.following.shown.surfaces;
-        // Hidden things keep their materials and shapes.
-        let (materials, pictures) = surfaces.materials.needed();
+        // Hidden things keep their materials, shapes and pictures.
+        let (materials, mut pictures) = surfaces.materials.needed();
+        let skies = self.following.shown.lamps.pictures();
+        pictures.extend(surfaces.materials.pictures.ids(&skies));
         assert_eq!(there(&plain.materials), materials.len());
         assert_eq!(there(&plain.pictures), pictures.len());
         for path in surfaces.materials.paths() {
@@ -182,7 +185,13 @@ fn lines(scene: &Scene) -> Vec<String> {
         format!("material {path} {look:?}")
     }));
     lines.extend(scene.lights.iter().map(|light| format!("{light:?}")));
-    lines.extend(scene.dome_lights.iter().map(|light| format!("{light:?}")));
+    lines.extend(scene.dome_lights.iter().map(|dome| {
+        let plain = DomeLight {
+            picture: None,
+            ..dome.clone()
+        };
+        format!("{plain:?} {:?}", dome.picture.map(|place| &pictures[place]))
+    }));
     lines.extend(scene.cameras.iter().map(|camera| format!("{camera:?}")));
     lines.extend(scene.settings.iter().map(|settings| {
         let camera = settings.camera.map(|camera| &scene.cameras[camera].path);
@@ -213,6 +222,23 @@ fn plain(object: Placed<Counted>) -> Placed<Plain> {
         shape: object.shape,
         material: object.material,
         to_world: object.to_world,
+    }
+}
+
+fn plain_light(light: Light<Counted>) -> Light<Plain> {
+    match light {
+        Light::Lamp(light) => Light::Lamp(light),
+        Light::Sky {
+            picture,
+            to_world,
+            radiance,
+            seen_by_camera,
+        } => Light::Sky {
+            picture,
+            to_world,
+            radiance,
+            seen_by_camera,
+        },
     }
 }
 
@@ -278,12 +304,14 @@ impl Target for Counted {
         self.count(|sent| &mut sent.objects)?.remove_object(id)
     }
 
-    fn add_light(&mut self, light: Light) -> Result<usize, Error> {
-        self.count(|sent| &mut sent.lights)?.add_light(light)
+    fn add_light(&mut self, light: Light<Self>) -> Result<usize, Error> {
+        self.count(|sent| &mut sent.lights)?
+            .add_light(plain_light(light))
     }
 
-    fn set_light(&mut self, id: usize, light: Light) -> Result<(), Error> {
-        self.count(|sent| &mut sent.lights)?.set_light(id, light)
+    fn set_light(&mut self, id: usize, light: Light<Self>) -> Result<(), Error> {
+        self.count(|sent| &mut sent.lights)?
+            .set_light(id, plain_light(light))
     }
 
     fn remove_light(&mut self, id: usize) -> Result<(), Error> {

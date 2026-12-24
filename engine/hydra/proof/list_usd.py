@@ -361,8 +361,14 @@ class Reader:
             tint = self.converted(np.array([tint.Get(self.time)], "f4"), tint)[0] if tint else (0, 0, 0)
             beam = number(np.radians(cone)), number(softness), number(focus), numbers(tint)
 
+        picture = value("inputs:texture:file", None)
+        has_picture = bool(picture and picture.path)
+        # A dome can show a picture that is there and laid out like a map of the world. With another one it is dark.
+        is_known = value("inputs:texture:format", "automatic") in ("automatic", "latlong")
+        is_shown = is_dome and has_picture and bool(picture.resolvedPath) and is_known
+
         asks_for = {
-            "a picture": bool(getattr(value("inputs:texture:file", None), "path", "")),
+            "a picture": has_picture and not is_shown,
             "a light profile": bool(getattr(value("inputs:shaping:ies:file", None), "path", "")),
             "a cone": is_dome and beam is not None,
             "other reflections": value("inputs:diffuse", 1.0) != 1 or value("inputs:specular", 1.0) != 1,
@@ -376,6 +382,8 @@ class Reader:
         }
         for what in (what for what, asked in asks_for.items() if asked):
             self.missing(prim, group, what)
+        if is_dome and has_picture and not is_shown:
+            return None
 
         names = [name + group.inside(prim.GetPath()) for name in group.names]
         for name, place in zip(names, self.place(prim, group)):
@@ -384,7 +392,8 @@ class Reader:
                 pole = value("poleAxis", "scene") if kind == "DomeLight_1" else "Y"
                 if pole == "Z" or (pole == "scene" and UsdGeom.GetStageUpAxis(self.stage) == UsdGeom.Tokens.z):
                     turn = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]]) @ turn  # brings the picture's top, +Y, to +Z
-                self.line("dome", name, numbers(unit(turn[0])), numbers(unit(turn[1])), numbers(radiance), "true")
+                axes = numbers(unit(turn[0])), numbers(unit(turn[1]))
+                self.line("dome", name, *axes, numbers(radiance), "true", str(is_shown).lower())
                 continue
 
             form, *sizes = LIGHTS[kind]

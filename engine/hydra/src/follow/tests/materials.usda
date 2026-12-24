@@ -21,6 +21,11 @@ def RectLight "Lamp"
     uniform token[] xformOpOrder = ["xformOp:translate"]
 }
 
+def DomeLight "Sky"
+{
+    float inputs:intensity = 0.1
+}
+
 def Scope "Looks"
 {
     def Material "Paint"

@@ -2,8 +2,8 @@
 
 use std::hash::Hash;
 
-use glam::{DAffine3, Vec3};
-use n3_render::{Error, Light, SceneError};
+use glam::{DAffine3, Mat3, Vec3};
+use n3_render::{self as render, Error, SceneError};
 
 use crate::material::Look;
 use crate::pictures::Pixels;
@@ -35,11 +35,11 @@ pub trait Target {
     fn set_object(&mut self, id: Self::Object, object: Placed<Self>) -> Result<(), Error>;
     fn remove_object(&mut self, id: Self::Object) -> Result<(), Error>;
 
-    fn add_light(&mut self, light: Light) -> Result<Self::Light, Error>;
-    fn set_light(&mut self, id: Self::Light, light: Light) -> Result<(), Error>;
+    fn add_light(&mut self, light: Light<Self>) -> Result<Self::Light, Error>;
+    fn set_light(&mut self, id: Self::Light, light: Light<Self>) -> Result<(), Error>;
     fn remove_light(&mut self, id: Self::Light) -> Result<(), Error>;
 
-    /// What comes from everywhere: how much of it arrives, and how much the camera sees.
+    /// What comes evenly from everywhere: how much of it arrives, and how much the camera sees.
     fn set_sky(&mut self, light: Vec3, backdrop: Vec3) -> Result<(), Error>;
 }
 
@@ -60,6 +60,21 @@ pub struct Placed<T: Target + ?Sized> {
     pub shape: T::Shape,
     pub material: T::Material,
     pub to_world: DAffine3,
+}
+
+#[derive(Debug, Clone)]
+pub enum Light<T: Target + ?Sized> {
+    /// With a place or a direction.
+    Lamp(render::Light),
+    /// From everywhere, with a picture.
+    Sky {
+        picture: T::Picture,
+        /// Turns the picture, and may mirror it.
+        to_world: Mat3,
+        /// Multiplies the picture.
+        radiance: Vec3,
+        seen_by_camera: bool,
+    },
 }
 
 /// Takes apart what a target answers. The inner error says why it refuses this one thing.
@@ -89,7 +104,7 @@ pub struct Plain {
     pub shapes: Vec<Option<Shape>>,
     pub materials: Vec<Option<PlainMaterial>>,
     pub objects: Vec<Option<Placed<Plain>>>,
-    pub lights: Vec<Option<Light>>,
+    pub lights: Vec<Option<Light<Plain>>>,
 }
 
 /// A [`Material`] that is kept.
@@ -121,6 +136,13 @@ impl Plain {
     fn check(&mut self, object: &Placed<Self>) -> Result<(), Error> {
         at(&mut self.shapes, object.shape, "shape")?;
         at(&mut self.materials, object.material, "material")?;
+        Ok(())
+    }
+
+    fn check_light(&mut self, light: &Light<Self>) -> Result<(), Error> {
+        if let Light::Sky { picture, .. } = light {
+            at(&mut self.pictures, *picture, "texture")?;
+        }
         Ok(())
     }
 
@@ -168,7 +190,12 @@ impl Target for Plain {
             PlainMaterial::Look { pictures, .. } => pictures.contains(&id),
             PlainMaterial::Matte(_) => false,
         };
-        if self.materials.iter().flatten().any(uses) {
+        let shines = |light: &Light<Self>| match light {
+            Light::Sky { picture, .. } => *picture == id,
+            Light::Lamp(_) => false,
+        };
+        let mut lights = self.lights.iter().flatten();
+        if self.materials.iter().flatten().any(uses) || lights.any(shines) {
             return Err(SceneError::InUse("texture").into());
         }
         *at(&mut self.pictures, id, "texture")? = None;
@@ -223,11 +250,13 @@ impl Target for Plain {
         Ok(())
     }
 
-    fn add_light(&mut self, light: Light) -> Result<usize, Error> {
+    fn add_light(&mut self, light: Light<Self>) -> Result<usize, Error> {
+        self.check_light(&light)?;
         Ok(add(&mut self.lights, light))
     }
 
-    fn set_light(&mut self, id: usize, light: Light) -> Result<(), Error> {
+    fn set_light(&mut self, id: usize, light: Light<Self>) -> Result<(), Error> {
+        self.check_light(&light)?;
         *at(&mut self.lights, id, "light")? = Some(light);
         Ok(())
     }

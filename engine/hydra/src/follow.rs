@@ -111,8 +111,9 @@ impl<T: Target> Following<T> {
     /// anything. After an error the next call starts from the beginning.
     pub fn update(&mut self, target: &mut T) -> Result<bool, Error> {
         if self.starts_over {
-            self.shown.surfaces.clear(target)?;
+            // Skies use the pictures that are kept with the materials.
             self.shown.lamps.clear(target)?;
+            self.shown.surfaces.clear(target)?;
             let hydra = std::mem::replace(&mut self.hydra, UniquePtr::null());
             *self = Self::new(hydra, self.units.clone());
         }
@@ -584,7 +585,10 @@ impl<T: Target> Shown<T> {
         match role {
             Role::Surface => self.surfaces.refresh(visit, target)?,
             Role::Lamp(kind) => self.lamps.refresh(visit, kind, missing, target)?,
-            Role::Dome => self.lamps.refresh_dome(visit, missing),
+            Role::Dome => {
+                let pictures = &mut self.surfaces.materials.pictures;
+                self.lamps.refresh_dome(visit, pictures, missing, target)?;
+            }
             Role::Camera => self.cameras.refresh(visit, missing),
             Role::Nothing => {}
         }
@@ -600,12 +604,13 @@ impl<T: Target> Shown<T> {
         target: &mut T,
     ) -> Result<(), render::Error> {
         // Everything else is read again in no time.
-        let keeps = if role == Role::Surface {
+        let keeps = if matches!(role, Role::Surface | Role::Dome) {
             role
         } else {
             Role::Nothing
         };
         self.leave(path, keeps, target)?;
+        self.lamps.hide_dome(path, about, target)?;
         self.surfaces.hide_all(path, about, target)
     }
 
@@ -618,7 +623,8 @@ impl<T: Target> Shown<T> {
             self.lamps.remove(path, target)?;
         }
         if keeps != Role::Dome {
-            self.lamps.remove_dome(path);
+            let pictures = &mut self.surfaces.materials.pictures;
+            self.lamps.remove_dome(path, pictures, target)?;
         }
         if keeps != Role::Camera {
             self.cameras.remove(path);

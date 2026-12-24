@@ -11,6 +11,20 @@ use crate::stage::{Error, Stage};
 use crate::target::Plain;
 use crate::testing::Random;
 
+macro_rules! picture {
+    ($input:literal, $name:literal) => {
+        concat!(
+            "asset inputs:",
+            $input,
+            " = @",
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/usd/museum/materials/textures/textures/parts/textures/",
+            $name,
+            "@"
+        )
+    };
+}
+
 /// A topic, and what could be said about it.
 type Idea = (&'static str, &'static [&'static str]);
 
@@ -300,7 +314,33 @@ const LIGHT: &[Idea] = &[
         "focus",
         &["float inputs:shaping:focus = 2\ncolor3f inputs:shaping:focusTint = (1, 0, 0)"],
     ),
-    ("texture", &["asset inputs:texture:file = @sky.exr@"]),
+    (
+        "texture",
+        &[
+            "asset inputs:texture:file = @sky.exr@",
+            "asset inputs:texture:file = @@",
+            picture!("texture:file", "tiles.png"),
+            picture!("texture:file", "fmt_8bit.png"),
+            concat!(
+                picture!("texture:file", "tiles.png"),
+                " (\ncolorSpace = \"raw\"\n)"
+            ),
+        ],
+    ),
+    (
+        "layout",
+        &[
+            "token inputs:texture:format = \"mirroredBall\"",
+            "token inputs:texture:format = \"latlong\"",
+        ],
+    ),
+    (
+        "pole",
+        &[
+            "uniform token poleAxis = \"Y\"",
+            "uniform token poleAxis = \"Z\"",
+        ],
+    ),
     (
         "links",
         &[
@@ -476,28 +516,16 @@ const PLACES: &[Idea] = &[(
     ],
 )];
 
-macro_rules! picture {
-    ($name:literal) => {
-        concat!(
-            "asset inputs:file = @",
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/usd/museum/materials/textures/textures/parts/textures/",
-            $name,
-            "@"
-        )
-    };
-}
-
 const PICTURE: &[Idea] = &[
     (
         "file",
         &[
-            picture!("tiles.png"),
-            picture!("fmt_8bit.png"),
-            picture!("leaf_rgba.png"),
-            picture!("tile_normal.png"),
-            picture!("udim.<UDIM>.png"),
-            picture!("nowhere.png"),
+            picture!("file", "tiles.png"),
+            picture!("file", "fmt_8bit.png"),
+            picture!("file", "leaf_rgba.png"),
+            picture!("file", "tile_normal.png"),
+            picture!("file", "udim.<UDIM>.png"),
+            picture!("file", "nowhere.png"),
             "asset inputs:file = @@",
         ],
     ),
@@ -815,6 +843,9 @@ const LIGHTS: Start = Start {
         ("/Lamp/Light", LIGHT),
         ("/Lamp/Camera", CAMERA),
         ("/Points", INSTANCER),
+        ("/Points/Dome", LIGHT),
+        ("/OldDome", LIGHT),
+        ("/SceneDome", LIGHT),
     ],
 };
 
@@ -860,6 +891,7 @@ pub const ROOM: Start = Start {
 pub const LOOKS: Start = Start {
     open: || Stage::open(MATERIALS).unwrap(),
     more: &[
+        ("/Sky", LIGHT),
         ("/Looks/Paint", MATERIAL),
         ("/Looks/Paint/Surface", PREVIEW),
         ("/Looks/Cloth", MATERIAL),

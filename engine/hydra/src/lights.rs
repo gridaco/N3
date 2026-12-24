@@ -2,13 +2,13 @@
 
 use std::f64::consts::{PI, TAU};
 
-use glam::{DAffine3, DMat3, DVec3, Vec3};
+use glam::{DAffine3, DMat3, DVec3, Mat3, Vec3};
 use n3_render as render;
 use n3_render::LightForm;
 
 use crate::bridge;
 use crate::scene::DomeLight;
-use crate::units::{RIGHT_ANGLE, affine};
+use crate::units::{Frame, RIGHT_ANGLE, affine};
 
 const NO_SIZE: &str = "It has no size, so it gives no light.";
 const NOT_NUMBERS: &str = "Its brightness, size or beam is not a number.";
@@ -265,16 +265,26 @@ pub fn dome(
         to_world: to_world * affine(&light.dome_matrix)?,
         radiance,
         seen_by_camera: light.seen_by_camera,
+        picture: None,
     })
+}
+
+/// How the picture of a dome is turned and mirrored. Also says whether this is all that
+/// happens to it, because a sky that is stretched or skewed cannot be shown.
+pub fn turn_of_sky(to_world: DAffine3) -> (Mat3, bool) {
+    let frame = Frame::new(to_world);
+    let [x, y, z] = frame.stretch.abs().to_array();
+    let is_even = [y, z]
+        .iter()
+        .all(|size| (size - x).abs() <= RIGHT_ANGLE * x);
+    let mirror = DMat3::from_diagonal(DVec3::new(frame.stretch.x.signum(), 1.0, 1.0));
+    let turn = frame.to_world.matrix3 * mirror;
+    (turn.as_mat3(), is_even && !frame.skewed)
 }
 
 /// What a light has that is not handed over, whatever its kind.
 pub fn missing(light: &bridge::Light) -> Vec<&'static str> {
     [
-        (
-            !light.texture.is_empty(),
-            "It shines with a picture. It has one color instead.",
-        ),
         (
             !light.ies_profile.is_empty(),
             "It has a light profile, which is not used.",

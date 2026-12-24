@@ -34,7 +34,7 @@ pub struct Scene {
     pub(crate) names: Vec<(usize, Name)>,
     /// For each object, which copy it is of those with the same name.
     pub(crate) copies: Vec<u32>,
-    /// The pictures that materials use.
+    /// The pictures that materials and skies use.
     pub(crate) pictures: Vec<Pixels>,
 }
 
@@ -150,16 +150,25 @@ pub struct Light {
     pub light: render::Light,
 }
 
-/// Light that comes evenly from everywhere around the scene.
+/// Light that comes from everywhere around the scene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DomeLight {
     pub path: String,
-    /// Which way it is turned, which matters once it shows a picture. Its own space has
-    /// Y up. Its place and size mean nothing.
+    /// Which way its picture is turned. Its own space has Y up. Its place and size mean
+    /// nothing.
     pub to_world: DAffine3,
-    /// In nits.
+    /// In nits. It multiplies the picture.
     pub radiance: Vec3,
     pub seen_by_camera: bool,
+    /// The place of its picture in the list of all pictures. Without one, the same light
+    /// comes from all sides.
+    pub(crate) picture: Option<usize>,
+}
+
+impl DomeLight {
+    pub fn has_picture(&self) -> bool {
+        self.picture.is_some()
+    }
 }
 
 /// A camera that looks along -Z of its own space, with Y up.

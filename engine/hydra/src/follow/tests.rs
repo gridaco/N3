@@ -6,6 +6,7 @@ mod edits;
 mod live;
 mod materials;
 mod random;
+mod skies;
 
 use glam::{DAffine3, Vec3, dvec3};
 
@@ -31,6 +32,21 @@ fn scene_of_the_proof(name: &str) -> String {
 
 fn follow_text(name: &str, text: &str) -> Live {
     Live::new(open_text(name, text))
+}
+
+/// Where a picture is. What a test says has no place in the file system, so nothing can be
+/// relative to it.
+fn picture(name: &str) -> String {
+    let folder = "fixtures/usd/museum/materials/textures/textures/parts/textures";
+    repository(&format!("{folder}/{name}"))
+}
+
+/// Says something about one thing in the scene. What was said before does not count any more.
+fn say(live: &mut Live, path: &str, what: &str) {
+    let names = path.split('/').filter(|name| !name.is_empty()).rev();
+    let inside = |text: String, name| format!("over \"{name}\"\n{{\n{text}\n}}\n");
+    let text = names.fold(what.to_owned(), inside);
+    live.stage.overlay(&text);
 }
 
 /// Everything else stays at zero.

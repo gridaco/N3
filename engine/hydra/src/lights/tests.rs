@@ -386,6 +386,37 @@ fn numbers_of_a_beam_out_of_range_count_as_usd_says() {
 }
 
 #[test]
+fn a_sky_can_be_turned_and_mirrored() {
+    let turn = DQuat::from_euler(glam::EulerRot::XYZ, 0.3, -1.2, 2.0);
+    let turn = DMat3::from_quat(turn);
+    let close = |found: Mat3, expected: DMat3| found.as_dmat3().abs_diff_eq(expected, 1e-6);
+    let place = |matrix| DAffine3::from_mat3_translation(matrix, dvec3(7.0, 8.0, 9.0));
+    for mirror in [
+        DVec3::ONE,
+        dvec3(-1.0, 1.0, 1.0),
+        dvec3(1.0, -1.0, 1.0),
+        dvec3(1.0, 1.0, -1.0),
+        dvec3(-1.0, -1.0, -1.0),
+    ] {
+        let matrix = turn * DMat3::from_diagonal(mirror);
+        // How large it is does not matter.
+        let (found, is_all) = turn_of_sky(place(matrix * 0.01));
+        assert!(close(found, matrix) && is_all, "{mirror}: {found}");
+    }
+    let stretched = turn * DMat3::from_diagonal(dvec3(1.0, 2.0, 1.0));
+    let (found, is_all) = turn_of_sky(place(stretched));
+    assert!(close(found, turn) && !is_all, "{found}");
+    // What is left of a skewed one still has right angles.
+    let skew = DMat3::from_cols(DVec3::X, dvec3(0.5, 1.0, 0.0), DVec3::Z);
+    let (found, is_all) = turn_of_sky(place(skew));
+    let square = found.transpose() * found;
+    assert!(
+        square.abs_diff_eq(Mat3::IDENTITY, 1e-6) && !is_all,
+        "{found}"
+    );
+}
+
+#[test]
 fn a_dome_has_no_size() {
     let light = bridge::Light {
         color: [1.0; 3],

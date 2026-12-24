@@ -264,8 +264,15 @@ mod ffi {
         seen_by_camera: bool,
         /// For a dome, turned before its own matrix.
         dome_matrix: [f64; 16],
+        /// The picture that it shines with: where it was found, or what the scene says about it
+        /// when it was not found. Empty without one.
+        picture: String,
+        picture_is_found: bool,
+        /// Like [`Values::color_space`].
+        picture_space: String,
+        /// USD's word for how the picture of a dome is laid out.
+        picture_format: String,
         /// The rest is only read to say what is not shown.
-        texture: String,
         ies_profile: String,
         diffuse: f32,
         specular: f32,

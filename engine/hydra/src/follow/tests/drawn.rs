@@ -29,8 +29,9 @@ impl Drawn {
         self.follower.update(&mut self.scene).unwrap()
     }
 
-    /// The renderer has everything that plain data has, and calls it the same.
-    fn check(&mut self) {
+    /// The renderer has everything that plain data has, and calls it the same. Says how many
+    /// lights there are.
+    fn check(&mut self) -> usize {
         let read: Scene = self.follower.stage().read().unwrap();
         for (index, object) in read.objects.iter().enumerate() {
             let path = read.object_path(index);
@@ -76,6 +77,8 @@ impl Drawn {
             "{missing:#?}\n{:#?}",
             read.missing
         );
+        let skies = read.dome_lights.iter().filter(|dome| dome.has_picture());
+        read.lights.len() + skies.count()
     }
 
     /// What a camera sees, with names in place of the renderer's ids.
@@ -117,7 +120,7 @@ fn draw_a_row(renderer: &mut Renderer, start: &Start, seed: u64, steps: usize) {
     for step in 1..=steps {
         changes.make(drawn.follower.stage());
         drawn.update();
-        drawn.check();
+        let lights = drawn.check();
         if let (Some(camera), 0) = (camera, step % 10) {
             let mut anew = Drawn::new(renderer, drawn.follower.stage().again());
             let (hits, colors) = drawn.draw(renderer, camera);
@@ -133,7 +136,7 @@ fn draw_a_row(renderer: &mut Renderer, start: &Start, seed: u64, steps: usize) {
             // is another one, and so is the noise. And where two faces are in the same place,
             // it matters which one comes first.
             let faces_meet = changes.text.contains("[0, 1, 2, 2, 1, 0]");
-            if drawn.follower.lights("/").len() < 2 && !faces_meet {
+            if lights < 2 && !faces_meet {
                 assert!(colors == expected_colors, "step {step}: {}", changes.text);
             }
         }

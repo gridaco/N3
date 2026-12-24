@@ -6,28 +6,13 @@ use glam::{Vec3, Vec4, vec4};
 use n3_render::wgpu::TextureFormat;
 
 use super::live::Live;
-use super::{MATERIALS, follow_text, only, repository};
+use super::{MATERIALS, follow_text, only, picture, say};
 use crate::material::Act;
 use crate::scene::{NamedValues, Scene, Shape, Values};
 use crate::stage::Stage;
 
 fn live() -> Live {
     Live::new(Stage::open(MATERIALS).unwrap())
-}
-
-/// Where a picture is. What a test says has no place in the file system, so nothing can be
-/// relative to it.
-fn picture(name: &str) -> String {
-    let folder = "fixtures/usd/museum/materials/textures/textures/parts/textures";
-    repository(&format!("{folder}/{name}"))
-}
-
-/// Says something about one thing in the scene. What was said before does not count any more.
-fn say(live: &mut Live, path: &str, what: &str) {
-    let names = path.split('/').filter(|name| !name.is_empty()).rev();
-    let inside = |text: String, name| format!("over \"{name}\"\n{{\n{text}\n}}\n");
-    let text = names.fold(what.to_owned(), inside);
-    live.stage.overlay(&text);
 }
 
 /// Everything that is at a path: the names of the materials and the shapes' values.

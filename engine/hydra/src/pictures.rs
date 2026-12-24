@@ -1,4 +1,4 @@
-//! The pictures of materials, from their files to the target.
+//! The pictures of materials and skies, from their files to the target.
 
 mod file;
 mod pixels;
@@ -22,7 +22,7 @@ use crate::target::{Target, if_there, refused};
 /// renderer does not ask for one that takes more.
 const MOST_PIXELS: u32 = 8192;
 
-/// Every picture is in the target once, however many materials use it.
+/// Every picture is in the target once, however many materials and skies use it.
 pub struct Pictures<T: Target> {
     /// The same picture can be here several times, because what its numbers mean can be
     /// said in several ways.
@@ -30,19 +30,27 @@ pub struct Pictures<T: Target> {
     all: HashMap<usize, Entry<T>>,
     /// How many there have been.
     count: usize,
-    /// No material uses these any more, but they may still be in the target.
+    /// Nothing uses these any more, but they may still be in the target.
     retired: Vec<T::Picture>,
 }
 
-/// A file, and what the numbers in it mean.
-type Key = (Arc<str>, Colors);
+/// A file, and how it is read.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key {
+    path: Arc<str>,
+    /// What the numbers in it mean.
+    colors: Colors,
+    /// Gray becomes a color. The network of a material can do that by itself, and gray takes a
+    /// quarter of the room, but a sky shows three numbers of each pixel.
+    in_color: bool,
+}
 
 struct Entry<T: Target> {
     id: T::Picture,
     about: Picture,
     /// What is not shown of it.
     missing: Vec<String>,
-    /// Materials.
+    /// Materials and skies.
     users: usize,
 }
 
@@ -58,19 +66,23 @@ impl<T: Target> Default for Pictures<T> {
 }
 
 impl<T: Target> Pictures<T> {
-    /// The names in the target of the pictures that a material uses.
-    pub fn ids(&self, used: &[usize]) -> Vec<T::Picture> {
-        used.iter().map(|picture| self.all[picture].id).collect()
+    /// Its name in the target.
+    pub fn id(&self, picture: usize) -> T::Picture {
+        self.all[&picture].id
     }
 
-    /// One more material uses these.
+    pub fn ids(&self, used: &[usize]) -> Vec<T::Picture> {
+        used.iter().map(|&picture| self.id(picture)).collect()
+    }
+
+    /// One more material or sky uses these.
     pub fn take(&mut self, used: &[usize]) {
         for picture in used {
             self.entry(*picture).users += 1;
         }
     }
 
-    /// One less material uses these.
+    /// One less uses these.
     pub fn release(&mut self, used: &[usize]) {
         for picture in used {
             self.entry(*picture).users -= 1;
@@ -80,10 +92,10 @@ impl<T: Target> Pictures<T> {
     fn entry(&mut self, picture: usize) -> &mut Entry<T> {
         self.all
             .get_mut(&picture)
-            .expect("pictures stay as long as a material uses them")
+            .expect("pictures stay as long as something uses them")
     }
 
-    /// Takes away what no material uses any more.
+    /// Takes away what nothing uses any more.
     pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
         let unused = self.all.extract_if(|_, entry| entry.users == 0);
         self.retired.extend(unused.map(|(_, entry)| entry.id));
@@ -104,7 +116,7 @@ impl<T: Target> Pictures<T> {
     }
 }
 
-/// Finds the pictures of one material.
+/// Finds the pictures of one material or sky.
 pub struct Finder<'a, T: Target> {
     pictures: &'a mut Pictures<T>,
     target: &'a mut T,
@@ -127,17 +139,53 @@ impl<'a, T: Target> Finder<'a, T> {
         }
     }
 
-    fn load(&mut self, key: Key) -> Result<usize, String> {
-        let (path, colors) = &key;
-        let read = if path.contains("<UDIM>") {
-            read_tiles
-        } else {
-            read_one
+    /// A picture that has a color in each pixel.
+    pub fn find_in_color(&mut self, file: &File, colors: Colors) -> Result<Picture, String> {
+        self.find_as(file, colors, true)
+    }
+
+    fn find_as(&mut self, file: &File, colors: Colors, in_color: bool) -> Result<Picture, String> {
+        if !file.is_found {
+            return Err(format!("Its picture {} was not found.", file.path));
+        }
+        let key = Key {
+            path: file.path.clone(),
+            colors,
+            in_color,
         };
-        let read = read(path, colors);
+        let known = self.pictures.known.get(&key).copied();
+        let picture = match known {
+            Some(known) => known,
+            None => self.load(key)?,
+        };
+        let place = self.used.iter().position(|&used| used == picture);
+        let place = place.unwrap_or_else(|| {
+            self.used.push(picture);
+            self.missing
+                .extend(self.pictures.all[&picture].missing.iter().cloned());
+            self.used.len() - 1
+        });
+        let about = self.pictures.all[&picture].about;
+        Ok(Picture {
+            number: place as u32,
+            ..about
+        })
+    }
+
+    fn load(&mut self, key: Key) -> Result<usize, String> {
+        let path = &key.path;
+        let read = if path.contains("<UDIM>") {
+            read_tiles(path, &key.colors)
+        } else {
+            read_one(&key)
+        };
         let read = read.map_err(|why| format!("Its picture {path} cannot be read: {why}."))?;
-        // Somebody else may have said what it means in another way.
-        let same = (path.clone(), read.colors.clone());
+        // Somebody else may have asked for it in another way.
+        let same = Key {
+            path: path.clone(),
+            colors: read.colors.clone(),
+            in_color: read.was_gray,
+        };
         if let Some(&known) = self.pictures.known.get(&same) {
             self.pictures.known.insert(key, known);
             return Ok(known);
@@ -166,27 +214,7 @@ impl<'a, T: Target> Finder<'a, T> {
 
 impl<T: Target> crate::material::Pictures for Finder<'_, T> {
     fn find(&mut self, file: &File, colors: Colors) -> Result<Picture, String> {
-        if !file.is_found {
-            return Err(format!("Its picture {} was not found.", file.path));
-        }
-        let key = (file.path.clone(), colors);
-        let known = self.pictures.known.get(&key).copied();
-        let picture = match known {
-            Some(known) => known,
-            None => self.load(key)?,
-        };
-        let place = self.used.iter().position(|&used| used == picture);
-        let place = place.unwrap_or_else(|| {
-            self.used.push(picture);
-            self.missing
-                .extend(self.pictures.all[&picture].missing.iter().cloned());
-            self.used.len() - 1
-        });
-        let about = self.pictures.all[&picture].about;
-        Ok(Picture {
-            number: place as u32,
-            ..about
-        })
+        self.find_as(file, colors, false)
     }
 }
 
@@ -196,6 +224,8 @@ struct Read {
     about: Picture,
     /// What its numbers mean, after a look into the file.
     colors: Colors,
+    /// It has colors only because somebody asked for them.
+    was_gray: bool,
     missing: Vec<String>,
 }
 
@@ -231,12 +261,18 @@ fn meaning(colors: &Colors) -> Meaning<'_> {
     }
 }
 
-fn read_one(path: &str, colors: &Colors) -> Result<Read, String> {
-    let raw = open(path)?;
-    let colors = known_colors(colors, &raw);
+fn read_one(key: &Key) -> Result<Read, String> {
+    let path = &key.path;
+    let mut raw = open(path)?;
+    let colors = known_colors(&key.colors, &raw);
+    let was_gray = key.in_color && raw.channels < 3;
+    if was_gray {
+        raw = raw.in_color();
+    }
     let size = raw.size;
     let raw = raw.resized(fitting(size), meaning(&colors));
     let mut read = finish(path, raw, colors);
+    read.was_gray = was_gray;
     if read.about.size != size {
         read.missing.push(format!(
             "Its picture {path} is {} x {} pixels large. The graphics card gets it with {} x {}.",
@@ -312,6 +348,7 @@ fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
             .map(|what| format!("Its picture {path}: {what}"))
             .collect(),
         colors,
+        was_gray: false,
     }
 }
 

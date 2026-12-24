@@ -422,9 +422,6 @@ Light Hydra::light(rust::Str path) const {
             return std::array{value[0], value[1], value[2]};
         };
         const auto count = [&](const TfToken &name) { return Named(light, name, SdfPathVector()).size(); };
-        const auto file = [&](const TfToken &name) {
-            return Text(Named(light, name, SdfAssetPath()).GetAssetPath());
-        };
         Light out{};
         out.color = color(HdLightTokens->color, 1.0f);
         out.color_space = ColorSpaceOfLight(data, HdLightTokens->color);
@@ -447,8 +444,12 @@ Light Hydra::light(rust::Str path) const {
         // Not a USD setting. Programs that host Hydra switch it, usdview for example.
         out.seen_by_camera = Named(light, TfToken("cameraVisibility"), true);
         out.dome_matrix = Rows(Named(light, HdLightTokens->domeOffset, GfMatrix4d(1.0)));
-        out.texture = file(HdLightTokens->textureFile);
-        out.ies_profile = file(HdLightTokens->shapingIesFile);
+        const auto picture = Named(light, HdLightTokens->textureFile, SdfAssetPath());
+        out.picture_is_found = !picture.GetResolvedPath().empty();
+        out.picture = Text(out.picture_is_found ? picture.GetResolvedPath() : picture.GetAssetPath());
+        out.picture_space = ColorSpaceOfLight(data, HdLightTokens->textureFile);
+        out.picture_format = Text(Named(light, HdLightTokens->textureFormat, TfToken()).GetString());
+        out.ies_profile = Text(Named(light, HdLightTokens->shapingIesFile, SdfAssetPath()).GetAssetPath());
         out.diffuse = number(HdLightTokens->diffuse, 1.0f);
         out.specular = number(HdLightTokens->specular, 1.0f);
         out.casts_shadows = Named(light, HdLightTokens->shadowEnable, true);
