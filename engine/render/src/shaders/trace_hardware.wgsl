@@ -1,7 +1,7 @@
 // Ray search by the graphics card's own hardware.
 // Needs `enable wgpu_ray_query;` at the top of the module.
 
-@group(0) @binding(0) var placed_objects: acceleration_structure;
+@group(2) @binding(0) var placed_objects: acceleration_structure;
 
 fn search_scene(ray: Ray, any: bool) -> Hit {
     let flags = RAY_FLAG_FORCE_OPAQUE | select(0u, RAY_FLAG_TERMINATE_ON_FIRST_HIT, any);

@@ -22,12 +22,12 @@ const FLOOR: [Vec3; 4] = [
     vec3(-2.0, 0.0, 2.0),
 ];
 
-fn tent(colors: Option<Values>) -> Shape {
+fn tent<'a>(named: &'a [(&'a str, NamedValues<'a>)]) -> Shape<'a> {
     Shape {
         points: &POINTS,
         triangles: &TENT,
         normals: None,
-        colors,
+        named,
     }
 }
 
@@ -36,7 +36,7 @@ fn floor() -> Shape<'static> {
         points: &FLOOR,
         triangles: &[[0, 2, 1], [0, 3, 2]],
         normals: Some(Values::Everywhere(Vec3::Y)),
-        colors: None,
+        named: &[],
     }
 }
 
@@ -50,12 +50,6 @@ fn lamp(at: DVec3, radiance: Vec3) -> Light {
         radiance,
         beam: None,
         seen_by_camera: true,
-    }
-}
-
-fn color(value: Vec3) -> Material {
-    Material {
-        base_color: BaseColor::Value(value),
     }
 }
 
@@ -88,9 +82,11 @@ fn only_the_result_of_changes_counts() {
 
         // Every kind of change, with a picture after each so that the card has the old state.
         let mut scene = renderer.new_scene().unwrap();
-        let gray = scene.add_material(color(Vec3::splat(0.5))).unwrap();
-        let wrong = scene.add_material(color(Vec3::X)).unwrap();
-        let ground = scene.add_shape(&tent(None)).unwrap();
+        let gray = scene
+            .add_material(Material::matte(Vec3::splat(0.5)))
+            .unwrap();
+        let wrong = scene.add_material(Material::matte(Vec3::X)).unwrap();
+        let ground = scene.add_shape(&tent(&[])).unwrap();
         let object = |shape, material, to_world| Object {
             shape,
             material,
@@ -108,17 +104,15 @@ fn only_the_result_of_changes_counts() {
         scene.remove_shape(unwanted).unwrap();
         scene.remove_light(first.unwrap()).unwrap();
         draw(&mut renderer, &mut scene);
-        let colors = Some(Values::Triangles(&striped));
-        let tent_shape = scene.add_shape(&tent(colors)).unwrap();
+        let colors = [("color", NamedValues::Three(Values::Triangles(&striped)))];
+        let tent_shape = scene.add_shape(&tent(&colors)).unwrap();
         let moving = scene.add_object(object(tent_shape, wrong, place(-1.0)));
         let moving = moving.unwrap();
         draw(&mut renderer, &mut scene);
         scene.set_shape(ground, &floor()).unwrap();
         draw(&mut renderer, &mut scene);
-        let own_color = Material {
-            base_color: BaseColor::Shape,
-        };
-        scene.set_material(wrong, own_color).unwrap();
+        let own_color = Material::of_shape("color");
+        scene.set_material(wrong, own_color.clone()).unwrap();
         draw(&mut renderer, &mut scene);
         let moved = Object {
             to_world: place(0.5),
@@ -128,13 +122,15 @@ fn only_the_result_of_changes_counts() {
         draw(&mut renderer, &mut scene);
         let light = lamp(dvec3(0.0, 2.5, 0.5), Vec3::splat(20.0));
         scene.set_light(second.unwrap(), light).unwrap();
-        let (colors, hits) = draw(&mut renderer, &mut scene);
+        let (seen, hits) = draw(&mut renderer, &mut scene);
 
         let mut direct = renderer.new_scene().unwrap();
-        let gray = direct.add_material(color(Vec3::splat(0.5))).unwrap();
+        let gray = direct
+            .add_material(Material::matte(Vec3::splat(0.5)))
+            .unwrap();
         let own_color = direct.add_material(own_color).unwrap();
         let ground = direct.add_shape(&floor()).unwrap();
-        let tent_shape = direct.add_shape(&tent(Some(Values::Triangles(&striped))));
+        let tent_shape = direct.add_shape(&tent(&colors));
         direct
             .add_object(object(ground, gray, DAffine3::IDENTITY))
             .unwrap();
@@ -145,7 +141,7 @@ fn only_the_result_of_changes_counts() {
         direct.add_light(light).unwrap();
         let (expected, expected_hits) = draw(&mut renderer, &mut direct);
 
-        assert_eq!(colors, expected, "{search:?}");
+        assert_eq!(seen, expected, "{search:?}");
         for (hit, expected) in hits.iter().zip(&expected_hits) {
             assert_eq!(hit.depth, expected.depth);
             // Each scene has its own names for the same things.
@@ -166,9 +162,9 @@ fn what_is_in_use_stays() {
     let gpu = test_gpu();
     let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
     let mut scene = renderer.new_scene().unwrap();
-    let material = scene.add_material(color(Vec3::ONE)).unwrap();
-    let other = scene.add_material(color(Vec3::X)).unwrap();
-    let shape = scene.add_shape(&tent(None)).unwrap();
+    let material = scene.add_material(Material::matte(Vec3::ONE)).unwrap();
+    let other = scene.add_material(Material::matte(Vec3::X)).unwrap();
+    let shape = scene.add_shape(&tent(&[])).unwrap();
     let mut object = Object {
         shape,
         material,
@@ -204,10 +200,12 @@ fn only_what_can_be_seen_is_a_change() {
     let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
     let mut scene = renderer.new_scene().unwrap();
     let before = scene.version();
-    let shape = scene.add_shape(&tent(None)).unwrap();
-    let material = scene.add_material(color(Vec3::ONE)).unwrap();
+    let shape = scene.add_shape(&tent(&[])).unwrap();
+    let material = scene.add_material(Material::matte(Vec3::ONE)).unwrap();
     scene.set_shape(shape, &floor()).unwrap();
-    scene.set_material(material, color(Vec3::X)).unwrap();
+    scene
+        .set_material(material, Material::matte(Vec3::X))
+        .unwrap();
     scene.set_sky(Sky::default()).unwrap();
     assert_eq!(scene.version(), before);
 
@@ -221,18 +219,22 @@ fn only_what_can_be_seen_is_a_change() {
     let light_id = scene.add_light(light).unwrap();
     let before = scene.version();
     scene.set_object(id, object).unwrap();
-    scene.set_material(material, color(Vec3::X)).unwrap();
+    scene
+        .set_material(material, Material::matte(Vec3::X))
+        .unwrap();
     scene.set_light(light_id, light).unwrap();
     assert_eq!(scene.version(), before);
 
     let changes: [fn(&mut Scene, ObjectId, LightId); 5] = [
         |scene, id, _| {
             let shape = scene.object(id).unwrap().shape;
-            scene.set_shape(shape, &tent(None)).unwrap();
+            scene.set_shape(shape, &tent(&[])).unwrap();
         },
         |scene, id, _| {
             let material = scene.object(id).unwrap().material;
-            scene.set_material(material, color(Vec3::Y)).unwrap();
+            scene
+                .set_material(material, Material::matte(Vec3::Y))
+                .unwrap();
         },
         |scene, _, light| scene.remove_light(light).unwrap(),
         |scene, id, _| scene.remove_object(id).unwrap(),

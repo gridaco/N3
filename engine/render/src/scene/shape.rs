@@ -1,4 +1,7 @@
-use glam::Vec3;
+use std::borrow::Cow;
+
+use bytemuck::NoUninit;
+use glam::{Vec2, Vec3, Vec4};
 
 use crate::SceneError;
 use crate::range::all_fit;
@@ -11,29 +14,91 @@ pub struct Shape<'a> {
     pub triangles: &'a [[u32; 3]],
     /// Normals that make flat triangles look like a smooth surface. They need not have
     /// length one.
-    pub normals: Option<Values<'a>>,
-    /// The shape's own color, for materials that ask for it.
-    pub colors: Option<Values<'a>>,
+    pub normals: Option<Values<'a, Vec3>>,
+    /// Whatever else materials ask for by its name: colors, places on textures, tangents.
+    pub named: &'a [(&'a str, NamedValues<'a>)],
 }
 
 /// Values on a shape, and how they are spread over it.
 #[derive(Debug, Clone, Copy)]
-pub enum Values<'a> {
+pub enum Values<'a, T> {
     /// The same everywhere.
-    Everywhere(Vec3),
+    Everywhere(T),
     /// One for each triangle.
-    Triangles(&'a [Vec3]),
+    Triangles(&'a [T]),
     /// One for each point, blended in between.
-    Points(&'a [Vec3]),
+    Points(&'a [T]),
     /// Three for each triangle, blended in between.
-    Corners(&'a [Vec3]),
+    Corners(&'a [T]),
 }
 
-impl<'a> Values<'a> {
-    pub(super) fn as_slice(&'a self) -> &'a [Vec3] {
+impl<'a, T> Values<'a, T> {
+    pub(super) fn as_slice(&'a self) -> &'a [T] {
         match self {
             Self::Everywhere(value) => std::slice::from_ref(value),
             Self::Triangles(values) | Self::Points(values) | Self::Corners(values) => values,
+        }
+    }
+
+    /// The value at a corner of a triangle.
+    pub(super) fn at(&self, triangle: usize, corner: usize, triangles: &[[u32; 3]]) -> T
+    where
+        T: Copy,
+    {
+        match self {
+            Self::Everywhere(value) => *value,
+            Self::Triangles(values) => values[triangle],
+            Self::Points(values) => values[triangles[triangle][corner] as usize],
+            Self::Corners(values) => values[3 * triangle + corner],
+        }
+    }
+
+    /// How `scene.wgsl` calls the spread.
+    pub(super) fn spread(&self) -> u32 {
+        match self {
+            Self::Everywhere(_) => 1,
+            Self::Triangles(_) => 2,
+            Self::Points(_) => 3,
+            Self::Corners(_) => 4,
+        }
+    }
+}
+
+/// Values that materials ask for by name, with one to four numbers each.
+#[derive(Debug, Clone, Copy)]
+pub enum NamedValues<'a> {
+    One(Values<'a, f32>),
+    Two(Values<'a, Vec2>),
+    Three(Values<'a, Vec3>),
+    Four(Values<'a, Vec4>),
+}
+
+impl NamedValues<'_> {
+    pub(super) fn numbers(&self) -> &[f32] {
+        match self {
+            Self::One(values) => values.as_slice(),
+            Self::Two(values) => bytemuck::cast_slice(values.as_slice()),
+            Self::Three(values) => bytemuck::cast_slice(values.as_slice()),
+            Self::Four(values) => bytemuck::cast_slice(values.as_slice()),
+        }
+    }
+
+    /// How many numbers make one value.
+    pub(super) fn width(&self) -> usize {
+        match self {
+            Self::One(_) => 1,
+            Self::Two(_) => 2,
+            Self::Three(_) => 3,
+            Self::Four(_) => 4,
+        }
+    }
+
+    pub(super) fn spread(&self) -> u32 {
+        match self {
+            Self::One(values) => values.spread(),
+            Self::Two(values) => values.spread(),
+            Self::Three(values) => values.spread(),
+            Self::Four(values) => values.spread(),
         }
     }
 }
@@ -50,35 +115,52 @@ impl Shape<'_> {
         if let Some(triangle) = self.triangles.iter().position(names_a_missing_point) {
             return Err(SceneError::NoSuchPoint { triangle });
         }
-        check_numbers("the points", self.points)?;
-        for (what, values) in [("normals", self.normals), ("colors", self.colors)] {
-            let Some(values) = values else { continue };
-            let expected = match values {
-                Values::Everywhere(_) => 1,
-                Values::Triangles(_) => self.triangles.len(),
-                Values::Points(_) => points,
-                Values::Corners(_) => 3 * self.triangles.len(),
-            };
-            let found = values.as_slice().len();
-            if found != expected {
-                return Err(SceneError::WrongCount {
-                    what,
-                    expected,
-                    found,
-                });
-            }
-            check_numbers(what, values.as_slice())?;
+        check_numbers("the points", bytemuck::cast_slice(self.points))?;
+        if let Some(normals) = &self.normals {
+            self.check_values("normals", normals)?;
+        }
+        for (name, values) in self.named {
+            let found = values.numbers().len() / values.width();
+            self.check_count(name, values.spread(), found)?;
+            check_numbers(name, values.numbers())?;
         }
         Ok(())
     }
+
+    pub(super) fn check_values<T: NoUninit>(
+        &self,
+        what: &str,
+        values: &Values<T>,
+    ) -> Result<(), SceneError> {
+        let found = values.as_slice();
+        self.check_count(what, values.spread(), found.len())?;
+        check_numbers(what, bytemuck::cast_slice(found))
+    }
+
+    fn check_count(&self, what: &str, spread: u32, found: usize) -> Result<(), SceneError> {
+        let expected = match spread {
+            1 => 1,
+            2 => self.triangles.len(),
+            3 => self.points.len(),
+            _ => 3 * self.triangles.len(),
+        };
+        if found == expected {
+            return Ok(());
+        }
+        Err(SceneError::WrongCount {
+            what: Cow::Owned(what.into()),
+            expected,
+            found,
+        })
+    }
 }
 
-fn check_numbers(what: &'static str, values: &[Vec3]) -> Result<(), SceneError> {
-    if all_fit(values.iter().flat_map(|value| value.as_dvec3().to_array())) {
-        Ok(())
-    } else {
-        Err(SceneError::NotFinite { what })
+fn check_numbers(what: &str, numbers: &[f32]) -> Result<(), SceneError> {
+    if all_fit(numbers.iter().map(|&number| number.into())) {
+        return Ok(());
     }
+    let what = Cow::Owned(what.into());
+    Err(SceneError::NotFinite { what })
 }
 
 #[cfg(test)]
@@ -92,7 +174,7 @@ mod tests {
             points: &POINTS,
             triangles: &[[0, 1, 2]],
             normals: None,
-            colors: None,
+            named: &[],
         }
     }
 
@@ -111,7 +193,7 @@ mod tests {
         shape = triangle();
         shape.normals = Some(Values::Corners(&[Vec3::Z; 4]));
         let wrong = SceneError::WrongCount {
-            what: "normals",
+            what: "normals".into(),
             expected: 3,
             found: 4,
         };
@@ -121,12 +203,25 @@ mod tests {
             let points = [Vec3::ZERO, Vec3::X, wrong * Vec3::Y];
             shape = triangle();
             shape.points = &points;
-            let what = "the points";
+            let what = "the points".into();
             assert_eq!(shape.check(), Err(SceneError::NotFinite { what }));
 
+            let place = NamedValues::Two(Values::Everywhere(Vec2::new(0.0, wrong)));
+            let named = [("place", place)];
             shape = triangle();
-            shape.colors = Some(Values::Everywhere(Vec3::splat(wrong)));
-            assert_eq!(shape.check(), Err(SceneError::NotFinite { what: "colors" }));
+            shape.named = &named;
+            let what = "place".into();
+            assert_eq!(shape.check(), Err(SceneError::NotFinite { what }));
         }
+
+        let named = [("place", NamedValues::Two(Values::Points(&[Vec2::ONE; 2])))];
+        shape = triangle();
+        shape.named = &named;
+        let wrong = SceneError::WrongCount {
+            what: "place".into(),
+            expected: 3,
+            found: 2,
+        };
+        assert_eq!(shape.check(), Err(wrong));
     }
 }

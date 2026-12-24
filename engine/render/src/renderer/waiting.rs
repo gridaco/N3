@@ -1,0 +1,108 @@
+use crate::gpu::{Gpu, storage_entries, uniform_entry};
+use crate::scene::Kind;
+
+/// What the steps of a slice leave for each other. All pictures take turns with it.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    pub paths: wgpu::Buffer,
+    pub hits: wgpu::Buffer,
+    pub shadow_rays: wgpu::Buffer,
+    /// Which paths take part in this round and in the next.
+    pub round: wgpu::Buffer,
+    /// How many workgroups that takes: `Workgroups` in `count.wgsl`.
+    pub workgroups: wgpu::Buffer,
+    /// Lets the steps that count write `workgroups`. The other steps must not hold a buffer
+    /// that says how often they run.
+    pub count: wgpu::BindGroup,
+}
+
+/// The sizes of `Path`, `Hit`, `ShadowRay` and the start of `Waiting` in the shaders.
+const PATH: u64 = 64;
+const HIT: u64 = 24;
+const SHADOW_RAY: u64 = 48;
+const ROUND: u64 = 20 + 4 * KINDS;
+
+const KINDS: u64 = Kind::ALL.len() as u64;
+
+/// Three numbers of workgroups, as the card wants them.
+const THREE: u64 = 12;
+
+impl Waiting {
+    pub fn new(gpu: &Gpu, count_layout: &wgpu::BindGroupLayout, paths: u32) -> Self {
+        let buffer = |label, size, usage| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | usage,
+                mapped_at_creation: false,
+            })
+        };
+        let paths = u64::from(paths);
+        let none = wgpu::BufferUsages::empty();
+        let size = (2 + KINDS) * THREE;
+        let workgroups = buffer("workgroups", size, wgpu::BufferUsages::INDIRECT);
+        Self {
+            paths: buffer("waiting paths", PATH * paths, none),
+            hits: buffer("waiting hits", HIT * paths, none),
+            shadow_rays: buffer("waiting shadow rays", SHADOW_RAY * paths, none),
+            // Lists that name paths: for this round, for the next, and for each kind.
+            round: buffer("round", ROUND + (2 + KINDS) * 4 * paths, none),
+            count: gpu.bind_group("count", count_layout, &[&workgroups]),
+            workgroups,
+        }
+    }
+
+    /// For how many paths there is room.
+    pub fn room(&self) -> u32 {
+        (self.paths.size() / PATH) as u32
+    }
+}
+
+/// What a step works on.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Visits {
+    Once,
+    /// Every path of the slice.
+    Slice,
+    /// The paths that go on.
+    Paths,
+    /// The shadow rays of this round.
+    ShadowRays,
+    /// The paths of this round that have met a kind of material.
+    Kind(Kind),
+}
+
+impl Visits {
+    /// Starts the step that `pass` has been told about.
+    pub fn dispatch(self, pass: &mut wgpu::ComputePass, waiting: &Waiting, slice: u32) {
+        let place = match self {
+            Self::Once => return pass.dispatch_workgroups(1, 1, 1),
+            Self::Slice => return pass.dispatch_workgroups(slice.div_ceil(64), 1, 1),
+            Self::Paths => 0,
+            Self::ShadowRays => 1,
+            Self::Kind(kind) => 2 + kind as u64,
+        };
+        pass.dispatch_workgroups_indirect(&waiting.workgroups, place * THREE);
+    }
+}
+
+/// Matches bind group 2 in `count.wgsl`.
+pub(super) fn count_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("count"),
+            entries: &storage_entries(0..1, false),
+        })
+}
+
+/// Matches bind group 0 in `paths.wgsl`.
+pub(super) fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    let mut entries = vec![uniform_entry(0), uniform_entry(1)];
+    entries.extend(storage_entries(2..3, true));
+    entries.extend(storage_entries(3..10, false));
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("paths"),
+            entries: &entries,
+        })
+}

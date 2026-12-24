@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 /// Why the renderer could not do what was asked.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -33,12 +35,12 @@ pub enum SceneError {
     NoSuchPoint { triangle: usize },
     #[error("the shape has {expected} places for {what}, but {found} were given")]
     WrongCount {
-        what: &'static str,
+        what: Cow<'static, str>,
         expected: usize,
         found: usize,
     },
     #[error("{what} contain a number that is not finite or too large")]
-    NotFinite { what: &'static str },
+    NotFinite { what: Cow<'static, str> },
     #[error(
         "the transform squeezes the object flat, or has a number that is not finite or too large"
     )]
@@ -50,8 +52,18 @@ pub enum SceneError {
         what: &'static str,
         allowed: &'static str,
     },
+    #[error("a step of the network uses one that comes later, or one that is not there")]
+    NoSuchStep,
+    #[error("the network has too many steps, or needs too many results at a time")]
+    NetworkTooLarge,
+    #[error("shaders cannot read textures of the format {0:?} as fractions")]
+    Format(wgpu::TextureFormat),
+    #[error("a texture of this size and format has {expected} bytes, but {found} were given")]
+    WrongSize { expected: u64, found: u64 },
+    #[error("a scene has room for {0}")]
+    TooMany(&'static str),
     #[error("the scene has no such {0}, or not any more")]
     Unknown(&'static str),
-    #[error("objects still use the {0}")]
+    #[error("something in the scene still uses the {0}")]
     InUse(&'static str),
 }

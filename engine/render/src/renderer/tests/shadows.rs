@@ -18,14 +18,10 @@ fn put_square(scene: &mut Scene, center: DVec3, side: f32, color: Vec3) {
             points: &points.map(|(x, z)| half * vec3(x, 0.0, z)),
             triangles: &[[0, 1, 2], [0, 2, 3]],
             normals: None,
-            colors: None,
+            named: &[],
         })
         .unwrap();
-    let material = scene
-        .add_material(Material {
-            base_color: BaseColor::Value(color),
-        })
-        .unwrap();
+    let material = scene.add_material(Material::matte(color)).unwrap();
     scene
         .add_object(Object {
             shape,

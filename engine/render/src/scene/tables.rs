@@ -1,56 +1,34 @@
 //! The scene as `shaders/scene.wgsl` sees it.
 
+use std::ops::Range;
+
 use glam::{DVec3, Vec3};
 
 use super::light::cone_size;
-use super::shape::Values;
-use super::{BaseColor, Key, Light, LightForm, Material};
+use super::material::Kind;
+use super::{Key, Light, LightForm, OpenPbr};
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(super) struct ShapeRow {
     pub first_point: u32,
     pub first_triangle: u32,
-    pub normals: AttributeRow,
-    pub colors: AttributeRow,
-    padding: [u32; 2],
+    /// Where the normals start in the pool, and how they are spread. Zero: there are none.
+    pub first_normal: u32,
+    pub normals_spread: u32,
+    pub first_named: u32,
+    pub named_count: u32,
+    pub padding: [u32; 2],
 }
 
-impl ShapeRow {
-    pub const EMPTY: Self = Self {
-        first_point: 0,
-        first_triangle: 0,
-        normals: AttributeRow::NONE,
-        colors: AttributeRow::NONE,
-        padding: [0; 2],
-    };
-}
-
-/// Where values start in the pool, and how they are spread.
+/// Values that materials ask for by name.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
-pub(super) struct AttributeRow {
+pub(super) struct NamedRow {
+    pub name: u32,
     pub first_word: u32,
-    pub spread: u32,
-}
-
-impl AttributeRow {
-    const NONE: Self = Self {
-        first_word: 0,
-        spread: 0,
-    };
-
-    pub fn new(first_word: usize, values: &Values) -> Self {
-        Self {
-            first_word: first_word as u32,
-            spread: match values {
-                Values::Everywhere(_) => 1,
-                Values::Triangles(_) => 2,
-                Values::Points(_) => 3,
-                Values::Corners(_) => 4,
-            },
-        }
-    }
+    /// The spread in the lowest eight bits, and above it how many numbers make one value.
+    pub spread_and_width: u32,
 }
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -67,19 +45,21 @@ pub(super) struct ObjectRow {
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(super) struct MaterialRow {
-    base_color: [f32; 3],
-    uses_shape_color: u32,
+    settings: [f32; 56],
+    first_step: u32,
+    step_count: u32,
+    kind: u32,
+    padding: u32,
 }
 
 impl MaterialRow {
-    pub fn new(material: &Material) -> Self {
-        let (color, uses_shape_color) = match material.base_color {
-            BaseColor::Value(color) => (color, 0),
-            BaseColor::Shape => (Vec3::ONE, 1),
-        };
+    pub fn new(settings: &OpenPbr, steps: &Range<usize>, kind: Kind) -> Self {
         Self {
-            base_color: color.into(),
-            uses_shape_color,
+            settings: settings.numbers(),
+            first_step: steps.start as u32,
+            step_count: steps.len() as u32,
+            kind: kind as u32,
+            padding: 0,
         }
     }
 }
@@ -165,6 +145,8 @@ pub(super) struct SurroundingsRow {
     pub sky: [f32; 3],
     pub light_count: u32,
     pub backdrop: [f32; 3],
+    pub kind_of_nothing: u32,
+    pub zero: [f32; 3],
     pub padding: u32,
 }
 

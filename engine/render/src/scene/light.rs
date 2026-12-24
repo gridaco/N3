@@ -125,7 +125,7 @@ impl LightForm {
         };
         if !all_fit(center.to_array()) {
             return Err(SceneError::NotFinite {
-                what: "the light's coordinates",
+                what: "the light's coordinates".into(),
             });
         }
         Ok(())
@@ -172,7 +172,7 @@ impl Beam {
         }
         if !self.focus_tint.is_finite() {
             return Err(SceneError::NotFinite {
-                what: "the beam's colors",
+                what: "the beam's colors".into(),
             });
         }
         Ok(())
@@ -187,7 +187,7 @@ impl Light {
         }
         if !self.radiance.is_finite() {
             return Err(SceneError::NotFinite {
-                what: "the light's colors",
+                what: "the light's colors".into(),
             });
         }
         Ok(())

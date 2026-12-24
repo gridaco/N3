@@ -1,38 +1,63 @@
 //! What there is to draw.
 
 mod bounds;
+mod common;
 mod geometry;
 mod light;
+mod material;
+mod names;
+mod network;
 mod shape;
 mod slots;
+mod table;
 mod tables;
+mod tangents;
+mod texture;
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Affine3A, DAffine3, DVec3, Vec3};
 
-use crate::gpu::{Gpu, GrowingBuffer, storage_entries, uniform_entry};
+use crate::gpu::{Gpu, GrowingBuffer, Pool};
 use crate::range::is_usable;
 use crate::trace::{Placement, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
 pub use bounds::Bounds;
+pub(crate) use common::{Common, MOST_TEXTURES};
 pub(crate) use geometry::{Geometry, Stored};
 pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
 pub use light::{Beam, Light, LightForm};
-pub use shape::{Shape, Values};
+pub(crate) use material::{Kind, Kinds};
+pub use material::{Material, OpenPbr};
+pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
+pub use shape::{NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
+use table::{Shared, Table};
 use tables::{LightRow, MaterialRow, ObjectRow, ShapeRow, SurroundingsRow};
+pub use tangents::tangents;
+pub use texture::Texture;
 
-/// The scene's part of every shader. Goes before everything that uses it.
-pub(crate) const SHADER: &str = concat!(
+/// The scene's tables. Goes behind [`LIGHT_SHADER`] and before everything that uses them.
+pub(crate) const TABLES_SHADER: &str = concat!(
+    include_str!("../shaders/material.wgsl"),
     include_str!("../shaders/scene.wgsl"),
-    include_str!("../shaders/surface.wgsl"),
 );
+
+/// What a surface is like where a ray meets it. Goes behind [`TABLES_SHADER`], in a module
+/// that starts with [`ENABLE_TEXTURES`].
+pub(crate) const SURFACE_SHADER: &str = concat!(
+    include_str!("../shaders/surface.wgsl"),
+    include_str!("../shaders/texture.wgsl"),
+    include_str!("../shaders/noise.wgsl"),
+    include_str!("../shaders/network.wgsl"),
+);
+
+pub(crate) const ENABLE_TEXTURES: &str = "enable wgpu_binding_array;";
 
 /// Names a shape. Names stay valid until their thing is removed, and mean nothing to
 /// other scenes.
@@ -43,6 +68,10 @@ pub struct ShapeId(Key);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MaterialId(Key);
 
+/// Names a texture, like [`ShapeId`] names a shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureId(Key);
+
 /// Names a placed object, like [`ShapeId`] names a shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObjectId(pub(crate) Key);
@@ -50,38 +79,6 @@ pub struct ObjectId(pub(crate) Key);
 /// Names a light, like [`ShapeId`] names a shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LightId(pub(crate) Key);
-
-/// How a surface takes light in and gives it back. Matte and light gray, unless you say
-/// otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Material {
-    pub base_color: BaseColor,
-}
-
-/// The share of light a matte surface sends back, for red, green and blue.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum BaseColor {
-    Value(Vec3),
-    /// The color that came with the shape, or white.
-    Shape,
-}
-
-impl Default for BaseColor {
-    fn default() -> Self {
-        Self::Value(Vec3::splat(0.8))
-    }
-}
-
-impl Material {
-    fn check(&self) -> Result<(), SceneError> {
-        match self.base_color {
-            BaseColor::Value(color) if !color.is_finite() => Err(SceneError::NotFinite {
-                what: "the material's colors",
-            }),
-            _ => Ok(()),
-        }
-    }
-}
 
 /// A shape placed in the world. Placing one shape many times costs almost nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -136,7 +133,14 @@ pub struct Scene {
     moved: bool,
     geometry: Geometry,
     shapes: Table<Shared<Stored>, ShapeRow>,
-    materials: Table<Shared<Material>, MaterialRow>,
+    materials: Table<Shared<StoredMaterial>, MaterialRow>,
+    /// The networks of all materials.
+    steps: Pool<[u32; 4]>,
+    textures: Slots<Shared<wgpu::TextureView>>,
+    /// The kinds of materials that objects have. Unknown after a change.
+    kinds: Option<Kinds>,
+    /// The kinds that can be drawn as they are. The others look matte.
+    ready: Kinds,
     objects: Table<Object, ObjectRow>,
     lights: Slots<Light>,
     /// One for each light, without gaps, so that the card can pick one by its number.
@@ -144,17 +148,17 @@ pub struct Scene {
     lights_changed: bool,
     sky: Sky,
     surroundings: wgpu::Buffer,
-    layout: wgpu::BindGroupLayout,
+    common: Common,
     /// What the shaders read. Dropped when a change made it wrong.
     bound: Option<Bound>,
     version: u64,
 }
 
-/// Something that objects use, and how many do.
+/// A material, and where its network is.
 #[derive(Debug)]
-struct Shared<T> {
-    thing: T,
-    users: usize,
+struct StoredMaterial {
+    material: Material,
+    steps: Range<usize>,
 }
 
 /// How far the camera may move away from the origin before the scene is moved to it.
@@ -169,10 +173,12 @@ pub(crate) struct Bound {
     pub origin: DVec3,
     pub search: wgpu::BindGroup,
     pub tables: wgpu::BindGroup,
+    /// The kinds of materials that paths can meet.
+    pub kinds: Kinds,
 }
 
 impl Scene {
-    pub(crate) fn new(gpu: &Gpu, search: &Search, layout: &wgpu::BindGroupLayout) -> Self {
+    pub(crate) fn new(gpu: &Gpu, search: &Search, common: &Common) -> Self {
         Self {
             gpu: gpu.clone(),
             origin: None,
@@ -181,6 +187,10 @@ impl Scene {
             geometry: Geometry::new(gpu),
             shapes: Table::new(gpu, "shapes"),
             materials: Table::new(gpu, "materials"),
+            steps: Pool::new(gpu, "networks", wgpu::BufferUsages::empty()),
+            textures: Slots::new(),
+            kinds: None,
+            ready: Kinds::default(),
             objects: Table::new(gpu, "objects"),
             lights: Slots::new(),
             light_rows: GrowingBuffer::new(gpu, "lights", wgpu::BufferUsages::empty()),
@@ -189,10 +199,10 @@ impl Scene {
             surroundings: gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("surroundings"),
                 size: size_of::<SurroundingsRow>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            layout: layout.clone(),
+            common: common.clone(),
             bound: None,
             version: new_version(),
         }
@@ -222,7 +232,7 @@ impl Scene {
     }
 
     pub fn remove_shape(&mut self, id: ShapeId) -> Result<(), SceneError> {
-        let shape = self.shapes.remove_unused(id.0, "shape")?;
+        let shape = self.shapes.things.remove_unused(id.0, "shape")?;
         self.geometry.remove(shape);
         self.tracer.remove_shape(id.0.index);
         self.changed(false);
@@ -246,33 +256,93 @@ impl Scene {
         Ok(stored)
     }
 
-    pub fn add_material(&mut self, material: Material) -> Result<MaterialId, SceneError> {
-        material.check()?;
+    /// Takes a copy of the texture, for materials to use. When this fails, the scene stays
+    /// as it was.
+    pub fn add_texture(&mut self, texture: &Texture) -> Result<TextureId, Error> {
+        if self.textures.next_index() >= MOST_TEXTURES {
+            return Err(SceneError::TooMany("16,384 textures").into());
+        }
+        let view = texture.upload(&self.gpu)?;
         self.changed(false);
-        Ok(MaterialId(self.materials.add(Shared::new(material))))
+        Ok(TextureId(self.textures.add(Shared::new(view))))
     }
 
-    /// Changes the material of every object that has it.
-    pub fn set_material(&mut self, id: MaterialId, material: Material) -> Result<(), SceneError> {
-        let before = *self.material(id).ok_or(SceneError::Unknown("material"))?;
-        material.check()?;
-        if before != material {
-            let shared = self.materials.change(id.0).expect("it was just there");
-            shared.thing = material;
-            let used = shared.users > 0;
-            self.changed(used);
+    /// Changes the texture for every material that uses it. When this fails, the scene stays
+    /// as it was.
+    pub fn set_texture(&mut self, id: TextureId, texture: &Texture) -> Result<(), Error> {
+        let shared = self.textures.get_mut(id.0);
+        let shared = shared.ok_or(SceneError::Unknown("texture"))?;
+        shared.thing = texture.upload(&self.gpu)?;
+        let used = self.materials.things.iter().any(|(_, shared)| {
+            let network = &shared.thing.material.network;
+            shared.users > 0 && network.textures().any(|texture| texture == id)
+        });
+        self.changed(used);
+        Ok(())
+    }
+
+    pub fn remove_texture(&mut self, id: TextureId) -> Result<(), SceneError> {
+        self.textures.remove_unused(id.0, "texture")?;
+        self.changed(false);
+        Ok(())
+    }
+
+    /// When this fails, the scene stays as it was.
+    pub fn add_material(&mut self, material: Material) -> Result<MaterialId, Error> {
+        let stored = self.store_material(material)?;
+        self.changed(false);
+        Ok(MaterialId(self.materials.add(Shared::new(stored))))
+    }
+
+    /// Changes the material of every object that has it. When this fails, the scene stays as
+    /// it was.
+    pub fn set_material(&mut self, id: MaterialId, material: Material) -> Result<(), Error> {
+        let before = self.material(id).ok_or(SceneError::Unknown("material"))?;
+        if *before == material {
+            return Ok(());
         }
+        let stored = self.store_material(material)?;
+        let shared = self.materials.change(id.0).expect("it was just there");
+        let before = std::mem::replace(&mut shared.thing, stored);
+        let used = shared.users > 0;
+        self.forget_material(before);
+        self.changed(used);
         Ok(())
     }
 
     pub fn material(&self, id: MaterialId) -> Option<&Material> {
-        self.materials.things.get(id.0).map(|shared| &shared.thing)
+        let shared = self.materials.things.get(id.0)?;
+        Some(&shared.thing.material)
     }
 
     pub fn remove_material(&mut self, id: MaterialId) -> Result<(), SceneError> {
-        self.materials.remove_unused(id.0, "material")?;
+        let material = self.materials.things.remove_unused(id.0, "material")?;
+        self.forget_material(material);
         self.changed(false);
         Ok(())
+    }
+
+    /// Puts the network of a material on the card.
+    fn store_material(&mut self, material: Material) -> Result<StoredMaterial, Error> {
+        material.check()?;
+        let is_gone = |texture: TextureId| self.textures.get(texture.0).is_none();
+        if material.network.textures().any(is_gone) {
+            return Err(SceneError::Unknown("texture").into());
+        }
+        let names = &mut self.geometry.names;
+        let rows = material.network.rows(|name| names.number_of(name))?;
+        let steps = self.steps.add(&self.gpu, &rows)?;
+        for texture in material.network.textures() {
+            self.textures.count_users(texture.0, 1);
+        }
+        Ok(StoredMaterial { material, steps })
+    }
+
+    fn forget_material(&mut self, stored: StoredMaterial) {
+        self.steps.remove(stored.steps);
+        for texture in stored.material.network.textures() {
+            self.textures.count_users(texture.0, -1);
+        }
     }
 
     pub fn add_object(&mut self, object: Object) -> Result<ObjectId, SceneError> {
@@ -324,15 +394,8 @@ impl Scene {
     }
 
     fn count_users(&mut self, object: &Object, by: isize) {
-        let shape = self.shapes.things.get_mut(object.shape.0);
-        let material = self.materials.things.get_mut(object.material.0);
-        for users in [
-            shape.map(|shared| &mut shared.users),
-            material.map(|shared| &mut shared.users),
-        ] {
-            let users = users.expect("what an object uses stays in the scene");
-            *users = users.strict_add_signed(by);
-        }
+        self.shapes.things.count_users(object.shape.0, by);
+        self.materials.things.count_users(object.material.0, by);
     }
 
     pub fn add_light(&mut self, light: Light) -> Result<LightId, SceneError> {
@@ -370,7 +433,7 @@ impl Scene {
     pub fn set_sky(&mut self, sky: Sky) -> Result<(), SceneError> {
         if !sky.light.is_finite() || !sky.backdrop.is_finite() {
             return Err(SceneError::NotFinite {
-                what: "the colors of the sky",
+                what: "the colors of the sky".into(),
             });
         }
         if self.sky != sky {
@@ -392,10 +455,29 @@ impl Scene {
             self.version = new_version();
         }
         self.bound = None;
+        self.kinds = None;
     }
 
-    /// Brings the graphics card's copy up to date, for a camera at `eye`.
-    pub(crate) fn bind(&mut self, eye: DVec3) -> Result<Bound, Error> {
+    /// The kinds of materials that objects have.
+    pub(crate) fn kinds(&mut self) -> Kinds {
+        *self.kinds.get_or_insert_with(|| {
+            let materials = self.materials.things.iter();
+            materials
+                .filter(|(_, shared)| shared.users > 0)
+                .map(|(_, shared)| Kind::of(&shared.thing.material))
+                .collect()
+        })
+    }
+
+    /// Brings the graphics card's copy up to date, for a camera at `eye`. Materials of a
+    /// kind that is not `ready` look matte.
+    pub(crate) fn bind(&mut self, eye: DVec3, ready: Kinds) -> Result<Bound, Error> {
+        let kinds = self.kinds();
+        if self.ready != ready {
+            self.changed(kinds.and(self.ready) != kinds.and(ready));
+            self.ready = ready;
+            self.materials.all_changed();
+        }
         let origin = match self.origin {
             Some(origin) if origin.distance(eye) <= FARTHEST_ORIGIN => origin,
             _ => {
@@ -427,8 +509,11 @@ impl Scene {
             self.moved = false;
         }
         self.shapes.upload(gpu, |_, shape| shape.thing.row)?;
-        self.materials
-            .upload(gpu, |_, material| MaterialRow::new(&material.thing))?;
+        self.materials.upload(gpu, |_, shared| {
+            let StoredMaterial { material, steps } = &shared.thing;
+            let kind = ready.or_matte(Kind::of(material));
+            MaterialRow::new(&material.settings, steps, kind)
+        })?;
         self.objects.upload(gpu, |key, object| {
             let to_world = to_world(object);
             ObjectRow {
@@ -447,10 +532,16 @@ impl Scene {
             self.light_rows.replace(gpu, &rows)?;
             self.lights_changed = false;
         }
+        let mut kinds: Kinds = kinds.iter().map(|kind| ready.or_matte(kind)).collect();
+        // One of the programs that run anyway.
+        let kind_of_nothing = kinds.iter().next().unwrap_or(Kind::Matte);
+        kinds.insert(kind_of_nothing);
         let surroundings = SurroundingsRow {
             sky: self.sky.light.into(),
             light_count: self.lights.len() as u32,
             backdrop: self.sky.backdrop.into(),
+            kind_of_nothing: kind_of_nothing as u32,
+            zero: (-origin).as_vec3().into(),
             padding: 0,
         };
         gpu.queue
@@ -462,13 +553,17 @@ impl Scene {
             self.shapes.rows.buffer(),
             self.objects.rows.buffer(),
             self.materials.rows.buffer(),
+            self.steps.buffer(),
             self.light_rows.buffer(),
             &self.surroundings,
         ];
+        let textures = (0..self.textures.places())
+            .map(|index| self.textures.at(index).map(|(_, shared)| &shared.thing));
         let bound = Bound {
             origin,
             search: self.tracer.bind_group(gpu),
-            tables: gpu.bind_group("scene", &self.layout, &buffers),
+            tables: self.common.bind(gpu, buffers, textures),
+            kinds,
         };
         self.bound = Some(bound.clone());
         Ok(bound)
@@ -484,100 +579,6 @@ impl Scene {
 fn new_version() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     LAST.fetch_add(1, Ordering::Relaxed)
-}
-
-/// The bind group layout every scene shares.
-pub(crate) fn layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
-    let mut entries = storage_entries(0..7, true);
-    entries.push(uniform_entry(7));
-    gpu.device
-        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("scene"),
-            entries: &entries,
-        })
-}
-
-/// Things of one kind, and a row for each on the graphics card. The row has the index of
-/// the thing's name.
-#[derive(Debug)]
-struct Table<T, Row> {
-    things: Slots<T>,
-    rows: GrowingBuffer<Row>,
-    /// From the first row that is out of date to the last one.
-    changed: Range<usize>,
-}
-
-impl<T, Row: bytemuck::NoUninit + bytemuck::Zeroable> Table<T, Row> {
-    fn new(gpu: &Gpu, label: &'static str) -> Self {
-        Self {
-            things: Slots::new(),
-            rows: GrowingBuffer::new(gpu, label, wgpu::BufferUsages::empty()),
-            changed: 0..0,
-        }
-    }
-
-    fn add(&mut self, thing: T) -> Key {
-        let key = self.things.add(thing);
-        self.has_changed(key);
-        key
-    }
-
-    /// Something to write a change into.
-    fn change(&mut self, key: Key) -> Option<&mut T> {
-        self.things.get(key)?;
-        self.has_changed(key);
-        self.things.get_mut(key)
-    }
-
-    fn has_changed(&mut self, key: Key) {
-        let index = key.index as usize;
-        self.changed = if self.changed.is_empty() {
-            index..index + 1
-        } else {
-            self.changed.start.min(index)..self.changed.end.max(index + 1)
-        };
-    }
-
-    fn all_changed(&mut self) {
-        self.changed = 0..self.things.places();
-    }
-
-    fn upload(&mut self, gpu: &Gpu, row: impl Fn(Key, &T) -> Row) -> Result<(), Error> {
-        if self.changed.is_empty() {
-            return Ok(());
-        }
-        self.rows.resize(gpu, self.things.places())?;
-        // Nobody asks for the rows of empty places.
-        let row = |index| {
-            self.things
-                .at(index)
-                .map_or(Row::zeroed(), |(key, thing)| row(key, thing))
-        };
-        let rows: Vec<Row> = self.changed.clone().map(row).collect();
-        self.rows.write(gpu, self.changed.start, &rows);
-        self.changed = 0..0;
-        Ok(())
-    }
-}
-
-impl<T> Shared<T> {
-    fn new(thing: T) -> Self {
-        Self { thing, users: 0 }
-    }
-}
-
-impl<T, Row> Table<Shared<T>, Row> {
-    /// `what` completes the sentences "no such ..." and "objects still use the ...".
-    fn remove_unused(&mut self, key: Key, what: &'static str) -> Result<T, SceneError> {
-        match self.things.get(key) {
-            None => Err(SceneError::Unknown(what)),
-            Some(shared) if shared.users > 0 => Err(SceneError::InUse(what)),
-            Some(_) => {
-                let gone = self.things.remove(key).expect("it was just there");
-                Ok(gone.thing)
-            }
-        }
-    }
 }
 
 #[cfg(test)]

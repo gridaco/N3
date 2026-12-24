@@ -185,7 +185,7 @@ mod tests {
 
     use super::super::{Camera, Renderer};
     use crate::gpu::testing::test_gpu;
-    use crate::{BaseColor, Material, Object, Picture, Projection, RaySearch, Scene, Shape, Sky};
+    use crate::{Material, Object, Picture, Projection, RaySearch, Scene, Shape, Sky};
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
@@ -301,14 +301,10 @@ mod tests {
             points: &points,
             triangles: &[[0, 1, 2], [0, 2, 3]],
             normals: None,
-            colors: None,
+            named: &[],
         };
         let shape = scene.add_shape(&shape).unwrap();
-        let material = scene
-            .add_material(Material {
-                base_color: BaseColor::Value(Vec3::ONE),
-            })
-            .unwrap();
+        let material = scene.add_material(Material::matte(Vec3::ONE)).unwrap();
         let [left, right] = [0.0, 1.0].map(|x| {
             let object = Object {
                 shape,

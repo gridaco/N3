@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use n3_render as render;
 
 use crate::scene::{Camera, Missing, Projection, Scene, Shape, Values};
@@ -25,7 +25,7 @@ impl Scene {
         let mut shapes = Vec::with_capacity(self.shapes.len());
         for shape in &self.shapes {
             // A refused shape is reported once for each object that has it.
-            shapes.push(match scene.add_shape(&borrowed(shape)) {
+            shapes.push(match add_shape(shape, scene) {
                 Ok(id) => Ok(id),
                 Err(render::Error::Scene(reason)) => Err(reason),
                 Err(error) => return Err(error),
@@ -106,29 +106,42 @@ impl Materials {
         &mut self,
         color: Option<Vec3>,
         scene: &mut render::Scene,
-    ) -> Result<render::MaterialId, render::SceneError> {
+    ) -> Result<render::MaterialId, render::Error> {
         let key = color.map(|color| color.to_array().map(f32::to_bits));
         if let Some(known) = self.0.get(&key) {
             return Ok(*known);
         }
-        let material = scene.add_material(render::Material {
-            base_color: color.map_or(render::BaseColor::Shape, render::BaseColor::Value),
-        })?;
+        let mut material = render::Material::matte(color.unwrap_or(Vec3::ONE));
+        if color.is_none() {
+            let own = material.network.add(render::Step::Named {
+                name: DISPLAY_COLOR.into(),
+                otherwise: Vec4::ONE,
+            });
+            material.network.set(render::Setting::BaseColor, own);
+        }
+        let material = scene.add_material(material)?;
         self.0.insert(key, material);
         Ok(material)
     }
 }
 
-fn borrowed(shape: &Shape) -> render::Shape<'_> {
-    render::Shape {
+/// What the color of a shape is called.
+const DISPLAY_COLOR: &str = "displayColor";
+
+fn add_shape(shape: &Shape, scene: &mut render::Scene) -> Result<render::ShapeId, render::Error> {
+    let color = shape.colors.as_ref().map(|colors| {
+        let colors = render::NamedValues::Three(borrowed_values(colors));
+        (DISPLAY_COLOR, colors)
+    });
+    scene.add_shape(&render::Shape {
         points: &shape.points,
         triangles: &shape.triangles,
         normals: shape.normals.as_ref().map(borrowed_values),
-        colors: shape.colors.as_ref().map(borrowed_values),
-    }
+        named: color.as_slice(),
+    })
 }
 
-fn borrowed_values(values: &Values) -> render::Values<'_> {
+fn borrowed_values(values: &Values) -> render::Values<'_, Vec3> {
     match values {
         Values::Everywhere(value) => render::Values::Everywhere(*value),
         Values::Triangles(values) => render::Values::Triangles(values),

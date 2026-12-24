@@ -122,14 +122,17 @@ fn colors_that_are_no_numbers_are_refused() {
     let gray = scene.add_material(Material::default()).unwrap();
     let version = scene.version();
     for wrong in [Vec3::NAN, vec3(0.0, f32::INFINITY, 0.0)] {
-        let material = Material {
-            base_color: BaseColor::Value(wrong),
+        let material = Material::matte(wrong);
+        let not_finite = |refused| {
+            let Err(Error::Scene(why)) = refused else {
+                return false;
+            };
+            matches!(why, SceneError::NotFinite { .. })
         };
-        let refused = scene.add_material(material).map(drop);
-        let not_finite = |refused| matches!(refused, Err(SceneError::NotFinite { .. }));
-        assert!(not_finite(refused));
+        assert!(not_finite(scene.add_material(material.clone()).map(drop)));
         assert!(not_finite(scene.set_material(gray, material)));
-        assert!(not_finite(scene.set_sky(Sky::even(wrong))));
+        let sky = scene.set_sky(Sky::even(wrong));
+        assert!(not_finite(sky.map_err(Error::from)));
     }
     assert_eq!(scene.version(), version);
 }
@@ -217,7 +220,7 @@ fn everything_says_when_the_device_is_gone() {
         points: &points,
         triangles: &triangles,
         normals: None,
-        colors: None,
+        named: &[],
     };
     let answers = [
         renderer.advance(&mut scene, &mut picture, budget),

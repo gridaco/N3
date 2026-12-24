@@ -68,7 +68,7 @@ fn directions_to(form: LightForm, point: DVec3, side: u32) -> Vec<Answer> {
         .collect();
     let sampling = include_str!("../../shaders/sampling.wgsl");
     let shader = [RAY_SHADER, sampling, SHADER, QUESTION];
-    ask(&test_gpu(), &shader, &[], |_| {}, &questions)
+    ask(&test_gpu(), &shader, [None; 3], |_| {}, &questions)
 }
 
 fn rectangle(center: DVec3, right: Vec3, up: Vec3) -> LightForm {
@@ -502,7 +502,7 @@ fn a_beam_follows_the_rules() {
             .collect();
         let sampling = include_str!("../../shaders/sampling.wgsl");
         let shader = [RAY_SHADER, sampling, SHADER, SIGHT];
-        let answers: Vec<[f32; 4]> = ask(&test_gpu(), &shader, &[], |_| {}, &questions);
+        let answers: Vec<[f32; 4]> = ask(&test_gpu(), &shader, [None; 3], |_| {}, &questions);
         let mut bright = 0;
         for (travels, [r, g, b, _]) in travels.iter().zip(answers) {
             let travels = travels.as_dvec3();

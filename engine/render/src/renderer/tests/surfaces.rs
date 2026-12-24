@@ -17,7 +17,7 @@ fn triangle_at(Vec2 { x, y }: Vec2) -> (usize, [f32; 3]) {
     }
 }
 
-fn blend(values: Values, triangle: usize, weights: [f32; 3]) -> Vec3 {
+fn blend(values: Values<Vec3>, triangle: usize, weights: [f32; 3]) -> Vec3 {
     let corner = |i: usize| match values {
         Values::Everywhere(value) => value,
         Values::Triangles(values) => values[triangle],
@@ -92,11 +92,9 @@ fn normals_and_colors_stay_where_they_were_put() {
             points: &points,
             triangles: &TRIANGLES,
             normals: Some(normals),
-            colors: Some(colors),
+            named: &[("color", NamedValues::Three(colors))],
         };
-        let its_own = Material {
-            base_color: BaseColor::Shape,
-        };
+        let its_own = Material::of_shape("color");
         let object = Object {
             shape: scene.add_shape(&card).unwrap(),
             material: scene.add_material(its_own).unwrap(),

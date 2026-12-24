@@ -545,17 +545,45 @@ fn a_sun_is_behind_everything() {
     }
 }
 
-/// Light is found by choosing a point on a lamp, and by rays that happen to meet a lamp. Each
-/// way alone gives the right picture, with more or less noise, and so do both together, with
-/// weights that add up to one.
+/// Light is found by choosing a point on a lamp, and by rays that happen to meet a lamp.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Way {
+    Both,
+    Chosen,
+    Met,
+}
+
+/// A renderer that finds light only this way.
+pub(super) fn renderer_that_finds(way: Way, search: RaySearch) -> Renderer {
+    let chosen = "ray.light = trust(density, other) *";
+    let met = "sum += trust(density, other) *";
+    for text in [chosen, met] {
+        assert_eq!(SHADE.matches(text).count(), 1, "{text} is not there");
+    }
+    let (how_chosen, how_met) = match way {
+        Way::Both => (chosen, met),
+        Way::Chosen => ("ray.light =", "sum += 0.0 *"),
+        Way::Met => ("ray.light = 0.0 *", "sum +="),
+    };
+    let mut renderer = renderer(search);
+    let shade = SHADE.replace(chosen, how_chosen).replace(met, how_met);
+    let layouts = Layouts {
+        paths: &renderer.path_layout,
+        scene: &renderer.scenes.layout,
+        count: &renderer.count_layout,
+    };
+    renderer.steps = Steps::new(&renderer.gpu, &renderer.search, &layouts, &shade);
+    renderer
+}
+
+/// Each way to find light alone gives the right picture, with more or less noise, and so do
+/// both together, with weights that add up to one.
 #[test]
 fn three_ways_to_find_light_agree() {
-    let chosen = "ray.light = trust(density, cosine / PI) *";
-    let met = "sum += trust(density, other) *";
     let ways = [
-        ("both", chosen, met, 0.0012, 0.008),
-        ("only chosen", "ray.light =", "sum += 0.0 *", 0.0012, 0.008),
-        ("only met", "ray.light = 0.0 *", "sum +=", 0.003, 0.15),
+        (Way::Both, 0.0012, 0.008),
+        (Way::Chosen, 0.0012, 0.008),
+        (Way::Met, 0.003, 0.15),
     ];
     let beam = Beam {
         axis: vec3(0.2, -1.0, 0.0),
@@ -617,21 +645,9 @@ fn three_ways_to_find_light_agree() {
             Vec3::splat(received(&form, point, DVec3::Y) as f32 / PI)
         }),
     });
-    for text in [chosen, met] {
-        assert_eq!(SHADE.matches(text).count(), 1, "{text} is not there");
-    }
     for search in searches() {
-        for (way, how_chosen, how_met, total, typical) in ways {
-            let mut renderer = renderer(search);
-            let shade = SHADE.replace(chosen, how_chosen).replace(met, how_met);
-            let Renderer {
-                gpu,
-                search: searching,
-                scene_layout,
-                path_layout,
-                ..
-            } = &renderer;
-            renderer.steps = Steps::new(gpu, searching, scene_layout, path_layout, &shade);
+        for (way, total, typical) in ways {
+            let mut renderer = renderer_that_finds(way, search);
             for ((form, beam), right) in lamps.iter().zip(&pictures) {
                 let mut scene =
                     scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
@@ -644,7 +660,7 @@ fn three_ways_to_find_light_agree() {
                 let off = right.compare(&colors);
                 assert!(
                     off.total < total && off.typical < typical,
-                    "{search:?}, {way}, {form:?}, {beam:?}: {off:?}"
+                    "{search:?}, {way:?}, {form:?}, {beam:?}: {off:?}"
                 );
             }
         }

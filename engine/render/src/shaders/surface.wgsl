@@ -6,9 +6,15 @@ struct Surface {
     facing: vec3f,
     // The smooth normal the maker of the shape gave it, on the same side.
     normal: vec3f,
-    base_color: vec3f,
+    // 1 where the ray came from outside, and -1 where it came from inside.
+    side: f32,
     // How far off `position` may be, in meters.
     rounding: f32,
+    // Where that is on the shape: the points of the triangle, and how much each counts.
+    object: u32,
+    triangle: u32,
+    corners: vec3u,
+    weights: vec3f,
 }
 
 // How much a single rounding changes a number, at most.
@@ -28,6 +34,10 @@ fn surface_at(ray: Ray, hit: Hit) -> Surface {
     weights /= weights.x + weights.y + weights.z;
 
     var surface: Surface;
+    surface.object = hit.object;
+    surface.triangle = hit.triangle;
+    surface.corners = corners;
+    surface.weights = weights;
     // Closer to the triangle than walking along the ray would be.
     surface.position = to_world_point(object, weights.x * a + weights.y * b + weights.z * c);
     // Every coordinate is a sum. What counts is how large its parts are: far from the
@@ -40,52 +50,43 @@ fn surface_at(ray: Ray, hit: Hit) -> Surface {
     );
     surface.rounding = ROUNDING * max(parts.x, max(parts.y, parts.z));
     let outside = normalize(to_world_normal(object, cross(b - a, c - a)));
-    let side = select(-1.0, 1.0, dot(outside, ray.direction) < 0.0);
-    surface.facing = side * outside;
+    surface.side = select(-1.0, 1.0, dot(outside, ray.direction) < 0.0);
+    surface.facing = surface.side * outside;
     surface.normal = surface.facing;
     if shape.normals.spread != SPREAD_NONE {
-        let at = places(shape.normals, hit.triangle, corners);
-        let given = weights.x * direction_from(words[shape.normals.first_word + at.x])
-            + weights.y * direction_from(words[shape.normals.first_word + at.y])
-            + weights.z * direction_from(words[shape.normals.first_word + at.z]);
-        let normal = side * to_world_normal(object, given);
+        let normal = surface.side * to_world_normal(object, given_normal(shape, surface));
         // Neighbors that point against each other can cancel out.
         if dot(normal, normal) > 0.0 {
             surface.normal = normalize(normal);
         }
     }
-    let material = materials[object.material];
-    surface.base_color = material.base_color;
-    if material.uses_shape_color == 1u && shape.colors.spread != SPREAD_NONE {
-        let at = places(shape.colors, hit.triangle, corners);
-        surface.base_color = weights.x * color_at(shape.colors, at.x)
-            + weights.y * color_at(shape.colors, at.y)
-            + weights.z * color_at(shape.colors, at.z);
-    }
     return surface;
 }
 
-// Which three values belong to the corners of a triangle.
-fn places(values: Values, triangle: u32, corners: vec3u) -> vec3u {
-    switch values.spread {
+// The normal in the shape's own space, not of length one.
+fn given_normal(shape: Shape, surface: Surface) -> vec3f {
+    let at = shape.normals.first_word + places(shape.normals.spread, surface);
+    return surface.weights.x * direction_from(words[at.x])
+        + surface.weights.y * direction_from(words[at.y])
+        + surface.weights.z * direction_from(words[at.z]);
+}
+
+// Which three of a shape's values belong to the corners of the triangle.
+fn places(spread: u32, surface: Surface) -> vec3u {
+    switch spread {
         case SPREAD_TRIANGLES: {
-            return vec3u(triangle);
+            return vec3u(surface.triangle);
         }
         case SPREAD_POINTS: {
-            return corners;
+            return surface.corners;
         }
         case SPREAD_CORNERS: {
-            return 3u * triangle + vec3u(0u, 1u, 2u);
+            return 3u * surface.triangle + vec3u(0u, 1u, 2u);
         }
         default: {
             return vec3u(0u);
         }
     }
-}
-
-fn color_at(values: Values, place: u32) -> vec3f {
-    let first = values.first_word + 3u * place;
-    return bitcast<vec3f>(vec3u(words[first], words[first + 1u], words[first + 2u]));
 }
 
 // Undoes `pack_direction` in `scene/tables.rs`.

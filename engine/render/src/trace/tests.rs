@@ -73,7 +73,7 @@ impl World {
             points,
             triangles,
             normals: None,
-            colors: None,
+            named: &[],
         };
         let stored = self.geometry.add(&self.gpu, &shape).unwrap();
         self.tracer
@@ -108,7 +108,7 @@ impl World {
         ask(
             &self.gpu,
             &[enables, RAY_SHADER, functions, ANSWER],
-            &[(self.search.layout(), &bound)],
+            [None, None, Some((self.search.layout(), &bound))],
             |encoder| self.tracer.record_changes(encoder),
             rays,
         )

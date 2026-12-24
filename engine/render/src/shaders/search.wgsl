@@ -23,7 +23,14 @@ fn search(@builtin(global_invocation_id) id: vec3u) {
     hits[id.x] = hit;
     if hit.gave_up == 1u {
         paths[path].surfaces = BROKEN;
+        return;
     }
+    var kind = surroundings.kind_of_nothing;
+    if hit.distance >= 0.0 {
+        kind = materials[objects[hit.object].material].kind;
+    }
+    let at = atomicAdd(&waiting.kinds[kind], 1u);
+    waiting.list[list_of(kind) + at] = id.x;
 }
 
 // Hands out the light of lamps, where nothing is in its way.

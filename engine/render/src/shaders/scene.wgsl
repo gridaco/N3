@@ -14,7 +14,9 @@ struct Shape {
     first_point: u32,
     first_triangle: u32,
     normals: Values,
-    colors: Values,
+    // What materials ask for by its name: a list of `Named` in `words`.
+    first_named: u32,
+    named_count: u32,
     padding: vec2u,
 }
 
@@ -31,8 +33,13 @@ const SPREAD_POINTS = 3u;
 const SPREAD_CORNERS = 4u;
 
 struct Material {
-    base_color: vec3f,
-    uses_shape_color: u32,
+    settings: OpenPbr,
+    // Its network, which is a part of `steps`. See `network.wgsl`.
+    first_step: u32,
+    step_count: u32,
+    // Which shading program knows how to deal with it: a `Kind` in `scene/material.rs`.
+    kind: u32,
+    padding: u32,
 }
 
 struct Surroundings {
@@ -41,29 +48,37 @@ struct Surroundings {
     light_count: u32,
     // What the camera sees there.
     backdrop: vec3f,
+    // The shading program for paths that met nothing.
+    kind_of_nothing: u32,
+    // Where the world's zero is, seen from the zero of the coordinates here.
+    zero: vec3f,
     padding: u32,
 }
 
-@group(0) @binding(0) var<storage, read> points: array<vec4f>;
-@group(0) @binding(1) var<storage, read> triangles: array<u32>;
-// Normals take one word, colors three.
-@group(0) @binding(2) var<storage, read> words: array<u32>;
-@group(0) @binding(3) var<storage, read> shapes: array<Shape>;
-@group(0) @binding(4) var<storage, read> objects: array<PlacedObject>;
-@group(0) @binding(5) var<storage, read> materials: array<Material>;
-@group(0) @binding(6) var<storage, read> lights: array<Light>;
-@group(0) @binding(7) var<uniform> surroundings: Surroundings;
+@group(1) @binding(0) var<storage, read> points: array<vec4f>;
+@group(1) @binding(1) var<storage, read> triangles: array<u32>;
+// Normals take one word, everything else one for each number.
+@group(1) @binding(2) var<storage, read> words: array<u32>;
+@group(1) @binding(3) var<storage, read> shapes: array<Shape>;
+@group(1) @binding(4) var<storage, read> objects: array<PlacedObject>;
+@group(1) @binding(5) var<storage, read> materials: array<Material>;
+@group(1) @binding(6) var<storage, read> steps: array<vec4u>;
+@group(1) @binding(7) var<storage, read> lights: array<Light>;
+// Not a uniform, because these cannot be in one group with a list of textures.
+@group(1) @binding(8) var<storage, read> surroundings: Surroundings;
 
 fn to_world_point(object: PlacedObject, p: vec3f) -> vec3f {
     return vec3f(dot(object.to_world[0], vec4f(p, 1.0)), dot(object.to_world[1], vec4f(p, 1.0)), dot(object.to_world[2], vec4f(p, 1.0)));
 }
 
 // Turns a direction that stands upright on a surface. That needs the matrix of
-// cofactors, which is the inverse transpose without the division. In a mirrored copy it
-// comes out on the other side of the surface.
+// cofactors, which is the inverse transpose without the division. What points outside
+// still does so in a mirrored copy.
 fn to_world_normal(object: PlacedObject, n: vec3f) -> vec3f {
     let x = object.to_world[0].xyz;
     let y = object.to_world[1].xyz;
     let z = object.to_world[2].xyz;
-    return vec3f(dot(cross(y, z), n), dot(cross(z, x), n), dot(cross(x, y), n));
+    let yz = cross(y, z);
+    let turned = vec3f(dot(yz, n), dot(cross(z, x), n), dot(cross(x, y), n));
+    return select(turned, -turned, dot(x, yz) < 0.0);
 }

@@ -25,7 +25,13 @@ fn answer(q: Question) -> Answer {
             .iter()
             .flat_map(|&(pixel, purpose)| (0..samples).map(move |s| [s, pixel, purpose, 0]))
             .collect();
-        ask(&test_gpu(), &[SHADER, question], &[], |_| {}, &questions)
+        ask(
+            &test_gpu(),
+            &[SHADER, question],
+            [None; 3],
+            |_| {},
+            &questions,
+        )
     }
 
     /// What makes these numbers better than chance: cut the square into 256 equal
@@ -109,8 +115,13 @@ fn answer(q: Question) -> Answer {
             let questions: Vec<[f32; 4]> = (0..samples)
                 .map(|sample| [normal.x, normal.y, normal.z, f32::from_bits(sample)])
                 .collect();
-            let directions: Vec<Vec4> =
-                ask(&test_gpu(), &[SHADER, question], &[], |_| {}, &questions);
+            let directions: Vec<Vec4> = ask(
+                &test_gpu(),
+                &[SHADER, question],
+                [None; 3],
+                |_| {},
+                &questions,
+            );
             let mut mean = Vec3::ZERO;
             let mut mean_square = 0.0;
             for direction in directions.iter().map(|d| d.truncate()) {

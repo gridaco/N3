@@ -1,0 +1,608 @@
+//! Materials that are more than matte.
+
+use super::floor::{floor, floor_shot};
+use super::lights::{Way, renderer_that_finds, unseen};
+use super::*;
+use crate::gpu::testing::ask;
+use crate::scene::{self, Kind, Kinds};
+use crate::trace::RAY_SHADER;
+use crate::{LightForm, ObjectId, OpenPbr, openpbr};
+
+fn made_of(settings: OpenPbr) -> Material {
+    Material {
+        settings,
+        ..Default::default()
+    }
+}
+
+fn add(
+    scene: &mut Scene,
+    (points, triangles): &Mesh,
+    material: Material,
+    to_world: DAffine3,
+) -> ObjectId {
+    let shape = Shape {
+        points,
+        triangles,
+        normals: None,
+        named: &[],
+    };
+    let object = Object {
+        shape: scene.add_shape(&shape).unwrap(),
+        material: scene.add_material(material).unwrap(),
+        to_world,
+    };
+    scene.add_object(object).unwrap()
+}
+
+/// One for each kind of program. All of them are rough, so that chance finds lamps in them.
+fn one_of_each() -> [OpenPbr; 6] {
+    let rough = OpenPbr {
+        base_color: vec3(0.8, 0.5, 0.2),
+        specular_roughness: 0.6,
+        ..Default::default()
+    };
+    let coated = OpenPbr {
+        coat_weight: 0.7,
+        coat_roughness: 0.5,
+        fuzz_weight: 0.3,
+        ..rough
+    };
+    let all = [
+        OpenPbr {
+            specular_weight: 0.0,
+            ..rough
+        },
+        OpenPbr {
+            base_metalness: 0.5,
+            ..rough
+        },
+        coated,
+        OpenPbr {
+            transmission_weight: 0.6,
+            ..rough
+        },
+        OpenPbr {
+            transmission_weight: 0.6,
+            ..coated
+        },
+        OpenPbr {
+            transmission_weight: 0.3,
+            thin_film_weight: 1.0,
+            thin_film_thickness: 0.4,
+            ..coated
+        },
+    ];
+    assert_eq!(all.map(|settings| Kind::of(&made_of(settings))), Kind::ALL);
+    all
+}
+
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct Question {
+    settings: [f32; 56],
+    view: Vec3,
+    seed: u32,
+}
+
+/// What becomes of light that comes evenly from everywhere, found in two ways.
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct Answer {
+    /// Added up over all directions, and over those that `scatter` chooses.
+    evaluated: Vec3,
+    density: f32,
+    chosen: Vec3,
+    valid: f32,
+}
+
+const QUESTION: &str = "
+struct Question {
+    settings: OpenPbr,
+    view: vec3f,
+    seed: u32,
+}
+struct Answer {
+    evaluated: vec3f,
+    density: f32,
+    chosen: vec3f,
+    valid: f32,
+}
+struct Scattered {
+    direction: vec3f,
+    share: vec3f,
+    density: f32,
+}
+
+const COUNT = 16384u;
+
+fn answer(q: Question) -> Answer {
+    var surface: Surface;
+    surface.side = sign(q.view.y);
+    surface.facing = vec3f(0.0, surface.side, 0.0);
+    surface.normal = surface.facing;
+    let look = Look(q.settings, surface.normal, surface.normal, vec3f(0.0));
+    let scattering = scattering_at(surface, look, q.view, vec3f(1.0));
+    var sum: Answer;
+    for (var i = 0u; i < COUNT; i++) {
+        let dice = Dice(i, q.seed);
+        let u = roll(dice, 0u);
+        let height = 1.0 - 2.0 * u.x;
+        let turn = 2.0 * PI * u.y;
+        let direction = vec3f(vec2f(cos(turn), sin(turn)) * sqrt(1.0 - height * height), height).xzy;
+        sum.evaluated += 4.0 * PI * share_from(scattering, direction);
+        sum.density += 4.0 * PI * scatter_density(scattering, direction);
+        let next = scatter(scattering, vec3f(roll(dice, 1u), roll(dice, 2u).x));
+        if next.density > 0.0 {
+            sum.chosen += next.share;
+            sum.valid += 1.0;
+        }
+    }
+    let share = 1.0 / f32(COUNT);
+    return Answer(share * sum.evaluated, share * sum.density, share * sum.chosen, share * sum.valid);
+}
+";
+
+/// Asks the card, with the program for all kinds or the one for matte materials.
+fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> {
+    let renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let bound = scene.bind(DVec3::ZERO, Kinds::default()).unwrap();
+    let mut shader = vec![
+        scene::ENABLE_TEXTURES,
+        RAY_SHADER,
+        sampling::SHADER,
+        scene::LIGHT_SHADER,
+        scene::TABLES_SHADER,
+        scene::SURFACE_SHADER,
+    ];
+    shader.extend(if is_matte {
+        vec![include_str!("../../shaders/matte.wgsl")]
+    } else {
+        let layers = include_str!("../../shaders/layers.wgsl");
+        vec![openpbr::SHADER, openpbr::INPUTS_SHADER, layers]
+    });
+    shader.push(QUESTION);
+    let groups = [None, Some((&renderer.scenes.layout, &bound.tables)), None];
+    ask(&renderer.gpu, &shader, groups, |_| {}, questions)
+}
+
+/// The angle of the view decides what happens at a surface. More than a right angle looks from
+/// behind, or from inside.
+fn view(degrees: f32) -> Vec3 {
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+    vec3(sine, cosine, 0.0)
+}
+
+/// Light is found by choosing lamps and by meeting them, and both have to count each
+/// direction the same.
+#[test]
+fn what_is_chosen_is_what_there_is() {
+    const SEEDS: usize = 16;
+    let angles = [10.0, 45.0, 80.0, 100.0, 135.0, 170.0];
+    let all = one_of_each();
+    let ask_about = |materials: &[OpenPbr]| -> Vec<Question> {
+        let each = materials
+            .iter()
+            .flat_map(|settings| angles.map(|angle| (settings, angle)));
+        each.flat_map(|(settings, angle)| {
+            (0..SEEDS as u32).map(move |seed| Question {
+                settings: settings.numbers(),
+                view: view(angle),
+                seed,
+            })
+        })
+        .collect()
+    };
+    for (is_matte, materials) in [(true, &all[..1]), (false, &all[..])] {
+        let answers = light_from_everywhere(is_matte, &ask_about(materials));
+        for (i, answers) in answers.chunks(SEEDS).enumerate() {
+            let mean = |of: fn(&Answer) -> Vec3| {
+                answers.iter().map(of).sum::<Vec3>() / answers.len() as f32
+            };
+            let kind = Kind::of(&made_of(materials[i / angles.len()]));
+            let case = format!("{kind:?} at {}", angles[i % angles.len()]);
+            let (evaluated, chosen) = (mean(|a| a.evaluated), mean(|a| a.chosen));
+            assert!(evaluated.min_element() > 0.05, "{case}: {evaluated}");
+            assert!(
+                evaluated.abs_diff_eq(chosen, 0.002),
+                "{case}: {evaluated}, {chosen}"
+            );
+            // The share of directions that mean something is the same as well.
+            let (density, valid) = (mean(|a| a.density * Vec3::X), mean(|a| a.valid * Vec3::X));
+            assert!(
+                density.abs_diff_eq(valid, 0.002),
+                "{case}: {density}, {valid}"
+            );
+        }
+    }
+}
+
+/// White materials of all kinds, by name. Nothing in them absorbs light.
+fn white_materials(roughness: f32) -> [(&'static str, OpenPbr); 11] {
+    let plastic = OpenPbr {
+        base_color: Vec3::ONE,
+        specular_roughness: roughness,
+        coat_roughness: roughness,
+        fuzz_color: Vec3::ONE,
+        fuzz_roughness: roughness,
+        base_diffuse_roughness: roughness,
+        thin_film_thickness: 0.5,
+        ..Default::default()
+    };
+    let but = |change: fn(&mut OpenPbr)| {
+        let mut settings = plastic;
+        change(&mut settings);
+        settings
+    };
+    [
+        ("plastic", plastic),
+        ("matte", but(|m| m.specular_weight = 0.0)),
+        ("metal", but(|m| m.base_metalness = 1.0)),
+        ("glass", but(|m| m.transmission_weight = 1.0)),
+        ("fuzz", but(|m| m.fuzz_weight = 1.0)),
+        ("coated plastic", but(|m| m.coat_weight = 1.0)),
+        (
+            "coated metal",
+            but(|m| (m.base_metalness, m.coat_weight) = (1.0, 1.0)),
+        ),
+        ("plastic with a film", but(|m| m.thin_film_weight = 1.0)),
+        (
+            "metal with a film",
+            but(|m| (m.base_metalness, m.thin_film_weight) = (1.0, 1.0)),
+        ),
+        (
+            "glass with a film",
+            but(|m| (m.transmission_weight, m.thin_film_weight) = (1.0, 1.0)),
+        ),
+        (
+            "a prism",
+            but(|m| (m.transmission_weight, m.transmission_dispersion_scale) = (1.0, 1.0)),
+        ),
+    ]
+}
+
+/// What absorbs nothing sends back or lets through all light that arrives. Adobe's code comes
+/// close to that by looking up in tables what gets lost.
+#[test]
+fn white_materials_keep_all_light() {
+    // How far off they may be. The flatter the angle, the worse, above all with a film.
+    let angles = [(0.5, 0.025), (45.0, 0.025), (75.0, 0.04), (88.0, 0.05)];
+    let mut cases = Vec::new();
+    for roughness in [0.1, 0.3, 0.6, 1.0] {
+        for (name, settings) in white_materials(roughness) {
+            for (angle, allowed) in angles {
+                for angle in [angle, 180.0 - angle] {
+                    let case = format!("{name}, {roughness} rough, at {angle}");
+                    cases.push((case, settings, angle, allowed));
+                }
+            }
+        }
+    }
+    // Only a smooth one. Rough panes without an inside lose up to half of the light, and give
+    // too much of it at a flat angle.
+    let pane = OpenPbr {
+        transmission_weight: 1.0,
+        geometry_thin_walled: true,
+        specular_roughness: 0.1,
+        ..Default::default()
+    };
+    cases.push(("a thin pane".into(), pane, 45.0, 0.025));
+    let questions: Vec<Question> = cases
+        .iter()
+        .map(|(_, settings, angle, _)| Question {
+            settings: settings.numbers(),
+            view: view(*angle),
+            seed: 7,
+        })
+        .collect();
+    let answers = light_from_everywhere(false, &questions);
+    let mut wrong = Vec::new();
+    for ((case, _, _, allowed), answer) in cases.iter().zip(answers) {
+        if !answer.chosen.abs_diff_eq(Vec3::ONE, *allowed) {
+            wrong.push(format!("{case}: {}", answer.chosen));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A floor made of all kinds of materials, with a lamp above it and one below it that only
+/// shines through glass.
+#[test]
+fn three_ways_to_find_light_agree_for_every_kind() {
+    let shot = Shot {
+        eye: dvec3(0.0, 8.0, 0.001),
+        target: DVec3::ZERO,
+        half_width: 0.4,
+        size: uvec2(96, 64),
+    };
+    let tile = floor();
+    // How bright each tile is on average.
+    let tiles = |way, search| {
+        let mut renderer = renderer_that_finds(way, search);
+        let mut scene = renderer.new_scene().unwrap();
+        let ids = one_of_each().into_iter().enumerate().map(|(i, settings)| {
+            let place = dvec3((i % 3) as f64 - 1.0, 0.0, (i / 3) as f64 - 0.5);
+            let to_world = DAffine3::from_translation(2.0 * place)
+                * DAffine3::from_scale(DVec3::splat(0.0199));
+            add(&mut scene, &tile, made_of(settings), to_world)
+        });
+        let ids: Vec<_> = ids.collect();
+        for height in [1.5, -1.5] {
+            let lamp = LightForm::Ball {
+                center: dvec3(0.0, height, 0.0),
+                radius: 1.0,
+            };
+            scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+        }
+        let (colors, hits) = shot.draw(&mut renderer, &mut scene, 0, 2048);
+        ids.into_iter()
+            .map(move |id| {
+                let of_tile = |hit: &FirstHit| hit.seen == Some(Seen::Object(id));
+                let mine = std::iter::zip(&colors, &hits).filter(|(_, hit)| of_tile(hit));
+                let (sum, count) =
+                    mine.fold((Vec3::ZERO, 0), |(sum, n), (color, _)| (sum + color, n + 1));
+                assert!(count > 800, "only {count} pixels");
+                sum / count as f32
+            })
+            .collect::<Vec<_>>()
+    };
+    for search in searches() {
+        let [both, chosen, met] = [Way::Both, Way::Chosen, Way::Met].map(|way| tiles(way, search));
+        for (i, kind) in Kind::ALL.iter().enumerate() {
+            for (way, other) in [("chosen", chosen[i]), ("met", met[i])] {
+                let off = (other / both[i] - 1.0).abs().max_element();
+                assert!(
+                    off < 0.004,
+                    "{search:?}, {kind:?}: only {way} is off by {off}"
+                );
+            }
+        }
+    }
+}
+
+/// Paths are sorted by the kind of material they meet. That must not change what they find.
+#[test]
+fn a_material_looks_the_same_next_to_others() {
+    let mesh = ball(48);
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 30.0),
+        target: DVec3::ZERO,
+        half_width: 0.3,
+        size: uvec2(288, 48),
+    };
+    let sun = LightForm::Sun {
+        direction: vec3(0.2, -0.3, -1.0),
+        angle: 0.1,
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut draw = |present: &dyn Fn(usize) -> bool| {
+            let mut scene = renderer.new_scene().unwrap();
+            scene.add_light(unseen(sun, Vec3::splat(100.0))).unwrap();
+            for (i, settings) in one_of_each().iter().enumerate() {
+                if present(i) {
+                    let place = DAffine3::from_translation(dvec3(3.0 * i as f64 - 7.5, 0.0, 0.0));
+                    add(&mut scene, &mesh, made_of(*settings), place);
+                }
+            }
+            shot.draw(&mut renderer, &mut scene, 0, 8).0
+        };
+        let together = draw(&|_| true);
+        for (i, kind) in Kind::ALL.iter().enumerate() {
+            let alone = draw(&|other| other == i);
+            // Each ball has a sixth of the width.
+            let mine = |at: usize| at % 288 / 48 == i;
+            let lit = (0..alone.len())
+                .filter(|&at| mine(at) && alone[at] != Vec3::ZERO)
+                .count();
+            assert!(lit > 700, "{kind:?}: only {lit} pixels");
+            for at in (0..alone.len()).filter(|&at| mine(at)) {
+                assert_eq!(together[at], alone[at], "{search:?}, {kind:?}, pixel {at}");
+            }
+        }
+    }
+}
+
+/// Through a thick pane of clear glass, everything is moved to the side a little and loses
+/// what the glass reflects and absorbs. Snell, Fresnel and Beer know how much.
+#[test]
+fn a_thick_pane_of_glass() {
+    let (angle, thick, ior) = (0.6_f64, 0.5, 1.5);
+    let inside = (angle.sin() / ior).asin();
+    let moved = thick * (angle - inside).sin() / inside.cos();
+    let way = (thick / inside.cos()) as f32;
+    let reflected = {
+        let (c, t) = (angle.cos(), inside.cos());
+        let across = (c - ior * t) / (c + ior * t);
+        let along = (t - ior * c) / (t + ior * c);
+        (across * across + along * along) / 2.0
+    };
+    let mut color = vec3(0.9, 0.5, 0.1);
+    let glass = OpenPbr {
+        transmission_weight: 1.0,
+        transmission_color: color,
+        transmission_depth: 0.4,
+        specular_roughness: 0.0,
+        ..Default::default()
+    };
+    color = color.powf(way / 0.4) * (1.0 - reflected).powi(2) as f32;
+
+    // The camera looks along -Z. A lamp behind the pane covers the left half of what it sees.
+    let camera = Camera::centered(
+        DAffine3::from_translation(5.0 * DVec3::Z),
+        Projection::Parallel,
+        1.0,
+        8.0,
+    );
+    let lamp = LightForm::Rectangle {
+        center: dvec3(-5.0, 0.0, -5.0),
+        right: -10.0 * Vec3::X,
+        up: 10.0 * Vec3::Y,
+    };
+    let to_world =
+        DAffine3::from_rotation_y(angle) * DAffine3::from_scale(dvec3(30.0, 30.0, thick));
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        add(&mut scene, &cube(), made_of(glass), to_world);
+        scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+        let mut picture = renderer.new_picture(uvec2(64, 8), camera).unwrap();
+        // In and out again, without any light that goes back and forth in between.
+        picture.set_bounces(1);
+        renderer.finish(&mut scene, &mut picture, 1024).unwrap();
+        let colors = picture.read_color().unwrap();
+        let columns: Vec<Vec3> = (0..64)
+            .map(|x| (0..8).map(|y| colors[y * 64 + x]).sum::<Vec3>() / 8.0)
+            .collect();
+        let bright = columns[..28].iter().sum::<Vec3>() / 28.0;
+        let off = (bright / color - 1.0).abs().max_element();
+        assert!(off < 0.01, "{search:?}: {bright}, not {color}");
+        // Even smooth glass is a little rough, and spreads a billionth of the light.
+        assert!(columns[40..].iter().all(|dark| dark.max_element() < 1e-6));
+        let lit = columns.iter().sum::<Vec3>().x / bright.x / 32.0;
+        let (ours, right) = (lit - 1.0, moved as f32);
+        assert!(
+            (ours - right).abs() < 0.002,
+            "{search:?}: moved by {ours}, not {right}"
+        );
+    }
+}
+
+/// Under an even sky nobody can see a ball of clear glass, however much it bends the light.
+#[test]
+fn a_glass_ball_vanishes() {
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 7.0),
+        target: DVec3::ZERO,
+        half_width: 0.1,
+        size: uvec2(32, 32),
+    };
+    for search in searches() {
+        for (roughness, allowed) in [(0.0, 0.003), (0.5, 0.01)] {
+            let glass = OpenPbr {
+                transmission_weight: 1.0,
+                specular_roughness: roughness,
+                ..Default::default()
+            };
+            let mut renderer = renderer(search);
+            let mut scene = renderer.new_scene().unwrap();
+            add(&mut scene, &ball(96), made_of(glass), DAffine3::IDENTITY);
+            scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 64, 256);
+            let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+            let off = (mean - 1.0).abs().max_element();
+            assert!(off < allowed, "{search:?}, {roughness} rough: {mean}");
+        }
+    }
+}
+
+/// A surface that glows looks as bright as it says, and lights a floor like a lamp of the
+/// same form.
+#[test]
+fn a_glowing_surface_is_a_lamp() {
+    let shot = Shot {
+        size: uvec2(48, 32),
+        ..floor_shot()
+    };
+    let square = (
+        vec![
+            vec3(-1.0, 1.0, -1.0),
+            vec3(1.0, 1.0, -1.0),
+            vec3(1.0, 1.0, 1.0),
+            vec3(-1.0, 1.0, 1.0),
+        ],
+        vec![[0, 1, 2], [0, 2, 3]],
+    );
+    let glow = OpenPbr {
+        base_weight: 0.0,
+        specular_weight: 0.0,
+        emission_luminance: 4.0,
+        emission_color: vec3(1.0, 0.5, 0.25),
+        ..Default::default()
+    };
+    let lamp = LightForm::Rectangle {
+        center: DVec3::Y,
+        right: 2.0 * Vec3::Z,
+        up: 2.0 * Vec3::X,
+    };
+    for search in searches() {
+        for plain in [false, true] {
+            let mut renderer = renderer(search);
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            let light = scene
+                .add_light(unseen(lamp, 4.0 * vec3(1.0, 0.5, 0.25)))
+                .unwrap();
+            let (right, _) = shot.draw(&mut renderer, &mut scene, 0, 64);
+            scene.remove_light(light).unwrap();
+            let settings = OpenPbr {
+                // Too little to see, but now it needs another program.
+                base_metalness: if plain { 1e-6 } else { 0.0 },
+                ..glow
+            };
+            let id = add(&mut scene, &square, made_of(settings), DAffine3::IDENTITY);
+            let (ours, hits) = shot.draw(&mut renderer, &mut scene, 1, 2048);
+            // Samples of a pixel also land on its neighbors.
+            let shows_floor = |pixel: usize| {
+                let (x, y) = (pixel % 48, pixel / 48);
+                let mut near = (y.saturating_sub(2)..(y + 3).min(32))
+                    .flat_map(|y| (x.saturating_sub(2)..(x + 3).min(48)).map(move |x| y * 48 + x));
+                near.all(|pixel| hits[pixel].seen != Some(Seen::Object(id)))
+            };
+            let floor: Vec<usize> = (0..ours.len()).filter(|&at| shows_floor(at)).collect();
+            let sum = |colors: &[Vec3]| floor.iter().map(|&at| colors[at]).sum::<Vec3>();
+            let off = (sum(&ours) / sum(&right) - 1.0).abs().max_element();
+            assert!(off < 0.002, "{search:?}, plain {plain}: {off}");
+            let first = hits
+                .iter()
+                .position(|hit| hit.seen == Some(Seen::Object(id)));
+            let inside = ours[first.unwrap() + 2 + 2 * 48];
+            assert!(inside.abs_diff_eq(glow.emission_luminance * glow.emission_color, 1e-5));
+        }
+    }
+}
+
+/// Programs for materials take up to a second to make. A window shows such things matte until
+/// then, and a finished picture waits.
+#[test]
+fn a_window_does_not_wait_for_programs() {
+    // Matte, it would be red. Glass takes no color from this setting, and vanishes.
+    let glass = OpenPbr {
+        base_color: Vec3::X,
+        transmission_weight: 1.0,
+        ..Default::default()
+    };
+    let size = uvec2(32, 32);
+    let to_world = DAffine3::from_translation(7.0 * DVec3::Z);
+    let camera = Camera::centered(to_world, Projection::Perspective, 0.02, 1.0);
+    let open = || {
+        let renderer = renderer(RaySearch::Software);
+        let mut scene = renderer.new_scene().unwrap();
+        add(&mut scene, &ball(96), made_of(glass), DAffine3::IDENTITY);
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        (renderer, scene)
+    };
+    let average = |picture: &Picture| {
+        let colors = picture.read_color().unwrap();
+        colors.iter().sum::<Vec3>() / colors.len() as f32
+    };
+
+    let (mut renderer, mut scene) = open();
+    let mut live = renderer.new_live_picture(size, camera).unwrap();
+    let mut shown = Vec::new();
+    let start = std::time::Instant::now();
+    while shown.last().is_none_or(|color: &Vec3| color.y < 0.5) {
+        assert!(start.elapsed().as_secs() < 60, "{shown:?}");
+        let budget = live.usual_budget(&scene);
+        live.advance(&mut renderer, &mut scene, budget).unwrap();
+        let everything = wgpu::PollType::wait_indefinitely();
+        test_gpu().device.poll(everything).unwrap();
+        shown.extend(live.best().map(average));
+    }
+    assert!(shown[0].abs_diff_eq(Vec3::X, 0.01), "{shown:?}");
+
+    let (mut renderer, mut scene) = open();
+    let mut picture = renderer.new_picture(size, camera).unwrap();
+    renderer.finish(&mut scene, &mut picture, 16).unwrap();
+    assert!(average(&picture).y > 0.9);
+}

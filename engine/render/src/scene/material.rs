@@ -1,0 +1,335 @@
+use glam::Vec3;
+#[cfg(test)]
+use glam::Vec4;
+
+#[cfg(test)]
+use super::network::Step;
+use super::network::{Network, Setting};
+use crate::SceneError;
+use crate::range::all_fit;
+
+/// How a surface takes light in and gives it back.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Material {
+    pub settings: OpenPbr,
+    /// Works out what some of the settings are at each place on the surface. The others stay
+    /// as `settings` says.
+    pub network: Network,
+}
+
+impl Material {
+    /// Sends this share of the light back, evenly in all directions.
+    pub fn matte(color: Vec3) -> Self {
+        Self {
+            settings: OpenPbr {
+                base_color: color,
+                specular_weight: 0.0,
+                ..Default::default()
+            },
+            network: Network::default(),
+        }
+    }
+
+    /// Matte, in the color that the shape has under this name, or white.
+    #[cfg(test)]
+    pub(crate) fn of_shape(name: &str) -> Self {
+        let mut material = Self::matte(Vec3::ONE);
+        let color = material.network.add(Step::Named {
+            name: name.into(),
+            otherwise: Vec4::ONE,
+        });
+        material.network.set(Setting::BaseColor, color);
+        material
+    }
+
+    pub(super) fn check(&self) -> Result<(), SceneError> {
+        let numbers = self.settings.numbers();
+        if !all_fit(numbers.map(f64::from)) {
+            let what = "the settings of the material".into();
+            return Err(SceneError::NotFinite { what });
+        }
+        self.network.check()
+    }
+}
+
+/// The settings of OpenPBR 1.1.1. Its
+/// [specification](https://academysoftwarefoundation.github.io/OpenPBR/) shows what each of
+/// them does.
+///
+/// Weights, colors and roughness go from 0 to 1. Lengths are in meters, except for the
+/// thickness of the thin film, which is in micrometers. Numbers beyond what a setting can be
+/// count as the closest one that it can be.
+///
+/// The default is the one of the specification, a light gray plastic.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenPbr {
+    pub base_weight: f32,
+    pub base_color: Vec3,
+    pub base_diffuse_roughness: f32,
+    pub base_metalness: f32,
+    pub specular_weight: f32,
+    pub specular_color: Vec3,
+    pub specular_roughness: f32,
+    pub specular_roughness_anisotropy: f32,
+    pub specular_ior: f32,
+    pub transmission_weight: f32,
+    pub transmission_color: Vec3,
+    pub transmission_depth: f32,
+    pub transmission_scatter: Vec3,
+    pub transmission_scatter_anisotropy: f32,
+    pub transmission_dispersion_scale: f32,
+    pub transmission_dispersion_abbe_number: f32,
+    pub subsurface_weight: f32,
+    pub subsurface_color: Vec3,
+    pub subsurface_radius: f32,
+    pub subsurface_radius_scale: Vec3,
+    pub subsurface_scatter_anisotropy: f32,
+    pub fuzz_weight: f32,
+    pub fuzz_color: Vec3,
+    pub fuzz_roughness: f32,
+    pub coat_weight: f32,
+    pub coat_color: Vec3,
+    pub coat_roughness: f32,
+    pub coat_roughness_anisotropy: f32,
+    pub coat_ior: f32,
+    pub coat_darkening: f32,
+    pub thin_film_weight: f32,
+    pub thin_film_thickness: f32,
+    pub thin_film_ior: f32,
+    /// In nits.
+    pub emission_luminance: f32,
+    pub emission_color: Vec3,
+    pub geometry_opacity: f32,
+    pub geometry_thin_walled: bool,
+}
+
+impl Default for OpenPbr {
+    fn default() -> Self {
+        Self {
+            base_weight: 1.0,
+            base_color: Vec3::splat(0.8),
+            base_diffuse_roughness: 0.0,
+            base_metalness: 0.0,
+            specular_weight: 1.0,
+            specular_color: Vec3::ONE,
+            specular_roughness: 0.3,
+            specular_roughness_anisotropy: 0.0,
+            specular_ior: 1.5,
+            transmission_weight: 0.0,
+            transmission_color: Vec3::ONE,
+            transmission_depth: 0.0,
+            transmission_scatter: Vec3::ZERO,
+            transmission_scatter_anisotropy: 0.0,
+            transmission_dispersion_scale: 0.0,
+            transmission_dispersion_abbe_number: 20.0,
+            subsurface_weight: 0.0,
+            subsurface_color: Vec3::splat(0.8),
+            subsurface_radius: 1.0,
+            subsurface_radius_scale: Vec3::new(1.0, 0.5, 0.25),
+            subsurface_scatter_anisotropy: 0.0,
+            fuzz_weight: 0.0,
+            fuzz_color: Vec3::ONE,
+            fuzz_roughness: 0.5,
+            coat_weight: 0.0,
+            coat_color: Vec3::ONE,
+            coat_roughness: 0.0,
+            coat_roughness_anisotropy: 0.0,
+            coat_ior: 1.6,
+            coat_darkening: 1.0,
+            thin_film_weight: 0.0,
+            thin_film_thickness: 0.5,
+            thin_film_ior: 1.4,
+            emission_luminance: 0.0,
+            emission_color: Vec3::ONE,
+            geometry_opacity: 1.0,
+            geometry_thin_walled: false,
+        }
+    }
+}
+
+impl OpenPbr {
+    /// In the order of `material.wgsl`.
+    pub(crate) fn numbers(&self) -> [f32; 56] {
+        let mut numbers = [0.0; 56];
+        let pairs = [
+            (self.base_color, self.base_weight),
+            (self.specular_color, self.specular_weight),
+            (self.coat_color, self.coat_weight),
+            (self.fuzz_color, self.fuzz_weight),
+            (self.transmission_color, self.transmission_weight),
+            (self.transmission_scatter, self.transmission_depth),
+            (self.subsurface_color, self.subsurface_weight),
+            (self.subsurface_radius_scale, self.subsurface_radius),
+            (self.emission_color, self.emission_luminance),
+        ];
+        let single = [
+            self.base_diffuse_roughness,
+            self.base_metalness,
+            self.specular_roughness,
+            self.specular_roughness_anisotropy,
+            self.specular_ior,
+            self.coat_roughness,
+            self.coat_roughness_anisotropy,
+            self.coat_ior,
+            self.coat_darkening,
+            self.fuzz_roughness,
+            self.subsurface_scatter_anisotropy,
+            self.transmission_scatter_anisotropy,
+            self.transmission_dispersion_scale,
+            self.transmission_dispersion_abbe_number,
+            self.thin_film_weight,
+            self.thin_film_thickness,
+            self.thin_film_ior,
+            self.geometry_opacity,
+            f32::from(self.geometry_thin_walled),
+            0.0,
+        ];
+        let (first, last) = numbers.split_at_mut(4 * pairs.len());
+        for (four, (color, weight)) in first.as_chunks_mut::<4>().0.iter_mut().zip(pairs) {
+            *four = color.extend(weight).into();
+        }
+        last.copy_from_slice(&single);
+        numbers
+    }
+}
+
+/// What a material needs from the program that shades it. Each kind has a program that knows
+/// this and no more, because that takes much less time: a room of matte or plain things is
+/// drawn fifteen times as fast as one of things that can be everything.
+///
+/// The numbers are used in `shade.wgsl`, and there are `KINDS` in `paths.wgsl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum Kind {
+    /// Nothing but light that goes back evenly in all directions.
+    Matte,
+    /// Metal, plastic, and everything in between.
+    Plain,
+    /// Like plain ones, with a coat or fuzz on top.
+    Layered,
+    /// Like plain ones, but light can go through.
+    Glass,
+    /// Like glass, with a coat or fuzz on top.
+    LayeredGlass,
+    /// Also those with colors from a thin film, or from glass that splits light like a prism.
+    Everything,
+}
+
+impl Kind {
+    pub const ALL: [Self; 6] = [
+        Self::Matte,
+        Self::Plain,
+        Self::Layered,
+        Self::Glass,
+        Self::LayeredGlass,
+        Self::Everything,
+    ];
+
+    pub fn of(material: &Material) -> Self {
+        let Material { settings, network } = material;
+        let uses = |weight: f32, setting| weight > 0.0 || network.sets(setting);
+        let shines = uses(settings.specular_weight, Setting::SpecularWeight);
+        let is_metal = uses(settings.base_metalness, Setting::BaseMetalness);
+        let is_rough = uses(
+            settings.base_diffuse_roughness,
+            Setting::BaseDiffuseRoughness,
+        );
+        let has_layers = uses(settings.coat_weight, Setting::CoatWeight)
+            || uses(settings.fuzz_weight, Setting::FuzzWeight);
+        let lets_light_in = uses(settings.transmission_weight, Setting::TransmissionWeight)
+            || uses(settings.subsurface_weight, Setting::SubsurfaceWeight)
+            || settings.geometry_thin_walled;
+        let has_film = uses(settings.thin_film_weight, Setting::ThinFilmWeight);
+        let scale = Setting::TransmissionDispersionScale;
+        let is_prism = uses(settings.transmission_dispersion_scale, scale) && lets_light_in;
+        match (lets_light_in, has_layers) {
+            _ if has_film || is_prism => Self::Everything,
+            (true, true) => Self::LayeredGlass,
+            (true, false) => Self::Glass,
+            (false, true) => Self::Layered,
+            (false, false) if shines || is_metal || is_rough => Self::Plain,
+            (false, false) => Self::Matte,
+        }
+    }
+}
+
+/// Some of the kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Kinds(u32);
+
+impl Kinds {
+    pub fn insert(&mut self, kind: Kind) {
+        self.0 |= 1 << kind as u32;
+    }
+
+    pub fn contains(self, kind: Kind) -> bool {
+        self.0 & 1 << kind as u32 != 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Kind> {
+        let all = Kind::ALL.into_iter();
+        all.filter(move |kind| self.contains(*kind))
+    }
+
+    /// Those that are in both.
+    pub fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// What to use for `kind` when only these can be used.
+    pub fn or_matte(self, kind: Kind) -> Kind {
+        if self.contains(kind) {
+            kind
+        } else {
+            Kind::Matte
+        }
+    }
+}
+
+impl FromIterator<Kind> for Kinds {
+    fn from_iter<I: IntoIterator<Item = Kind>>(kinds: I) -> Self {
+        let mut some = Self::default();
+        kinds.into_iter().for_each(|kind| some.insert(kind));
+        some
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_smallest_program_is_chosen() {
+        let changed = |change: fn(&mut OpenPbr)| {
+            let mut material = Material::matte(Vec3::ONE);
+            change(&mut material.settings);
+            Kind::of(&material)
+        };
+        assert_eq!(Kind::of(&Material::default()), Kind::Plain);
+        assert_eq!(changed(|_| {}), Kind::Matte);
+        assert_eq!(changed(|m| m.emission_luminance = 5.0), Kind::Matte);
+        assert_eq!(changed(|m| m.base_metalness = 0.1), Kind::Plain);
+        assert_eq!(changed(|m| m.base_diffuse_roughness = 0.1), Kind::Plain);
+        assert_eq!(changed(|m| m.fuzz_weight = 0.1), Kind::Layered);
+        assert_eq!(changed(|m| m.transmission_weight = 0.1), Kind::Glass);
+        assert_eq!(changed(|m| m.geometry_thin_walled = true), Kind::Glass);
+        assert_eq!(changed(|m| m.thin_film_weight = 0.1), Kind::Everything);
+        let coated_glass = |m: &mut OpenPbr| (m.coat_weight, m.transmission_weight) = (0.1, 0.1);
+        assert_eq!(changed(coated_glass), Kind::LayeredGlass);
+        // Without glass, there is nothing that could split light.
+        assert_eq!(
+            changed(|m| m.transmission_dispersion_scale = 1.0),
+            Kind::Matte
+        );
+        let prism = |m: &mut OpenPbr| {
+            (m.transmission_dispersion_scale, m.transmission_weight) = (0.1, 0.1);
+        };
+        assert_eq!(changed(prism), Kind::Everything);
+
+        // Nobody knows what comes out of a network.
+        let mut material = Material::matte(Vec3::ONE);
+        let nothing = material.network.add(Step::value(0.0));
+        material.network.set(Setting::CoatWeight, nothing);
+        assert_eq!(Kind::of(&material), Kind::Layered);
+    }
+}

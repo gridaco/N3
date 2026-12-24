@@ -8,6 +8,7 @@ mod error;
 mod filter;
 mod gpu;
 mod live;
+mod openpbr;
 mod picture;
 mod range;
 mod renderer;
@@ -21,8 +22,9 @@ pub use live::LivePicture;
 pub use picture::{FirstHit, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
-    BaseColor, Beam, Bounds, Light, LightForm, LightId, Material, MaterialId, Object, ObjectId,
-    Scene, Shape, ShapeId, Sky, Values,
+    Beam, Beyond, Binary, Bounds, Light, LightForm, LightId, Material, MaterialId, NamedValues,
+    Network, Object, ObjectId, OpenPbr, Scene, Setting, Shape, ShapeId, Sky, Space, Step, Texture,
+    TextureId, Unary, Values, Wire, tangents,
 };
 pub use trace::RaySearch;
 // Their types are part of this interface, so callers need exactly these versions.

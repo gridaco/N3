@@ -1,4 +1,5 @@
 use crate::RaySearch;
+use crate::scene::MOST_TEXTURES;
 
 /// What the renderer asks of the device its caller opens.
 ///
@@ -17,7 +18,11 @@ impl Needs {
     /// [`RaySearch::Hardware`] is experimental in wgpu, so for it the caller also has to
     /// pass [`wgpu::ExperimentalFeatures::enabled`] when opening the device.
     pub fn of(adapter: &wgpu::Adapter, search: RaySearch) -> Self {
-        let mut wanted = wgpu::Features::TIMESTAMP_QUERY;
+        // The last three are for textures: neighbors in a picture can show different ones.
+        let mut wanted = wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::TEXTURE_BINDING_ARRAY
+            | wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY
+            | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING;
         if search == RaySearch::Hardware {
             wanted |= wgpu::Features::EXPERIMENTAL_RAY_QUERY;
         }
@@ -27,8 +32,9 @@ impl Needs {
             // Scenes live in a few very large buffers.
             max_buffer_size: most.max_buffer_size,
             max_storage_buffer_binding_size: most.max_storage_buffer_binding_size,
-            // Seven for the scene and eight for the paths.
-            max_storage_buffers_per_shader_stage: 15,
+            // Eight for the paths, nine for the scene, and four for the search.
+            max_storage_buffers_per_shader_stage: 21,
+            max_binding_array_elements_per_shader_stage: MOST_TEXTURES,
             ..Default::default()
         };
         if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {

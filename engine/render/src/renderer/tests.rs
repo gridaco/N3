@@ -6,7 +6,7 @@ use glam::{DAffine3, DVec3, UVec2, Vec2, Vec3, dvec3, uvec2, vec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
-use crate::{BaseColor, FirstHit, Material, Object, Projection, Seen, Shape, Sky, Values};
+use crate::{FirstHit, Material, NamedValues, Object, Projection, Seen, Shape, Sky, Values};
 
 mod camera;
 mod changes;
@@ -14,9 +14,13 @@ mod far;
 mod floor;
 mod lights;
 mod limits;
+mod looks;
+mod materials;
+mod networks;
 mod numbers;
 mod shadows;
 mod surfaces;
+mod textures;
 
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();
@@ -75,7 +79,7 @@ fn cube() -> Mesh {
 fn scene_with(
     renderer: &Renderer,
     (points, triangles): &Mesh,
-    normals: Option<Values>,
+    normals: Option<Values<Vec3>>,
     color: Vec3,
     to_world: DAffine3,
 ) -> Scene {
@@ -85,14 +89,10 @@ fn scene_with(
             points,
             triangles,
             normals,
-            colors: None,
+            named: &[],
         })
         .unwrap();
-    let material = scene
-        .add_material(Material {
-            base_color: BaseColor::Value(color),
-        })
-        .unwrap();
+    let material = scene.add_material(Material::matte(color)).unwrap();
     scene
         .add_object(Object {
             shape,
@@ -318,7 +318,7 @@ fn a_shape_that_does_not_fit_changes_nothing() {
         points: &points,
         triangles: &triangles,
         normals: None,
-        colors: None,
+        named: &[],
     };
     let refused = scene.add_shape(&too_large);
     let refused_for_size = matches!(refused, Err(Error::OutOfMemory { .. }));
@@ -332,14 +332,10 @@ fn a_shape_that_does_not_fit_changes_nothing() {
             points: &points,
             triangles: &triangles,
             normals: None,
-            colors: None,
+            named: &[],
         })
         .unwrap();
-    let material = scene
-        .add_material(Material {
-            base_color: BaseColor::Value(Vec3::ONE),
-        })
-        .unwrap();
+    let material = scene.add_material(Material::matte(Vec3::ONE)).unwrap();
     let to_world = DAffine3::from_translation(dvec3(0.0, 0.0, 2.0));
     let ball = scene
         .add_object(Object {

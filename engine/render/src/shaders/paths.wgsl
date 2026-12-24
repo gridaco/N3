@@ -13,7 +13,8 @@
 //   finish                     what the paths found goes into the picture
 //
 // Paths end at different times. So `count` runs in between and makes the next passes
-// visit only the ones that go on.
+// visit only the ones that go on. There is a `shade` for each kind of material, and
+// `count_kinds` makes each visit only what it is made for.
 //
 // Searching is kept apart from shading. Both stay small, and rays go through memory in
 // between, where tests can look at them.
@@ -72,14 +73,21 @@ struct ShadowRay {
     padding: u32,
 }
 
+// How many kinds of materials there are, each with its own shading program.
+const KINDS = 6u;
+
 // The work that waits for the passes of this round, and for the next round.
 struct Waiting {
     paths: u32,
     shadow_rays: u32,
-    // Which half of `list` names the paths of this round. The other half fills up.
+    // Which of the first two lists names the paths of this round. The other one fills up.
     half: u32,
     next_paths: atomic<u32>,
     next_shadow_rays: atomic<u32>,
+    // How many paths of this round have met each kind of material.
+    kinds: array<atomic<u32>, KINDS>,
+    // Several lists, each as long as the slice has paths. The first two name paths. The
+    // others, one for each kind of material, say which of this round's paths have met it.
     list: array<u32>,
 }
 
@@ -88,21 +96,26 @@ struct Receipt {
     broken: atomic<u32>,
 }
 
-@group(1) @binding(0) var<uniform> view: View;
-@group(1) @binding(1) var<uniform> slice: Slice;
-@group(1) @binding(2) var<storage, read> pixel_filter: array<f32>;
-@group(1) @binding(3) var<storage, read_write> paths: array<Path>;
-@group(1) @binding(4) var<storage, read_write> hits: array<Hit>;
-@group(1) @binding(5) var<storage, read_write> shadow_rays: array<ShadowRay>;
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> slice: Slice;
+@group(0) @binding(2) var<storage, read> pixel_filter: array<f32>;
+@group(0) @binding(3) var<storage, read_write> paths: array<Path>;
+@group(0) @binding(4) var<storage, read_write> hits: array<Hit>;
+@group(0) @binding(5) var<storage, read_write> shadow_rays: array<ShadowRay>;
 // The sum of all samples, and how many there are.
-@group(1) @binding(6) var<storage, read_write> film: array<vec4f>;
-@group(1) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
-@group(1) @binding(8) var<storage, read_write> receipt: Receipt;
-@group(1) @binding(9) var<storage, read_write> waiting: Waiting;
+@group(0) @binding(6) var<storage, read_write> film: array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
+@group(0) @binding(8) var<storage, read_write> receipt: Receipt;
+@group(0) @binding(9) var<storage, read_write> waiting: Waiting;
 
 // The path that number `at` of this round is about.
 fn path_at(at: u32) -> u32 {
     return waiting.list[waiting.half * slice.count + at];
+}
+
+// Where the list for a kind of material starts.
+fn list_of(kind: u32) -> u32 {
+    return (2u + kind) * slice.count;
 }
 
 fn path_goes_on(path: u32) {

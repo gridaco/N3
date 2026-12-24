@@ -32,10 +32,10 @@ struct LeafTriangle {
     padding_c: u32,
 }
 
-@group(0) @binding(0) var<storage, read> object_tree: array<TreeNode>;
-@group(0) @binding(1) var<storage, read> placed_shapes: array<PlacedShape>;
-@group(0) @binding(2) var<storage, read> shape_trees: array<TreeNode>;
-@group(0) @binding(3) var<storage, read> leaf_triangles: array<LeafTriangle>;
+@group(2) @binding(0) var<storage, read> object_tree: array<TreeNode>;
+@group(2) @binding(1) var<storage, read> placed_shapes: array<PlacedShape>;
+@group(2) @binding(2) var<storage, read> shape_trees: array<TreeNode>;
+@group(2) @binding(3) var<storage, read> leaf_triangles: array<LeafTriangle>;
 
 // As many levels as both trees together may have. The host builds no deeper ones.
 const STACK = 96u;

@@ -1,0 +1,43 @@
+// What light does on surfaces that only send it back evenly in all directions. Very many
+// are like that, and this is a small program. `layers.wgsl` has the same functions for
+// everything else.
+
+struct Scattering {
+    // Light that the surface gives off by itself.
+    glow: vec3f,
+    normal: vec3f,
+    color: vec3f,
+}
+
+// Prepares the questions below, for one place and one direction of view.
+fn scattering_at(surface: Surface, look: Look, view: vec3f, carries: vec3f) -> Scattering {
+    let settings = look.settings;
+    let color = max(settings.base_weight * settings.base_color, vec3f(0.0));
+    let glow = max(settings.emission_luminance * settings.emission_color, vec3f(0.0));
+    return Scattering(glow, look.normal, color);
+}
+
+// What is left of light that has come this far through the inside of something.
+fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f32) -> vec3f {
+    return vec3f(1.0);
+}
+
+// Which part of the light from a direction goes on to the viewer. The cosine is in it.
+fn share_from(scattering: Scattering, direction: vec3f) -> vec3f {
+    return scattering.color * matte_density(scattering, direction);
+}
+
+// How likely `scatter` chooses a direction.
+fn scatter_density(scattering: Scattering, direction: vec3f) -> f32 {
+    return matte_density(scattering, direction);
+}
+
+fn matte_density(scattering: Scattering, direction: vec3f) -> f32 {
+    return max(dot(direction, scattering.normal), 0.0) / PI;
+}
+
+// A direction for a path to go on, by chance.
+fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
+    let direction = on_matte_hemisphere(u.xy, scattering.normal);
+    return Scattered(direction, scattering.color, matte_density(scattering, direction));
+}

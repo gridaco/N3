@@ -6,7 +6,12 @@ const ROLL_PLACE_IN_PIXEL = 0u;
 const ROLL_DIRECTION = 1u;
 const ROLL_PLACE_ON_LIGHT = 2u;
 const ROLL_LIGHT_AND_END = 3u;
-const ROLLS_PER_SURFACE = 3u;
+const ROLL_WAY_THROUGH = 4u;
+const ROLLS_PER_SURFACE = 4u;
+
+// There is a program for each kind of material that knows no more than it needs, because
+// more would take more time.
+override KIND: u32 = 0u;
 
 @compute @workgroup_size(64)
 fn note(@builtin(global_invocation_id) id: vec3u) {
@@ -64,16 +69,14 @@ fn spread_by_filter(u: f32) -> f32 {
 
 @compute @workgroup_size(64)
 fn shade(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= waiting.paths {
+    if id.x >= atomicLoad(&waiting.kinds[KIND]) {
         return;
     }
-    let index = path_at(id.x);
-    if paths[index].surfaces == BROKEN {
-        return;
-    }
+    let at = waiting.list[list_of(KIND) + id.x];
+    let index = path_at(at);
     var path = paths[index];
     var to_light: ShadowRay;
-    if follow(&path, hits[id.x], &to_light) {
+    if follow(&path, hits[at], &to_light) {
         path_goes_on(index);
     }
     paths[index] = path;
@@ -101,24 +104,29 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
         (*path).found += (*path).carries * select(surroundings.sky, surroundings.backdrop, from_camera);
         return false;
     }
+    let surface = surface_at(ray, hit);
+    let look = look_at(surface);
+    let scattering = scattering_at(surface, look, -normalize(ray.direction), (*path).carries);
+    (*path).carries *= left_after(surface, look, scattering, hit.distance * length(ray.direction));
+    (*path).found += (*path).carries * scattering.glow;
     // The last stretch only picks up light.
     if (*path).surfaces > view.max_bounces {
         return false;
     }
 
-    let surface = surface_at(ray, hit);
     let dice = dice_of((*path).pixel);
     let first_roll = ROLLS_PER_SURFACE * (*path).surfaces;
     let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
-    *to_light = light_from_lights(surface, choice.x, roll(dice, first_roll + ROLL_PLACE_ON_LIGHT));
+    let place_on_light = roll(dice, first_roll + ROLL_PLACE_ON_LIGHT);
+    *to_light = light_from_lights(surface, look, scattering, choice.x, place_on_light);
     (*to_light).light *= (*path).carries;
 
-    let next = on_matte_hemisphere(roll(dice, first_roll + ROLL_DIRECTION), surface.normal);
-    let cosine = dot(next, surface.normal);
-    if cosine <= 0.0 || dot(next, surface.facing) <= 0.0 {
+    let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
+    let next = scatter(scattering, vec3f(roll(dice, first_roll + ROLL_DIRECTION), way_through));
+    if next.density <= 0.0 || !can_go(surface, look, next.direction) {
         return false;
     }
-    (*path).carries *= surface.base_color;
+    (*path).carries *= next.share;
     if !from_camera {
         // Paths that carry little end early, and the ones that survive carry more. The
         // square root matches how strongly the eye sees dark places.
@@ -129,11 +137,26 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
         }
         (*path).carries /= survives;
     }
-    (*path).origin = leave(surface, next);
-    (*path).direction = next;
-    (*path).density = cosine / PI;
+    (*path).origin = leave(surface, next.direction);
+    (*path).direction = next.direction;
+    (*path).density = next.density;
     (*path).surfaces += 1u;
     return true;
+}
+
+// Where light goes on after a surface.
+struct Scattered {
+    direction: vec3f,
+    // What it still carries of the light, given that it was chosen by chance.
+    share: vec3f,
+    // How likely that was. Zero: it does not go on.
+    density: f32,
+}
+
+// The smooth normal and the triangle itself have to agree on which side a direction is.
+// Otherwise light would leak through at the edges of what looks round.
+fn can_go(surface: Surface, look: Look, direction: vec3f) -> bool {
+    return dot(direction, look.normal) * dot(direction, surface.facing) > 0.0;
 }
 
 // How far a ray gets.
@@ -190,8 +213,8 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
     return sum;
 }
 
-// Light that comes to a matte surface straight from one light, chosen by chance.
-fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
+// Light that comes to a surface straight from one light, chosen by chance.
+fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, choice: f32, place: vec2f) -> ShadowRay {
     var ray: ShadowRay;
     let count = surroundings.light_count;
     if count == 0u {
@@ -199,10 +222,11 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
     }
     let light = lights[min(u32(choice * f32(count)), count - 1u)];
     let towards = point_on_light(light, surface.position, place);
-    let cosine = dot(towards.direction, surface.normal);
-    let radiance = radiance_against(light, towards.direction);
-    let is_dark = towards.density <= 0.0 || all(radiance == vec3f(0.0));
-    if is_dark || cosine <= 0.0 || dot(towards.direction, surface.facing) <= 0.0 {
+    if towards.density <= 0.0 || !can_go(surface, look, towards.direction) {
+        return ray;
+    }
+    let arrives = radiance_against(light, towards.direction) * share_from(scattering, towards.direction);
+    if all(arrives == vec3f(0.0)) {
         return ray;
     }
     ray.origin = leave(surface, towards.direction);
@@ -216,7 +240,8 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
     }
     let density = towards.density / f32(count);
     // `light_on_the_way` could have found it as well.
-    ray.light = trust(density, cosine / PI) * surface.base_color * cosine / PI / density * radiance;
+    let other = scatter_density(scattering, towards.direction);
+    ray.light = trust(density, other) * arrives / density;
     return ray;
 }
 

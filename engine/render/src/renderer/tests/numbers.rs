@@ -71,7 +71,7 @@ fn flat_objects_are_refused() {
         points: &points,
         triangles: &triangles,
         normals: None,
-        colors: None,
+        named: &[],
     };
     let sound = Object {
         shape: scene.add_shape(&shape).unwrap(),
