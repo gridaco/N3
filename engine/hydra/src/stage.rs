@@ -48,9 +48,9 @@ impl Stage {
 
     /// Reads everything there is to draw. A part that cannot be read does not stop the
     /// rest. It is listed in [`Scene::missing`].
-    pub fn read(&self) -> Result<Scene, Error> {
-        self.hand_on_changes();
+    pub fn read(&mut self) -> Result<Scene, Error> {
         let (mut following, mut plain) = (self.follow(), Plain::default());
+        self.hand_on_changes(&mut following)?;
         following.update(&mut plain)?;
         let mut scene = following.scene(plain);
         scene.missing.splice(0..0, self.missing());
@@ -127,9 +127,17 @@ impl Stage {
         Following::new(self.stage.hydra(), self.units.clone())
     }
 
-    /// Tells everybody who follows what was changed.
-    pub(crate) fn hand_on_changes(&self) {
-        self.stage.hand_on_changes();
+    /// Lets somebody who follows the scene know what was changed.
+    pub(crate) fn hand_on_changes<T: Target>(
+        &mut self,
+        to: &mut Following<T>,
+    ) -> Result<(), Error> {
+        let done = self.stage.pin_mut().hand_on_changes();
+        done.map_err(|error| Error::Read {
+            reason: error.to_string(),
+        })?;
+        to.turn_to(self.stage.hydra());
+        Ok(())
     }
 
     /// What OpenUSD could not put together, such as a file that is not there.

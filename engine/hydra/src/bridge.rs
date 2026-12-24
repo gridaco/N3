@@ -249,6 +249,8 @@ mod ffi {
         type Hydra;
 
         fn watch(&self) -> UniquePtr<Watch>;
+        /// Whether these are two handles of one scene.
+        fn is_same(&self, other: &Hydra) -> bool;
 
         /// What there is at a path. A group without anything when there is nothing.
         fn prim(&self, path: &str) -> Prim;
@@ -305,7 +307,8 @@ mod ffi {
         /// An open USD file.
         type Stage;
 
-        /// The Hydra scene made from it.
+        /// The Hydra scene made from it. After [`Self::hand_on_changes`] it can be another
+        /// one.
         fn hydra(&self) -> UniquePtr<Hydra>;
         fn meters_per_unit(&self) -> f64;
         /// `Y` or `Z`.
@@ -315,8 +318,9 @@ mod ffi {
 
         /// Shows the scene at a frame of its animation. At first that is the file's first one.
         fn show_frame(self: Pin<&mut Stage>, frame: f64);
-        /// Tells Hydra what was changed about the file since the last time.
-        fn hand_on_changes(&self);
+        /// Tells Hydra what was changed about the file since the last time. OpenUSD can lose
+        /// track of it. Then this makes a new Hydra scene.
+        fn hand_on_changes(self: Pin<&mut Stage>) -> Result<()>;
 
         /// Where something is, like [`Prim::matrix`]. It leads to the file's world.
         fn to_world(&self, path: &str) -> Result<[f64; 16]>;

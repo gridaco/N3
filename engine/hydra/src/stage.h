@@ -3,7 +3,9 @@
 
 #include <array>
 #include <memory>
+#include <unordered_set>
 
+#include <pxr/imaging/hd/sceneIndexObserver.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usdImaging/usdImaging/sceneIndex.h>
 
@@ -15,6 +17,28 @@ namespace n3::hydra {
 // Written by cxx from bridge.rs.
 struct Problem;
 
+// A material stands for all that the file has below it, so Hydra has nothing there. But OpenUSD can
+// put something there when things change, or leave it there when something turns into a material.
+// This notices it.
+class BelowMaterials : public pxr::HdSceneIndexObserver {
+  public:
+    explicit BelowMaterials(const pxr::HdSceneIndexBaseRefPtr &scene);
+    ~BelowMaterials() override;
+
+    // Whether something came there since the last time.
+    bool is_something_new();
+
+    void PrimsAdded(const pxr::HdSceneIndexBase &sender, const AddedPrimEntries &entries) override;
+    void PrimsRemoved(const pxr::HdSceneIndexBase &sender, const RemovedPrimEntries &entries) override;
+    void PrimsDirtied(const pxr::HdSceneIndexBase &sender, const DirtiedPrimEntries &entries) override;
+    void PrimsRenamed(const pxr::HdSceneIndexBase &sender, const RenamedPrimEntries &entries) override;
+
+  private:
+    pxr::HdSceneIndexBaseRefPtr scene_;
+    // All that is above anything that came.
+    std::unordered_set<pxr::SdfPath, pxr::SdfPath::Hash> above_;
+};
+
 class Stage {
   public:
     explicit Stage(const pxr::UsdStageRefPtr &stage);
@@ -25,7 +49,7 @@ class Stage {
     rust::Vec<Problem> problems() const;
 
     void show_frame(double frame);
-    void hand_on_changes() const;
+    void hand_on_changes();
 
     std::array<double, 16> to_world(rust::Str path) const;
     std::array<double, 16> parent_to_world(rust::Str path) const;
@@ -37,11 +61,16 @@ class Stage {
     std::unique_ptr<Stage> again() const;
 
   private:
+    void make_hydra();
+    template <class Change> void try_on_hydra(Change change);
     pxr::UsdPrim something(rust::Str path) const;
     pxr::UsdPrim movable(rust::Str path) const;
 
     pxr::UsdStageRefPtr stage_;
     pxr::UsdImagingSceneIndexRefPtr hydra_;
+    std::unique_ptr<BelowMaterials> below_materials_;
+    // OpenUSD has lost track of what Hydra has to know.
+    bool is_lost_ = false;
     pxr::UsdTimeCode frame_;
     pxr::SdfLayerRefPtr overlay_;
 };

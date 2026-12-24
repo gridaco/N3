@@ -1,6 +1,10 @@
 #include "n3-hydra/src/stage.h"
 
+#include <algorithm>
+#include <utility>
+
 #include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/pcp/errors.h>
 #include <pxr/usd/usd/editContext.h>
 #include <pxr/usd/usdGeom/metrics.h>
@@ -15,15 +19,59 @@ using namespace pxr;
 
 namespace n3::hydra {
 
-Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage) {
+BelowMaterials::BelowMaterials(const HdSceneIndexBaseRefPtr &scene) : scene_(scene) {
+    scene_->AddObserver(HdSceneIndexObserverPtr(this));
+}
+
+BelowMaterials::~BelowMaterials() { scene_->RemoveObserver(HdSceneIndexObserverPtr(this)); }
+
+bool BelowMaterials::is_something_new() {
+    const auto above = std::exchange(above_, {});
+    return std::any_of(above.begin(), above.end(), [&](const SdfPath &path) {
+        return scene_->GetPrim(path).primType == HdPrimTypeTokens->material;
+    });
+}
+
+void BelowMaterials::PrimsAdded(const HdSceneIndexBase &, const AddedPrimEntries &entries) {
+    for (const AddedPrimEntry &entry : entries) {
+        SdfPath path = entry.primPath.GetParentPath();
+        while (!path.IsEmpty() && above_.insert(path).second) {
+            path = path.GetParentPath();
+        }
+    }
+}
+
+void BelowMaterials::PrimsRemoved(const HdSceneIndexBase &, const RemovedPrimEntries &) {}
+
+void BelowMaterials::PrimsDirtied(const HdSceneIndexBase &, const DirtiedPrimEntries &) {}
+
+void BelowMaterials::PrimsRenamed(const HdSceneIndexBase &sender, const RenamedPrimEntries &entries) {
+    ConvertPrimsRenamedToRemovedAndAdded(sender, entries, this);
+}
+
+Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage), frame_(stage->GetStartTimeCode()) { make_hydra(); }
+
+void Stage::make_hydra() {
     hydra_ = UsdImagingSceneIndex::New(HdRetainedContainerDataSource::New(
         UsdImagingSceneIndexCreateArgsSchema::GetSchemaToken(),
         UsdImagingSceneIndexCreateArgsSchema::Builder()
-            .SetStage(HdRetainedTypedSampledDataSource<UsdStageRefPtr>::New(stage))
+            .SetStage(HdRetainedTypedSampledDataSource<UsdStageRefPtr>::New(stage_))
             .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(true))
             .Build()));
     // Hydra itself would start at frame 0.
-    show_frame(stage->GetStartTimeCode());
+    hydra_->SetTime(frame_);
+    below_materials_ = std::make_unique<BelowMaterials>(hydra_);
+    is_lost_ = false;
+}
+
+// OpenUSD throws when it still asks for something that is gone. What it says about the scene after
+// that is worth nothing.
+template <class Change> void Stage::try_on_hydra(Change change) {
+    try {
+        change();
+    } catch (const std::exception &) {
+        is_lost_ = true;
+    }
 }
 
 std::unique_ptr<Hydra> Stage::hydra() const { return std::make_unique<Hydra>(hydra_); }
@@ -42,10 +90,18 @@ rust::Vec<Problem> Stage::problems() const {
 
 void Stage::show_frame(double frame) {
     frame_ = UsdTimeCode(frame);
-    hydra_->SetTime(frame_);
+    try_on_hydra([&] { hydra_->SetTime(frame_); });
 }
 
-void Stage::hand_on_changes() const { hydra_->ApplyPendingUpdates(); }
+void Stage::hand_on_changes() {
+    try_on_hydra([&] {
+        hydra_->ApplyPendingUpdates();
+        is_lost_ |= below_materials_->is_something_new();
+    });
+    if (is_lost_) {
+        make_hydra();
+    }
+}
 
 UsdPrim Stage::something(rust::Str path) const {
     std::string problem;

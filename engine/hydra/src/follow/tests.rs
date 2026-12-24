@@ -11,6 +11,7 @@ use glam::{DAffine3, Vec3, dvec3};
 use live::{Live, Sent, Work};
 
 use crate::stage::Stage;
+use crate::target::Plain;
 use crate::testing::open_text;
 
 const MOVING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/moving.usda");
@@ -253,14 +254,117 @@ fn only_what_is_animated_is_read_for_another_frame() {
     assert!((radius - 1.25).abs() < 1e-6, "{radius}");
 }
 
+/// Neither the change of the group nor that of the ball is enough for OpenUSD to clear up.
 #[test]
 fn what_is_below_a_material_is_gone() {
-    let mut live = follow_text("material", "def \"Group\"\n{\ndef Cube \"Box\"\n{\n}\n}\n");
-    assert_eq!(live.scene().objects.len(), 1);
-    // OpenUSD says that everything below is new, but there is nothing any more.
-    live.stage.overlay("def Material \"Group\"\n{\n}\n");
-    live.update();
-    assert_eq!(live.scene().objects.len(), 0);
+    let mut live = follow_text(
+        "material",
+        r#"
+def "Group"
+{
+    def "Shelf"
+    {
+        def Cube "Box"
+        {
+        }
+        def "Ball" (
+            instanceable = true
+            references = </Ball>
+        )
+        {
+        }
+    }
+}
+class Xform "Ball"
+{
+    def Sphere "Skin"
+    {
+    }
+}
+"#,
+    );
+    let material = |inside| format!("def Material \"Group\"\n{{\n{inside}}}\n");
+    let shelf = "over \"Shelf\"\n{\ndef Xform \"Ball\"\n{\n}\n}\n";
+    for (layer, objects) in [
+        (String::new(), 2),
+        (material(""), 0),
+        (material(shelf), 0),
+        (String::new(), 2),
+    ] {
+        live.stage.overlay(&layer);
+        live.update();
+        assert_eq!(live.scene().objects.len(), objects, "{layer}");
+    }
+}
+
+/// Below a material they are not a thing any more, but they still count.
+#[test]
+fn render_settings_go_with_what_is_above_them() {
+    let mut live = follow_text(
+        "settings",
+        r#"(
+    renderSettingsPrimPath = "/Render/Settings"
+)
+def "Render"
+{
+    def RenderSettings "Settings"
+    {
+    }
+}
+"#,
+    );
+    for (layer, are_there) in [
+        ("", true),
+        ("def Material \"Render\"\n{\n}\n", true),
+        ("over \"Render\" (\nactive = false\n)\n{\n}\n", false),
+        ("", true),
+    ] {
+        live.stage.overlay(layer);
+        live.update();
+        assert_eq!(live.scene().settings.is_some(), are_there, "{layer}");
+    }
+}
+
+/// When the thing is a cube again, OpenUSD still asks for its lid and throws. Without the
+/// instance it does not.
+#[test]
+fn it_goes_on_when_openusd_loses_track() {
+    let mut live = follow_text(
+        "track",
+        r#"
+def Cube "Thing"
+{
+}
+def "Instance" (
+    instanceable = true
+    references = </Box>
+)
+{
+}
+class Xform "Box"
+{
+    def Xform "Lid"
+    {
+        def Cube "Handle"
+        {
+        }
+    }
+}
+"#,
+    );
+    let before = live.stage.follow::<Plain>();
+    let with_a_lid = |kind| format!("{kind} \"Thing\" (\nreferences = </Box>\n)\n{{\n}}\n");
+    for (layer, objects) in [
+        (with_a_lid("over"), 3),
+        (with_a_lid("def Material"), 1),
+        (String::new(), 2),
+    ] {
+        live.stage.overlay(&layer);
+        live.update();
+        assert_eq!(live.scene().objects.len(), objects);
+    }
+    let kept_track = live.following.hydra.is_same(&before.hydra);
+    assert!(!kept_track, "this has to be another case");
 }
 
 /// Wherever an update stops, the next one repairs everything.

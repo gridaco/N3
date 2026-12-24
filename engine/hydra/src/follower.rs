@@ -33,7 +33,7 @@ impl Follower {
     /// What cannot be shown does not stop the rest, and is listed in [`Self::missing`].
     /// After an error the scene is half done, and the next call builds it again.
     pub fn update(&mut self, scene: &mut render::Scene) -> Result<bool, Error> {
-        self.stage.hand_on_changes();
+        self.stage.hand_on_changes(&mut self.following)?;
         self.following.update(scene)
     }
 

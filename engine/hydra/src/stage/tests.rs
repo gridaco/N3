@@ -586,10 +586,10 @@ fn the_frame_can_be_chosen() {
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }"#,
     );
-    let middle = |stage: &Stage| stage.read().unwrap().objects[0].to_world.translation;
-    assert_eq!(middle(&stage), dvec3(2.0, 0.0, 0.0));
+    let middle = |stage: &mut Stage| stage.read().unwrap().objects[0].to_world.translation;
+    assert_eq!(middle(&mut stage), dvec3(2.0, 0.0, 0.0));
     stage.show_frame(3.0);
-    assert_eq!(middle(&stage), dvec3(4.0, 0.0, 0.0));
+    assert_eq!(middle(&mut stage), dvec3(4.0, 0.0, 0.0));
 }
 
 #[test]
@@ -611,7 +611,7 @@ fn files_that_cannot_be_opened_say_why() {
 
 #[test]
 fn a_broken_part_does_not_stop_the_rest() {
-    let stage = open_text(
+    let mut stage = open_text(
         "broken",
         r#"(
             renderSettingsPrimPath = "/Nowhere"

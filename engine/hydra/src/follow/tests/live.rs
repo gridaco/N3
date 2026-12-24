@@ -75,7 +75,7 @@ impl Live {
         };
         let before = count(&self.following);
         self.target.sent = Sent::default();
-        self.stage.hand_on_changes();
+        self.stage.hand_on_changes(&mut self.following)?;
         self.following.update(&mut self.target)?;
         let now = count(&self.following);
         self.check_for_leftovers();

@@ -84,6 +84,7 @@ class Hydra {
     explicit Hydra(const pxr::HdSceneIndexBaseRefPtr &scene) : scene_(scene) {}
 
     std::unique_ptr<Watch> watch() const;
+    bool is_same(const Hydra &other) const { return scene_ == other.scene_; }
 
     Prim prim(rust::Str path) const;
     Mesh mesh(rust::Str path) const;

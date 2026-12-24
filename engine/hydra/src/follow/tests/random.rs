@@ -80,6 +80,7 @@ const ANYTHING: &[Idea] = &[
             "def DistantLight",
             "def Camera",
             "def PointInstancer",
+            "def Material",
         ],
     ),
 ];
@@ -411,17 +412,17 @@ fn follow_a_row(start: &Start, seed: u64, turns_into_others: bool, steps: usize)
             stop(error.to_string());
         }
         let followed = live.scene();
-        let check = |what: &str, stage: &Stage| {
+        let check = |what: &str, stage: &mut Stage| {
             let read = stage.read().map_err(|error| error.to_string());
             if let Err(difference) = read.and_then(|read| compare(&followed, &read)) {
                 stop(format!("compared with {what}:\n{difference}"));
             }
         };
-        check("the same stage", &live.stage);
+        check("the same stage", &mut live.stage);
         // OpenUSD itself loses copies when an instancer becomes something else and is an
         // instancer again later. A new stage has them.
         if !turns_into_others {
-            check("a new stage", &live.stage.again());
+            check("a new stage", &mut live.stage.again());
         }
     }
 }

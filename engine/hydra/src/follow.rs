@@ -27,8 +27,8 @@ pub struct Following<T: Target> {
     units: Units,
     /// Counts the updates.
     now: u64,
-    /// The last update did not get to its end.
-    has_failed: bool,
+    /// The next update cannot go on from the last one, but has to start from the beginning.
+    starts_over: bool,
     pub things: Things,
     pub shown: Shown<T>,
     /// What OpenUSD said was wrong with the scene as a whole.
@@ -83,7 +83,7 @@ impl<T: Target> Following<T> {
             watch: hydra.watch(),
             hydra,
             now: 0,
-            has_failed: false,
+            starts_over: false,
             things: Things::new(to_meters_y_up(units.meters, &units.up_axis)),
             shown: Shown {
                 surfaces: Surfaces::default(),
@@ -98,16 +98,26 @@ impl<T: Target> Following<T> {
         }
     }
 
+    /// Follows this Hydra scene from now on. When it is another one than before, it has to
+    /// show the same file.
+    pub fn turn_to(&mut self, hydra: UniquePtr<bridge::Hydra>) {
+        if !self.hydra.is_same(&hydra) {
+            self.hydra = hydra;
+            self.starts_over = true;
+        }
+    }
+
     /// Takes over everything that changed since the last time. Says whether that was
     /// anything. After an error the next call starts from the beginning.
     pub fn update(&mut self, target: &mut T) -> Result<bool, Error> {
-        if self.has_failed {
+        if self.starts_over {
             self.shown.surfaces.clear(target);
             self.shown.lamps.clear(target);
             let hydra = std::mem::replace(&mut self.hydra, UniquePtr::null());
             *self = Self::new(hydra, self.units.clone());
         }
-        self.has_failed = true;
+        // Unless it gets to its end.
+        self.starts_over = true;
         let changes = self.watch.pin_mut().changes();
         let changes = changes.map_err(|error| Error::Read {
             reason: error.to_string(),
@@ -116,7 +126,7 @@ impl<T: Target> Following<T> {
         if is_anything {
             self.follow(changes, target)?;
         }
-        self.has_failed = false;
+        self.starts_over = false;
         Ok(is_anything)
     }
 
@@ -162,10 +172,9 @@ impl<T: Target> Following<T> {
         self.shown.surfaces.sweep(target)?;
         self.shown.lamps.send_sky(target)?;
         self.shown.cameras.collect(&self.things);
-        let settings = self.render_settings.as_ref().map(|settings| &settings.path);
-        if settings.is_ok_and(|path| gone.contains(path))
-            || changes.changed.iter().any(|change| change.about.settings)
-        {
+        let mut topics = changes.changed.iter().map(|change| change.about);
+        // They need not be among the things that are gone. Below a material they are not a thing.
+        if !changes.gone.is_empty() || topics.any(|about| about.settings) {
             let read = self.hydra.render_settings();
             self.render_settings = read.map_err(|error| error.to_string());
         }

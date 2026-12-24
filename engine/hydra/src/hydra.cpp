@@ -135,25 +135,31 @@ bool LightsEverything(const HdContainerDataSourceHandle &data) {
 std::unique_ptr<Watch> Hydra::watch() const { return std::make_unique<Watch>(scene_); }
 
 Prim Hydra::prim(rust::Str path) const {
-    TfErrorMark errors;
-    const HdSceneIndexPrim prim = scene_->GetPrim(PathOf(path));
     Prim out{};
     out.path = rust::String(path.data(), path.size());
-    out.kind = Text(prim.primType.GetString());
-    out.source = Text(HdPrimOriginSchema::GetFromParent(prim.dataSource)
-                          .GetOriginPath(HdPrimOriginSchemaTokens->scenePath));
-    out.matrix = Rows(ValueOr(HdXformSchema::GetFromParent(prim.dataSource).GetMatrix(), GfMatrix4d(1.0), AFRESH));
-    out.visible = ValueOr(HdVisibilitySchema::GetFromParent(prim.dataSource).GetVisibility(), true);
-    out.purpose = Text(HdPurposeSchema::GetFromParent(prim.dataSource).ResolvePurposeValue().GetString());
-    out.material = Text(ValueOr(HdMaterialBindingsSchema::GetFromParent(prim.dataSource)
-                                    .GetMaterialBinding(UsdShadeTokens->full)
-                                    .GetPath(),
-                                SdfPath()));
-    out.gives_light = HdLightSchema::GetFromParent(prim.dataSource).IsDefined();
-    const auto copied = HdInstancedBySchema::GetFromParent(prim.dataSource);
-    out.instancers = Words(copied.GetPaths());
-    out.prototypes = Words(copied.GetPrototypeRoots());
-    out.problem = Text(Complaints(errors));
+    out.visible = true;
+    try {
+        TfErrorMark errors;
+        const HdSceneIndexPrim prim = scene_->GetPrim(PathOf(path));
+        out.kind = Text(prim.primType.GetString());
+        out.source = Text(HdPrimOriginSchema::GetFromParent(prim.dataSource)
+                              .GetOriginPath(HdPrimOriginSchemaTokens->scenePath));
+        out.matrix =
+            Rows(ValueOr(HdXformSchema::GetFromParent(prim.dataSource).GetMatrix(), GfMatrix4d(1.0), AFRESH));
+        out.visible = ValueOr(HdVisibilitySchema::GetFromParent(prim.dataSource).GetVisibility(), true);
+        out.purpose = Text(HdPurposeSchema::GetFromParent(prim.dataSource).ResolvePurposeValue().GetString());
+        out.material = Text(ValueOr(HdMaterialBindingsSchema::GetFromParent(prim.dataSource)
+                                        .GetMaterialBinding(UsdShadeTokens->full)
+                                        .GetPath(),
+                                    SdfPath()));
+        out.gives_light = HdLightSchema::GetFromParent(prim.dataSource).IsDefined();
+        const auto copied = HdInstancedBySchema::GetFromParent(prim.dataSource);
+        out.instancers = Words(copied.GetPaths());
+        out.prototypes = Words(copied.GetPrototypeRoots());
+        out.problem = Text(Complaints(errors));
+    } catch (const std::exception &error) {
+        out.problem = Text(error.what());
+    }
     return out;
 }
 
