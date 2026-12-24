@@ -59,8 +59,7 @@ impl Renderer {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            gpu.queue
-                .write_buffer(&filter, 0, bytemuck::cast_slice(&table));
+            gpu.write(&filter, 0, bytemuck::cast_slice(&table));
             Ok(Self {
                 steps: Steps::new(&gpu, &search, &layouts, SHADE),
                 waiting: Waiting::new(&gpu, &count_layout, 1),
@@ -175,6 +174,7 @@ impl Renderer {
         if done.is_err() {
             // Nobody knows what is in it now.
             picture.forget();
+            scene.record_again();
         }
         done
     }
@@ -197,13 +197,10 @@ impl Renderer {
         let ready = self.steps.prepare(scene.demands(), wait)?;
         let bound = scene.bind(picture.eye(), ready)?;
         let version = scene.version();
-        picture.write_view(bound.origin);
         let picture_bound = self.bind_picture(picture);
         while let Some(slice) = picture.next_slice(version, budget, samples) {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-            if slice.starts_over {
-                encoder.clear_buffer(picture.film(), 0, None);
-            }
+            picture.begin(&slice, bound.origin, &mut encoder);
             scene.record_changes(&mut encoder);
             self.record(&mut encoder, &slice, &bound, &picture_bound);
             picture.submit(slice, encoder)?;
@@ -286,7 +283,7 @@ impl Renderer {
         // Forgets what an unfinished slice may have left behind.
         run(&steps.count, count, Visits::Once);
         run(&steps.begin, None, Visits::Slice);
-        if slice.looks {
+        if slice.looks() {
             run(&searches.look, search, Visits::Slice);
             run(&steps.note, None, Visits::Slice);
         }

@@ -4,9 +4,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use egui::epaint::{ImageDelta, TextureAtlas};
 use egui::{
     CentralPanel, Key, Modifiers, PlatformOutput, PointerButton, Popup, Pos2, RawInput, Rect,
-    Sense, TexturesDelta, Ui, ViewportId,
+    Sense, TextureId, TexturesDelta, Ui, ViewportId,
 };
 use glam::{DAffine3, DVec2, UVec2, Vec3, dvec2, uvec2};
 use n3_render::{Camera, FirstHit, RaySearch, Renderer, Seen};
@@ -62,6 +63,10 @@ pub struct App {
     pub(crate) moves: Moves,
 
     pub(crate) problem: Option<Problem>,
+    /// When the graphics card was restarted lately, in the seconds that egui counts.
+    restarts: Vec<f64>,
+    /// The card may have lost the letters of the interface.
+    needs_letters: bool,
     pub(crate) wants_file: bool,
     /// What the last update prepared to be painted.
     interface: Option<Interface>,
@@ -94,6 +99,12 @@ pub enum Problem {
     /// No picture is drawn until somebody asks for it again.
     Drawing(String),
 }
+
+/// Any program can make the system restart the graphics card, and drawing goes on as if nothing
+/// had happened. But when it is restarted more often than this within so many seconds, the
+/// cause may be this window.
+const MOST_RESTARTS: usize = 3;
+const LATELY: f64 = 60.0;
 
 /// What the window has to do besides painting.
 pub struct Frame {
@@ -141,6 +152,8 @@ impl App {
             grab: None,
             moves: Moves::default(),
             problem: None,
+            restarts: Vec::new(),
+            needs_letters: false,
             wants_file: false,
             interface: None,
             #[cfg(test)]
@@ -233,7 +246,7 @@ impl App {
         if !matches!(self.problem, Some(Problem::Drawing(_)))
             && let Err(error) = self.draw()
         {
-            self.problem = Some(Problem::Drawing(error.to_string()));
+            self.drawing_failed(&error);
         }
 
         // The last one may never have been painted, when the window was hidden.
@@ -245,7 +258,12 @@ impl App {
             self.texts = crate::testing::texts(&shapes);
         }
         let primitives = context.tessellate(shapes, pixels_per_point);
-        let images = std::mem::take(&mut output.textures_delta);
+        let mut images = std::mem::take(&mut output.textures_delta);
+        if std::mem::take(&mut self.needs_letters) {
+            let letters = context.fonts(|fonts| fonts.image());
+            let letters = ImageDelta::full(letters, TextureAtlas::texture_options());
+            images.push(TextureId::default(), letters);
+        }
         self.interface = Some(Interface {
             painted: self
                 .painter
@@ -356,15 +374,17 @@ impl App {
         if !canvas.shows(&asked.0) {
             return Ok(());
         }
-        if std::mem::take(&mut self.needs_exposure)
-            && let Some(exposure) = canvas.fitting_exposure()?
-        {
-            self.exposure = exposure - self.camera_exposure;
+        if self.needs_exposure {
+            if let Some(exposure) = canvas.fitting_exposure()? {
+                self.exposure = exposure - self.camera_exposure;
+            }
+            self.needs_exposure = false;
         }
-        if std::mem::take(&mut self.needs_distance)
-            && let Some(depth) = canvas.depth_at(dvec2(0.5, 0.5))?
-        {
-            self.view.aim_at(depth);
+        if self.needs_distance {
+            if let Some(depth) = canvas.depth_at(dvec2(0.5, 0.5))? {
+                self.view.aim_at(depth);
+            }
+            self.needs_distance = false;
         }
         Ok(())
     }
@@ -381,7 +401,7 @@ impl App {
             }
             let picture = ui.allocate_rect(rect, Sense::click_and_drag());
             if let Err(error) = self.follow_hands(&picture) {
-                self.problem = Some(Problem::Drawing(error.to_string()));
+                self.drawing_failed(&error);
             }
         });
     }
@@ -531,14 +551,29 @@ impl App {
         let fitting = self.canvas.as_ref().map(Canvas::fitting_exposure);
         match fitting {
             Some(Ok(Some(exposure))) => self.exposure = exposure - self.camera_exposure,
-            Some(Err(error)) => self.problem = Some(Problem::Drawing(error.to_string())),
+            Some(Err(error)) => self.drawing_failed(&error.into()),
             Some(Ok(None)) | None => {}
         }
+    }
+
+    /// Stops drawing and says why, unless it is worth going on.
+    fn drawing_failed(&mut self, error: &Error) {
+        if matches!(error, Error::Draw(n3_render::Error::LostWork)) {
+            self.needs_letters = true;
+            let now = self.context.input(|input| input.time);
+            self.restarts.retain(|then| now - then < LATELY);
+            self.restarts.push(now);
+            if self.restarts.len() <= MOST_RESTARTS {
+                return;
+            }
+        }
+        self.problem = Some(Problem::Drawing(error.to_string()));
     }
 
     /// After something went wrong.
     pub(crate) fn try_again(&mut self) {
         self.problem = None;
+        self.restarts.clear();
         self.canvas = None;
     }
 }

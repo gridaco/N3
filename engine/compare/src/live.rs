@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::brightness::{self, Ratio, Verdict};
 use crate::compare::{Goals, write_json};
-use crate::ours::OpenScene;
+use crate::ours::{OpenScene, patiently};
 use crate::window::{Photo, Window};
 use crate::{Drawing, Error, Kind, Note, Object, OurError, Ours, Picture, View, sheet, visible};
 
@@ -124,7 +124,7 @@ impl Live {
 /// Opens a scene in a window that nobody sees and moves everything in it to where it is at
 /// another frame. The finished pictures get the samples that the view asks for.
 pub fn watch(ours: &mut Ours, view: &View, last_frame: f64) -> Result<Live, Error> {
-    let watched = Watcher::new(ours, view).and_then(|w| w.watch(last_frame, &MOMENTS));
+    let watched = patiently(|| Watcher::new(ours, view)?.watch(last_frame, &MOMENTS));
     watched.map_err(Error::Ours)
 }
 
@@ -276,8 +276,8 @@ impl<'a> Watcher<'a> {
 
     /// The scene as it is now, with all the samples that the view asks for.
     fn finish(&mut self) -> Result<Drawing, OurError> {
-        let picture = self.ours.finish(&mut self.scene, self.view)?;
-        let hits = picture.read_first_hits()?;
+        let (picture, _) = self.ours.finish(&mut self.scene, self.view)?;
+        let hits = patiently(|| picture.read_first_hits())?;
         let mut objects = Vec::new();
         let mut numbers = HashMap::new();
         let shown = hits.iter().map(|hit| match hit.seen {

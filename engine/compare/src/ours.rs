@@ -51,9 +51,7 @@ impl Ours {
 
     pub fn draw(&mut self, view: &View) -> Result<OurDrawing, OurError> {
         let mut scene = OpenScene::new(self, view)?;
-        let start = Instant::now();
-        let picture = self.finish(&mut scene, view)?;
-        let seconds = start.elapsed().as_secs_f64();
+        let (picture, seconds) = self.finish(&mut scene, view)?;
         Ok(OurDrawing {
             picture: scene.exposed(&picture)?,
             leaves_out: scene.leaves_out(),
@@ -61,22 +59,45 @@ impl Ours {
         })
     }
 
-    /// Draws a scene as it is now, with all samples that the view asks for.
+    /// Draws a scene as it is now, with all samples that the view asks for. Returns how many
+    /// seconds that took, too.
     pub(crate) fn finish(
         &mut self,
         scene: &mut OpenScene,
         view: &View,
-    ) -> Result<n3_render::Picture, OurError> {
+    ) -> Result<(n3_render::Picture, f64), OurError> {
         let size = UVec2::from(view.size);
         let mut picture = self.renderer.new_picture(size, scene.camera(size))?;
         picture.set_bounces(view.bounces);
-        self.renderer
-            .finish(&mut scene.scene, &mut picture, view.samples)?;
+        let seconds = patiently(|| {
+            let start = Instant::now();
+            self.renderer
+                .finish(&mut scene.scene, &mut picture, view.samples)?;
+            Ok::<_, n3_render::Error>(start.elapsed().as_secs_f64())
+        })?;
         match picture.broken_samples() {
-            0 => Ok(picture),
+            0 => Ok((picture, seconds)),
             broken => Err(format!("{broken} samples went wrong").into()),
         }
     }
+}
+
+/// Asks again when the graphics card was restarted, which any program on the computer can
+/// cause. When that happens too often, the cause may be this one, and it gives up.
+pub(crate) fn patiently<T, E: Into<OurError>>(
+    mut ask: impl FnMut() -> Result<T, E>,
+) -> Result<T, OurError> {
+    for _ in 0..3 {
+        let error = match ask() {
+            Ok(answer) => return Ok(answer),
+            Err(error) => error.into(),
+        };
+        if !matches!(error.downcast_ref(), Some(n3_render::Error::LostWork)) {
+            return Err(error);
+        }
+        eprintln!("{error}, so once more");
+    }
+    ask().map_err(Into::into)
 }
 
 /// An open scene at one of its frames, and the renderer's copy of it.
@@ -121,7 +142,7 @@ impl OpenScene {
 
     /// What a picture has, as the camera shows it.
     pub fn exposed(&self, picture: &n3_render::Picture) -> Result<Picture, OurError> {
-        let colors = picture.read_color()?.into_iter();
+        let colors = patiently(|| picture.read_color())?.into_iter();
         let exposed = colors.map(|color| (self.exposure() * color).to_array());
         Ok(Picture::new(picture.size().into(), exposed.collect())?)
     }

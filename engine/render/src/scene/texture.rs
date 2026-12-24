@@ -1,5 +1,4 @@
 use glam::UVec2;
-use wgpu::util::DeviceExt;
 
 use crate::gpu::Gpu;
 use crate::{Error, SceneError};
@@ -40,14 +39,12 @@ impl Texture<'_> {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: self.format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
         };
-        gpu.checked("a texture", || {
-            gpu.device
-                .create_texture_with_data(&gpu.queue, &descriptor, Default::default(), self.bytes)
-                .create_view(&Default::default())
-        })
+        let texture = gpu.checked("a texture", || gpu.device.create_texture(&descriptor))?;
+        gpu.write_texture(&texture, self.bytes);
+        Ok(texture.create_view(&Default::default()))
     }
 }

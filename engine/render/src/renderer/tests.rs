@@ -16,6 +16,7 @@ mod holes;
 mod lights;
 mod limits;
 mod looks;
+mod losses;
 mod materials;
 mod networks;
 mod numbers;

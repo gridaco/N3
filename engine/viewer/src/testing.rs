@@ -133,7 +133,8 @@ pub struct TestWindow {
     pub target: Target,
     /// Keys that somebody holds down.
     pub held: Modifiers,
-    time: f64,
+    /// In seconds.
+    pub time: f64,
 }
 
 pub const SIZE: UVec2 = uvec2(800, 400);

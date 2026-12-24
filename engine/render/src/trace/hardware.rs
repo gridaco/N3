@@ -82,6 +82,12 @@ impl Hardware {
         self.shapes[index as usize] = None;
     }
 
+    pub fn build_again(&mut self) {
+        for shape in self.shapes.iter_mut().flatten() {
+            shape.built = false;
+        }
+    }
+
     pub fn place(
         &mut self,
         gpu: &Gpu,
@@ -143,7 +149,7 @@ impl Hardware {
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.build_acceleration_structures(&entries, []);
-        gpu.submit_and_wait(encoder)?;
+        gpu.run(encoder)?;
         for shape in self.shapes.iter_mut().flatten() {
             shape.built = true;
         }

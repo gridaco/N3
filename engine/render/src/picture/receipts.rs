@@ -8,8 +8,8 @@ use super::pace::Load;
 
 /// The slices the graphics card works on, and what it says about the finished ones.
 ///
-/// The last pass of a slice writes its number down. wgpu on Metal does not say when the
-/// card drops work (gfx-rs/wgpu#9545), but then the number is missing.
+/// The last pass of a slice writes its number down, and a [`Letter`] brings it. So nobody takes
+/// a slice for done that the card has dropped.
 #[derive(Debug)]
 pub(super) struct Receipts {
     /// Where the shader writes the number, and how many broken samples it has seen.
@@ -36,6 +36,17 @@ struct Working {
     submission: wgpu::SubmissionIndex,
     submitted: Instant,
     receipt: Letter<Written>,
+}
+
+impl Working {
+    /// What the last pass of the slice wrote, or `None` while the card has not got there.
+    fn written(&self) -> Result<Option<Written>, Lost> {
+        let written = self.receipt.open()?.map(|written| written[0]);
+        match written {
+            Some(written) if written.serial != self.ticket.serial => Err(Lost),
+            _ => Ok(written),
+        }
+    }
 }
 
 /// A finished slice whose time is on its way.
@@ -138,11 +149,9 @@ impl Receipts {
         mut encoder: wgpu::CommandEncoder,
         ticket: Ticket,
     ) -> Result<(), Error> {
-        let receipt = Letter::send(gpu, &mut encoder, &self.written);
-        let submission = gpu
-            .queue
-            .submit([encoder.finish()])
-            .ok_or(Error::DeviceLost)?;
+        let all = 0..self.written.size();
+        let receipt = Letter::send(&gpu.device, &mut encoder, &self.written, all);
+        let submission = gpu.submit(encoder)?;
         self.working.push_back(Working {
             ticket,
             submission,
@@ -152,18 +161,23 @@ impl Receipts {
         Ok(())
     }
 
+    /// Whether a slice is known to be lost. That is certain for all that were handed in before
+    /// something else that has arrived.
+    pub fn check(&self, gpu: &Gpu) -> Result<(), Error> {
+        if self.working.iter().any(|slice| slice.written().is_err()) {
+            return Err(gpu.why_work_is_lost());
+        }
+        Ok(())
+    }
+
     /// Takes in everything that has arrived, and returns the times that are now known.
     pub fn collect(&mut self, gpu: &Gpu) -> Result<Vec<Measured>, Error> {
         while let Some(oldest) = self.working.front() {
-            let written = match oldest.receipt.open() {
-                Ok(Some(written)) => written,
-                Ok(None) => break,
-                Err(Lost) => return Err(gpu.why_work_is_lost()),
+            let written = oldest.written();
+            let Some(written) = written.map_err(|Lost| gpu.why_work_is_lost())? else {
+                break;
             };
             let done = self.working.pop_front().expect("there is an oldest one");
-            if written.serial != done.ticket.serial {
-                return Err(gpu.why_work_is_lost());
-            }
             self.broken = written.broken;
             let Ticket {
                 paths,
@@ -182,7 +196,7 @@ impl Receipts {
         let mut measured = Vec::new();
         while let Some(oldest) = self.timing.front() {
             let took = match oldest.times.as_ref().map(Letter::open) {
-                Some(Ok(Some(times))) => Stopwatch::between(gpu, times),
+                Some(Ok(Some(times))) => Stopwatch::between(gpu, times[0]),
                 Some(Ok(None)) => break,
                 // The slice itself is done, so nothing is wrong with the picture.
                 Some(Err(Lost)) | None => None,
@@ -216,8 +230,10 @@ mod tests {
         let ticket = receipts.next_ticket(&gpu, 64);
         receipts.submit(&gpu, encoder, ticket).unwrap();
         assert_eq!(receipts.load().paths, 64);
+        assert!(receipts.check(&gpu).is_ok(), "nobody knows yet");
         let everything = wgpu::PollType::wait_indefinitely();
         gpu.device.poll(everything).unwrap();
+        assert!(matches!(receipts.check(&gpu), Err(Error::LostWork)));
         assert!(matches!(receipts.collect(&gpu), Err(Error::LostWork)));
         receipts.forget();
         assert_eq!(receipts.load(), Load::default());

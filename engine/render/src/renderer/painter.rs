@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use wgpu::util::DeviceExt;
-
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
 use crate::picture::FIRST_HIT_SHADER;
 use crate::{LightId, ObjectId, Picture, Seen};
@@ -52,13 +50,15 @@ impl Painter {
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
-        let wanted = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("what to mask"),
-                contents: bytemuck::cast_slice(&wanted(things)),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+        let wanted = wanted(things);
+        let bytes: &[u8] = bytemuck::cast_slice(&wanted);
+        let wanted = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("what to mask"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.write_within(encoder, &wanted, bytes);
         let content = [picture.size_on_card(), picture.first_hits(), &wanted];
         self.mask.cover(gpu, &content, encoder, target, format);
     }
@@ -132,6 +132,9 @@ impl Brush {
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
+        // The caller will submit `encoder`, without knowing what else has to be there. When the
+        // device is gone, nothing is painted anyway.
+        let _ = gpu.hand_in();
         let group = gpu.bind_group(self.label, &self.layout, content);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(self.label),

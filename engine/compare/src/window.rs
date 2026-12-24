@@ -1,10 +1,12 @@
 //! A window that nobody sees. It works like the viewer's, at the same pace.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use glam::UVec2;
 use n3_render::{Camera, LivePicture, Scene};
+use wgpu::util::DeviceExt;
 
 use crate::{OurError, Ours, Picture};
 
@@ -14,6 +16,10 @@ const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// Four numbers of four bytes, so nothing is rounded.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const PIXEL: u32 = 16;
+
+/// A card that is restarted drops copies, and wgpu on Metal does not say so (gfx-rs/wgpu#9545).
+/// So the card writes a number behind each photo that no other one has.
+const SEAL: u32 = 4;
 
 pub struct Window {
     live: LivePicture,
@@ -28,6 +34,8 @@ pub struct Photo {
     size: UVec2,
     buffer: wgpu::Buffer,
     bytes_per_row: u32,
+    /// See [`SEAL`].
+    seal: u32,
     /// For each pixel. None when it shows what was there before the last change.
     pub samples: u32,
     /// The size it was drawn at. While things move it is painted larger than that.
@@ -101,17 +109,33 @@ impl Window {
 
     /// Keeps what the window shows. The card copies it and nobody waits for that, so the
     /// window goes on as if nothing had happened.
-    pub fn photo(&self, ours: &Ours) -> Photo {
+    pub fn photo(&self, ours: &mut Ours) -> Photo {
+        static LAST: AtomicU32 = AtomicU32::new(0);
         let best = self.live.best();
         let size = self.live.size();
         let bytes_per_row = (size.x * PIXEL).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let end = u64::from(bytes_per_row) * u64::from(size.y);
         let buffer = ours.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("photo"),
-            size: u64::from(bytes_per_row) * u64::from(size.y),
+            size: end + u64::from(SEAL),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let seal = LAST.fetch_add(1, Ordering::Relaxed);
+        let sealed = ours
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("seal"),
+                contents: &seal.to_le_bytes(),
+                // The processor writes such memory itself, so that cannot get lost.
+                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            });
         let mut encoder = ours.device.create_command_encoder(&Default::default());
+        if let Some(best) = best {
+            // The last frame did the same, but the card may have lost that one alone.
+            let screen = self.screen.create_view(&Default::default());
+            ours.renderer.paint(best, &mut encoder, &screen, FORMAT);
+        }
         encoder.copy_texture_to_buffer(
             self.screen.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -124,12 +148,14 @@ impl Window {
             },
             extent(size),
         );
+        encoder.copy_buffer_to_buffer(&sealed, 0, &buffer, end, u64::from(SEAL));
         ours.queue.submit([encoder.finish()]);
         Photo {
             device: ours.device.clone(),
             size,
             buffer,
             bytes_per_row,
+            seal,
             samples: best.map_or(0, |best| best.samples()),
             drawn: best.map_or(size, |best| best.size()),
         }
@@ -150,6 +176,10 @@ impl Photo {
         self.buffer.map_async(wgpu::MapMode::Read, .., |_| {});
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
         let bytes = self.buffer.get_mapped_range(..)?;
+        let (bytes, seal) = bytes.split_at(bytes.len() - SEAL as usize);
+        if seal != self.seal.to_le_bytes() {
+            return Err(n3_render::Error::LostWork.into());
+        }
         let rows = bytes.chunks_exact(self.bytes_per_row as usize);
         let values: Vec<f32> = rows
             .flat_map(|row| row[..(self.size.x * PIXEL) as usize].as_chunks().0)

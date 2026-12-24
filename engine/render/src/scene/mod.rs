@@ -161,6 +161,8 @@ pub struct Scene {
     /// What the shaders read. Dropped when a change made it wrong.
     bound: Option<Bound>,
     version: u64,
+    /// How often the card had lost something when we last looked.
+    losses: u32,
 }
 
 /// A material, and where its network is.
@@ -226,6 +228,7 @@ impl Scene {
             common: common.clone(),
             bound: None,
             version: new_version(),
+            losses: gpu.losses(),
         }
     }
 
@@ -553,6 +556,15 @@ impl Scene {
     /// Brings the graphics card's copy up to date, for a camera at `eye`. What is not `ready`
     /// looks simpler than it is.
     pub(crate) fn bind(&mut self, eye: DVec3, ready: Demands) -> Result<Bound, Error> {
+        let losses = self.gpu.losses();
+        if self.losses != losses {
+            // It is on its way again. But shapes may have been prepared for the search and
+            // pictures drawn without it.
+            self.losses = losses;
+            self.tracer.prepare_again();
+            self.moved = true;
+            self.changed(true);
+        }
         let demands = self.demands();
         if self.ready != ready {
             self.changed(demands.and(self.ready) != demands.and(ready));
@@ -631,8 +643,7 @@ impl Scene {
             zero: (-origin).as_vec3().into(),
             padding: 0,
         };
-        gpu.queue
-            .write_buffer(&self.surroundings, 0, bytemuck::bytes_of(&surroundings));
+        gpu.write(&self.surroundings, 0, bytemuck::bytes_of(&surroundings));
         let buffers = [
             self.geometry.points.buffer(),
             self.geometry.triangles.buffer(),
@@ -660,6 +671,12 @@ impl Scene {
     /// Finishes [`Self::bind`]. The next pass in `encoder` has to be one that searches.
     pub(crate) fn record_changes(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.tracer.record_changes(encoder);
+    }
+
+    /// The card may have lost what [`Self::record_changes`] recorded.
+    pub(crate) fn record_again(&mut self) {
+        self.moved = true;
+        self.bound = None;
     }
 }
 

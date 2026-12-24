@@ -1,5 +1,7 @@
 //! Materials that are more than matte.
 
+use bytemuck::Zeroable;
+
 use super::floor::{floor, floor_shot};
 use super::lights::{Way, renderer_that_finds, unseen};
 use super::*;
@@ -83,6 +85,9 @@ struct Question {
     settings: [f32; 56],
     view: Vec3,
     seed: u32,
+    /// Of the directions with this seed, the ones from here on.
+    first: u32,
+    padding: [u32; 3],
 }
 
 /// What becomes of light that comes evenly from everywhere, found in two ways.
@@ -101,6 +106,7 @@ struct Question {
     settings: OpenPbr,
     view: vec3f,
     seed: u32,
+    first: u32,
 }
 struct Answer {
     evaluated: vec3f,
@@ -114,7 +120,7 @@ struct Scattered {
     density: f32,
 }
 
-const COUNT = 16384u;
+const COUNT = 64u;
 
 fn answer(q: Question) -> Answer {
     var surface: Surface;
@@ -125,7 +131,7 @@ fn answer(q: Question) -> Answer {
     let scattering = scattering_at(surface, look, q.view, vec3f(1.0));
     var sum: Answer;
     for (var i = 0u; i < COUNT; i++) {
-        let dice = Dice(i, q.seed);
+        let dice = Dice(q.first + i, q.seed);
         let u = roll(dice, 0u);
         let height = 1.0 - 2.0 * u.x;
         let turn = 2.0 * PI * u.y;
@@ -143,8 +149,20 @@ fn answer(q: Question) -> Answer {
 }
 ";
 
-/// Asks the card, with the program for all kinds or the one for matte materials.
+/// Asks the card about 16,384 directions for each question, with the program for all kinds or
+/// the one for matte materials.
 fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> {
+    // Many parts, because one answer has to be quick.
+    const PARTS: u32 = 256;
+    let parts: Vec<Question> = questions
+        .iter()
+        .flat_map(|question| {
+            (0..PARTS).map(|part| Question {
+                first: 64 * part,
+                ..*question
+            })
+        })
+        .collect();
     let renderer = renderer(RaySearch::Software);
     let mut scene = renderer.new_scene().unwrap();
     let bound = scene.bind(DVec3::ZERO, Demands::default()).unwrap();
@@ -164,7 +182,14 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
     });
     shader.push(QUESTION);
     let groups = [None, Some((&renderer.scenes.layout, &bound.tables)), None];
-    ask(&renderer.gpu, &shader, groups, |_| {}, questions)
+    let answers: Vec<[f32; 8]> = ask(&renderer.gpu, &shader, groups, |_| {}, &parts);
+    let (questions, _) = answers.as_chunks::<{ PARTS as usize }>();
+    let mean = |parts: &[[f32; 8]; PARTS as usize]| {
+        bytemuck::cast(std::array::from_fn::<_, 8, _>(|i| {
+            parts.iter().map(|part| part[i]).sum::<f32>() / PARTS as f32
+        }))
+    };
+    questions.iter().map(mean).collect()
 }
 
 /// The angle of the view decides what happens at a surface. More than a right angle looks from
@@ -190,6 +215,7 @@ fn what_is_chosen_is_what_there_is() {
                 settings: settings.numbers(),
                 view: view(angle),
                 seed,
+                ..Zeroable::zeroed()
             })
         })
         .collect()
@@ -294,6 +320,7 @@ fn white_materials_keep_all_light() {
             settings: settings.numbers(),
             view: view(*angle),
             seed: 7,
+            ..Zeroable::zeroed()
         })
         .collect();
     let answers = light_from_everywhere(false, &questions);

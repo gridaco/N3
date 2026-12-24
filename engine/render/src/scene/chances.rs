@@ -1,6 +1,6 @@
 use glam::{UVec2, uvec2};
-use wgpu::util::DeviceExt;
 
+use crate::Error;
 use crate::gpu::{Gpu, shader_module, uniform_entry};
 
 /// A table has at most so many cells from one pole to the other. Each is as high as a third
@@ -70,7 +70,7 @@ impl Chances {
     }
 
     /// Makes the table for a picture. Does not wait for the card.
-    pub fn of(&self, gpu: &Gpu, picture: &wgpu::TextureView) -> wgpu::TextureView {
+    pub fn of(&self, gpu: &Gpu, picture: &wgpu::TextureView) -> Result<wgpu::TextureView, Error> {
         let picture_size = picture.texture().size();
         let picture_size = uvec2(picture_size.width, picture_size.height);
         let rows = rows_for(picture_size);
@@ -105,15 +105,15 @@ impl Chances {
         for first_row in (0..size.y).step_by(strip as usize) {
             let group = self.bind(gpu, picture, &first_level, first_row);
             let rows = strip.min(size.y - first_row);
-            self.submit(gpu, &self.weigh, [(group, uvec2(size.x, rows))]);
+            self.submit(gpu, &self.weigh, [(group, uvec2(size.x, rows))])?;
         }
         // All of these together are smaller than the first level.
         let sums = (1..levels).map(|to| {
             let group = self.bind(gpu, &level(to - 1), &level(to), 0);
             (group, (size >> to).max(UVec2::ONE))
         });
-        self.submit(gpu, &self.add_up, sums);
-        table.create_view(&Default::default())
+        self.submit(gpu, &self.add_up, sums)?;
+        Ok(table.create_view(&Default::default()))
     }
 
     fn bind(
@@ -123,14 +123,15 @@ impl Chances {
         level: &wgpu::TextureView,
         first_row: u32,
     ) -> wgpu::BindGroup {
-        let strip = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("strip"),
-                // Uniform buffers come in steps of 16 bytes.
-                contents: bytemuck::bytes_of(&[first_row, 0, 0, 0]),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        // Uniform buffers come in steps of 16 bytes.
+        let content = [first_row, 0, 0, 0];
+        let strip = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strip"),
+            size: size_of_val(&content) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.write(&strip, 0, bytemuck::bytes_of(&content));
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("chances"),
@@ -149,18 +150,20 @@ impl Chances {
         gpu: &Gpu,
         step: &wgpu::ComputePipeline,
         areas: impl IntoIterator<Item = (wgpu::BindGroup, UVec2)>,
-    ) {
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        {
+    ) -> Result<(), Error> {
+        let step = step.clone();
+        let areas: Vec<_> = areas.into_iter().collect();
+        gpu.send(move |encoder| {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(step);
-            for (group, size) in areas {
+            pass.set_pipeline(&step);
+            for (group, size) in &areas {
                 let groups = size.map(|side| side.div_ceil(GROUP));
-                pass.set_bind_group(0, &group, &[]);
+                pass.set_bind_group(0, group, &[]);
                 pass.dispatch_workgroups(groups.x, groups.y, 1);
             }
-        }
-        gpu.queue.submit([encoder.finish()]);
+        });
+        // Not together with the next step, so that each piece of work stays short.
+        gpu.hand_in()
     }
 }
 

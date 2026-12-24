@@ -209,3 +209,62 @@ fn a_file_that_cannot_be_opened_leaves_the_last_one() {
     assert!(matches!(window.app.problem, Some(Problem::Opening(_))));
     assert_eq!(window.app.world.as_ref().unwrap().name(), "room.usda");
 }
+
+#[test]
+fn drawing_goes_on_after_a_restart_of_the_card_but_not_after_many() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    let restart = |window: &mut TestWindow| {
+        window
+            .app
+            .drawing_failed(&n3_render::Error::LostWork.into());
+        window.app.problem.is_none()
+    };
+    for _ in 0..MOST_RESTARTS {
+        assert!(restart(&mut window));
+    }
+    // What was long ago does not count.
+    window.time += LATELY;
+    window.frames(1);
+    for _ in 0..MOST_RESTARTS {
+        assert!(restart(&mut window));
+    }
+    assert!(!restart(&mut window));
+    window.app.try_again();
+    assert!(restart(&mut window));
+    window.settle(1);
+}
+
+#[test]
+fn letters_that_got_lost_come_back() {
+    let mut window = TestWindow::open(ROOM);
+    window.frames(2);
+    let button = window.text("Open");
+    let look = |window: &TestWindow| -> Vec<[u8; 3]> {
+        let pixels = window.target.read();
+        let (x, y) = (button.x as u32, button.y as u32);
+        let rows = (y - 6..y + 6).flat_map(|y| (x - 15..x + 15).map(move |x| (x, y)));
+        rows.map(|(x, y)| pixels[(y * SIZE.x + x) as usize])
+            .collect()
+    };
+    let right = look(&window);
+
+    // As if the card had never got them.
+    let letters = window.app.context.fonts(|fonts| fonts.image());
+    let nothing = egui::ColorImage::filled(letters.resolution(), egui::Color32::TRANSPARENT);
+    let mut images = TexturesDelta::default();
+    images.push(
+        TextureId::default(),
+        ImageDelta::full(nothing, TextureAtlas::texture_options()),
+    );
+    window.app.painter.prepare(&[], &images, SIZE, 1.0);
+    images.clear();
+    window.frames(1);
+    assert_ne!(look(&window), right);
+
+    window
+        .app
+        .drawing_failed(&n3_render::Error::LostWork.into());
+    window.frames(1);
+    assert_eq!(look(&window), right);
+}

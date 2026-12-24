@@ -1,56 +1,136 @@
 use std::marker::PhantomData;
+use std::ops::Range;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bytemuck::AnyBitPattern;
 
-use super::Gpu;
+use super::put;
 
-/// A small value on its way from the graphics card to the processor.
+/// Values on their way from the graphics card to the processor.
+///
+/// A card that is restarted drops all work it has accepted, and wgpu on Metal does not say so
+/// (gfx-rs/wgpu#9545). The memory for the values then holds whatever it held before. So the
+/// card writes a seal behind them, a number that no letter had before.
 #[derive(Debug)]
 pub(crate) struct Letter<T> {
     readable: wgpu::Buffer,
+    seal: u32,
     arrived: Arc<OnceLock<bool>>,
     content: PhantomData<T>,
 }
 
-/// The letter will never arrive.
+/// The letter will never arrive, and nothing is known about what the card did before it.
 #[derive(Debug)]
 pub(crate) struct Lost;
 
-impl<T: AnyBitPattern> Letter<T> {
-    /// Copies the start of `from` at this point of `encoder`, once it is submitted.
-    pub fn send(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, from: &wgpu::Buffer) -> Self {
-        let size = size_of::<T>() as u64;
-        let readable = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("letter"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        encoder.copy_buffer_to_buffer(from, 0, &readable, 0, size);
-        let arrived = Arc::new(OnceLock::new());
-        let answer = arrived.clone();
-        encoder.map_buffer_on_submit(&readable, wgpu::MapMode::Read, .., move |mapped| {
-            // The first answer counts, and there is only one.
-            let _ = answer.set(mapped.is_ok());
-        });
+const SEAL: u64 = size_of::<u32>() as u64;
+
+impl<T> Letter<T> {
+    /// Copies a part of `from` at this point of `encoder`, once it is submitted. The part
+    /// counts bytes.
+    pub fn send(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        from: &wgpu::Buffer,
+        part: Range<u64>,
+    ) -> Self {
+        let size = part.end - part.start;
+        let letter = Self::new(device, size);
+        encoder.copy_buffer_to_buffer(from, part.start, &letter.readable, 0, size);
+        letter.seal(device, encoder);
+        letter.post(encoder);
+        letter
+    }
+
+    fn new(device: &wgpu::Device, size: u64) -> Self {
+        static LAST: AtomicU32 = AtomicU32::new(0);
         Self {
-            readable,
-            arrived,
+            readable: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("letter"),
+                size: size + SEAL,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            seal: LAST.fetch_add(1, Ordering::Relaxed),
+            arrived: Arc::default(),
             content: PhantomData,
         }
     }
 
-    /// The value, or `None` while it is still on its way. It can only arrive while the
-    /// device is polled.
-    pub fn open(&self) -> Result<Option<T>, Lost> {
+    fn seal(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        let end = self.readable.size() - SEAL;
+        let seal = bytemuck::bytes_of(&self.seal);
+        put(device, encoder, &self.readable, end, seal);
+    }
+
+    fn post(&self, encoder: &mut wgpu::CommandEncoder) {
+        let answer = self.arrived.clone();
+        encoder.map_buffer_on_submit(&self.readable, wgpu::MapMode::Read, .., move |mapped| {
+            // The first answer counts, and there is only one.
+            let _ = answer.set(mapped.is_ok());
+        });
+    }
+}
+
+impl Letter<u8> {
+    /// Says nothing but that the card has done everything in `encoder` so far.
+    pub fn empty(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) -> Self {
+        let letter = Self::new(device, 0);
+        letter.seal(device, encoder);
+        letter.post(encoder);
+        letter
+    }
+
+    /// As if the card was restarted before it got to an empty letter.
+    #[cfg(test)]
+    pub fn lost(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) -> Self {
+        let letter = Self::new(device, 0);
+        letter.post(encoder);
+        letter
+    }
+}
+
+impl<T: AnyBitPattern> Letter<T> {
+    /// The values, or `None` while they are still on their way. They can only arrive while
+    /// the device is polled.
+    pub fn open(&self) -> Result<Option<Vec<T>>, Lost> {
         match self.arrived.get() {
-            None => Ok(None),
-            Some(false) => Err(Lost),
-            Some(true) => {
-                let bytes = self.readable.get_mapped_range(..).map_err(|_| Lost)?;
-                Ok(Some(bytemuck::pod_read_unaligned(&bytes)))
-            }
+            None => return Ok(None),
+            Some(false) => return Err(Lost),
+            Some(true) => {}
+        }
+        let bytes = self.readable.get_mapped_range(..).map_err(|_| Lost)?;
+        let (values, seal) = bytes.split_at(bytes.len() - SEAL as usize);
+        if seal != bytemuck::bytes_of(&self.seal) {
+            return Err(Lost);
+        }
+        let values = values.chunks_exact(size_of::<T>());
+        Ok(Some(values.map(bytemuck::pod_read_unaligned).collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::testing::test_gpu;
+
+    /// Letters come and go, so a new one often gets the memory of an old one that has arrived.
+    #[test]
+    fn a_lost_letter_is_noticed_whatever_its_memory_held_before() {
+        let gpu = test_gpu();
+        let device = &gpu.device;
+        for round in 0..100 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let letter = if round % 2 == 0 {
+                Letter::empty(device, &mut encoder)
+            } else {
+                Letter::lost(device, &mut encoder)
+            };
+            assert!(matches!(letter.open(), Ok(None)), "nobody has sent it");
+            gpu.submit(encoder).unwrap();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            assert_eq!(letter.open().is_ok(), round % 2 == 0, "round {round}");
         }
     }
 }

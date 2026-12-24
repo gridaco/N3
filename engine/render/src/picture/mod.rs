@@ -4,8 +4,10 @@ mod pace;
 mod receipts;
 mod tiles;
 
+use std::ops::Range;
 use std::time::Duration;
 
+use bytemuck::AnyBitPattern;
 use glam::{Affine3A, DVec3, UVec2, Vec3};
 
 use crate::gpu::Gpu;
@@ -116,12 +118,19 @@ struct SliceRow {
 /// One more sample for a part of the picture.
 #[derive(Debug)]
 pub(crate) struct Slice {
+    first_cell: u32,
+    sample: u32,
     pub ticket: Ticket,
     /// The picture begins from nothing.
-    pub starts_over: bool,
-    /// The first sample also notes what each pixel shows.
-    pub looks: bool,
+    starts_over: bool,
     pub bounces: u32,
+}
+
+impl Slice {
+    /// The first sample also notes what each pixel shows.
+    pub fn looks(&self) -> bool {
+        self.sample == 0
+    }
 }
 
 impl Picture {
@@ -156,8 +165,7 @@ impl Picture {
                 })
             };
             let size_on_card = uniform("size", size_of::<UVec2>() as u64);
-            gpu.queue
-                .write_buffer(&size_on_card, 0, bytemuck::bytes_of(&size.to_array()));
+            gpu.write(&size_on_card, 0, bytemuck::bytes_of(&size.to_array()));
             Self {
                 gpu: gpu.clone(),
                 size,
@@ -299,26 +307,49 @@ impl Picture {
         let paths = paths.min(self.cells() - self.next_cell);
         self.scene = Some(scene_version);
         let ticket = self.receipts.next_ticket(&self.gpu, paths);
-        let row = SliceRow {
+        let slice = Slice {
             first_cell: self.next_cell,
-            count: paths,
             sample: self.samples,
-            serial: ticket.serial,
+            ticket,
+            starts_over,
+            bounces: self.bounces,
         };
-        self.gpu
-            .queue
-            .write_buffer(&self.slice, 0, bytemuck::bytes_of(&row));
         self.next_cell += paths;
         if self.next_cell == self.cells() {
             self.next_cell = 0;
             self.samples += 1;
         }
-        Some(Slice {
-            ticket,
-            starts_over,
-            looks: row.sample == 0,
-            bounces: self.bounces,
-        })
+        Some(slice)
+    }
+
+    /// Prepares the buffers for a slice. `origin` is where the scene's coordinates start.
+    pub(crate) fn begin(&self, slice: &Slice, origin: DVec3, encoder: &mut wgpu::CommandEncoder) {
+        let mut to_world = self.camera.to_world;
+        to_world.translation -= origin;
+        let view = ViewRow {
+            to_world: rows(&Affine3A::from(to_world.as_affine3())),
+            window_low: self.camera.window_low.into(),
+            window_high: self.camera.window_high.into(),
+            size: self.size.into(),
+            near: self.camera.near.max(0.0),
+            far: self.camera.far.min(f32::MAX),
+            max_bounces: self.bounces,
+            seed: self.seed,
+            parallel: (self.camera.projection == Projection::Parallel).into(),
+            tile_step: step_between(tiles_in(self.size)),
+        };
+        let row = SliceRow {
+            first_cell: slice.first_cell,
+            count: slice.ticket.paths,
+            sample: slice.sample,
+            serial: slice.ticket.serial,
+        };
+        let gpu = &self.gpu;
+        gpu.write_within(encoder, &self.view, bytemuck::bytes_of(&view));
+        gpu.write_within(encoder, &self.slice, bytemuck::bytes_of(&row));
+        if slice.starts_over {
+            encoder.clear_buffer(&self.film, 0, None);
+        }
     }
 
     pub(crate) fn film(&self) -> &wgpu::Buffer {
@@ -347,28 +378,6 @@ impl Picture {
         self.camera.to_world.translation
     }
 
-    /// Tells the card about the camera and the settings. `origin` is where the scene's
-    /// coordinates start.
-    pub(crate) fn write_view(&self, origin: DVec3) {
-        let mut to_world = self.camera.to_world;
-        to_world.translation -= origin;
-        let row = ViewRow {
-            to_world: rows(&Affine3A::from(to_world.as_affine3())),
-            window_low: self.camera.window_low.into(),
-            window_high: self.camera.window_high.into(),
-            size: self.size.into(),
-            near: self.camera.near.max(0.0),
-            far: self.camera.far.min(f32::MAX),
-            max_bounces: self.bounces,
-            seed: self.seed,
-            parallel: (self.camera.projection == Projection::Parallel).into(),
-            tile_step: step_between(tiles_in(self.size)),
-        };
-        self.gpu
-            .queue
-            .write_buffer(&self.view, 0, bytemuck::bytes_of(&row));
-    }
-
     /// Takes in what the card has finished, and learns from it how fast it is.
     pub(crate) fn collect(&mut self) -> Result<(), Error> {
         for measured in self.receipts.collect(&self.gpu)? {
@@ -384,7 +393,7 @@ impl Picture {
 
     /// The picture so far, as linear light. Rows start at the top.
     pub fn read_color(&self) -> Result<Vec<Vec3>, Error> {
-        let film: Vec<[f32; 4]> = self.gpu.read(&self.film)?;
+        let film: Vec<[f32; 4]> = self.read(&self.film, 0..self.film.size())?;
         Ok(film
             .iter()
             .map(|&[r, g, b, samples]| Vec3::new(r, g, b) / samples.max(1.0))
@@ -393,7 +402,7 @@ impl Picture {
 
     /// What each pixel shows. Known after the first sample.
     pub fn read_first_hits(&self) -> Result<Vec<FirstHit>, Error> {
-        let rows: Vec<_> = self.gpu.read(&self.first_hits)?;
+        let rows: Vec<_> = self.read(&self.first_hits, 0..self.first_hits.size())?;
         Ok(rows.into_iter().map(FirstHit::new).collect())
     }
 
@@ -404,7 +413,28 @@ impl Picture {
         let index = u64::from(pixel.y) * u64::from(self.size.x) + u64::from(pixel.x);
         let first = FirstHit::BYTES * index;
         let part = first..first + FirstHit::BYTES;
-        let row = self.gpu.read_part(&self.first_hits, part)?;
+        let row = self.read(&self.first_hits, part)?;
         Ok(FirstHit::new(row[0]))
+    }
+
+    /// Copies back what the slices have written.
+    fn read<T: AnyBitPattern>(
+        &self,
+        buffer: &wgpu::Buffer,
+        part: Range<u64>,
+    ) -> Result<Vec<T>, Error> {
+        let values = self.gpu.read_part(buffer, part)?;
+        // By now, the card has either finished all slices or lost some.
+        self.receipts.check(&self.gpu)?;
+        Ok(values)
+    }
+
+    /// As if the card was restarted while it worked on a slice.
+    #[cfg(test)]
+    pub(crate) fn lose_a_slice(&mut self) {
+        let ticket = self.receipts.next_ticket(&self.gpu, 1);
+        let nothing = self.gpu.device.create_command_encoder(&Default::default());
+        let submitted = self.receipts.submit(&self.gpu, nothing, ticket);
+        submitted.expect("the device is still there");
     }
 }

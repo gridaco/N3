@@ -57,12 +57,12 @@ impl<T: NoUninit> GrowingBuffer<T> {
             let larger = gpu.checked(self.label, || {
                 Self::allocate(gpu, self.label, self.usage, room)
             })?;
+            let smaller = std::mem::replace(&mut self.buffer, larger.clone());
             if kept > 0 {
-                let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                encoder.copy_buffer_to_buffer(&self.buffer, 0, &larger, 0, kept);
-                gpu.queue.submit([encoder.finish()]);
+                gpu.send(move |encoder| {
+                    encoder.copy_buffer_to_buffer(&smaller, 0, &larger, 0, kept);
+                });
             }
-            self.buffer = larger;
         }
         self.len = len;
         Ok(())
@@ -80,8 +80,7 @@ impl<T: NoUninit> GrowingBuffer<T> {
         );
         if !items.is_empty() {
             let offset = (first * Self::ITEM) as u64;
-            gpu.queue
-                .write_buffer(&self.buffer, offset, bytemuck::cast_slice(items));
+            gpu.write(&self.buffer, offset, bytemuck::cast_slice(items));
         }
     }
 

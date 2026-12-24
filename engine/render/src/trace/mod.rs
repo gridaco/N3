@@ -122,6 +122,16 @@ impl Tracer {
         }
     }
 
+    /// Prepares all shapes once more, the next time that something is placed. For when the card
+    /// may have done it without the right points.
+    pub fn prepare_again(&mut self) {
+        match self {
+            // The processor has prepared them, and what it wrote is written again.
+            Self::Software(_) => {}
+            Self::Hardware(tracer) => tracer.build_again(),
+        }
+    }
+
     /// Replaces all placed objects.
     pub fn place(
         &mut self,

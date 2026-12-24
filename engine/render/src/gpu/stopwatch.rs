@@ -54,6 +54,8 @@ pub(crate) struct Stopwatch {
 /// When the pass began and when it ended, in ticks.
 pub(crate) type Times = [u64; 2];
 
+const TIMES: u64 = size_of::<Times>() as u64;
+
 impl Stopwatch {
     pub fn new(gpu: &Gpu) -> Self {
         let shared = gpu.stopwatches.0.clone();
@@ -63,7 +65,7 @@ impl Stopwatch {
             place,
             times: gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("stopwatch"),
-                size: size_of::<Times>() as u64,
+                size: TIMES,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
@@ -90,10 +92,19 @@ impl Stopwatch {
         let (queries, first) = self.queries()?;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         encoder.resolve_query_set(queries, first..first + 2, &self.times, 0);
-        let letter = Letter::send(gpu, &mut encoder, &self.times);
-        // When this is lost as well, the letter never arrives and the time stays unknown.
-        gpu.queue.submit([encoder.finish()]);
+        let letter = Letter::send(&gpu.device, &mut encoder, &self.times, 0..TIMES);
+        // Without a device the letter never arrives and the time stays unknown.
+        gpu.submit(encoder).ok()?;
         Some(letter)
+    }
+
+    /// How long the pass took, which must be done. Waits for the card.
+    #[cfg(test)]
+    pub fn time(&self, gpu: &Gpu) -> Option<Duration> {
+        let letter = self.read(gpu)?;
+        let everything = wgpu::PollType::wait_indefinitely();
+        gpu.device.poll(everything).ok()?;
+        Self::between(gpu, letter.open().ok()??[0])
     }
 
     /// `None` when the card did not write the times down.
@@ -176,14 +187,9 @@ fn busy(@builtin(global_invocation_id) id: vec3u) {
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(256, 1, 1);
             }
-            gpu.submit_and_wait(encoder).unwrap();
+            gpu.run(encoder).unwrap();
             let waited = started.elapsed();
-            let letter = stopwatch.read(&gpu).expect("this card has a timer");
-            gpu.device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .unwrap();
-            let times = letter.open().unwrap().expect("we waited for it");
-            let took = Stopwatch::between(&gpu, times).expect("the time came out as zero");
+            let took = stopwatch.time(&gpu).expect("the time came out as zero");
             assert!(took <= waited, "{took:?} of work within {waited:?}");
         }
     }

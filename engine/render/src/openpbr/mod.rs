@@ -2,8 +2,6 @@
 //!
 //! `engine/openpbr/make.py` writes all other files of this folder.
 
-use wgpu::util::DeviceExt;
-
 use crate::gpu::Gpu;
 
 /// `openpbr_prepare`, `openpbr_eval`, `openpbr_sample` and `openpbr_pdf`, which look things
@@ -38,7 +36,7 @@ impl Tables {
         let (flat, deep) = bytes.split_at((FLAT * SIDE * SIDE * 4 * 2) as usize);
         let (ideal, opaque) = deep.split_at((SIDE * SIDE * SIDE * 2) as usize);
         let texture = |label, depth, dimension, format, content| {
-            let descriptor = wgpu::TextureDescriptor {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
                     width: SIDE,
@@ -49,13 +47,12 @@ impl Tables {
                 sample_count: 1,
                 dimension,
                 format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
-            };
-            gpu.device
-                .create_texture_with_data(&gpu.queue, &descriptor, Default::default(), content)
-                .create_view(&Default::default())
+            });
+            gpu.write_texture(&texture, content);
+            texture.create_view(&Default::default())
         };
         let (d2, d3) = (wgpu::TextureDimension::D2, wgpu::TextureDimension::D3);
         let (four, one) = (

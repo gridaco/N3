@@ -1,11 +1,12 @@
 //! Small shaders that answer questions, so tests can ask any shader function.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use bytemuck::{AnyBitPattern, NoUninit};
 use wgpu::util::DeviceExt;
 
-use super::{Gpu, Needs, shader_module, storage_entries};
+use super::{Gpu, Needs, Stopwatch, shader_module, storage_entries};
 use crate::RaySearch;
 
 /// The ways of searching that tests go through. The ray hardware hung a computer once, so
@@ -53,6 +54,9 @@ pub(crate) fn open_gpu(change: impl FnOnce(wgpu::Limits) -> wgpu::Limits) -> Gpu
     Gpu::new(&device, &queue)
 }
 
+/// How many questions one group of threads answers.
+const GROUP: usize = 64;
+
 const ASK: &str = "
 @group(3) @binding(0) var<storage, read> questions: array<Question>;
 @group(3) @binding(1) var<storage, read_write> answers: array<Answer>;
@@ -64,8 +68,13 @@ fn ask(@builtin(global_invocation_id) id: vec3u) {
     }
 }";
 
+/// A card that is busy with one piece of work for about a second counts as hung, and the system
+/// restarts it for every program. So pieces grow only until they take this long.
+const PIECE: Duration = Duration::from_millis(5);
+
 /// Asks the function `answer(question: Question) -> Answer` in `shader` every question.
-/// The shader declares both types, and they match `Q` and `A`.
+/// The shader declares both types, and they match `Q` and `A`. A single answer has to be quick,
+/// because nothing can split it.
 ///
 /// `groups` are the bind groups 0 to 2, as far as the shader uses them, and `record` may add
 /// commands in front.
@@ -111,18 +120,46 @@ pub(crate) fn ask<Q: NoUninit, A: AnyBitPattern>(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let ours = gpu.bind_group("ask", &layout, &[&asked, &answers]);
-    let mut encoder = device.create_command_encoder(&Default::default());
-    record(&mut encoder);
-    {
-        let mut pass = encoder.begin_compute_pass(&Default::default());
+    let stopwatch = Stopwatch::new(gpu);
+    let mut record = Some(record);
+    let (mut first, mut count) = (0, GROUP);
+    while first < questions.len() {
+        count = count.min(questions.len() - first);
+        let part = |buffer, item: usize| wgpu::BufferBinding {
+            buffer,
+            offset: (first * item) as u64,
+            size: wgpu::BufferSize::new((count * item) as u64),
+        };
+        let parts = [part(&asked, size_of::<Q>()), part(&answers, size_of::<A>())];
+        let entries = parts.map(wgpu::BindingResource::Buffer);
+        let ours = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ask"),
+            layout: &layout,
+            entries: &std::array::from_fn::<_, 2, _>(|i| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: entries[i].clone(),
+            }),
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        if let Some(record) = record.take() {
+            record(&mut encoder);
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("ask"),
+            timestamp_writes: stopwatch.on_pass(),
+        });
         pass.set_pipeline(&pipeline);
         for (index, (_, group)) in (0..).zip(groups).filter_map(|(i, group)| Some((i, group?))) {
             pass.set_bind_group(index, group, &[]);
         }
         pass.set_bind_group(3, &ours, &[]);
-        pass.dispatch_workgroups(questions.len().div_ceil(64) as u32, 1, 1);
+        pass.dispatch_workgroups(count.div_ceil(GROUP) as u32, 1, 1);
+        drop(pass);
+        gpu.run(encoder).expect("the card did not answer");
+        first += count;
+        if stopwatch.time(gpu).is_some_and(|took| 2 * took < PIECE) {
+            count *= 2;
+        }
     }
-    gpu.queue.submit([encoder.finish()]);
     gpu.read(&answers).expect("the card did not answer")
 }

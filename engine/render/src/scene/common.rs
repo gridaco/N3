@@ -67,7 +67,7 @@ impl Common {
         gpu.checked("the light of the sky", || {
             let chances = self.chances.get_or_init(|| Chances::new(gpu));
             chances.of(gpu, picture)
-        })
+        })?
     }
 
     /// `buffers` are in the order of `scene.wgsl`, and so are the textures.

@@ -1,5 +1,8 @@
 //! The caller's graphics card, and the small helpers the rest is built on.
 
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use bytemuck::AnyBitPattern;
 
 use crate::Error;
@@ -12,6 +15,7 @@ mod shader;
 mod stopwatch;
 #[cfg(test)]
 pub(crate) mod testing;
+mod uploads;
 
 pub(crate) use buffer::GrowingBuffer;
 pub(crate) use letter::{Letter, Lost};
@@ -20,6 +24,7 @@ pub(crate) use pool::Pool;
 pub(crate) use shader::shader_module;
 use stopwatch::Stopwatches;
 pub(crate) use stopwatch::{Stopwatch, Times};
+use uploads::Uploads;
 
 /// The device and queue the caller opened. A copy of this is a cheap handle to the same.
 #[derive(Debug, Clone)]
@@ -27,6 +32,7 @@ pub(crate) struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     stopwatches: Stopwatches,
+    uploads: Arc<Mutex<Uploads>>,
 }
 
 impl Gpu {
@@ -35,6 +41,7 @@ impl Gpu {
             stopwatches: Stopwatches::new(device),
             device: device.clone(),
             queue: queue.clone(),
+            uploads: Arc::default(),
         }
     }
 
@@ -74,18 +81,89 @@ impl Gpu {
         }
     }
 
-    pub fn submit_and_wait(&self, encoder: wgpu::CommandEncoder) -> Result<(), Error> {
-        let submission = self.queue.submit([encoder.finish()]);
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission.ok_or(Error::DeviceLost)?),
-                timeout: None,
-            })
-            .map(drop)
-            .map_err(|error| Error::Device(error.to_string()))
+    /// Puts bytes into a buffer, before anything that is submitted from now on.
+    pub fn write(&self, buffer: &wgpu::Buffer, offset: u64, bytes: &[u8]) {
+        self.upload(|uploads| uploads.write(&self.device, buffer, offset, bytes));
+    }
+
+    /// Like [`Self::write`]. `bytes` are all layers of the texture, row by row and without
+    /// gaps.
+    pub fn write_texture(&self, texture: &wgpu::Texture, bytes: &[u8]) {
+        self.upload(|uploads| uploads.write_texture(&self.device, texture, bytes));
+    }
+
+    /// Like [`Self::write`], for data that the card makes itself. When it is restarted, the
+    /// commands may run a second time.
+    pub fn send(&self, commands: impl Fn(&mut wgpu::CommandEncoder) + Send + 'static) {
+        self.upload(|uploads| uploads.send(commands));
+    }
+
+    fn upload(&self, add: impl FnOnce(&mut Uploads)) {
+        let mut uploads = self.uploads();
+        add(&mut uploads);
+        if uploads.are_many() {
+            drop(uploads);
+            // Whoever hands in something next hears it when the device is gone.
+            let _ = self.hand_in();
+        }
+    }
+
+    /// Like [`Self::write`], but at this point of `encoder`. So it gets lost only together with
+    /// the rest of it.
+    pub fn write_within(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        buffer: &wgpu::Buffer,
+        bytes: &[u8],
+    ) {
+        put(&self.device, encoder, buffer, 0, bytes);
+    }
+
+    /// Hands in everything that was written, for commands that the caller will submit.
+    pub fn hand_in(&self) -> Result<(), Error> {
+        let mut uploads = self.uploads();
+        let Some(first) = uploads.record(&self.device) else {
+            return Ok(());
+        };
+        let submission = self.queue.submit([first]);
+        submission.map(drop).ok_or(Error::DeviceLost)
+    }
+
+    /// Hands in commands, after everything that was written.
+    pub fn submit(&self, encoder: wgpu::CommandEncoder) -> Result<wgpu::SubmissionIndex, Error> {
+        // Nobody may come in between, or older data could arrive after newer.
+        let mut uploads = self.uploads();
+        let first = uploads.record(&self.device);
+        let commands = first.into_iter().chain([encoder.finish()]);
+        self.queue.submit(commands).ok_or(Error::DeviceLost)
+    }
+
+    /// Hands in commands and waits until the card has done them.
+    pub fn run(&self, mut encoder: wgpu::CommandEncoder) -> Result<(), Error> {
+        let letter = Letter::empty(&self.device, &mut encoder);
+        self.wait_for(&letter, encoder).map(drop)
+    }
+
+    /// How often the card has lost something that was written, for example because it was
+    /// restarted. It is written again, but what was drawn in between is wrong.
+    pub fn losses(&self) -> u32 {
+        self.uploads().losses()
+    }
+
+    /// As if the card was restarted before it got to what was written.
+    #[cfg(test)]
+    pub fn lose_uploads(&self) {
+        let nothing = self.uploads().lose(&self.device);
+        self.queue.submit([nothing]);
+    }
+
+    fn uploads(&self) -> MutexGuard<'_, Uploads> {
+        // Whoever panicked in between left the lists whole.
+        self.uploads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Copies a whole buffer back. Waits until the card has finished everything.
+    #[cfg(test)]
     pub fn read<T: AnyBitPattern>(&self, buffer: &wgpu::Buffer) -> Result<Vec<T>, Error> {
         self.read_part(buffer, 0..buffer.size())
     }
@@ -94,29 +172,32 @@ impl Gpu {
     pub fn read_part<T: AnyBitPattern>(
         &self,
         buffer: &wgpu::Buffer,
-        part: std::ops::Range<u64>,
+        part: Range<u64>,
     ) -> Result<Vec<T>, Error> {
-        let size = part.end - part.start;
-        let readable = self.checked("a copy of the picture", || {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("copy to read"),
-                size,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        })?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(buffer, part.start, &readable, 0, size);
-        // A failure shows as an error from `get_mapped_range` below.
-        encoder.map_buffer_on_submit(&readable, wgpu::MapMode::Read, .., |_| {});
-        self.submit_and_wait(encoder)?;
-        let bytes = readable
-            .get_mapped_range(..)
-            .map_err(|_| self.why_work_is_lost())?;
-        Ok(bytes
-            .chunks_exact(size_of::<T>())
-            .map(bytemuck::pod_read_unaligned)
-            .collect())
+        let letter = self.checked("a copy of the picture", || {
+            Letter::send(&self.device, &mut encoder, buffer, part)
+        })?;
+        self.wait_for(&letter, encoder)
+    }
+
+    /// Hands in the commands that send a letter, and waits for it.
+    fn wait_for<T: AnyBitPattern>(
+        &self,
+        letter: &Letter<T>,
+        encoder: wgpu::CommandEncoder,
+    ) -> Result<Vec<T>, Error> {
+        let submission = self.submit(encoder)?;
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
+            .map_err(|error| Error::Device(error.to_string()))?;
+        match letter.open() {
+            Ok(Some(values)) => Ok(values),
+            Ok(None) | Err(Lost) => Err(self.why_work_is_lost()),
+        }
     }
 
     /// Binds whole buffers to the places 0, 1, 2 and so on.
@@ -173,4 +254,28 @@ pub(crate) fn storage_entries(
             count: None,
         })
         .collect()
+}
+
+/// Puts bytes into a buffer at this point of `encoder`.
+fn put(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    to: &wgpu::Buffer,
+    offset: u64,
+    bytes: &[u8],
+) {
+    let from = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("upload"),
+        size: bytes.len() as u64,
+        // The processor writes such memory itself. Any other would be work for the card in a
+        // command list of its own, which can get lost alone.
+        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
+    });
+    // There is none when the device is gone. Whoever submits `encoder` hears of that.
+    if let Ok(mut memory) = from.get_mapped_range_mut(..) {
+        memory.copy_from_slice(bytes);
+    }
+    from.unmap();
+    encoder.copy_buffer_to_buffer(&from, 0, to, offset, bytes.len() as u64);
 }

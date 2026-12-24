@@ -14,7 +14,7 @@ pub enum Error {
     #[error("the graphics card has no room for {what}")]
     OutOfMemory { what: &'static str },
     /// The graphics card dropped work it had accepted, for example because it was
-    /// restarted. The picture starts over when it is drawn again.
+    /// restarted. Ask again: nothing is missing in the scene, and the picture starts over.
     #[error("the graphics card lost work it had accepted")]
     LostWork,
     /// The caller closed the device, or the card failed for good. Open another one and
