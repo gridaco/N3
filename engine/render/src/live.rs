@@ -1,0 +1,177 @@
+use std::time::Duration;
+
+use glam::UVec2;
+
+use crate::{Camera, Error, Picture, Renderer, Scene};
+
+/// A picture for a window. While things move it has half the width and height, and it
+/// becomes sharp as soon as they stand still.
+///
+/// Every state of the scene is shown whole or not at all. When one takes longer than the
+/// time between two calls, the next has to wait. So a heavy scene moves in larger steps,
+/// but it never breaks up and never freezes.
+#[derive(Debug)]
+pub struct LivePicture {
+    quick: Picture,
+    full: Picture,
+    /// The latest one asked for. The quick picture may still be busy with an older one.
+    camera: Camera,
+    /// Camera and scene of the last call.
+    asked: Option<(Camera, u64)>,
+}
+
+impl LivePicture {
+    pub(crate) fn new(renderer: &Renderer, size: UVec2, camera: Camera) -> Result<Self, Error> {
+        Ok(Self {
+            quick: renderer.new_picture(size.map(|side| side.div_ceil(2)), camera)?,
+            full: renderer.new_picture(size, camera)?,
+            camera,
+            asked: None,
+        })
+    }
+
+    pub fn size(&self) -> UVec2 {
+        self.full.size()
+    }
+
+    /// May come at any time, and as often as you like.
+    pub fn set_camera(&mut self, camera: Camera) {
+        self.camera = camera;
+    }
+
+    /// See [`Picture::set_bounces`].
+    pub fn set_bounces(&mut self, bounces: u32) {
+        self.quick.set_bounces(bounces);
+        self.full.set_bounces(bounces);
+    }
+
+    /// Whether this is a good moment to change the scene. At other times a change throws
+    /// away what is half drawn, and when that happens at every call, nothing is ever
+    /// shown.
+    pub fn is_ready_for_changes(&self) -> bool {
+        !self.quick.is_underway()
+    }
+
+    /// Like [`Renderer::advance`].
+    pub fn advance(
+        &mut self,
+        renderer: &mut Renderer,
+        scene: &mut Scene,
+        budget: Duration,
+    ) -> Result<(), Error> {
+        let asked = (self.camera, scene.version());
+        if self.asked != Some(asked) {
+            self.asked = Some(asked);
+            self.full.start_over();
+        }
+        if self.quick.shows(asked) {
+            self.full.set_camera(self.camera);
+            if self.full.samples() == 0 {
+                self.full.learn_pace_from(&self.quick);
+            }
+            return renderer.advance(scene, &mut self.full, budget);
+        }
+        if !self.quick.is_underway() {
+            self.quick.set_camera(self.camera);
+        }
+        renderer.advance(scene, &mut self.quick, budget)
+    }
+
+    /// The best picture there is. While there is none, keep showing the last one.
+    pub fn best(&self) -> Option<&Picture> {
+        let (quick, full) = (&self.quick, &self.full);
+        // With as many samples, the full picture is no noisier and shows more detail.
+        let best = if full.samples() >= quick.samples() {
+            full
+        } else {
+            quick
+        };
+        (best.samples() > 0).then_some(best)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{DAffine3, Vec3, dvec3, uvec2};
+
+    use super::*;
+    use crate::gpu::testing::test_gpu;
+    use crate::{Projection, Sky};
+
+    /// The quick picture has five tiles.
+    const SIZE: UVec2 = uvec2(320, 64);
+    const FRAME: Duration = Duration::from_millis(5);
+
+    /// A camera at another place for each step.
+    fn camera(step: u32) -> Camera {
+        let place = DAffine3::from_translation(dvec3(f64::from(step), 0.0, 0.0));
+        Camera::centered(place, Projection::Perspective, 1.0, 5.0)
+    }
+
+    fn open() -> (Renderer, Scene, LivePicture) {
+        let gpu = test_gpu();
+        let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
+        let mut scene = renderer.new_scene();
+        scene.set_sky(Sky::even(Vec3::ONE));
+        let live = renderer.new_live_picture(SIZE, camera(0)).unwrap();
+        (renderer, scene, live)
+    }
+
+    /// Waits for everything handed in so far, as a slow window would.
+    fn next_frame() {
+        let everything = wgpu::PollType::wait_indefinitely();
+        test_gpu().device.poll(everything).unwrap();
+    }
+
+    #[test]
+    fn it_is_quick_on_the_move_and_sharp_at_rest() {
+        let (mut renderer, mut scene, mut live) = open();
+        assert!(live.best().is_none());
+        for step in 1..20 {
+            live.set_camera(camera(step));
+            live.advance(&mut renderer, &mut scene, FRAME).unwrap();
+            next_frame();
+            if let Some(best) = live.best() {
+                assert_eq!((best.size(), *best.camera()), (SIZE / 2, camera(step)));
+            }
+        }
+        for _ in 0..20 {
+            live.advance(&mut renderer, &mut scene, FRAME).unwrap();
+            next_frame();
+        }
+        let best = live.best().unwrap();
+        assert_eq!((best.size(), *best.camera()), (SIZE, camera(19)));
+
+        // A change of the scene counts like a move.
+        scene.set_sky(Sky::even(Vec3::X));
+        live.advance(&mut renderer, &mut scene, FRAME).unwrap();
+        let best = live.best().unwrap();
+        assert_eq!(best.size(), SIZE / 2);
+        assert_eq!(best.read_color().unwrap()[0], Vec3::X);
+    }
+
+    /// The time for one call is only enough for a fifth of the quick picture, and the
+    /// world changes at every call.
+    #[test]
+    fn a_heavy_scene_moves_in_larger_steps() {
+        let (mut renderer, mut scene, mut live) = open();
+        let mut shown = Vec::new();
+        for step in 1..=100 {
+            live.set_camera(camera(step));
+            if live.is_ready_for_changes() {
+                scene.set_sky(Sky::even(Vec3::splat(step as f32)));
+            }
+            live.advance(&mut renderer, &mut scene, Duration::from_nanos(1))
+                .unwrap();
+            next_frame();
+            if let Some(best) = live.best() {
+                let color = best.read_color().unwrap()[0].x;
+                assert_eq!(f64::from(color), best.camera().to_world.translation.x);
+                shown.push(color);
+            }
+        }
+        shown.dedup();
+        assert!(shown.is_sorted(), "{shown:?}");
+        assert!((15..30).contains(&shown.len()), "{shown:?}");
+    }
+}

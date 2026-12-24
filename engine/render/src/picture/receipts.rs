@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 use crate::Error;
 use crate::gpu::{Gpu, Letter, Stopwatch, Times};
 
+use super::pace::Load;
+
 /// The slices the graphics card works on, and what it says about the finished ones.
 ///
 /// The last pass of a slice writes its number down. wgpu on Metal does not say when the
@@ -82,9 +84,12 @@ impl Receipts {
         &self.written
     }
 
-    /// How many slices the card works on.
-    pub fn working(&self) -> usize {
-        self.working.len()
+    /// What the card has to do.
+    pub fn load(&self) -> Load {
+        Load {
+            slices: self.working.len(),
+            paths: self.working.iter().map(|slice| slice.ticket.paths).sum(),
+        }
     }
 
     pub fn oldest(&self) -> Option<wgpu::SubmissionIndex> {

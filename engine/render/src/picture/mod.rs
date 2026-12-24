@@ -13,12 +13,10 @@ use crate::scene::Key;
 use crate::trace::rows;
 use crate::{Camera, Error, LightId, ObjectId, Projection};
 
+pub(crate) use pace::FULL_LOAD;
 use pace::{MOST_PATHS, Pace};
 use receipts::{Receipts, Ticket};
 use tiles::{CELLS_PER_TILE, step_between, tiles_in};
-
-/// Two slices at a time keep the card busy while the processor prepares the next one.
-const SLICES_AT_ONCE: usize = 2;
 
 /// A picture of a scene, on the graphics card. Every sample makes it less noisy.
 ///
@@ -165,6 +163,10 @@ impl Picture {
         self.size
     }
 
+    pub fn camera(&self) -> &Camera {
+        &self.camera
+    }
+
     pub fn set_camera(&mut self, camera: Camera) {
         if camera != self.camera {
             self.camera = camera;
@@ -201,7 +203,22 @@ impl Picture {
         self.receipts.broken_samples()
     }
 
-    fn start_over(&mut self) {
+    /// The first sample has begun, and some pixels still wait for it.
+    pub(crate) fn is_underway(&self) -> bool {
+        self.samples == 0 && self.next_cell > 0
+    }
+
+    /// Whether every pixel shows this state of the world.
+    pub(crate) fn shows(&self, (camera, scene_version): (Camera, u64)) -> bool {
+        self.samples > 0 && self.camera == camera && self.scene == Some(scene_version)
+    }
+
+    /// Useful when `other` shows the same.
+    pub(crate) fn learn_pace_from(&mut self, other: &Self) {
+        self.pace = other.pace;
+    }
+
+    pub(crate) fn start_over(&mut self) {
         self.scene = None;
         self.samples = 0;
         self.next_cell = 0;
@@ -228,28 +245,24 @@ impl Picture {
         self.cells().min(MOST_PATHS)
     }
 
-    /// Hands out the next slice, as long as `budget` and the card allow one, and the
-    /// picture has fewer than `samples`.
+    /// Hands out the next slice, until the card has work for `budget` or the picture has
+    /// `samples`.
     pub(crate) fn next_slice(
         &mut self,
         scene_version: u64,
-        budget: &mut Duration,
+        budget: Duration,
         samples: u32,
     ) -> Option<Slice> {
         let starts_over = self.scene != Some(scene_version);
         if starts_over {
             self.start_over();
         }
-        let busy = self.receipts.working() >= SLICES_AT_ONCE;
-        if busy || budget.is_zero() || self.samples >= samples {
+        if self.samples >= samples {
             return None;
         }
+        let paths = self.pace.next_slice(self.receipts.load(), budget)?;
+        let paths = paths.min(self.cells() - self.next_cell);
         self.scene = Some(scene_version);
-        let paths = self
-            .pace
-            .paths_within(*budget)
-            .min(self.cells() - self.next_cell);
-        *budget = budget.saturating_sub(self.pace.expected(paths).max(Duration::from_nanos(1)));
         let ticket = self.receipts.next_ticket(&self.gpu, paths);
         let row = SliceRow {
             first_cell: self.next_cell,

@@ -3,10 +3,10 @@ use std::time::Duration;
 use glam::UVec2;
 
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
-use crate::picture::Slice;
+use crate::picture::{FULL_LOAD, Slice};
 use crate::scene::{self, Bound};
 use crate::trace::{RAY_SHADER, Search};
-use crate::{Camera, Error, Picture, RaySearch, Scene, filter};
+use crate::{Camera, Error, LivePicture, Picture, RaySearch, Scene, filter};
 
 mod painter;
 mod sampling;
@@ -74,8 +74,15 @@ impl Renderer {
         Picture::new(&self.gpu, size, camera)
     }
 
-    /// Makes the picture better for about `budget` of the graphics card's time, and
-    /// returns without waiting for it. Meant to be called once per frame, forever.
+    /// Like [`Self::new_picture`], for a window.
+    pub fn new_live_picture(&self, size: UVec2, camera: Camera) -> Result<LivePicture, Error> {
+        LivePicture::new(self, size, camera)
+    }
+
+    /// Gives the graphics card work on the picture for about `budget`, and returns without
+    /// waiting for it. What is left from earlier calls counts, so a card that cannot keep
+    /// up gets less. Meant to be called once per frame, for as long as the picture should
+    /// get better.
     pub fn advance(
         &mut self,
         scene: &mut Scene,
@@ -94,7 +101,7 @@ impl Renderer {
         samples: u32,
     ) -> Result<(), Error> {
         loop {
-            self.submit(scene, picture, Duration::MAX, samples)?;
+            self.submit(scene, picture, FULL_LOAD, samples)?;
             let Some(oldest) = picture.oldest_slice() else {
                 return Ok(());
             };
@@ -133,7 +140,7 @@ impl Renderer {
         &mut self,
         scene: &mut Scene,
         picture: &mut Picture,
-        mut budget: Duration,
+        budget: Duration,
         samples: u32,
     ) -> Result<(), Error> {
         picture.collect()?;
@@ -146,7 +153,7 @@ impl Renderer {
         let bound = scene.bind(picture.eye())?;
         picture.write_view(bound.origin);
         let picture_bound = self.bind_picture(picture);
-        while let Some(slice) = picture.next_slice(version, &mut budget, samples) {
+        while let Some(slice) = picture.next_slice(version, budget, samples) {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
             if slice.starts_over {
                 encoder.clear_buffer(picture.film(), 0, None);
