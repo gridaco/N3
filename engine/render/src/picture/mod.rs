@@ -490,6 +490,10 @@ impl Picture {
     }
 
     /// What one pixel shows, for example the one somebody clicked on. Waits for the card.
+    ///
+    /// # Panics
+    ///
+    /// If the pixel is outside of the picture.
     pub fn read_first_hit(&self, pixel: UVec2) -> Result<FirstHit, Error> {
         assert!(pixel.cmplt(self.size).all(), "the picture has no {pixel}");
         let index = u64::from(pixel.y) * u64::from(self.size.x) + u64::from(pixel.x);

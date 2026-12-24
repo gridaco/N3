@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 /// Why the renderer could not do what was asked.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error(transparent)]
     Scene(#[from] SceneError),
@@ -32,6 +33,7 @@ pub enum Error {
 
 /// Why a change to the scene was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SceneError {
     #[error("the shape has no triangles")]
     Empty,
