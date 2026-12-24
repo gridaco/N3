@@ -1,0 +1,51 @@
+# The N3 engine
+
+A 3D renderer for creative tools, and a viewer that shows what it can do. It follows light
+the way it travels, so its finished pictures should look like those of Cycles, the renderer in
+Blender. The first picture is there at once and gets sharper while you look, also while you move
+things around.
+
+It is young, and the N3 editor does not use it yet.
+
+![The same room twice: a red wall, two white boxes and a lamp in the ceiling](docs/room.webp)
+
+_Left: this engine. Right: Cycles. Both followed 2,048 paths of light through each pixel. Every
+wall and box is as bright as in Cycles to within a tenth of a percent._
+
+## What it can do
+
+- **Light.** It bounces from surface to surface, as often as you like. Lamps are rectangles,
+  disks, balls, tubes, suns and whole skies with a picture, and they can shine in a beam.
+- **Materials.** Metal, plastic, glass, coats and cloth, as [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/)
+  describes them, with textures, patterns, fine relief and holes.
+- **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
+  changes while it draws: meshes, copies, cameras, lamps, and what moves over time.
+- **Live pictures.** While something moves, the picture has half the width and height. As soon as
+  it stands still, it becomes sharp.
+- **The viewer.** Look around, select things, move them and undo it. The file is never changed.
+- **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
+  gives color, depth, and which object is where, and paints into your textures.
+
+## What is missing
+
+- Materials and skies from USD files. The renderer knows them, but the reader only hands over
+  plain colors so far.
+- Smooth surfaces from coarse meshes, curves, points and volumes.
+- Noise removal. Until then a picture needs some seconds to look clean.
+- Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet.
+
+The viewer lists what it cannot show of a file, and so does each comparison with Cycles.
+
+## Try it
+
+You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https://rustup.rs) and
+[`just`](https://just.systems). From the root of the repository:
+
+```sh
+just engine setup                                      # builds OpenUSD, gets Blender; once
+just engine view fixtures/usd/n3/room.usda             # opens a window
+just engine compare sheet fixtures/usd/n3/room.usda    # draws it with Cycles too
+```
+
+The first one takes about 20 minutes. `just engine` lists all commands. How the parts fit
+together, and the rules for changing them, are in [AGENTS.md](AGENTS.md).
