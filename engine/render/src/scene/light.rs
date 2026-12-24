@@ -17,7 +17,7 @@ pub(crate) const SHADER: &str = concat!(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
     pub form: LightForm,
-    /// How bright it looks, whatever its size. A larger light gives more light.
+    /// How bright it looks, in nits, whatever its size. A larger light gives more light.
     pub radiance: Vec3,
     /// `None` is equally bright in all directions.
     pub beam: Option<Beam>,
