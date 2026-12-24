@@ -5,6 +5,7 @@
 // for every form.
 
 struct Light {
+    // Of a sun: the unit direction to it.
     center: vec3f,
     // One of the forms below.
     form: u32,
@@ -15,7 +16,7 @@ struct Light {
     up: vec3f,
     height: f32,
     radiance: vec3f,
-    // Of a ball or a tube.
+    // Of a ball or a tube. Of a sun: the size of the cone it covers.
     radius: f32,
     seen_by_camera: u32,
     // The light's name, in two parts.
@@ -28,6 +29,7 @@ const RECTANGLE = 0u;
 const DISK = 1u;
 const BALL = 2u;
 const TUBE = 3u;
+const SUN = 4u;
 
 struct Towards {
     direction: vec3f,
@@ -51,6 +53,9 @@ fn point_on_light(light: Light, position: vec3f, u: vec2f) -> Towards {
         case TUBE: {
             return point_on_tube(light, position, u);
         }
+        case SUN: {
+            return point_on_sun(light, u);
+        }
         default: {
             return point_on_rectangle(light, position, u);
         }
@@ -58,7 +63,7 @@ fn point_on_light(light: Light, position: vec3f, u: vec2f) -> Towards {
 }
 
 // How far along a ray it crosses the light, coming from where the light shines. Negative
-// when it does not.
+// when it does not. A sun is FARTHEST away, beyond all limits of the ray.
 fn cross_light(light: Light, ray: Ray) -> f32 {
     var distance = -1.0;
     switch light.form {
@@ -67,6 +72,9 @@ fn cross_light(light: Light, ray: Ray) -> f32 {
         }
         case TUBE: {
             distance = cross_tube(light, ray);
+        }
+        case SUN: {
+            return cross_sun(light, ray);
         }
         default: {
             distance = cross_flat(light, ray);
@@ -86,6 +94,9 @@ fn light_density(light: Light, position: vec3f, direction: vec3f, distance: f32)
         }
         case TUBE: {
             return tube_density(light, position, direction, distance);
+        }
+        case SUN: {
+            return cone_density(light.radius);
         }
         default: {
             return rectangle_density(light, position, direction, distance);

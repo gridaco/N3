@@ -105,17 +105,10 @@ fn a_lamp_in_the_ceiling_lights_the_floor() {
                 // The upper half of a round lamp is hidden.
                 let spots: Vec<_> = spots(&form, 64)
                     .into_iter()
-                    .filter(|spot| spot.place.y < HEIGHT)
+                    .filter(|spot| spot.place.y <= HEIGHT)
                     .collect();
                 let off = off_on_floor(&shot, &colors, |point| {
-                    let arrives = match form {
-                        LightForm::Rectangle { .. } | LightForm::Disk { .. } => {
-                            received(&form, point, DVec3::Y)
-                        }
-                        LightForm::Ball { .. } | LightForm::Tube { .. } => {
-                            spots.iter().map(|spot| spot.gives(point, DVec3::Y)).sum()
-                        }
-                    };
+                    let arrives: f64 = spots.iter().map(|spot| spot.gives(point, DVec3::Y)).sum();
                     Vec3::splat(arrives as f32 / PI)
                 });
                 let limits = Off {
@@ -202,6 +195,10 @@ fn a_lamp_above_the_ceiling_gives_nothing() {
             along: 2.0 * Vec3::X,
             radius: 0.5,
         },
+        LightForm::Sun {
+            direction: Vec3::NEG_Y,
+            angle: 0.1,
+        },
     ];
     let up = Shot {
         target: center(0.0),
@@ -262,6 +259,13 @@ fn several_lamps_and_a_plate() {
                 radius: 0.08,
             },
             vec3(5.0, 3.0, 15.0),
+        ),
+        (
+            LightForm::Sun {
+                direction: vec3(-0.3, -1.0, 0.1),
+                angle: 0.2,
+            },
+            vec3(20.0, 20.0, 5.0),
         ),
     ];
     let shot = Shot {

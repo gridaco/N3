@@ -1,4 +1,31 @@
-// Balls and tubes. Both shine outward, so from inside there is nothing to see.
+// Suns, balls and tubes. The latter two shine outward, so from inside there is nothing to
+// see.
+
+// A cone of directions has a size: 1 minus the cosine of its half angle.
+//
+// A direction in a cone around z. All of them are equally likely.
+fn in_cone(size: f32, u: vec2f) -> vec3f {
+    let spot = on_disk(u);
+    let below_one = dot(spot, spot) * size;
+    return vec3f(spot * sqrt(size * (2.0 - below_one)), 1.0 - below_one);
+}
+
+fn cone_density(size: f32) -> f32 {
+    return 1.0 / (2.0 * PI * size);
+}
+
+fn point_on_sun(light: Light, u: vec2f) -> Towards {
+    let direction = basis_around(light.center) * in_cone(light.radius, u);
+    return Towards(direction, FARTHEST, cone_density(light.radius));
+}
+
+fn cross_sun(light: Light, ray: Ray) -> f32 {
+    // Half the squared distance of two unit vectors is 1 minus the cosine between them. This
+    // way it keeps its digits when they are almost the same.
+    let apart = normalize(ray.direction) - light.center;
+    let size = min(0.5 * dot(apart, apart), 2.0);
+    return select(-1.0, FARTHEST, size <= light.radius);
+}
 
 // Where a line enters something round from outside, in units of `way`. Negative when it
 // misses, leads away or starts inside. After Haines and others, "Precision Improvements
@@ -29,8 +56,7 @@ fn cross_ball(light: Light, ray: Ray) -> f32 {
     return enter(light.center - ray.origin, ray.direction, light.radius);
 }
 
-// A cone of directions has a size: 1 minus the cosine of its half angle. The size of the
-// cone in which a point sees a ball. Zero from inside.
+// The size of the cone in which a point sees a ball. Zero from inside.
 fn ball_cone(light: Light, position: vec3f) -> f32 {
     let to_center = light.center - position;
     let squared_sine = light.radius * light.radius / dot(to_center, to_center);
@@ -41,11 +67,6 @@ fn ball_cone(light: Light, position: vec3f) -> f32 {
     return squared_sine / (1.0 + sqrt(1.0 - squared_sine));
 }
 
-fn cone_density(size: f32) -> f32 {
-    return 1.0 / (2.0 * PI * size);
-}
-
-// Every direction in which the ball can be seen is as likely as all others.
 fn point_on_ball(light: Light, position: vec3f, u: vec2f) -> Towards {
     let size = ball_cone(light, position);
     if size <= 0.0 {
@@ -53,12 +74,9 @@ fn point_on_ball(light: Light, position: vec3f, u: vec2f) -> Towards {
     }
     let to_center = light.center - position;
     let away = length(to_center);
-    let spot = on_disk(u);
-    let below_one = dot(spot, spot) * size;
-    let sine = sqrt(below_one * (2.0 - below_one));
-    let cosine = 1.0 - below_one;
-    let direction = basis_around(to_center / away) * vec3f(spot * sqrt(size * (2.0 - below_one)), cosine);
-    return Towards(direction, enter_at(away, light.radius, sine, cosine), cone_density(size));
+    let local = in_cone(size, u);
+    let distance = enter_at(away, light.radius, length(local.xy), local.z);
+    return Towards(basis_around(to_center / away) * local, distance, cone_density(size));
 }
 
 fn ball_density(light: Light, position: vec3f) -> f32 {

@@ -68,6 +68,11 @@ fn lights_are_solid_to_the_camera() {
             along: vec3(0.8, 0.3, 0.6),
             radius: 0.2,
         },
+        // Only the first eye looks that way.
+        LightForm::Sun {
+            direction: vec3(1.1, 1.2, -3.0),
+            angle: 0.4,
+        },
     ];
     let shot = |eye| Shot {
         eye,
@@ -249,6 +254,100 @@ fn a_floor_below_a_lamp() {
                 color / PI * 3.0 * received(&form, point, DVec3::Y) as f32
             });
             assert!(off.within(&limits), "{search:?}, {name}: {off:?}");
+        }
+    }
+}
+
+/// Everywhere on the floor, a sun is equally bright.
+#[test]
+fn a_floor_in_the_sun() {
+    let suns = [
+        ("the real one", vec3(1.0, -2.0, 0.5), 0.53f32, 0.001),
+        ("half below the horizon", vec3(1.0, 0.0, 0.5), 40.0, 0.03),
+        ("wider than half the sky", vec3(1.0, -1.0, 0.5), 250.0, 0.03),
+        ("the whole sky", vec3(1.0, 1.0, 0.5), 360.0, 0.03),
+    ];
+    let color = vec3(0.8, 0.5, 0.2);
+    for search in searches() {
+        let mut renderer = renderer(search);
+        for (name, direction, degrees, noise) in suns {
+            let angle = degrees.to_radians();
+            let form = LightForm::Sun { direction, angle };
+            let mut scene = scene_with(&renderer, &floor(), None, color, DAffine3::IDENTITY);
+            let light = Light {
+                form,
+                radiance: Vec3::splat(3.0),
+                seen_by_camera: false,
+            };
+            scene.add_light(light).unwrap();
+            let (colors, _) = floor_shot().draw(&mut renderer, &mut scene, 16, 256);
+            let right = color / PI * 3.0 * received(&form, DVec3::ZERO, DVec3::Y) as f32;
+            let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+            let total = (mean / right - 1.0).abs().max_element();
+            let worst = largest_error(&colors, right) / right.max_element();
+            assert!(
+                total < 0.0005 && worst < noise,
+                "{search:?}, {name}: {total} in total, {worst}"
+            );
+        }
+    }
+}
+
+/// A sun is farther away than anything else, and no far plane hides it.
+#[test]
+fn a_sun_is_behind_everything() {
+    let mesh = ball(64);
+    let size = uvec2(32, 32);
+    let mut camera = Shot {
+        eye: dvec3(0.0, 0.0, 6.0),
+        target: DVec3::ZERO,
+        half_width: 0.5,
+        size,
+    }
+    .camera();
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = scene_with(&renderer, &mesh, None, Vec3::ONE, DAffine3::IDENTITY);
+        let add = |scene: &mut Scene, form, radiance| {
+            let light = Light {
+                form,
+                radiance,
+                seen_by_camera: true,
+            };
+            scene.add_light(light).unwrap()
+        };
+        let whole_sky = LightForm::Sun {
+            direction: Vec3::X,
+            angle: std::f32::consts::TAU,
+        };
+        let sun = add(&mut scene, whole_sky, Vec3::X);
+        let center = dvec3(2.0, 0.0, 0.0);
+        let lamp = LightForm::Ball {
+            center,
+            radius: 0.5,
+        };
+        let lamp = add(&mut scene, lamp, Vec3::Y);
+        for (far, ball_in_sight) in [(f32::MAX, true), (4.5, false)] {
+            camera.far = far;
+            let mut picture = renderer.new_picture(size, camera).unwrap();
+            picture.set_bounces(0);
+            renderer.finish(&mut scene, &mut picture, 1).unwrap();
+            let (mut on_ball, mut on_lamp) = (0, 0);
+            for hit in picture.read_first_hits().unwrap() {
+                match hit.seen {
+                    Some(Seen::Object(_)) => on_ball += 1,
+                    Some(Seen::Light(light)) if light == lamp => {
+                        on_lamp += 1;
+                        assert!(hit.depth < 6.0);
+                    }
+                    seen => {
+                        assert_eq!((seen, hit.depth), (Some(Seen::Light(sun)), f32::MAX));
+                    }
+                }
+            }
+            assert_eq!((on_ball > 50, on_lamp > 10), (ball_in_sight, ball_in_sight));
+            let corner = picture.read_color().unwrap()[0];
+            assert_eq!(corner, Vec3::X, "{search:?}, far {far}");
         }
     }
 }

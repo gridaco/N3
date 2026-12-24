@@ -16,7 +16,7 @@ fn note(@builtin(global_invocation_id) id: vec3u) {
     }
     let hit = hits[id.x];
     let ray = middle_ray(pixel);
-    let in_sight = light_in_sight(ray, reach_of(ray, hit));
+    let in_sight = light_in_sight(ray, reach_of(hit));
     var seen = FirstHit(FARTHEST, SEEN_NOTHING, 0u, 0u);
     if in_sight.light != NO_LIGHT {
         let light = lights[in_sight.light];
@@ -88,13 +88,13 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     let ray = ray_of(*path);
     let from_camera = (*path).surfaces == 0u;
     if from_camera {
-        let in_sight = light_in_sight(ray, reach_of(ray, hit));
+        let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.light != NO_LIGHT {
             (*path).found += lights[in_sight.light].radiance;
             return false;
         }
     } else {
-        (*path).found += (*path).carries * light_on_the_way(ray, reach_of(ray, hit), (*path).density);
+        (*path).found += (*path).carries * light_on_the_way(ray, reach_of(hit), (*path).density);
     }
     if hit.distance < 0.0 {
         (*path).found += (*path).carries * select(surroundings.sky, surroundings.backdrop, from_camera);
@@ -136,8 +136,8 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
 }
 
 // How far a ray gets.
-fn reach_of(ray: Ray, hit: Hit) -> f32 {
-    return select(hit.distance, ray.t_max, hit.distance < 0.0);
+fn reach_of(hit: Hit) -> f32 {
+    return select(hit.distance, FARTHEST, hit.distance < 0.0);
 }
 
 const NO_LIGHT = 0xffffffffu;
@@ -158,12 +158,14 @@ fn cross_in_reach(light: Light, ray: Ray, reach: f32) -> f32 {
     return select(-1.0, distance, ALMOST_THERE * distance < reach);
 }
 
-// The closest light on a line of sight. To the camera, lights are solid.
+// The closest light on a line of sight. To the camera, lights are solid. A sun is behind
+// everything else.
 fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
     var closest = LightInSight(FARTHEST, NO_LIGHT);
     for (var i = 0u; i < min(surroundings.light_count, arrayLength(&lights)); i++) {
         let distance = cross_in_reach(lights[i], ray, reach);
-        if lights[i].seen_by_camera == 1u && distance >= 0.0 && distance < closest.distance {
+        let is_closest = closest.light == NO_LIGHT || distance < closest.distance;
+        if lights[i].seen_by_camera == 1u && distance >= 0.0 && is_closest {
             closest = LightInSight(distance, i);
         }
     }
@@ -201,10 +203,14 @@ fn light_from_lights(surface: Surface, choice: f32, place: vec2f) -> ShadowRay {
         return ray;
     }
     ray.origin = leave(surface, towards.direction);
-    // From there, the same point on the light is in a slightly different direction.
-    let way = surface.position - ray.origin + towards.distance * towards.direction;
-    ray.direction = normalize(way);
-    ray.distance = ALMOST_THERE * length(way);
+    ray.direction = towards.direction;
+    ray.distance = towards.distance;
+    if light.form != SUN {
+        // From there, the same point on the light is in a slightly different direction.
+        let way = surface.position - ray.origin + towards.distance * towards.direction;
+        ray.direction = normalize(way);
+        ray.distance = ALMOST_THERE * length(way);
+    }
     let density = towards.density / f32(count);
     // `light_on_the_way` could have found it as well.
     ray.light = trust(density, cosine / PI) * surface.base_color * cosine / PI / density * light.radiance;

@@ -2,6 +2,7 @@
 
 use glam::{DVec3, Vec3};
 
+use super::light::cone_size;
 use super::shape::Values;
 use super::{BaseColor, Key, Light, LightForm, Material};
 
@@ -103,30 +104,30 @@ pub(super) struct LightRow {
 impl LightRow {
     pub fn new(name: Key, light: &Light, origin: DVec3) -> Self {
         let mut row = Self {
+            // The numbers that `lights.wgsl` has for the forms.
+            form: match light.form {
+                LightForm::Rectangle { .. } => 0,
+                LightForm::Disk { .. } => 1,
+                LightForm::Ball { .. } => 2,
+                LightForm::Tube { .. } => 3,
+                LightForm::Sun { .. } => 4,
+            },
             radiance: light.radiance.into(),
             seen_by_camera: light.seen_by_camera.into(),
             index: name.index,
             serial: name.serial,
             ..bytemuck::Zeroable::zeroed()
         };
-        let mut put = |form, center: DVec3| {
-            row.form = form;
-            row.center = (center - origin).as_vec3().into();
-        };
+        let place = |center: DVec3| (center - origin).as_vec3().into();
         let side = |side: Vec3| (side.normalize().into(), side.length());
         match light.form {
-            LightForm::Rectangle { center, right, up } => {
-                put(0, center);
-                (row.right, row.width) = side(right);
-                (row.up, row.height) = side(up);
-            }
-            LightForm::Disk { center, right, up } => {
-                put(1, center);
+            LightForm::Rectangle { center, right, up } | LightForm::Disk { center, right, up } => {
+                row.center = place(center);
                 (row.right, row.width) = side(right);
                 (row.up, row.height) = side(up);
             }
             LightForm::Ball { center, radius } => {
-                put(2, center);
+                row.center = place(center);
                 row.radius = radius;
             }
             LightForm::Tube {
@@ -134,9 +135,13 @@ impl LightRow {
                 along,
                 radius,
             } => {
-                put(3, center);
+                row.center = place(center);
                 (row.right, row.width) = side(along);
                 row.radius = radius;
+            }
+            LightForm::Sun { direction, angle } => {
+                row.center = (-direction).normalize().into();
+                row.radius = cone_size(angle);
             }
         }
         row

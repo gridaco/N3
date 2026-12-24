@@ -1,3 +1,5 @@
+use std::f32::consts::TAU;
+
 use glam::{DVec3, Vec3};
 
 use crate::SceneError;
@@ -46,6 +48,19 @@ pub enum LightForm {
         along: Vec3,
         radius: f32,
     },
+    /// So far away that its light comes from the same directions everywhere. The camera sees
+    /// it only where nothing else is, and its depth is [`f32::MAX`].
+    Sun {
+        /// The way its light travels.
+        direction: Vec3,
+        /// How wide it looks, in radians: half a degree for the real one, half a turn for
+        /// half of the sky, and at most a whole turn.
+        ///
+        /// Light always comes from more than one direction, but a very narrow sun is as good
+        /// as parallel light. A surface that faces it receives
+        /// `radiance * PI * (angle / 2.0).sin().powi(2)`.
+        angle: f32,
+    },
 }
 
 impl LightForm {
@@ -53,11 +68,9 @@ impl LightForm {
         let center = match *self {
             Self::Rectangle { center, right, up } | Self::Disk { center, right, up } => {
                 let (width, height) = (right.length(), up.length());
-                let lengths =
-                    width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0;
                 // A hundredth of a degree or so: more than rounding, less than anyone means.
                 let upright = right.dot(up).abs() < 1e-4 * width * height;
-                if !lengths || !upright {
+                if !is_length(width) || !is_length(height) || !upright {
                     return Err(SceneError::NotARectangle);
                 }
                 center
@@ -75,6 +88,16 @@ impl LightForm {
                 check_length(radius, "the radius of a tube")?;
                 center
             }
+            Self::Sun { direction, angle } => {
+                check_length(direction.length(), "the length of a sun's direction")?;
+                if !(angle > 0.0 && angle <= TAU && cone_size(angle).is_normal()) {
+                    return Err(SceneError::OutOfRange {
+                        what: "the angle of a sun",
+                        allowed: "above zero and at most a whole turn",
+                    });
+                }
+                DVec3::ZERO
+            }
         };
         if !center.is_finite() {
             return Err(SceneError::NotANumber {
@@ -85,14 +108,25 @@ impl LightForm {
     }
 }
 
+/// Shaders multiply lengths with each other, and the results have to fit as well.
+fn is_length(length: f32) -> bool {
+    length > 0.0 && (length * length).is_normal()
+}
+
 fn check_length(length: f32, what: &'static str) -> Result<(), SceneError> {
-    if length > 0.0 && length.is_finite() {
+    if is_length(length) {
         return Ok(());
     }
     Err(SceneError::OutOfRange {
         what,
         allowed: "above zero and finite",
     })
+}
+
+/// How much of the sky a cone covers, from 0 to 2: 1 minus the cosine of half its angle. As
+/// a difference it would lose the digits of narrow cones.
+pub(super) fn cone_size(angle: f32) -> f32 {
+    (2.0 * (0.25 * f64::from(angle)).sin().powi(2)) as f32
 }
 
 impl Light {

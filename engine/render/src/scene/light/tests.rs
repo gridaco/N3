@@ -90,6 +90,11 @@ fn tube(center: DVec3, along: Vec3, radius: f32) -> LightForm {
     }
 }
 
+fn sun(direction: Vec3, degrees: f32) -> LightForm {
+    let angle = degrees.to_radians();
+    LightForm::Sun { direction, angle }
+}
+
 /// Points on a light must be spread the way their densities say. Then sums over them give
 /// the known answers.
 #[test]
@@ -182,6 +187,15 @@ fn points_on_a_light_are_spread_evenly() {
             tube(dvec3(100.0, 20.0, 0.0), 0.03 * Vec3::Y, 0.01),
             dvec3(0.0, 0.0, 3.0),
         ),
+        ("the sun", sun(vec3(0.3, -2.0, 1.0), 0.53), DVec3::ZERO),
+        ("a very narrow sun", sun(Vec3::NEG_Y, 6e-5), DVec3::ZERO),
+        ("a wide sun", sun(vec3(-2.0, 0.1, 1.0), 170.0), DVec3::ZERO),
+        (
+            "more than half the sky",
+            sun(vec3(-2.0, 0.1, 1.0), 300.0),
+            DVec3::ZERO,
+        ),
+        ("the whole sky", sun(Vec3::X, 360.0), DVec3::ZERO),
     ];
     for (name, form, point) in cases {
         let answers = directions_to(form, point, 128);
@@ -201,13 +215,28 @@ fn points_on_a_light_are_spread_evenly() {
             covered += share;
             arrived += share * answer.direction.as_dvec3();
         }
-        let outline = outline(&form, point, 128);
-        let right = solid_angle(&outline);
-        let off = (covered / right - 1.0).abs();
-        assert!(off < 1e-3, "{name}: covers {covered} instead of {right}");
-        let right = arriving(&outline);
-        let off = arrived.distance(right) / right.length();
-        assert!(off < 1e-3, "{name}: {arrived} arrives instead of {right}");
+        let (right_covered, right_arrived) = match form {
+            LightForm::Sun { direction, angle } => {
+                let half = 0.5 * f64::from(angle);
+                let to_sun = -direction.as_dvec3().normalize();
+                let covered = 4.0 * PI * (0.5 * half).sin().powi(2);
+                (covered, PI * half.sin().powi(2) * to_sun)
+            }
+            _ => {
+                let outline = outline(&form, point, 128);
+                (solid_angle(&outline), arriving(&outline))
+            }
+        };
+        let off = (covered / right_covered - 1.0).abs();
+        assert!(
+            off < 1e-3,
+            "{name}: covers {covered} instead of {right_covered}"
+        );
+        let off = arrived.distance(right_arrived) / right_covered;
+        assert!(
+            off < 1e-3,
+            "{name}: {arrived} arrives instead of {right_arrived}"
+        );
     }
 }
 
@@ -226,6 +255,14 @@ fn the_known_answers_are_right() {
     near(received(&above_point, point, to_center / 3.0), PI * 0.36);
     let covered = solid_angle(&outline(&above_point, point, 128));
     near(covered, TAU * (1.0 - (1.0 - 0.36f64).sqrt()));
+    let (above_point, wide) = (sun(Vec3::NEG_Y, 40.0), sun(Vec3::NEG_Y, 320.0));
+    let sine = 20f64.to_radians().sin();
+    near(received(&above_point, point, DVec3::Y), PI * sine * sine);
+    near(received(&wide, point, DVec3::Y), PI);
+    near(
+        received(&wide, point, DVec3::NEG_Y),
+        PI * (1.0 - sine * sine),
+    );
 
     let center = point + to_center;
     let forms = [
@@ -233,6 +270,7 @@ fn the_known_answers_are_right() {
         disk(center, 1.5 * Vec3::Z, vec3(1.0, 1.0, 0.0)),
         ball(center, 1.8),
         tube(center, vec3(1.0, 0.5, 0.2), 0.8),
+        sun(-to_center.as_vec3(), 70.0),
     ];
     for form in forms {
         let spots = spots(&form, 500);
@@ -279,6 +317,11 @@ fn what_has_no_size_is_refused() {
         (tube(center, Vec3::ZERO, 0.1), "length of a tube"),
         (tube(center, Vec3::X, -0.1), "radius of a tube"),
         (tube(center, Vec3::X, f32::INFINITY), "radius of a tube"),
+        // Its square is too large for the card.
+        (ball(center, 1e25), "radius of a ball"),
+        (sun(Vec3::ZERO, 1.0), "length of a sun's direction"),
+        (sun(Vec3::Y, 0.0), "angle of a sun"),
+        (sun(Vec3::Y, 361.0), "angle of a sun"),
     ];
     for (form, why) in cases {
         let light = Light {

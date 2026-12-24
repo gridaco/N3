@@ -13,8 +13,24 @@ use crate::LightForm;
 /// The light of radiance one that a surface at `point` receives from what it can see of
 /// the light. That is the part above the plane through the point.
 pub(crate) fn received(form: &LightForm, point: DVec3, normal: DVec3) -> f64 {
-    // Sums over an outline with this many corners are right to a millionth.
-    arriving(&above(&outline(form, point, 64), normal)).dot(normal)
+    if let LightForm::Sun { direction, angle } = *form
+        && f64::from(angle) > PI
+    {
+        // From the whole sky, take away a sun on the other side.
+        let rest = LightForm::Sun {
+            direction: -direction,
+            angle: (TAU - f64::from(angle)) as f32,
+        };
+        return PI - received(&rest, point, normal);
+    }
+    // With this many corners, sums over an outline are right to a millionth. The edge of a
+    // wide sun needs more, because the sky is not flat.
+    let round = if matches!(form, LightForm::Sun { .. }) {
+        1000
+    } else {
+        64
+    };
+    arriving(&above(&outline(form, point, round), normal)).dot(normal)
 }
 
 /// The light of radiance one that arrives from inside an outline: each direction, summed up.
@@ -126,6 +142,13 @@ pub(crate) fn outline(form: &LightForm, point: DVec3, round: u32) -> Vec<DVec3> 
             let back = (0..=round).rev().map(|i| near(i) + half);
             there.chain(back).collect()
         }
+        LightForm::Sun { direction, angle } => {
+            let ahead = -direction.as_dvec3().normalize();
+            let (sine, cosine) = (0.5 * f64::from(angle)).sin_cos();
+            let right = ahead.any_orthonormal_vector();
+            let up = ahead.cross(right);
+            ring(cosine * ahead, sine * right, sine * up, round)
+        }
     }
 }
 
@@ -152,6 +175,7 @@ pub(crate) fn distance_to(form: &LightForm, start: DVec3, direction: DVec3) -> f
             let flat = |v: DVec3| v.reject_from(along.as_dvec3());
             round(flat(center - start), flat(direction), radius)
         }
+        LightForm::Sun { .. } => f32::MAX.into(),
     }
 }
 
@@ -238,6 +262,19 @@ pub(crate) fn spots(form: &LightForm, steps: u32) -> Vec<Spot> {
                 place: center + (u - 0.5) * along + f64::from(radius) * facing,
                 facing,
                 area: TAU * f64::from(radius) * along.length(),
+            }
+        }
+        LightForm::Sun { direction, angle } => {
+            // Below half the sky, a disk that is very far away gives the same light.
+            let direction = direction.as_dvec3().normalize();
+            let (right, up) = direction.any_orthonormal_pair();
+            let away = 1e6;
+            let radius = away * (0.5 * f64::from(angle)).tan();
+            let at = radius * u.sqrt() * DVec2::from_angle(TAU * v);
+            Spot {
+                place: -away * direction + at.x * right + at.y * up,
+                facing: direction,
+                area: PI * radius * radius,
             }
         }
     };
