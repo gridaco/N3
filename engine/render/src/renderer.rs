@@ -128,18 +128,18 @@ impl Renderer {
             .paint(&self.gpu, picture, encoder, target, format);
     }
 
-    /// Like [`Self::paint`], but paints ones where `object` is the first thing that the
-    /// middle of a pixel shows, and zeros everywhere else.
+    /// Like [`Self::paint`], but paints ones where one of `objects` is the first thing that
+    /// the middle of a pixel shows, and zeros everywhere else.
     pub fn paint_mask(
         &mut self,
         picture: &Picture,
-        object: ObjectId,
+        objects: &[ObjectId],
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
         self.painter
-            .mask(&self.gpu, picture, object, encoder, target, format);
+            .mask(&self.gpu, picture, objects, encoder, target, format);
     }
 
     fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {

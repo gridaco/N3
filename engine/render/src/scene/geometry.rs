@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::Bounds;
 use super::tables::{AttributeRow, ShapeRow, pack_direction};
 use crate::gpu::{Gpu, Pool};
 use crate::{Error, Shape};
@@ -21,6 +22,7 @@ pub(crate) struct Stored {
     normals: Range<usize>,
     colors: Range<usize>,
     pub(super) row: ShapeRow,
+    pub(super) bounds: Bounds,
 }
 
 impl Geometry {
@@ -49,6 +51,7 @@ impl Geometry {
             normals: 0..0,
             colors: 0..0,
             row: ShapeRow::EMPTY,
+            bounds: Bounds::of_points(shape.points).expect("a checked shape has points"),
         };
         match self.store(gpu, shape, &mut stored) {
             Ok(()) => Ok(stored),

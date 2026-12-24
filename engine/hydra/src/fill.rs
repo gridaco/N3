@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use glam::{UVec2, Vec3, vec2};
+use glam::Vec3;
 use n3_render as render;
 
 use crate::scene::{Camera, Missing, Projection, Scene, Shape, Values};
@@ -78,23 +78,16 @@ impl Scene {
 }
 
 impl Camera {
-    /// The renderer's camera for a picture of `size` pixels. When the camera has other
-    /// proportions, the picture shows more on two sides and never less.
-    pub fn for_picture(&self, size: UVec2) -> render::Camera {
-        let aspect = size.x as f32 / size.y as f32;
-        let middle = (self.window_low + self.window_high) / 2.0;
-        // Negative where the camera is mirrored.
-        let half = (self.window_high - self.window_low) / 2.0;
-        let (width, height) = (half.x.abs(), half.y.abs());
-        let half = vec2(width.max(height * aspect), height.max(width / aspect)).copysign(half);
+    /// The same camera in the renderer's words.
+    pub fn for_renderer(&self) -> render::Camera {
         render::Camera {
             to_world: self.to_world,
             projection: match self.projection {
                 Projection::Perspective => render::Projection::Perspective,
                 Projection::Orthographic => render::Projection::Parallel,
             },
-            window_low: middle - half,
-            window_high: middle + half,
+            window_low: self.window_low,
+            window_high: self.window_high,
             near: self.near,
             far: self.far,
         }
@@ -143,54 +136,5 @@ fn borrowed_values(values: &Values) -> render::Values<'_> {
         Values::Triangles(values) => render::Values::Triangles(values),
         Values::Points(values) => render::Values::Points(values),
         Values::Corners(values) => render::Values::Corners(values.as_flattened()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use glam::{DAffine3, Vec2, uvec2};
-
-    use super::*;
-
-    fn camera(low: Vec2, high: Vec2) -> Camera {
-        Camera {
-            path: "/Camera".to_owned(),
-            to_world: DAffine3::IDENTITY,
-            projection: Projection::Perspective,
-            window_low: low,
-            window_high: high,
-            near: 0.1,
-            far: 100.0,
-            exposure: 1.0,
-        }
-    }
-
-    /// The window of a picture of `size` pixels, taken with a camera with this window.
-    fn window(low: Vec2, high: Vec2, size: UVec2) -> [Vec2; 2] {
-        let camera = camera(low, high).for_picture(size);
-        [camera.window_low, camera.window_high]
-    }
-
-    #[test]
-    fn pictures_show_more_than_the_camera_and_never_less() {
-        let (low, high) = (vec2(-2.0, -1.0), vec2(2.0, 1.0));
-        assert_eq!(window(low, high, uvec2(200, 100)), [low, high]);
-        assert_eq!(
-            window(low, high, uvec2(100, 100)),
-            [vec2(-2.0, -2.0), vec2(2.0, 2.0)]
-        );
-        assert_eq!(
-            window(low, high, uvec2(400, 100)),
-            [vec2(-4.0, -1.0), vec2(4.0, 1.0)]
-        );
-    }
-
-    #[test]
-    fn what_is_off_center_or_mirrored_stays_so() {
-        let (low, high) = (vec2(3.0, 0.0), vec2(1.0, 1.0));
-        assert_eq!(
-            window(low, high, uvec2(100, 100)),
-            [vec2(3.0, -0.5), vec2(1.0, 1.5)]
-        );
     }
 }

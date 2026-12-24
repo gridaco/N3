@@ -215,6 +215,11 @@ impl Picture {
         self.samples > 0 && self.camera == camera && self.scene == Some(scene_version)
     }
 
+    /// How long the card needs for one more sample of every pixel, as far as known.
+    pub(crate) fn time_for_a_sample(&self) -> Duration {
+        self.pace.time_for(self.cells())
+    }
+
     /// Useful when `other` shows the same.
     pub(crate) fn learn_pace_from(&mut self, other: &Self) {
         self.pace = other.pace;

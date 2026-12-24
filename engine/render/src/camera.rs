@@ -1,4 +1,4 @@
-use glam::{DAffine3, Vec2, vec2};
+use glam::{DAffine3, UVec2, Vec2, vec2};
 
 /// Where the picture is taken from. The camera looks along its own −Z, with Y up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,5 +41,62 @@ impl Camera {
             near: 0.0,
             far: f32::MAX,
         }
+    }
+
+    /// The same camera for a picture of `size` pixels. When the window has other
+    /// proportions, the picture shows more on two sides and never less.
+    pub fn for_picture(&self, size: UVec2) -> Self {
+        let aspect = size.x as f32 / size.y as f32;
+        let middle = (self.window_low + self.window_high) / 2.0;
+        // Negative where the camera is mirrored.
+        let half = (self.window_high - self.window_low) / 2.0;
+        let (width, height) = (half.x.abs(), half.y.abs());
+        let half = vec2(width.max(height * aspect), height.max(width / aspect)).copysign(half);
+        Self {
+            window_low: middle - half,
+            window_high: middle + half,
+            ..*self
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::uvec2;
+
+    use super::*;
+
+    /// The window of a picture of `size` pixels, taken with a camera with this window.
+    fn window(low: Vec2, high: Vec2, size: UVec2) -> [Vec2; 2] {
+        let camera = Camera {
+            window_low: low,
+            window_high: high,
+            ..Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 1.0, 1.0)
+        };
+        let camera = camera.for_picture(size);
+        [camera.window_low, camera.window_high]
+    }
+
+    #[test]
+    fn pictures_show_more_than_the_camera_and_never_less() {
+        let (low, high) = (vec2(-2.0, -1.0), vec2(2.0, 1.0));
+        assert_eq!(window(low, high, uvec2(200, 100)), [low, high]);
+        assert_eq!(
+            window(low, high, uvec2(100, 100)),
+            [vec2(-2.0, -2.0), vec2(2.0, 2.0)]
+        );
+        assert_eq!(
+            window(low, high, uvec2(400, 100)),
+            [vec2(-4.0, -1.0), vec2(4.0, 1.0)]
+        );
+    }
+
+    #[test]
+    fn what_is_off_center_or_mirrored_stays_so() {
+        let (low, high) = (vec2(3.0, 0.0), vec2(1.0, 1.0));
+        assert_eq!(
+            window(low, high, uvec2(100, 100)),
+            [vec2(3.0, -0.5), vec2(1.0, 1.5)]
+        );
     }
 }

@@ -75,6 +75,13 @@ impl Pace {
         (load.slices < most_slices && worth_it).then_some(paths)
     }
 
+    /// How long this many paths take in all, as far as anybody knows yet.
+    pub fn time_for(&self, paths: u32) -> Duration {
+        let time = self.seconds_per_path * f64::from(paths);
+        let slices = (time / LONGEST_SLICE.as_secs_f64()).ceil().max(1.0);
+        Duration::from_secs_f64(slices * self.seconds_per_slice + time)
+    }
+
     pub fn measured(&mut self, paths: u32, took: Duration) {
         // A small slice mostly tells how long the start takes, a large one how long the
         // paths take. At this size, both take about as long.
@@ -166,6 +173,29 @@ mod tests {
             let full = scene.per_path * PATHS_AT_ONCE > FRAME;
             assert!(!full || time > FRAME.mul_f64(0.7), "{time:?}");
         }
+    }
+
+    /// Slices of one size cannot tell how long a larger one takes. But whoever hands in
+    /// one for the expected time learns it.
+    #[test]
+    fn a_picture_soon_fits_into_the_time_expected_for_it() {
+        const PICTURE: u32 = 1 << 16;
+        let mut pace = Pace::new();
+        for _ in 0..20 {
+            frame(&mut pace, FOREST);
+        }
+        let mut frames = 0;
+        loop {
+            let expected = pace.time_for(PICTURE).mul_f64(1.1);
+            let paths = pace.next_slice(Load::default(), expected).unwrap();
+            if paths >= PICTURE {
+                break;
+            }
+            pace.measured(paths, FOREST.per_slice + FOREST.per_path * paths);
+            frames += 1;
+        }
+        assert!(frames < 5, "{frames}");
+        assert!(pace.time_for(PICTURE) < Duration::from_millis(18));
     }
 
     #[test]

@@ -52,6 +52,13 @@ impl LivePicture {
         !self.quick.is_underway()
     }
 
+    /// How long the card needs for the next picture after something moved, as far as
+    /// known. With this much time for each call, every one shows a new picture.
+    pub fn time_on_the_move(&self) -> Duration {
+        // A small surprise should not cost a picture.
+        self.quick.time_for_a_sample().mul_f64(1.1)
+    }
+
     /// Like [`Renderer::advance`].
     pub fn advance(
         &mut self,

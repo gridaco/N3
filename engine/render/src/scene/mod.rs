@@ -1,5 +1,6 @@
 //! What there is to draw.
 
+mod bounds;
 mod geometry;
 mod light;
 mod shape;
@@ -14,6 +15,7 @@ use crate::gpu::{Gpu, GrowingBuffer, storage_entries, uniform_entry};
 use crate::trace::{Placement, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
+pub use bounds::Bounds;
 pub(crate) use geometry::{Geometry, Stored};
 pub use light::RectangleLight;
 #[cfg(test)]

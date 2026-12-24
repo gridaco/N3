@@ -16,7 +16,9 @@ pub(super) struct Painter {
 impl Painter {
     pub fn new(gpu: &Gpu) -> Self {
         let cover = include_str!("../shaders/cover.wgsl");
-        let [size, content] = [uniform_entry(0), storage_entries(1..2, true).remove(0)];
+        // Size, content and the wanted objects.
+        let mut entries = vec![uniform_entry(0)];
+        entries.extend(storage_entries(1..3, true));
         let paint = &[cover, include_str!("../shaders/paint.wgsl")];
         let mask = &[
             cover,
@@ -24,8 +26,8 @@ impl Painter {
             include_str!("../shaders/mask.wgsl"),
         ];
         Self {
-            paint: Brush::new(gpu, "paint", paint, &mut [size, content]),
-            mask: Brush::new(gpu, "mask", mask, &mut [size, content, uniform_entry(2)]),
+            paint: Brush::new(gpu, "paint", paint, &mut entries[..2]),
+            mask: Brush::new(gpu, "mask", mask, &mut entries),
         }
     }
 
@@ -45,21 +47,35 @@ impl Painter {
         &mut self,
         gpu: &Gpu,
         picture: &Picture,
-        ObjectId(name): ObjectId,
+        objects: &[ObjectId],
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
-        let object = gpu
+        let wanted = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("object to mask"),
-                contents: bytemuck::bytes_of(&[name.index, name.serial]),
-                usage: wgpu::BufferUsages::UNIFORM,
+                label: Some("objects to mask"),
+                contents: bytemuck::cast_slice(&wanted(objects)),
+                usage: wgpu::BufferUsages::STORAGE,
             });
-        let content = [picture.size_on_card(), picture.first_hits(), &object];
+        let content = [picture.size_on_card(), picture.first_hits(), &wanted];
         self.mask.cover(gpu, &content, encoder, target, format);
     }
+}
+
+/// Matches `Wanted` in `mask.wgsl`.
+fn wanted(objects: &[ObjectId]) -> Vec<u32> {
+    let places = objects.iter().map(|ObjectId(name)| name.index);
+    let (first, last) = (places.clone().min(), places.max());
+    let first = first.unwrap_or(0);
+    // The shader needs at least one entry.
+    let mut words = vec![0; (last.unwrap_or(0) - first) as usize + 2];
+    words[0] = first;
+    for ObjectId(name) in objects {
+        words[(name.index - first) as usize + 1] = name.serial;
+    }
+    words
 }
 
 /// One way to cover a texture.
@@ -271,9 +287,9 @@ mod tests {
         assert!(pixels.iter().all(|&pixel| pixel == [0.0; 4]));
     }
 
-    /// Two walls side by side, and a mask for each of them.
+    /// Two walls side by side, and masks for each, for both and for none.
     #[test]
-    fn a_mask_shows_one_object_only() {
+    fn a_mask_shows_the_asked_objects_only() {
         let (mut renderer, mut scene) = open();
         let points = [
             vec3(-1.0, -1.0, -1.0),
@@ -300,13 +316,23 @@ mod tests {
             scene.add_object(object).unwrap()
         });
         let picture = picture(&mut renderer, &mut scene, 1);
-        for (object, side) in [(left, 0), (right, 1)] {
+        // An object that is gone does not come back with the next one in its place.
+        scene.remove_object(left).unwrap();
+        let other = scene.add_object(*scene.object(right).unwrap()).unwrap();
+        let masks: [(&[_], _); 5] = [
+            (&[left], [true, false]),
+            (&[right], [false, true]),
+            (&[right, left], [true, true]),
+            (&[other], [false, false]),
+            (&[], [false, false]),
+        ];
+        for (objects, sides) in masks {
             let pixels = covered(uvec2(16, 8), |encoder, target| {
-                renderer.paint_mask(&picture, object, encoder, target, FORMAT)
+                renderer.paint_mask(&picture, objects, encoder, target, FORMAT)
             });
             for (i, pixel) in pixels.into_iter().enumerate() {
-                let is_there = i % 16 / 8 == side;
-                assert_eq!(pixel, [f32::from(is_there); 4], "pixel {i}");
+                let is_there = sides[i % 16 / 8];
+                assert_eq!(pixel, [f32::from(is_there); 4], "{objects:?}, pixel {i}");
             }
         }
     }
