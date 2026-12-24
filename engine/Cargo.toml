@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["compare", "hydra", "render"]
+members = ["compare", "hydra", "render", "viewer"]
 
 [workspace.package]
 version = "0.0.0"
@@ -17,6 +17,10 @@ bevy_mikktspace = "=1.0.0"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 cxx = "=1.0.206"
 cxx-build = "=1.0.206"
+egui = { version = "=0.38.1", features = ["bytemuck"] }
+egui-winit = { version = "=0.38.1", default-features = false, features = [
+  "clipboard",
+] }
 exr = "=1.74.3"
 glam = { version = "=0.34.4", features = ["bytemuck"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
@@ -24,6 +28,7 @@ lexopt = "=0.3.2"
 nv-flip = "=0.2.0"
 obvhs = { version = "=0.4.0", features = ["small_bvh2_node"] }
 pollster = "=1.0.3"
+rfd = "=0.18.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
@@ -32,6 +37,9 @@ wgpu = { version = "=31.0.1", default-features = false, features = [
   "metal",
   "std",
   "wgsl",
+] }
+winit = { version = "=0.30.13", default-features = false, features = [
+  "rwh_06",
 ] }
 
 [profile.dev]

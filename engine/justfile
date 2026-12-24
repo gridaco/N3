@@ -15,6 +15,11 @@ setup:
     python3 hydra/openusd.py
     python3 compare/get_blender.py
 
+# Show a USD file in a window.
+view *file:
+    cargo build --locked --release -p n3-viewer
+    cd "{{ invocation_directory() }}" && "$CARGO_TARGET_DIR/release/n3-viewer" "$@"
+
 # Compare our picture of a USD file with Cycles. `--help` lists the options.
 compare *args:
     cargo build --locked --release -p n3-compare

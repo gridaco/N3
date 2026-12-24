@@ -1,0 +1,211 @@
+use egui::{Event, pos2, vec2};
+use glam::{DVec3, uvec2};
+
+use super::*;
+use crate::testing::{SIZE, TestWindow, fixture};
+use crate::theme::BACKGROUND;
+
+const ROOM: &str = "n3/room.usda";
+
+/// The middle of the picture, which is left of the panel.
+const MIDDLE: UVec2 = uvec2(260, 200);
+
+#[test]
+fn the_window_shows_the_room_beside_the_panel() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(64);
+    let pixels = window.target.read();
+    let at = |x: u32, y: u32| pixels[(y * SIZE.x + x) as usize];
+    // The back wall is gray, and the left one red.
+    let [red, green, blue] = at(MIDDLE.x, MIDDLE.y);
+    assert!(
+        red.abs_diff(green) < 25 && green.abs_diff(blue) < 25 && red > 60,
+        "{red} {green} {blue}"
+    );
+    let [red, green, _] = at(15, 200);
+    assert!(red > 3 * green, "{red} {green}");
+    // The lamp is the brightest thing.
+    let brightest = (0..SIZE.y / 2).map(|y| at(MIDDLE.x, y)).max().unwrap();
+    assert_eq!(brightest, [255; 3]);
+    assert_eq!(at(SIZE.x - 2, SIZE.y - 2), [BACKGROUND.r(); 3]);
+}
+
+#[test]
+fn a_picture_that_stands_still_gets_sharp_and_then_rests() {
+    let mut window = TestWindow::open("n3/white-ball.usda");
+    let samples = |window: &TestWindow| window.app.canvas.as_ref().unwrap().samples();
+    window.settle(1);
+    assert!(samples(&window) < ENOUGH);
+    // Small and simple, so it is done soon.
+    for _ in 0..10_000 {
+        if window.frame([]).again > Duration::ZERO {
+            break;
+        }
+    }
+    assert!(samples(&window) >= ENOUGH);
+    let done = samples(&window);
+    window.frames(3);
+    assert_eq!(samples(&window), done);
+}
+
+#[test]
+fn dragging_turns_the_room_and_a_camera_brings_it_back() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    assert_eq!(window.app.camera, Some(0));
+    let before = window.app.view;
+    window.drag(pos2(260.0, 200.0), vec2(40.0, 0.0));
+    assert_eq!(window.app.camera, None);
+    let camera = |view: &View| view.camera(uvec2(520, 400)).to_world.translation;
+    // The room follows the hand to the right, so the eye goes to the left.
+    let moved = camera(&window.app.view) - camera(&before);
+    assert!(moved.x < -0.5 && moved.y.abs() < 1e-6, "{moved}");
+
+    window.app.look_through(0);
+    window.settle(1);
+    assert_eq!(camera(&window.app.view), camera(&before));
+}
+
+fn selected(window: &TestWindow) -> Option<&str> {
+    let selected = window.app.selected.as_ref();
+    selected.map(|selected| &selected.path[..])
+}
+
+/// Where something is in the scene, once the picture shows the latest changes.
+fn place_of(window: &mut TestWindow, path: &str) -> DVec3 {
+    window.settle(1);
+    let world = window.app.world.as_mut().unwrap();
+    world.place_of(path).unwrap().translation
+}
+
+#[test]
+fn a_click_selects_what_is_there() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    window.click(pos2(260.0, 200.0));
+    assert_eq!(selected(&window), Some("/Room/Walls/Back"));
+    // The mesh is inside an instance, and a person means the whole box.
+    let on_the_box = window.middle_of(BOX);
+    window.click(on_the_box);
+    assert_eq!(selected(&window), Some(BOX));
+    let on_the_lamp = window.middle_of("/Room/Light");
+    window.click(on_the_lamp);
+    assert_eq!(selected(&window), Some("/Room/Light"));
+    window.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(selected(&window), None);
+}
+
+const BOX: &str = "/Room/ShortBox";
+
+#[test]
+fn what_is_selected_follows_the_hand_and_can_be_taken_back() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    let at = window.middle_of(BOX);
+    window.click(at);
+    let (before, view) = (place_of(&mut window, BOX), window.app.view);
+    let hand = vec2(-40.0, 0.0);
+    window.drag(at, hand);
+    let after = place_of(&mut window, BOX);
+    let by = after - before;
+    assert!(
+        by.x < -0.1 && by.y.abs() < 1e-9 && by.z.abs() < 1e-9,
+        "{by}"
+    );
+    assert_eq!(window.app.view, view);
+    assert_eq!(window.thing_at(at + hand).as_deref(), Some(BOX));
+
+    window.key(Modifiers::COMMAND, Key::Z);
+    assert_eq!(place_of(&mut window, BOX), before);
+    assert_eq!(window.thing_at(at).as_deref(), Some(BOX));
+    window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(place_of(&mut window, BOX), after);
+}
+
+#[test]
+fn a_drag_for_the_view_leaves_everything_in_its_place() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    let at = window.middle_of(BOX);
+    // Not selected yet, then with Option.
+    for held in [Modifiers::NONE, Modifiers::ALT] {
+        let (before, view) = (place_of(&mut window, BOX), window.app.view);
+        window.held = held;
+        window.drag(at, vec2(40.0, 0.0));
+        window.held = Modifiers::NONE;
+        assert_ne!(window.app.view, view);
+        assert_eq!(place_of(&mut window, BOX), before);
+        window.app.look_through(0);
+        window.settle(1);
+        window.click(at);
+        assert_eq!(selected(&window), Some(BOX));
+    }
+}
+
+#[test]
+fn escape_ends_a_move_as_if_it_had_never_begun() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    let at = window.middle_of(BOX);
+    window.click(at);
+    let (before, view) = (place_of(&mut window, BOX), window.app.view);
+    window.press(at);
+    window.frame([Event::PointerMoved(at + vec2(40.0, 0.0))]);
+    assert_ne!(place_of(&mut window, BOX), before);
+    window.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(place_of(&mut window, BOX), before);
+    // The hand is still down, but it moves nothing any more.
+    window.frame([Event::PointerMoved(at + vec2(60.0, 0.0))]);
+    window.release(at + vec2(60.0, 0.0));
+    assert_eq!(place_of(&mut window, BOX), before);
+    assert_eq!(window.app.view, view);
+    assert_eq!(selected(&window), Some(BOX));
+    assert!(!window.app.moves.can_undo());
+}
+
+#[test]
+fn a_place_can_be_typed() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    let at = window.middle_of(BOX);
+    window.click(at);
+    let before = place_of(&mut window, BOX);
+    let field = window.text("Z ");
+    window.click(field);
+    window.frame([Event::Text("0.75".to_owned())]);
+    // The keys belong to the text now.
+    window.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(selected(&window), Some(BOX));
+    assert_eq!(place_of(&mut window, BOX), before);
+
+    window.click(field);
+    window.frame([Event::Text("0.75".to_owned())]);
+    window.key(Modifiers::NONE, Key::Enter);
+    let after = place_of(&mut window, BOX);
+    assert_eq!(after, DVec3 { z: 0.75, ..before });
+    let undo = window.text("Undo");
+    window.click(undo);
+    assert_eq!(place_of(&mut window, BOX), before);
+}
+
+/// It is only a number in a list, so there is nothing to put elsewhere.
+#[test]
+fn a_copy_without_a_place_of_its_own_says_so() {
+    let mut window = TestWindow::open("n3/million.usda");
+    window.settle(1);
+    let on_a_copy = window.middle_where(|path| path.ends_with(']'));
+    window.click(on_a_copy);
+    window.frames(1);
+    window.text("It cannot be moved: ");
+    let view = window.app.view;
+    window.drag(on_a_copy, vec2(30.0, 0.0));
+    assert_ne!(window.app.view, view);
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_leaves_the_last_one() {
+    let mut window = TestWindow::open(ROOM);
+    window.app.open(&fixture("there-is-no-such-file.usda"));
+    assert!(matches!(window.app.problem, Some(Problem::Opening(_))));
+    assert_eq!(window.app.world.as_ref().unwrap().name(), "room.usda");
+}
