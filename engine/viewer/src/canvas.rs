@@ -413,7 +413,7 @@ mod tests {
         let mut scene = renderer.new_scene().unwrap();
         let sky = Sky {
             light: Vec3::ZERO,
-            backdrop: vec3(0.5, 0.2140, 4.0),
+            backdrop: Some(vec3(0.5, 0.2140, 4.0)),
         };
         scene.set_sky(sky).unwrap();
         let points = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];

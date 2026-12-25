@@ -66,7 +66,11 @@ fn what_is_far_away_adds_up() {
         let mut scene = renderer.new_scene().unwrap();
         let backdrop = vec3(0.0, 0.0, 0.5);
         let light = Vec3::splat(9.0);
-        scene.set_sky(Sky { light, backdrop }).unwrap();
+        let sky = Sky {
+            light,
+            backdrop: Some(backdrop),
+        };
+        scene.set_sky(sky).unwrap();
         let green = KnownDome::new(uvec2(4, 2), |_, _| vec3(0.0, 0.25, 0.0)).light(&mut scene);
         let red = KnownDome::new(uvec2(1, 1), |_, _| Vec3::X).light(&mut scene);
         let hidden = Light {

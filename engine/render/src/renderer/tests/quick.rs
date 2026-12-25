@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::LivePicture;
+use crate::picture::Exposed;
 
 /// The size of a picture for while things move.
 const QUICK: UVec2 = uvec2(256, 256);
@@ -120,9 +121,10 @@ fn a_quick_picture_has_only_whole_samples() {
         let camera = into_the_box(2.0, 10 + step as u32);
         draw(&mut renderer, &mut scene, &mut live, camera, times);
         let quick = live.quick().unwrap();
-        let film: Vec<[f32; 4]> = renderer.gpu.read(quick.film()).unwrap();
-        let all = quick.samples() as f32;
-        assert!(film.iter().all(|pixel| pixel[3] == all), "{times}, {all}");
+        let film: Vec<Exposed> = renderer.gpu.read(quick.film()).unwrap();
+        let all = quick.samples();
+        let is_whole = |pixel: &Exposed| u32::from(pixel.samples) == all;
+        assert!(film.iter().all(is_whole), "{times}, {all}");
         samples.push(quick.samples());
     }
     assert!(samples[0] == 1 && samples[4] > 1, "{samples:?}");

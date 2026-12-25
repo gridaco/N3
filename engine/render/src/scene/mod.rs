@@ -46,7 +46,7 @@ pub use shape::{NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
 use table::{Shared, Table};
-use tables::{LightRow, MaterialRow, ObjectRow, Piece, ShapeRow, SurroundingsRow};
+use tables::{LightRow, MaterialRow, NO_BACKDROP, ObjectRow, Piece, ShapeRow, SurroundingsRow};
 pub use tangents::tangents;
 pub use texture::Texture;
 
@@ -106,13 +106,30 @@ pub struct Object {
 }
 
 /// What there is where nothing else is. The same in every direction: [`LightForm::Dome`] is a
-/// sky with a picture, and adds to this one.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// sky with a picture, and adds to this one. The default is black.
+///
+/// ```
+/// use n3_render::{Sky, glam::Vec3};
+///
+/// // Gives light, and leaves the picture see-through where nothing else is.
+/// let sky = Sky {
+///     light: Vec3::splat(100.0),
+///     backdrop: None,
+/// };
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
-    /// What it gives to surfaces.
+    /// What it gives to surfaces. Mirrors and windows show it as well.
     pub light: Vec3,
-    /// What the camera sees there.
-    pub backdrop: Vec3,
+    /// What the camera sees there. With `None` there is nothing: a host can lay the picture over
+    /// something of its own, see [`Picture::read_alpha`](crate::Picture::read_alpha).
+    pub backdrop: Option<Vec3>,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self::even(Vec3::ZERO)
+    }
 }
 
 impl Sky {
@@ -120,7 +137,7 @@ impl Sky {
     pub fn even(radiance: Vec3) -> Self {
         Self {
             light: radiance,
-            backdrop: radiance,
+            backdrop: Some(radiance),
         }
     }
 }
@@ -583,7 +600,7 @@ impl Scene {
 
     /// Without one it is black.
     pub fn set_sky(&mut self, sky: Sky) -> Result<(), SceneError> {
-        if !sky.light.is_finite() || !sky.backdrop.is_finite() {
+        if !sky.light.is_finite() || !sky.backdrop.is_none_or(Vec3::is_finite) {
             return Err(SceneError::NotFinite {
                 what: "the colors of the sky".into(),
             });
@@ -747,7 +764,7 @@ impl Scene {
         let surroundings = SurroundingsRow {
             sky: self.sky.light.into(),
             kind_of_nothing: kind_of_nothing as u32,
-            backdrop: self.sky.backdrop.into(),
+            backdrop: self.sky.backdrop.unwrap_or(NO_BACKDROP).into(),
             first_light_node: self.light_tree.0.start as u32,
             zero: (-origin).as_vec3().into(),
             light_nodes_end: self.light_tree.0.end as u32,

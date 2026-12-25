@@ -134,7 +134,8 @@ impl Renderer {
     /// for their first sample, `target` keeps what it shows.
     ///
     /// The colors are linear light without any film look, so a format with 16 or 32 bits
-    /// for each fits best.
+    /// for each fits best. They are premultiplied with the alpha channel, which says
+    /// [how much of a pixel is covered](Picture::read_alpha).
     pub fn paint(
         &mut self,
         picture: &Picture,

@@ -70,6 +70,8 @@ struct Path {
     // How much of the light it finds from here on reaches the camera.
     carries: vec3f,
     pixel: u32,
+    // The light so far. `is_nothing` is true for it when there was nothing in its way from the
+    // camera on, not even a backdrop.
     found: vec3f,
     // How much of the pixel's guides it has still to find, as a color in the lowest 24 bits.
     // Zero: they are complete, or nobody wants them. The bits above say which rays it is one
@@ -156,8 +158,7 @@ const NOT_STARTED = 0xffffffffu;
 @group(0) @binding(3) var<storage, read_write> paths: array<Path>;
 @group(0) @binding(4) var<storage, read_write> hits: array<Hit>;
 @group(0) @binding(5) var<storage, read_write> shadow_rays: array<ShadowRay>;
-// The sum of all samples, and how many there are.
-@group(0) @binding(6) var<storage, read_write> film: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> film: array<Exposed>;
 @group(0) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
 @group(0) @binding(8) var<storage, read_write> receipt: Receipt;
 @group(0) @binding(9) var<storage, read_write> waiting: Waiting;

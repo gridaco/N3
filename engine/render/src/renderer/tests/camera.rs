@@ -49,7 +49,7 @@ fn camera_and_card(renderer: &Renderer, projection: Projection) -> (Camera, Scen
     let mut scene = scene_with(renderer, &card, None, Vec3::ONE, DAffine3::IDENTITY);
     let sky = Sky {
         light: Vec3::ONE,
-        backdrop: Vec3::ZERO,
+        backdrop: Some(Vec3::ZERO),
     };
     scene.set_sky(sky).unwrap();
     (camera, scene)

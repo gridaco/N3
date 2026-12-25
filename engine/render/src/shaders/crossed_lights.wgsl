@@ -71,13 +71,14 @@ fn light_in_sight(ray: Ray, reach: f32) -> Crossing {
 }
 
 // What the camera sees where nothing is in the way. Whatever is infinitely far away adds up.
+// `is_nothing` can be true for it.
 fn sky_in_sight(ray: Ray) -> vec3f {
     var sum = surroundings.backdrop;
     var next = next_crossing(ray, FARTHEST, surroundings.first_far);
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
         if light.seen_by_camera == 1u {
-            sum += radiance_against(light, ray.direction);
+            sum = select(sum, vec3f(0.0), is_nothing(sum)) + radiance_against(light, ray.direction);
         }
         next = next_crossing(ray, FARTHEST, next.after);
     }

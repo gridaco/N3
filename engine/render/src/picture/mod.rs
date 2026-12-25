@@ -86,8 +86,9 @@ pub enum Seen {
 /// left.
 const MOST_BOUNCES: u32 = 128;
 
-/// Beyond this, adding one more sample to the sum would round off too much of it.
-const MOST_SAMPLES: u32 = 1 << 16;
+/// Beyond this, adding one more sample to the sum would round off too much of it. And
+/// [`Exposed`] has 16 bits for the number.
+const MOST_SAMPLES: u32 = u16::MAX as u32;
 
 /// See [`Picture::edition`].
 fn new_edition() -> u64 {
@@ -96,6 +97,7 @@ fn new_edition() -> u64 {
 }
 
 pub(crate) const FIRST_HIT_SHADER: &str = include_str!("../shaders/first_hit.wgsl");
+pub(crate) const FILM_SHADER: &str = include_str!("../shaders/film.wgsl");
 
 /// Counts work. Whoever has loops of an unknown length needs it.
 pub(crate) const WORK_SHADER: &str = include_str!("../shaders/work.wgsl");
@@ -114,6 +116,24 @@ impl FirstHit {
                 _ => None,
             },
         }
+    }
+}
+
+/// What all samples of a pixel add up to. Matches `Exposed` in `film.wgsl`.
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct Exposed {
+    pub light: [f32; 3],
+    /// How many samples there are.
+    pub samples: u16,
+    /// How many of them have seen something, or at least a backdrop.
+    pub solid: u16,
+}
+
+impl Exposed {
+    /// Not zero, even when all samples went wrong.
+    fn divisor(&self) -> f32 {
+        self.samples.max(1).into()
     }
 }
 
@@ -182,8 +202,7 @@ impl Slice {
 
 impl Picture {
     pub(crate) fn new(gpu: &Gpu, size: UVec2, camera: Camera) -> Result<Self, Error> {
-        /// The sum of all samples, and how many there are.
-        const FILM_BYTES: u64 = 16;
+        const FILM_BYTES: u64 = size_of::<Exposed>() as u64;
         let what = "the picture";
         if size.min_element() == 0 {
             return Err(Error::NoPixels);
@@ -320,7 +339,7 @@ impl Picture {
         self.edition
     }
 
-    /// How many samples every pixel has, 65,536 at most, as soon as the card is done with what
+    /// How many samples every pixel has, 65,535 at most, as soon as the card is done with what
     /// it was given. Some pixels may already have more. However many there are, the picture is
     /// not finished while it [is provisional](Self::is_provisional).
     ///
@@ -582,11 +601,23 @@ impl Picture {
 
     /// The picture so far, as linear light. Rows start at the top. Waits for the card.
     pub fn read_color(&self) -> Result<Vec<Vec3>, Error> {
-        let film: Vec<[f32; 4]> = self.read(&self.film, 0..self.film.size())?;
-        Ok(film
-            .iter()
-            .map(|&[r, g, b, samples]| Vec3::new(r, g, b) / samples.max(1.0))
-            .collect())
+        let color = |pixel: &Exposed| Vec3::from(pixel.light) / pixel.divisor();
+        Ok(self.read_film()?.iter().map(color).collect())
+    }
+
+    /// How much of every pixel is covered: one where the camera sees objects, lights or a
+    /// backdrop, and zero where there is [no backdrop](crate::Sky::backdrop) either. Edges, and
+    /// what is only partly there, are in between. Waits for the card.
+    ///
+    /// The colors are those of what is there, times how much of it is there. So this lays the
+    /// picture over something else: `color + (1.0 - alpha) * what_is_behind`.
+    pub fn read_alpha(&self) -> Result<Vec<f32>, Error> {
+        let alpha = |pixel: &Exposed| f32::from(pixel.solid) / pixel.divisor();
+        Ok(self.read_film()?.iter().map(alpha).collect())
+    }
+
+    fn read_film(&self) -> Result<Vec<Exposed>, Error> {
+        self.read(&self.film, 0..self.film.size())
     }
 
     /// One of the guides, for every pixel. Where that is a single number, x, y and z have it.
@@ -597,13 +628,13 @@ impl Picture {
     /// If the picture does not [keep](Self::set_guides) this one.
     pub fn read_guide(&self, guide: Guide) -> Result<Vec<Vec3>, Error> {
         let place = self.place_of(guide);
-        let film: Vec<[f32; 4]> = self.read(&self.film, 0..self.film.size())?;
+        let film = self.read_film()?;
         let [_, sums, _] = self.guide_buffers();
         let rows: Vec<Vec4> = self.read(sums, 0..sums.size())?;
         let rows = rows.chunks(place.rows as usize).zip(&film);
         Ok(rows
-            .map(|(rows, &[.., samples])| {
-                let row = rows[place.row as usize] / samples.max(1.0);
+            .map(|(rows, pixel)| {
+                let row = rows[place.row as usize] / pixel.divisor();
                 if place.is_last {
                     Vec3::splat(row.w)
                 } else {

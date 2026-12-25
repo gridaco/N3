@@ -5,7 +5,7 @@ use glam::Vec4;
 use super::lights::change;
 use super::networks::add;
 use super::*;
-use crate::picture::FULL_LOAD;
+use crate::picture::{Exposed, FULL_LOAD};
 use crate::renderer::steps::{SOURCES, Sources};
 use crate::{Binary, Error, Light, LightForm, Network, Setting, Space, Step};
 
@@ -101,9 +101,9 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     assert_eq!(picture.broken_samples(), 0);
     let colors = picture.read_color().unwrap();
     assert!(largest_error(&colors, Vec3::splat(0.5)) < 1e-5);
-    let film: Vec<[f32; 4]> = renderer.gpu.read(picture.film()).unwrap();
+    let film: Vec<Exposed> = renderer.gpu.read(picture.film()).unwrap();
     // Nothing is missing, and nothing is there twice.
-    assert!(film.iter().all(|pixel| pixel[3] == SAMPLES as f32));
+    assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
 }
 
 /// A pass ends with its slowest thread. So that one counts, whichever it is.
@@ -198,8 +198,8 @@ fn rays_that_nobody_takes_come_back() {
     assert_eq!(picture.broken_samples(), 0);
     let colors = picture.read_color().unwrap();
     assert!(largest_error(&colors, Vec3::splat(0.5)) < 1e-5);
-    let film: Vec<[f32; 4]> = renderer.gpu.read(picture.film()).unwrap();
-    assert!(film.iter().all(|pixel| pixel[3] == SAMPLES as f32));
+    let film: Vec<Exposed> = renderer.gpu.read(picture.film()).unwrap();
+    assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
     let receipt: Vec<u32> = renderer.gpu.read(picture.receipt()).unwrap();
     assert!(*receipt.last().unwrap() > 0, "all rays were taken");
 }
@@ -222,8 +222,8 @@ fn what_is_too_much_does_not_come_back_after_a_change() {
     renderer.finish(&mut scene, &mut picture, 1).unwrap();
     let colors = picture.read_color().unwrap();
     assert!(largest_error(&colors, Vec3::ONE) < 1e-5);
-    let film: Vec<[f32; 4]> = renderer.gpu.read(picture.film()).unwrap();
-    assert!(film.iter().all(|pixel| pixel[3] == 1.0));
+    let film: Vec<Exposed> = renderer.gpu.read(picture.film()).unwrap();
+    assert!(film.iter().all(|pixel| pixel.samples == 1));
     let receipt: Vec<u32> = renderer.gpu.read(picture.receipt()).unwrap();
     let given_up = receipt.last().unwrap();
     assert!(*given_up > 0);

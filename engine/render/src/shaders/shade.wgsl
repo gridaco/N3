@@ -446,13 +446,15 @@ fn finish(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count || given_up || paths[id.x].surfaces == OUTSIDE {
         return;
     }
-    let sample = vec4f(paths[id.x].found, 1.0);
-    if paths[id.x].surfaces == BROKEN || !is_usable(sample) {
+    let path = paths[id.x];
+    if path.surfaces == BROKEN || !is_usable(vec4f(path.found, 1.0)) {
         atomicAdd(&receipt.broken, 1u);
         return;
     }
-    film[paths[id.x].pixel] += sample;
-    add_notes(id.x, paths[id.x].pixel);
+    let saw_nothing = is_nothing(path.found);
+    film[path.pixel].light += select(path.found, vec3f(0.0), saw_nothing);
+    film[path.pixel].counts += select(ONE_SOLID_SAMPLE, ONE_SAMPLE, saw_nothing);
+    add_notes(id.x, path.pixel);
 }
 
 // The bits of larger numbers are larger, and those of anything that is not a number even more

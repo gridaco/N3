@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
-use crate::picture::{FIRST_HIT_SHADER, Place};
+use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, Place};
 use crate::{LightId, ObjectId, Picture, Seen};
 
 /// Paints what a picture shows over textures of the caller.
@@ -15,13 +15,13 @@ pub(super) struct Painter {
 impl Painter {
     pub fn new(gpu: &Gpu) -> Self {
         let cover = include_str!("../shaders/cover.wgsl");
-        let paint = &[cover, include_str!("../shaders/paint.wgsl")];
+        let paint = &[cover, FILM_SHADER, include_str!("../shaders/paint.wgsl")];
         let mask = &[
             cover,
             FIRST_HIT_SHADER,
             include_str!("../shaders/mask.wgsl"),
         ];
-        let guide = &[cover, include_str!("../shaders/guide.wgsl")];
+        let guide = &[cover, FILM_SHADER, include_str!("../shaders/guide.wgsl")];
         Self {
             paint: Brush::new(gpu, "paint", paint, 1),
             mask: Brush::new(gpu, "mask", mask, 2),
@@ -314,6 +314,64 @@ mod tests {
                     off.abs().max_element() < 1e-4 && pixel[3] == 1.0,
                     "{pixel:?}"
                 );
+            }
+        }
+    }
+
+    /// Twice as large, each pixel is a mixture of the closest four: of their light, and of how
+    /// much of them is covered.
+    #[test]
+    fn paint_is_see_through_where_nothing_is() {
+        let (mut renderer, mut scene) = open();
+        let sky = Sky {
+            light: SKY,
+            backdrop: None,
+        };
+        scene.set_sky(sky).unwrap();
+        // Covers the right half of the picture, and more, because pixels also see a little of what
+        // is around them.
+        let points = [
+            vec3(0.0, -2.0, -1.0),
+            vec3(2.0, -2.0, -1.0),
+            vec3(2.0, 2.0, -1.0),
+            vec3(0.0, 2.0, -1.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(Material::matte(Vec3::ONE)).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        scene.add_object(object).unwrap();
+        let picture = picture(&mut renderer, &mut scene, 64);
+        let colors = picture.read_color().unwrap();
+        let alphas = picture.read_alpha().unwrap();
+        let read: Vec<Vec4> = (colors.iter().zip(&alphas))
+            .map(|(color, alpha)| color.extend(*alpha))
+            .collect();
+        assert_eq!((alphas[0], alphas[7]), (0.0, 1.0));
+        let at = |x: f32, y: f32| {
+            let column = |x: f32| x.clamp(0.0, 7.0) as usize;
+            read[y.clamp(0.0, 3.0) as usize * 8 + column(x)]
+        };
+        for scale in [1, 2] {
+            let size = scale * picture.size();
+            let painted = covered(size, |encoder, target| {
+                renderer.paint(&picture, encoder, target, FORMAT)
+            });
+            for (i, painted) in painted.into_iter().enumerate() {
+                let pixel = uvec2(i as u32 % size.x, i as u32 / size.x).as_vec2() + 0.5;
+                let place = pixel / scale as f32 - 0.5;
+                let (first, part) = (place.floor(), place - place.floor());
+                let row = |y: f32| at(first.x, y).lerp(at(first.x + 1.0, y), part.x);
+                let right = row(first.y).lerp(row(first.y + 1.0), part.y);
+                let off = (Vec4::from(painted) - right).abs().max_element();
+                assert!(off < 1e-4, "{scale}, pixel {i}: {painted:?}, not {right}");
             }
         }
     }

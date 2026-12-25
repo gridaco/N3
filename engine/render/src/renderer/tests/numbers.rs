@@ -36,6 +36,7 @@ fn samples_that_break_are_left_out() {
     let sun = scene.add_light(unseen(all_around, Vec3::ONE)).unwrap();
     let mut draw = |light: f32, backdrop: Vec3| {
         let light = Vec3::splat(light);
+        let backdrop = Some(backdrop);
         scene.set_sky(Sky { light, backdrop }).unwrap();
         scene.set_light(sun, unseen(all_around, light)).unwrap();
         renderer.finish(&mut scene, &mut picture, samples).unwrap();

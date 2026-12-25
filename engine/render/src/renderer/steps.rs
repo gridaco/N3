@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use super::later::Later;
 use super::sampling;
 use crate::gpu::{Gpu, shader_module};
-use crate::picture::{FIRST_HIT_SHADER, WORK_SHADER};
+use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, WORK_SHADER};
 use crate::scene::{self, Demands, Kind, Kinds};
 use crate::trace::{RAY_SHADER, Search};
 use crate::{Error, openpbr};
@@ -130,6 +130,7 @@ impl Steps {
             &[
                 RAY_SHADER,
                 FIRST_HIT_SHADER,
+                FILM_SHADER,
                 WORK_SHADER,
                 PATHS,
                 include_str!("../shaders/count.wgsl"),
@@ -292,6 +293,7 @@ impl Searching {
             scene::TABLES_SHADER,
             search,
             FIRST_HIT_SHADER,
+            FILM_SHADER,
             PATHS,
             include_str!("../shaders/glowing_triangles.wgsl"),
             &self.source,
@@ -419,6 +421,7 @@ fn shading_program(
         scene::LOOK_SHADER,
         scene::LIGHT_SHADER,
         FIRST_HIT_SHADER,
+        FILM_SHADER,
         PATHS,
         DICE,
         TRAITS,

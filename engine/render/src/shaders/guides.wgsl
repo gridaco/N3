@@ -122,7 +122,8 @@ fn add_notes(index: u32, pixel: u32) {
     for (var row = 0u; row < rows; row++) {
         var note = notes[index * rows + row];
         if row == 0u {
-            // Light may be brighter than any color, and what glows has a color as well.
+            // Light may be brighter than any color, and what glows has a color as well. And where
+            // nothing is, that is black.
             note = vec4f(saturate(note.rgb), note.w);
         }
         if is_usable(note) {

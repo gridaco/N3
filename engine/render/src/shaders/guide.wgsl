@@ -6,14 +6,13 @@ override ROW: u32;
 // Only the last number of the row.
 override IS_LAST: bool;
 
-// The sum of all samples, and how many there are.
-@group(0) @binding(2) var<storage, read> film: array<vec4f>;
+@group(0) @binding(2) var<storage, read> film: array<Exposed>;
 @group(0) @binding(3) var<storage, read> guides: array<vec4f>;
 
 @fragment
 fn guide(corner: Corner) -> @location(0) vec4f {
     let pixel = pixel_at(corner.place);
-    let samples = film[pixel].w;
+    let samples = samples_in(film[pixel]);
     // All samples went wrong.
     if samples == 0.0 {
         return vec4f(0.0);

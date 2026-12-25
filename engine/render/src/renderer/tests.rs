@@ -8,6 +8,7 @@ use super::*;
 use crate::gpu::testing::{open_gpu, searches, test_gpu};
 use crate::{FirstHit, Material, NamedValues, Object, Projection, Seen, Shape, Sky, Values};
 
+mod alpha;
 mod camera;
 mod changes;
 mod far;
@@ -276,7 +277,7 @@ fn the_backdrop_is_only_for_the_camera() {
         scene
             .set_sky(Sky {
                 light: Vec3::splat(0.5),
-                backdrop,
+                backdrop: Some(backdrop),
             })
             .unwrap();
         let (colors, hits) = shot.draw(&mut renderer, &mut scene, 16, 4);

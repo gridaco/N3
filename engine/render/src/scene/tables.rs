@@ -179,6 +179,9 @@ pub(super) struct SurroundingsRow {
     pub padding: [u32; 3],
 }
 
+/// The color of a backdrop that is not there. Matches `scene.wgsl`.
+pub(super) const NO_BACKDROP: Vec3 = Vec3::splat(-1e30);
+
 /// In one buffer, the rows of all lights follow after the [`SurroundingsRow`]. This divides both.
 pub(super) type Piece = [u32; 4];
 

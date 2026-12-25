@@ -126,7 +126,7 @@ struct Surroundings {
     sky: vec3f,
     // The shading program for paths that met nothing.
     kind_of_nothing: u32,
-    // What the camera sees there.
+    // What the camera sees there, or `NO_BACKDROP`.
     backdrop: vec3f,
     // The tree of all lights: its first node, the one after the last, and the first of what is
     // infinitely far away.
@@ -136,6 +136,14 @@ struct Surroundings {
     light_nodes_end: u32,
     first_far: u32,
     lights: array<Light>,
+}
+
+// In place of a color where there is nothing at all, not even something black. No color comes near
+// it, not even one that a screen cannot show, whose numbers may be below zero.
+const NO_BACKDROP = -1e30;
+
+fn is_nothing(color: vec3f) -> bool {
+    return color.x <= NO_BACKDROP;
 }
 
 @group(1) @binding(0) var<storage, read> points: array<vec4f>;

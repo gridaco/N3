@@ -93,6 +93,7 @@ impl Target for render::Scene {
     }
 
     fn set_sky(&mut self, light: Vec3, backdrop: Vec3) -> Result<(), render::Error> {
+        let backdrop = Some(backdrop);
         Ok(self.set_sky(render::Sky { light, backdrop })?)
     }
 }
