@@ -46,18 +46,18 @@ struct Pick {
 }
 
 fn light_by_chance(receiver: Receiver, u: f32) -> Pick {
-    return leaf_by_chance(first_fork(), NO_OBJECT, receiver, u);
+    return leaf_by_chance(first_fork(), NO_SHAPE, receiver, u);
 }
 
 // One of the triangles of an object that glows.
 fn triangle_by_chance(object: u32, receiver: Receiver, u: f32) -> Pick {
-    return leaf_by_chance(first_fork_of(object), object, receiver, u);
+    return leaf_by_chance(first_fork_of(object), shape_in_world(object), receiver, u);
 }
 
 // How likely `light_by_chance` takes the light with this leaf. Whoever asks for several lights
 // has to ask in the order of their leaves.
 fn chance_of_light(receiver: Receiver, leaf: u32, way: ptr<function, WayDown>) -> f32 {
-    return chance_of_leaf(first_fork(), NO_OBJECT, receiver, leaf, way);
+    return chance_of_leaf(first_fork(), NO_SHAPE, receiver, leaf, way);
 }
 
 // How likely somebody takes this triangle who first chooses a light and then a triangle.
@@ -73,22 +73,19 @@ fn chance_of_triangle(receiver: Receiver, object: u32, triangle: u32) -> f32 {
     }
     let start = first_fork_of(object);
     var way_in_shape: WayDown;
-    return chance * chance_of_leaf(start, object, receiver, leaf_of(start, triangle), &way_in_shape);
+    return chance * chance_of_leaf(start, shape_in_world(object), receiver, leaf_of(start, triangle), &way_in_shape);
 }
 
 fn leaf_of(start: Fork, number: u32) -> u32 {
     return light_tree[start.first + number].leaf_of;
 }
 
-// The tree over all lights is not one over the triangles of an object.
-const NO_OBJECT = 0xffffffffu;
-
-fn leaf_by_chance(start: Fork, object: u32, receiver: Receiver, u: f32) -> Pick {
+fn leaf_by_chance(start: Fork, shape: ShapeInWorld, receiver: Receiver, u: f32) -> Pick {
     var rest = u;
     var fork = start;
     var steps = 0u;
     for (; steps < MOST_FORKS && !is_leaf(fork) && fork.chance > 0.0; steps++) {
-        var branches = branches_at(fork, object, receiver);
+        var branches = branches_at(fork, shape, receiver);
         // Whatever rounding says, one is taken that has a chance.
         while rest >= branches.chances.x && any(branches.chances.yzw > vec3f(0.0)) {
             rest -= branches.chances.x;
@@ -104,7 +101,7 @@ fn leaf_by_chance(start: Fork, object: u32, receiver: Receiver, u: f32) -> Pick 
     return Pick(light_tree[fork.first - 1u].what, fork.chance);
 }
 
-fn chance_of_leaf(start: Fork, object: u32, receiver: Receiver, leaf: u32, way: ptr<function, WayDown>) -> f32 {
+fn chance_of_leaf(start: Fork, shape: ShapeInWorld, receiver: Receiver, leaf: u32, way: ptr<function, WayDown>) -> f32 {
     var fork = start;
     if (*way).last.end > leaf {
         fork = (*way).last;
@@ -115,7 +112,7 @@ fn chance_of_leaf(start: Fork, object: u32, receiver: Receiver, leaf: u32, way: 
     var steps = 0u;
     for (; steps < MOST_FORKS && !is_leaf(fork) && fork.chance > 0.0; steps++) {
         *way = WayDown(fork, (*way).last);
-        var branches = branches_at(fork, object, receiver);
+        var branches = branches_at(fork, shape, receiver);
         for (var i = 1u; i < BRANCHES && branches.ends.x <= leaf; i++) {
             branches = without_first(branches);
         }
@@ -183,15 +180,11 @@ fn first_of(branches: Branches, chance: f32) -> Fork {
 
 // Both those who choose and those who ask how likely that was have their chances from here. Only
 // so are they sure to agree.
-fn branches_at(fork: Fork, object: u32, receiver: Receiver) -> Branches {
+fn branches_at(fork: Fork, shape: ShapeInWorld, receiver: Receiver) -> Branches {
     var branches = Branches(fork.first, vec4u(fork.end), vec4f(1.0, 0.0, 0.0, 0.0));
     if light_tree[fork.first].after == fork.end {
         // There is no choice.
         return branches;
-    }
-    var growth: Growth;
-    if object != NO_OBJECT {
-        growth = growth_of(object);
     }
     var node = fork.first;
     var light = vec4f(0.0);
@@ -199,10 +192,10 @@ fn branches_at(fork: Fork, object: u32, receiver: Receiver) -> Branches {
         var from_here = 0.0;
         if node < fork.end {
             let branch = light_tree[node];
-            if object == NO_OBJECT {
+            if shape.object == NO_OBJECT {
                 from_here = light_from_branch(branch, node, receiver);
             } else {
-                from_here = light_from_triangles(branch, node, object, growth, receiver);
+                from_here = light_from_triangles(branch, node, shape, receiver);
             }
             node = branch.after;
         }
@@ -236,7 +229,7 @@ fn light_from_branch(branch: LightNode, node: u32, receiver: Receiver) -> f32 {
     if node < surroundings.first_far {
         return light_from_box(box_around(branch), receiver);
     }
-    var height = dot(direction_from(branch.axis), receiver.facing);
+    var height = dot(branch.axis, receiver.facing);
     if receiver.is_open {
         height = abs(height);
     }
@@ -244,8 +237,7 @@ fn light_from_branch(branch: LightNode, node: u32, receiver: Receiver) -> f32 {
     if branch.after == node + 1u && surroundings.lights[branch.what].form == DOME {
         light *= mean_of_dome(surroundings.lights[branch.what]);
     }
-    let turn = unpack2x16snorm(branch.turn_and_reach).x;
-    return light * max(cosine_beyond(height, turn), 0.0);
+    return light * max(cosine_beyond(height, branch.turn), 0.0);
 }
 
 // What a box says about the lights in it.
@@ -264,10 +256,7 @@ struct LitBox {
 }
 
 fn box_around(branch: LightNode) -> LitBox {
-    let cosines = unpack2x16snorm(branch.turn_and_reach);
-    let middle = 0.5 * (branch.high + branch.low);
-    let half = 0.5 * (branch.high - branch.low);
-    return LitBox(middle, half, branch.light, direction_from(branch.axis), cosines.x, cosines.y, 0.1);
+    return LitBox(branch.middle, branch.half, branch.light, branch.axis, branch.turn, branch.reach, 0.1);
 }
 
 fn light_from_box(box: LitBox, receiver: Receiver) -> f32 {
@@ -297,11 +286,10 @@ fn light_from_box(box: LitBox, receiver: Receiver) -> f32 {
     }
     // Nobody knows where in the box the lights are, so half way from the middle to the corner
     // has to do. They are not all in the middle either, even when the surface is there.
-    let away_squared = max(max(squared, 0.25 * radius_squared), 1e-30);
-    let away = sqrt(away_squared);
-    let arriving = min(0.5 * (highest + max(height, 0.0)) / away, 1.0);
-    let leaving = cosine_beyond(clamp(0.5 * (deepest + max(depth, 0.0)) / away, -1.0, 1.0), box.turn);
-    return box.light * arriving * max(leaving, box.least_leaving) / away_squared;
+    let closer = inverseSqrt(max(max(squared, 0.25 * radius_squared), 1e-30));
+    let arriving = min(0.5 * (highest + max(height, 0.0)) * closer, 1.0);
+    let leaving = cosine_beyond(clamp(0.5 * (deepest + max(depth, 0.0)) * closer, -1.0, 1.0), box.turn);
+    return box.light * arriving * max(leaving, box.least_leaving) * closer * closer;
 }
 
 // The cosine of how much one angle is larger than another. Zero degrees if it is not.

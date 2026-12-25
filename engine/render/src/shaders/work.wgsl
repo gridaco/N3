@@ -19,9 +19,11 @@ const WORK_PER_PATH = 8u;
 const WORK_PER_SEARCH_STEP = 2u;
 const WORK_PER_ROW = 1u;
 const WORK_PER_OCTAVE = 1u;
-// In the tree of lights: for looking whether a ray crosses a branch, and for choosing one.
+// In the tree of lights: for looking whether a ray crosses a branch, for choosing one, and for
+// what a light gives to a ray that does cross it.
 const WORK_PER_LIGHT = 1u;
 const WORK_PER_FORK = 8u;
+const WORK_PER_CROSSED_LIGHT = 32u;
 
 // What one thread may do in one pass at most. So every pass ends, after about 30
 // milliseconds, or 60 while the card saves power. No thread comes near it in a scene that

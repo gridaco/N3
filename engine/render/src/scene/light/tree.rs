@@ -11,7 +11,6 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, DVec3, Vec3, Vec3A};
 
 use super::{Light, LightForm};
-use crate::scene::tables::pack_direction;
 use crate::trace::{Below, Cuboid, Tree};
 
 /// So many branches start at one fork. The more there are, the better are the choices, and the
@@ -25,14 +24,16 @@ const LEVELS: u32 = 32;
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub(in crate::scene) struct LightNode {
-    low: [f32; 3],
+    middle: [f32; 3],
     light: f32,
-    high: [f32; 3],
-    axis: u32,
-    turn_and_reach: u32,
+    half: [f32; 3],
     what: u32,
+    axis: [f32; 3],
+    turn: f32,
+    reach: f32,
     after: u32,
     leaf_of: u32,
+    padding: u32,
 }
 
 /// Where light comes from, how much there is of it, and where it goes.
@@ -123,6 +124,15 @@ fn cosine_of_sum(a: f32, b: f32) -> f32 {
 const FARTHEST: Vec3A = Vec3A::splat(1e18);
 
 impl Source {
+    /// Together with others, it changes nothing.
+    const NOTHING: Self = Self {
+        around: Cuboid::NOTHING,
+        cone: Cone::EVERYWHERE,
+        light: 0.0,
+        is_far: false,
+        what: GLOWS,
+    };
+
     /// `row` is the light's place in the table, and `origin` the zero of the coordinates there.
     pub fn of(light: &Light, row: u32, origin: DVec3) -> Self {
         const PI_64: f64 = std::f64::consts::PI;
@@ -356,7 +366,7 @@ impl LightTree {
 
     /// Adds everything, as at most so many branches of the first fork.
     fn grow_all(&mut self, branches: &Branches, most: usize) {
-        for &branch in &branches.fork(0, most) {
+        for branch in branches.fork(0, most) {
             self.grow(branches, branch);
         }
     }
@@ -372,31 +382,31 @@ impl LightTree {
                 branches.sources[number]
             }
             Below::Nodes(_) => {
-                let fork = branches.fork(branch, BRANCHES);
-                let parts: Vec<Source> = (fork.iter())
-                    .map(|&branch| self.grow(branches, branch))
-                    .collect();
+                let mut parts = [Source::NOTHING; BRANCHES];
+                for (part, branch) in parts.iter_mut().zip(branches.fork(branch, BRANCHES)) {
+                    *part = self.grow(branches, branch);
+                }
                 Source::all_of(&parts)
             }
         };
+        let Cuboid { low, high } = all.around;
+        let middle = 0.5 * low + 0.5 * high;
+        // Rounding must not leave anything outside.
+        let half = (1.0 + 2.0 * f32::EPSILON) * (high - middle).max(middle - low);
         self.nodes[at] = LightNode {
-            low: all.around.low.into(),
+            middle: middle.into(),
             light: all.light as f32,
-            high: all.around.high.into(),
-            axis: pack_direction(all.cone.axis.into()),
-            turn_and_reach: rounded_down(all.cone.turn) | rounded_down(all.cone.reach) << 16,
+            half: half.into(),
             what: all.what,
+            axis: all.cone.axis.into(),
+            turn: all.cone.turn,
+            reach: all.cone.reach,
             after: self.nodes.len() as u32,
             leaf_of: 0,
+            padding: 0,
         };
         all
     }
-}
-
-/// For WGSL's `unpack2x16snorm`. So no angle gets smaller.
-fn rounded_down(cosine: f32) -> u32 {
-    let steps = (cosine.clamp(-1.0, 1.0) * 32767.0).floor();
-    u32::from(steps as i16 as u16)
 }
 
 /// Some of the sources in a tree of boxes, with two branches at every fork.
@@ -438,12 +448,13 @@ impl<'a> Branches<'a> {
 
     /// The nodes that take the place of one of them, at most so many. The large bright ones
     /// are divided first.
-    fn fork(&self, node: usize, most: usize) -> Vec<usize> {
-        let mut fork = vec![node];
-        while fork.len() < most {
+    fn fork(&self, node: usize, most: usize) -> impl Iterator<Item = usize> + use<> {
+        let mut fork = [node; BRANCHES];
+        let mut count = 1;
+        while count < most {
             let weigh =
                 |node: usize| self.light[node] * f64::from(self.tree.nodes[node].cuboid().size());
-            let divided = (0..fork.len())
+            let divided = (0..count)
                 .filter_map(|place| match self.tree.below(fork[place]) {
                     Below::Nodes(nodes) => Some((place, nodes)),
                     Below::Item(_) => None,
@@ -452,10 +463,12 @@ impl<'a> Branches<'a> {
             let Some((place, [one, two])) = divided else {
                 break;
             };
+            fork.copy_within(place + 1..count, place + 2);
             fork[place] = one;
-            fork.insert(place + 1, two);
+            fork[place + 1] = two;
+            count += 1;
         }
-        fork
+        fork.into_iter().take(count)
     }
 }
 
@@ -512,9 +525,15 @@ mod tests {
                 let mut light = 0.0;
                 for leaf in leaves.map(|leaf| &tree.nodes[leaf]) {
                     light += leaf.light;
-                    let [low, high] = [leaf.low, leaf.high].map(Vec3::from);
-                    let is_inside = low.cmpge(node.low.into()) & high.cmple(node.high.into());
-                    assert!(is_inside.all(), "a light outside of its box");
+                    let [middle, half] = [leaf.middle, leaf.half].map(Vec3::from);
+                    let apart = (middle - Vec3::from(node.middle)).abs();
+                    let left = Vec3::from(node.half) - apart - half;
+                    // What is left between both boxes is often nothing, and rounded here.
+                    let rounding = 1e-6 * (apart + middle.abs()).max_element();
+                    assert!(
+                        left.min_element() >= -rounding,
+                        "a light outside of its box"
+                    );
                 }
                 assert!((light - node.light).abs() <= 1e-3 * light, "lost light");
                 branches += 1;

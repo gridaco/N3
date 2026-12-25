@@ -158,8 +158,7 @@ fn follow(
             return false;
         }
     } else {
-        let left = receiver_from(ray.origin, (*path).surfaces >> 8u);
-        var light = light_on_the_way(ray, reach_of(hit), (*path).density, left);
+        var light = light_on_the_way(ray, reach_of(hit), (*path).density, (*path).surfaces >> 8u);
         if hit.distance < 0.0 {
             light += surroundings.sky;
         }
@@ -286,18 +285,20 @@ fn reach_of(hit: Hit) -> f32 {
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
-// stop it. The ray has just left a surface that could have asked them itself.
-fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: Receiver) -> vec3f {
+// stop it. The ray has just left a surface that could have asked them itself: `left` is what
+// `packed_receiver` said there.
+fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: u32) -> vec3f {
     var sum = vec3f(0.0);
     var next = next_crossing(ray, reach, surroundings.first_light_node);
     if next.row == NO_LIGHT {
         return sum;
     }
+    let receiver = receiver_from(ray.origin, left);
     var way: WayDown;
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
         // `light_from_lamp` could have found it as well.
-        let chance = chance_of_light(left, light.leaf, &way);
+        let chance = chance_of_light(receiver, light.leaf, &way);
         let other = chance * light_density(light, ray.origin, ray.direction, next.distance);
         sum += trust(density, other) * radiance_against(light, ray.direction);
         next = next_crossing(ray, reach, next.after);

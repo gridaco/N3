@@ -24,7 +24,7 @@ fn next_crossing(ray: Ray, reach: f32, start: u32) -> Crossing {
         let is_far = node >= surroundings.first_far;
         // What glows is met, not crossed.
         if (branch.what & GLOWS) != 0u
-            || (!is_far && distance_to_box(branch.low, branch.high, ray.origin, inverse, 0.0, farthest) == MISSED) {
+            || (!is_far && misses(branch, ray.origin, inverse, farthest)) {
             node = branch.after;
             continue;
         }
@@ -32,11 +32,24 @@ fn next_crossing(ray: Ray, reach: f32, start: u32) -> Crossing {
         if node == branch.after {
             let distance = cross_light(surroundings.lights[branch.what], ray);
             if distance >= 0.0 && ALMOST_THERE * distance < reach {
+                may_do(0u, WORK_PER_CROSSED_LIGHT);
                 return Crossing(distance, branch.what, node);
             }
         }
     }
     return Crossing(FARTHEST, NO_LIGHT, end);
+}
+
+// Whether a ray does not get to the box around a branch.
+fn misses(branch: LightNode, origin: vec3f, inverse: vec3f, farthest: f32) -> bool {
+    let middle = (branch.middle - origin) * inverse;
+    let half = branch.half * abs(inverse);
+    let near = middle - half;
+    // A little farther than computed, as in `distance_to_box`.
+    let far = (middle + half) * 1.0000005;
+    let enter = max(max(near.x, near.y), max(near.z, 0.0));
+    let leave = min(min(far.x, far.y), min(far.z, farthest));
+    return enter > leave;
 }
 
 // The closest light on a line of sight. To the camera, lights are solid. A sun is behind

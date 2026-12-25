@@ -95,24 +95,27 @@ const DOME = 5u;
 // All lights below one place in a tree. The next node is the first branch from here, and
 // `after` is the next node that is not on this branch. Leaves have nothing in between.
 struct LightNode {
-    // The box around them. What is infinitely far away has none.
-    low: vec3f,
+    // The middle of the box around them, and how far it is from there to its sides. What is
+    // infinitely far away has no box.
+    middle: vec3f,
     // How much light they have together. Only the shares count.
     light: f32,
-    high: vec3f,
-    // The middle of the directions that they face, as in `direction_from`. What is infinitely
-    // far away is around this direction.
-    axis: u32,
-    // How far they turn away from the axis, and how far light reaches away from it at most:
-    // two cosines, for `unpack2x16snorm`.
-    turn_and_reach: u32,
+    half: vec3f,
     // Leaf: which light it is, or GLOWS and which object. In the tree of a shape, which triangle.
     // Other nodes: GLOWS if all of it glows, and there is no lamp among it.
     what: u32,
+    // The middle of the directions that they face. What is infinitely far away is around this
+    // direction.
+    axis: vec3f,
+    // The cosines of how far they turn away from the axis, and of how far light reaches away from
+    // it at most.
+    turn: f32,
+    reach: f32,
     after: u32,
     // This has nothing to do with the rest. In node n of a tree, it says which node is the leaf of
     // triangle n, or of the object with this number.
     leaf_of: u32,
+    padding: u32,
 }
 
 const GLOWS = 0x80000000u;
