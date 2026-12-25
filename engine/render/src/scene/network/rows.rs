@@ -182,10 +182,29 @@ impl<'a> Places<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Binary;
 
     #[test]
     fn the_card_has_as_many_places() {
         let shader = include_str!("../../shaders/network.wgsl");
         assert!(shader.contains(&format!("const PLACES = {PLACES}u;")));
+    }
+
+    /// So nothing is made again more often than it has to be.
+    #[test]
+    fn what_is_needed_last_makes_room() {
+        let mut network = Network::default();
+        let count = 2 * PLACES;
+        let numbers: Vec<Wire> = (0..count).map(|_| network.add(Step::value(1.0))).collect();
+        let twice = numbers.iter().chain(&numbers).copied();
+        let sum = twice.reduce(|a, b| network.add(Step::Binary(Binary::Add, a, b)));
+        network.set(Setting::BaseColor, sum.unwrap());
+        let rows = network.rows(|_| 0).unwrap().look.len();
+        // One place is for the sum. The others keep numbers until the second time: those that came
+        // first, and the very last one.
+        let again = count - (PLACES - 1);
+        let sums = 2 * count - 1;
+        let setting = 1;
+        assert_eq!(rows, 2 * (count + again) + sums + setting);
     }
 }

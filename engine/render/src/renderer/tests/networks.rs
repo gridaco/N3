@@ -520,6 +520,25 @@ fn networks_with_mistakes_are_refused() {
     };
     assert_eq!(refusal(&shares(15)), None);
     assert_eq!(refusal(&shares(16)), Some(SceneError::NetworkTooLarge));
+    // Here they have to wait while two numbers are added. Those can be made again, but not one
+    // instead of the other.
+    let meanwhile = |count: usize| {
+        move |network: &mut Network| {
+            let sines = sines(network, count);
+            let numbers = [1.0, 2.0].map(|number| network.add(Step::value(number)));
+            let sums = [&sines[..], &numbers, &sines].map(|wires| sum(network, wires));
+            let settings = [
+                Setting::BaseColor,
+                Setting::SpecularColor,
+                Setting::CoatColor,
+            ];
+            for (setting, sum) in settings.into_iter().zip(sums) {
+                network.set(setting, sum);
+            }
+        }
+    };
+    assert_eq!(refusal(&meanwhile(14)), None);
+    assert_eq!(refusal(&meanwhile(15)), Some(SceneError::NetworkTooLarge));
     // Nobody asks for these numbers, so they take no room.
     let unused = |network: &mut Network| {
         (0..1000).for_each(|_| _ = network.add(Step::value(1.0)));
