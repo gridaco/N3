@@ -41,6 +41,11 @@ impl Edits {
     }
 
     pub fn text(&self) -> String {
+        let about_all = self.said.values().map(|what| format!("{what}\n"));
+        about_all.collect::<String>() + &self.text_below()
+    }
+
+    fn text_below(&self) -> String {
         self.below
             .iter()
             .map(|(name, thing)| thing.text_of(name))
@@ -56,7 +61,7 @@ impl Edits {
         };
         let metadata = said(|topic| METADATA.contains(&topic));
         let properties = said(|topic| topic != KIND && !METADATA.contains(&topic));
-        let below = self.text();
+        let below = self.text_below();
         format!("{kind} \"{name}\" (\n{metadata})\n{{\n{properties}{below}}}\n")
     }
 }

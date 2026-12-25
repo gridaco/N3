@@ -3,7 +3,7 @@
 use glam::{Vec3, vec3};
 
 use super::live::{Live, Work, compare};
-use super::{GRAPHS, MATERIALS, only, say};
+use super::{GRAPHS, MATERIALS, only, said, say};
 use crate::scene::Scene;
 use crate::stage::Stage;
 
@@ -114,6 +114,41 @@ fn whatever_changes_in_a_node_graph_shows() {
         say(&mut live, &path, what);
         let (_, scene) = update(&mut live);
         assert_eq!(colors(&scene), expected, "{path}: {what}");
+    }
+}
+
+/// For another order at the top, or another file that it includes, OpenUSD reads everything
+/// again.
+#[test]
+fn a_whole_scene_can_be_new() {
+    let mut live = live();
+    let [paint, _] = colors(&live.scene());
+    let order = |names: &str| format!("reorder rootPrims = [{names}]\n");
+    for (what, value, glaze) in [
+        (
+            order("\"World\", \"Shared\""),
+            "(0, 1, 0)",
+            vec3(0.0, 0.5, 0.0),
+        ),
+        (
+            order("\"Shared\", \"World\""),
+            "(1, 0, 0)",
+            vec3(0.5, 0.0, 0.0),
+        ),
+        (
+            format!("(\n    subLayers = [@{MATERIALS}@]\n)\n"),
+            "(0, 0, 1)",
+            vec3(0.0, 0.0, 0.5),
+        ),
+        (String::new(), "(1, 1, 0)", vec3(0.5, 0.5, 0.0)),
+    ] {
+        let value = said(
+            "/Shared/Tint/Color",
+            &format!("color3f inputs:value = {value}"),
+        );
+        live.stage.overlay(&format!("{what}{value}"));
+        let (_, scene) = update(&mut live);
+        assert_eq!(colors(&scene), [paint, glaze], "{what}");
     }
 }
 

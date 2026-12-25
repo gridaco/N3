@@ -724,6 +724,15 @@ const COLOR_SPACE: &[Idea] = &[(
 
 const HIDDEN: &[Idea] = &[("visibility", &["token visibility = \"invisible\""])];
 
+/// About the scene itself, which OpenUSD then reads again.
+const ORDER: &[Idea] = &[(
+    "order",
+    &[
+        "reorder rootPrims = [\"World\", \"Shared\", \"Looks\", \"Box\"]",
+        "reorder rootPrims = [\"Shared\", \"Box\", \"Looks\", \"World\"]",
+    ],
+)];
+
 const SETTINGS: &[Idea] = &[
     (
         "resolution",
@@ -896,6 +905,7 @@ fn run(start: &Start, seed: u64, steps: usize) {
 pub const COPIES: Start = Start {
     open: || Stage::open(scene_of_the_proof("copies.usda")).unwrap(),
     more: &[
+        ("/", ORDER),
         ("/Box", ANYTHING),
         ("/Box/Cube", ANYTHING),
         ("/Box/Cube", SOLID),
@@ -991,6 +1001,7 @@ pub const ROOM: Start = Start {
 pub const LOOKS: Start = Start {
     open: || Stage::open(MATERIALS).unwrap(),
     more: &[
+        ("/", ORDER),
         ("/Sky", LIGHT),
         ("/Looks/Paint", MATERIAL),
         ("/Looks/Paint/Surface", PREVIEW),
@@ -1030,6 +1041,7 @@ pub const LOOKS: Start = Start {
 const GRAPHS_AND_PARTS: Start = Start {
     open: || Stage::open(GRAPHS).unwrap(),
     more: &[
+        ("/", ORDER),
         ("/World/Looks/Paint", GRAPH),
         ("/World/Looks/Paint", MATERIAL),
         ("/World/Looks/Paint/Outer", GRAPH),

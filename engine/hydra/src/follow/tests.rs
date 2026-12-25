@@ -51,10 +51,13 @@ fn picture(name: &str) -> String {
 
 /// Says something about one thing in the scene. What was said before does not count any more.
 fn say(live: &mut Live, path: &str, what: &str) {
+    live.stage.overlay(&said(path, what));
+}
+
+fn said(path: &str, what: &str) -> String {
     let names = path.split('/').filter(|name| !name.is_empty()).rev();
     let inside = |text: String, name| format!("over \"{name}\"\n{{\n{text}\n}}\n");
-    let text = names.fold(what.to_owned(), inside);
-    live.stage.overlay(&text);
+    names.fold(what.to_owned(), inside)
 }
 
 /// Everything else stays at zero.
