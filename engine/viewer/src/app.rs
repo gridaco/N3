@@ -407,15 +407,17 @@ impl App {
         if self.is_typing || Popup::is_any_open(ui.ctx()) {
             return;
         }
-        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        // In a heavy scene one frame takes so long that a key can be pressed more than once.
+        let presses =
+            |modifiers, key| ui.input_mut(|input| input.count_and_consume_key(modifiers, key));
         // The longer one first, because the shorter one is a part of it.
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
+        for _ in 0..presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
             self.moves.redo();
         }
-        if pressed(Modifiers::COMMAND, Key::Z) {
+        for _ in 0..presses(Modifiers::COMMAND, Key::Z) {
             self.moves.undo();
         }
-        if pressed(Modifiers::NONE, Key::Escape) {
+        for _ in 0..presses(Modifiers::NONE, Key::Escape) {
             self.grab = None;
             if !self.moves.cancel() {
                 self.selected = None;

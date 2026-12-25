@@ -42,12 +42,15 @@ fn every_place_that_is_typed_counts_as_one_move() {
     window.key(Modifiers::COMMAND, Key::Z);
     window.key(Modifiers::NONE, Key::Escape);
     assert_eq!(place_of(&mut window, BOX), three);
-    for before in [two, one, start] {
-        assert!(window.app.moves.can_undo());
-        window.key(Modifiers::COMMAND, Key::Z);
-        assert_eq!(place_of(&mut window, BOX), before);
-    }
+
+    // Somebody can press a key more than once before the next frame.
+    window.keys(Modifiers::COMMAND, Key::Z, 2);
+    assert_eq!(place_of(&mut window, BOX), one);
+    window.key(Modifiers::COMMAND, Key::Z);
+    assert_eq!(place_of(&mut window, BOX), start);
     assert!(!window.app.moves.can_undo());
+    window.keys(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z, 2);
+    assert_eq!(place_of(&mut window, BOX), two);
 }
 
 #[test]

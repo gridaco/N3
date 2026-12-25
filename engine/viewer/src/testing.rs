@@ -224,14 +224,20 @@ impl TestWindow {
 
     /// Presses a key together with some that are held down.
     pub fn key(&mut self, held: Modifiers, key: Key) {
+        self.keys(held, key, 1);
+    }
+
+    /// The same several times before the next frame comes.
+    pub fn keys(&mut self, held: Modifiers, key: Key, times: usize) {
         let before = std::mem::replace(&mut self.held, held);
-        self.frame([true, false].map(|pressed| Event::Key {
+        let press = [true, false].map(|pressed| Event::Key {
             key,
             physical_key: None,
             pressed,
             repeat: false,
             modifiers: held,
-        }));
+        });
+        self.frame(vec![press; times].concat());
         self.held = before;
     }
 
