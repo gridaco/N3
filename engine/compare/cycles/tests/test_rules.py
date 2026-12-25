@@ -149,5 +149,12 @@ class Shine(Close):
         self.close(rules.refraction_for_shine(0.0), 1.0)
 
 
+class Glass(Close):
+    def test_a_color_counts_at_each_surface(self):
+        # Blender takes the root. In and out again makes a half a quarter.
+        given = rules.glass_color((0.5, 1, 0))
+        self.close(tuple(math.sqrt(channel) for channel in given), (0.5, 1, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

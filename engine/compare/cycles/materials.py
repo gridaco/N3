@@ -191,11 +191,14 @@ class Network(Nodes):
             color = self.mixed(inside, color, value("inside color"))
         depth, tint = value("glass depth"), value("glass color")
         clear = is_socket(glass) or glass > 0
-        if clear:  # colored by the way through it, or, without a depth, by its surface
-            color = (1, 1, 1) if depth > 0 else tint
+        if clear:  # colored by the way through it, or, without a depth, by each of its surfaces
+            color = (1, 1, 1) if depth > 0 else self.vector("MULTIPLY", tint, tint) if is_socket(tint) else rules.glass_color(tint)
         coat = value("coat")
-        if names is OPENPBR and (is_socket(coat) or coat > 0) and self.value(shader, "coat_darkening") != 0:
-            self.scene.note("The darkening under a clear coat is left out.", shader.GetPrim())
+        refraction = value("refraction")
+        if names is OPENPBR and (is_socket(coat) or coat > 0):
+            refraction = self.refraction_below(coat, value("coat refraction"), refraction)
+            if self.value(shader, "coat_darkening") != 0:
+                self.scene.note("The darkening under a clear coat is left out.", shader.GetPrim())
         radius, reach = (1, 1, 1), 1.0
         if is_socket(inside) or inside > 0:
             radius, reach = self.reach(shader, names)
@@ -206,7 +209,7 @@ class Network(Nodes):
         self.finish(
             self.principled(
                 Base_Color=color, Diffuse_Roughness=value("matte roughness"), Metallic=value("metal"),
-                Roughness=value("roughness"), IOR=value("refraction"), Alpha=solid,
+                Roughness=value("roughness"), IOR=refraction, Alpha=solid,
                 Specular_IOR_Level=self.math("MULTIPLY", shine, 0.5) if is_socket(shine) else shine / 2,
                 Specular_Tint=value("shine color"), Transmission_Weight=glass,
                 Subsurface_Weight=inside, Subsurface_Radius=radius, Subsurface_Scale=reach,
@@ -218,6 +221,13 @@ class Network(Nodes):
         )
         plain = value("metal") == 0 and coat == 0 and (shine == 0 or value("refraction") == 1)
         return solid, "glass" if clear else "matte" if plain else "shiny"
+
+    def refraction_below(self, coat, coat_refraction, refraction):
+        """The index of refraction to give Blender for what lies below a coat. Blender counts it from the air, OpenPBR from
+        the coat, or from something in between where that covers only a part."""
+        above = self.math("ADD", 1.0, self.math("MULTIPLY", coat, self.math("SUBTRACT", coat_refraction, 1.0)))
+        ratio = self.math("DIVIDE", refraction, above)
+        return self.math("MAXIMUM", ratio, self.math("DIVIDE", 1.0, ratio))  # both reflect the same
 
     def reach(self, shader, names):
         """How far light travels inside a material, as a ratio per color and a length in meters."""
@@ -301,15 +311,13 @@ class Network(Nodes):
         kind = shader.GetIdAttr().Get() if shader else None
         value = lambda name: self.value(shader, name)
         if kind == "UsdUVTexture":
-            picture = self.picture(shader, value("sourceColorSpace"), value("wrapS"), value("wrapT"), "st")
+            picture = self.picture(shader, self.color_space(shader) or "auto", value("wrapS"), value("wrapT"), "st")
             if picture is None:
                 return self.channel(tuple(value("fallback")), output)
             value("fallback")
             return self.adjusted(picture, output, value("scale"), value("bias"))
         if kind in ("ND_image_color3", "ND_image_vector3", "ND_image_float"):
-            made = shader.GetInput("file").GetValueProducingAttributes()
-            space = made[0].GetColorSpace() if made else ""
-            picture = self.picture(shader, space, value("uaddressmode"), value("vaddressmode"), "texcoord")
+            picture = self.picture(shader, self.color_space(shader), value("uaddressmode"), value("vaddressmode"), "texcoord")
             return value("default") if picture is None else picture.outputs["Color"]
         if kind == "ND_normalmap_vector2":
             direction = value("in")
@@ -343,6 +351,15 @@ class Network(Nodes):
         parts = self.add("SeparateColor")
         self.put(color, parts.inputs[0])
         return parts.outputs["rgb".index(output)]
+
+    def color_space(self, shader):
+        """What a node says about the numbers of its picture, or else what stands beside the name of the file."""
+        said = shader.GetInput("sourceColorSpace")
+        if said and said.GetValueProducingAttributes():
+            return self.value(shader, "sourceColorSpace")
+        file = shader.GetInput("file")
+        made = file.GetValueProducingAttributes() if file else ()
+        return made[0].GetColorSpace() if made else ""
 
     def picture(self, shader, space, across, along, places):
         """A picture on the surface, or nothing when its file is missing."""

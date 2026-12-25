@@ -141,3 +141,11 @@ def refraction_for_shine(shine):
     """Index of refraction whose surface reflects this much light head-on. USD's specular colors are given that way."""
     root = math.sqrt(shine)
     return (1 + root) / (1 - root)
+
+
+def glass_color(color):
+    """The color to give Blender for glass that gives light the color `color` at each surface, as OpenPBR has it.
+
+    Blender takes the root of its own, so that light has the color once it went in and out again.
+    """
+    return tuple(channel**2 for channel in color)

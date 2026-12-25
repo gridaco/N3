@@ -54,13 +54,18 @@ fn check_lamp(draw: Draw) {
 }
 
 /// Squares in a row, each for a rule of USD that shows in the color of its middle.
-fn check_squares<const COUNT: usize>(draw: Draw, scene: &str, expected: [[f32; 3]; COUNT]) {
+fn check_squares<const COUNT: usize>(
+    draw: Draw,
+    scene: &str,
+    bounces: u32,
+    expected: [[f32; 3]; COUNT],
+) {
     // The pixels are small, because right beside the middle some colors are already darker.
     const SIDE: usize = 161;
     let mut request = request(scene, [SIDE * COUNT, SIDE].map(|side| side as u32));
     request.frame = Some(3.0);
     request.samples = 16;
-    request.bounces = 0;
+    request.bounces = bounces;
     let (picture, left_out) = draw(&request);
     let row = &picture.pixels()[SIDE / 2 * SIDE * COUNT..];
     let found: Vec<_> = (0..COUNT).map(|n| row[n * SIDE + SIDE / 2]).collect();
@@ -74,14 +79,23 @@ fn check_squares<const COUNT: usize>(draw: Draw, scene: &str, expected: [[f32; 3
 fn check_colors(draw: Draw) {
     let (gray, dark, green) = ([0.5; 3], [0.214; 3], [0.0, 0.5, 0.0]);
     let expected = [dark, dark, dark, green, dark, gray, gray, gray];
-    check_squares(draw, "squares.usda", expected);
+    check_squares(draw, "squares.usda", 0, expected);
 }
 
 /// Smooth surfaces. In both directions two thirds are left of what only one point has.
 fn check_smooth(draw: Draw) {
     let (one_point, gray, roof) = ([4.0 / 9.0; 3], [0.5; 3], [0.5_f32.sqrt(); 3]);
     let expected = [one_point, gray, one_point, gray, gray, roof];
-    check_squares(draw, "smooth.usda", expected);
+    check_squares(draw, "smooth.usda", 0, expected);
+}
+
+/// Glass takes its share of the light at each surface. Pictures mean light, or colors for
+/// screens. And a coat takes away the shine of what bends light as much as it does.
+fn check_materials(draw: Draw) {
+    let (sheet, block) = ([0.5, 0.8, 1.0], [0.25, 0.64, 1.0]);
+    let (light, screen) = ([0.7922, 0.1882, 0.0118], [0.5906, 0.0296, 0.0009]);
+    let expected = [sheet, block, light, screen, [0.04; 3]];
+    check_squares(draw, "materials.usda", 4, expected);
 }
 
 #[test]
@@ -97,6 +111,7 @@ fn cycles_gives_as_much_light_as_there_is() {
     check_lamp(&mut draw);
     check_colors(&mut draw);
     check_smooth(&mut draw);
+    check_materials(&mut draw);
 }
 
 #[test]
@@ -116,4 +131,5 @@ fn ours_gives_as_much_light_as_there_is() {
     check_lamp(&mut draw);
     check_colors(&mut draw);
     check_smooth(&mut draw);
+    check_materials(&mut draw);
 }

@@ -1,0 +1,174 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """Five squares, each for a rule about materials that is easy to get wrong. The sky is white, so every square shows its own
+color. For by_hand.rs."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # It shows 10 by 2 meters.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 100
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+    }
+
+    # Light goes through one surface and takes on the color once.
+    def Xform "SheetOfGlass" (
+        references = </Square>
+    )
+    {
+        rel material:binding = </Scene/Glass>
+        double3 xformOp:translate = (-4, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # And here twice.
+    def Cube "BlockOfGlass" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </Scene/Glass>
+        double size = 1
+        double3 xformOp:translate = (-2, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # The numbers of its picture are light already. That stands beside the name of the file.
+    def Xform "PlainNumbers" (
+        references = </Square>
+    )
+    {
+        rel material:binding = <Picture>
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Picture" (
+            references = </Picture>
+        )
+        {
+        }
+    }
+
+    # The same picture, but the node that reads it has the last word.
+    def Xform "NumbersForScreens" (
+        references = </Square>
+    )
+    {
+        rel material:binding = <Picture>
+        double3 xformOp:translate = (2, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Picture" (
+            references = </Picture>
+        )
+        {
+            over "Colors"
+            {
+                token inputs:sourceColorSpace = "sRGB"
+            }
+        }
+    }
+
+    # It is black, and only the coat has a shine: what is below bends light just as much.
+    def Xform "BelowACoat" (
+        references = </Square>
+    )
+    {
+        rel material:binding = </Scene/Coated>
+        double3 xformOp:translate = (4, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # It bends no light and has no shine, so that there is nothing but its color.
+    def Material "Glass"
+    {
+        token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+        def Shader "OpenPBR"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            float inputs:specular_ior = 1
+            float inputs:specular_roughness = 0
+            color3f inputs:transmission_color = (0.5, 0.8, 1)
+            float inputs:transmission_weight = 1
+            token outputs:out
+        }
+    }
+
+    def Material "Coated"
+    {
+        token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+        def Shader "OpenPBR"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            color3f inputs:base_color = (0, 0, 0)
+            float inputs:coat_darkening = 0
+            float inputs:coat_ior = 1.5
+            float inputs:coat_roughness = 0
+            float inputs:coat_weight = 1
+            float inputs:specular_ior = 1.5
+            float inputs:specular_roughness = 0
+            token outputs:out
+        }
+    }
+}
+
+class Xform "Square" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    def Mesh "Mesh"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "vertex"
+        )
+    }
+}
+
+class Material "Picture"
+{
+    token outputs:surface.connect = <Surface.outputs:surface>
+
+    def Shader "Surface"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </Picture/Colors.outputs:rgb>
+        float inputs:ior = 1
+        token outputs:surface
+    }
+
+    # One orange everywhere: 202, 48 and 3 of 255.
+    def Shader "Colors"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @../../../fixtures/usd/museum/materials/surfaces/materialx/parts/textures/cs_orange_linear.png@ (
+            colorSpace = "raw"
+        )
+        float2 inputs:st.connect = </Picture/Places.outputs:result>
+        float3 outputs:rgb
+    }
+
+    def Shader "Places"
+    {
+        uniform token info:id = "UsdPrimvarReader_float2"
+        string inputs:varname = "st"
+        float2 outputs:result
+    }
+}
