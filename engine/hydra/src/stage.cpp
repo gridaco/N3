@@ -14,6 +14,7 @@
 
 #include "n3-hydra/src/ask.h"
 #include "n3-hydra/src/bridge.rs.h"
+#include "n3-hydra/src/completed.h"
 
 using namespace pxr;
 
@@ -52,12 +53,18 @@ void BelowMaterials::PrimsRenamed(const HdSceneIndexBase &sender, const RenamedP
 Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage), frame_(stage->GetStartTimeCode()) { make_hydra(); }
 
 void Stage::make_hydra() {
-    hydra_ = UsdImagingSceneIndex::New(HdRetainedContainerDataSource::New(
+    const auto arguments = HdRetainedContainerDataSource::New(
         UsdImagingSceneIndexCreateArgsSchema::GetSchemaToken(),
         UsdImagingSceneIndexCreateArgsSchema::Builder()
             .SetStage(HdRetainedTypedSampledDataSource<UsdStageRefPtr>::New(stage_))
             .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(true))
-            .Build()));
+            .Build());
+    UsdImagingSceneIndex::SceneIndexAppendCallbacks between;
+    between.overridesSceneIndexCallback = [](const HdSceneIndexBaseRefPtr &scene,
+                                             const HdContainerDataSourceHandle &) {
+        return TfCreateRefPtr(new Completed(scene));
+    };
+    hydra_ = UsdImagingSceneIndex::New(arguments, between);
     // Hydra itself would start at frame 0.
     hydra_->SetTime(frame_);
     below_materials_ = std::make_unique<BelowMaterials>(hydra_);

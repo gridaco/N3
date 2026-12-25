@@ -6,16 +6,19 @@ const OPENUSD: &str = "../../.cache/engine/openusd/26.11.1";
 
 fn main() {
     println!("cargo::rerun-if-changed=src/bridge.rs");
-    for header in ["ask.h", "hydra.h", "smooth.h", "stage.h", "watch.h"] {
+    for header in [
+        "ask.h",
+        "completed.h",
+        "hydra.h",
+        "smooth.h",
+        "stage.h",
+        "watch.h",
+    ] {
         println!("cargo::rerun-if-changed=src/{header}");
     }
-    let sources = [
-        "src/hydra.cpp",
-        "src/smooth.cpp",
-        "src/stage.cpp",
-        "src/watch.cpp",
-    ];
-    for source in sources {
+    let sources =
+        ["completed", "hydra", "smooth", "stage", "watch"].map(|name| format!("src/{name}.cpp"));
+    for source in &sources {
         println!("cargo::rerun-if-changed={source}");
     }
 

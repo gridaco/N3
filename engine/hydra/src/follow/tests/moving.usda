@@ -52,6 +52,26 @@ def Xform "World"
         }
     }
 
+    # What is below has no color of its own.
+    def Xform "Tent"
+    {
+        color3f[] primvars:displayColor.timeSamples = {
+            0: [(0, 1, 0)],
+            10: [(1, 1, 0)],
+        }
+
+        def Cube "Cloth"
+        {
+        }
+
+        def "Chest" (
+            instanceable = true
+            references = </Prop>
+        )
+        {
+        }
+    }
+
     def Cube "Ghost"
     {
         token visibility.timeSamples = {

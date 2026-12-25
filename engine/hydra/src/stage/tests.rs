@@ -451,6 +451,88 @@ fn the_closest_color_wins() {
     assert_eq!(scene.shapes.len(), 2, "the cubes only have other colors");
 }
 
+/// One color for everything counts for all that is below. Where there are several, they end
+/// what comes from above, and stay where they are.
+#[test]
+fn one_color_is_handed_down() {
+    let scene = read_text(
+        "handed-down",
+        r#"def Xform "Red"
+        {
+            color3f[] primvars:displayColor = [(1, 0, 0)]
+            def Cube "Box"
+            {
+            }
+            def PointInstancer "Trees"
+            {
+                rel prototypes = </Red/Trees/Prototypes/Tree>
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+                color3f[] primvars:displayColor = [(0, 1, 0), (0, 0, 1)] (
+                    interpolation = "vertex"
+                )
+                def Scope "Prototypes"
+                {
+                    def Cube "Tree"
+                    {
+                    }
+                }
+            }
+            def Xform "Chair" (
+                instanceable = true
+                references = </Chair>
+            )
+            {
+            }
+            def Xform "GrayChair" (
+                instanceable = true
+                references = </Chair>
+            )
+            {
+                color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (
+                    colorSpace = "srgb_rec709_scene"
+                )
+            }
+            def Xform "OddChair" (
+                instanceable = true
+                references = </Chair>
+            )
+            {
+                color3f[] primvars:displayColor = [(0, 1, 0), (0, 0, 1)] (
+                    interpolation = "vertex"
+                )
+            }
+        }
+        class "Chair"
+        {
+            def Cube "Seat"
+            {
+            }
+        }"#,
+    );
+    // The curve of sRGB makes the gray this dark.
+    let gray = ((0.5f32 + 0.055) / 1.055).powf(2.4);
+    let expected = [
+        ("/Red/Box", Some(Vec3::X)),
+        ("/Red/Chair/Seat", Some(Vec3::X)),
+        ("/Red/GrayChair/Seat", Some(Vec3::splat(gray))),
+        ("/Red/OddChair/Seat", None),
+        ("/Red/Trees[0]", Some(Vec3::Y)),
+        ("/Red/Trees[1]", Some(Vec3::Z)),
+    ];
+    let found = objects(&scene);
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for ((path, object), (name, color)) in found.iter().zip(expected) {
+        assert_eq!(path, name);
+        let same = match (object.color, color) {
+            (Some(found), Some(color)) => found.abs_diff_eq(color, 1e-6),
+            (found, color) => found == color,
+        };
+        assert!(same, "{path}: {:?} instead of {color:?}", object.color);
+    }
+    assert_eq!(scene.missing, []);
+}
+
 #[test]
 fn only_what_is_visible_and_meant_for_pictures_is_read() {
     let scene = read_text(
@@ -523,6 +605,19 @@ fn what_is_not_shown_is_listed() {
         )
         {
         }
+        def Xform "Glass" (
+            instanceable = true
+            references = </Pane>
+        )
+        {
+            float[] primvars:displayOpacity = [0.5]
+        }
+        class "Pane"
+        {
+            def Cube "Cube"
+            {
+            }
+        }
         def PointInstancer "Points"
         {
             rel prototypes = </Points/Prototypes/A>
@@ -536,9 +631,10 @@ fn what_is_not_shown_is_listed() {
             }
         }"#,
     );
-    assert_eq!(paths(&scene), ["/Stone"]);
+    assert_eq!(paths(&scene), ["/Glass/Cube", "/Stone"]);
+    let stone = objects(&scene)[1].1;
     assert_eq!(
-        scene.objects[0]
+        stone
             .material
             .map(|material| scene.materials[material as usize].as_str()),
         Some("/Gray")
@@ -551,6 +647,7 @@ fn what_is_not_shown_is_listed() {
     );
     let expected = [
         ("/Bulb", "It is a `pluginLight`, which is not shown yet."),
+        ("/Glass", "It is partly see-through. It is shown solid."),
         (
             "/Gray",
             "It is a material, which is not shown yet. Shapes have their own color instead.",

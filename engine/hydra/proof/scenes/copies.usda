@@ -164,6 +164,24 @@ def Xform "World"
             }
         }
 
+        # Here each copy brings a color of its own, although there is a group in between.
+        def PointInstancer "Colorful"
+        {
+            rel prototypes = </World/Painted/Colorful/Prototypes/Child>
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(2, 0, 0), (3, 0, 0)]
+            color3f[] primvars:displayColor = [(0, 1, 0), (0, 0, 1)] (
+                interpolation = "vertex"
+            )
+
+            def Scope "Prototypes"
+            {
+                def Cube "Child"
+                {
+                }
+            }
+        }
+
         def Cube "Child"
         {
         }
@@ -194,7 +212,9 @@ def Xform "World"
         references = </Box>
     )
     {
-        color3f[] primvars:displayColor = [(1, 0, 0)]
+        color3f[] primvars:displayColor = [(1, 0, 0)] (
+            colorSpace = "lin_ap1_scene"
+        )
         rel material:binding = </World/Shiny>
     }
 

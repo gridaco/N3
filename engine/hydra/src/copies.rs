@@ -208,10 +208,20 @@ struct Prototype {
 
 /// What an instancer has to know about the native instances that it stands for.
 pub struct Instances<'a> {
-    /// The ones that are different since the last time.
+    /// The ones that could be different since the last time.
     pub changed: &'a [String],
-    pub step: &'a dyn Fn(&str) -> Step,
+    pub read: &'a dyn Fn(&str) -> Instance,
     pub name: &'a dyn Fn(&str) -> String,
+}
+
+/// A native instance: a copy that is a thing in the scene.
+#[derive(Debug, PartialEq)]
+pub struct Instance {
+    pub step: Step,
+    /// The one color that it hands down to everything in it.
+    pub color: Option<Vec3>,
+    /// What is not shown about the color.
+    pub missing: Vec<String>,
 }
 
 /// From the prototype to the instancer, for one copy. `None` when the copy is hidden.
@@ -230,7 +240,11 @@ impl Instancer {
                 color: None,
             })],
             lists: Lists {
-                steps: vec![Ok(Some(DAffine3::IDENTITY))],
+                read: vec![Instance {
+                    step: Ok(Some(DAffine3::IDENTITY)),
+                    color: None,
+                    missing: Vec::new(),
+                }],
                 ..Default::default()
             },
             prototypes: BTreeMap::from([(String::new(), once)]),
@@ -338,6 +352,24 @@ impl Instancer {
         self.lists.missing()
     }
 
+    /// What is not shown about its native instances, each only once, for the first of them.
+    pub fn missing_of_instances(&self) -> impl Iterator<Item = (String, &str)> {
+        let mut first = BTreeMap::new();
+        for (entry, instance) in self.lists.read.iter().enumerate() {
+            if matches!(instance.step, Ok(Some(_))) {
+                for what in &instance.missing {
+                    first.entry(what.as_str()).or_insert(entry);
+                }
+            }
+        }
+        // All of them have the same prototype.
+        let layout = self.prototypes.values().next();
+        let layout = layout.and_then(|prototype| prototype.layout.as_ref());
+        first
+            .into_iter()
+            .filter_map(move |(what, entry)| Some((layout?.text(entry), what)))
+    }
+
     /// The first copy of each prototype that is left out for a reason, how many there are,
     /// and why.
     pub fn broken(&self) -> impl Iterator<Item = (String, usize, &str)> {
@@ -402,8 +434,9 @@ struct Lists {
     /// Native instances are things in the scene. This is where Hydra keeps the one for
     /// each entry.
     instances: Vec<String>,
-    steps: Vec<Step>,
+    read: Vec<Instance>,
     entry_of: HashMap<String, usize>,
+    /// For a point instancer. Native instances bring their own.
     colors: Colors,
 }
 
@@ -422,14 +455,18 @@ impl Lists {
         let mut all = false;
         let had_colors = self.colors.fit(self.count);
         if let Some(paths) = paths.filter(|paths| *paths != self.instances) {
-            let known = self.replace_instances(paths);
+            let known = self.replace_instances(paths, instances.read);
             changed.extend((0..known.len()).filter(|&entry| known[entry].is_none()));
             before = Some(known);
         }
-        let entries = instances.changed.iter();
-        changed.extend(entries.filter_map(|path| self.entry_of.get(path)));
-        for &entry in &changed {
-            self.steps[entry] = (instances.step)(&self.instances[entry]);
+        for path in instances.changed {
+            let Some(&entry) = self.entry_of.get(path) else {
+                continue;
+            };
+            let old = std::mem::replace(&mut self.read[entry], (instances.read)(path));
+            if self.read[entry] != old {
+                changed.push(entry);
+            }
         }
         if self.instances.is_empty() {
             if about.steps {
@@ -448,15 +485,13 @@ impl Lists {
                     entries.filter(|&entry| is_shown(&old, entry) != is_shown(&self.shown, entry)),
                 );
             }
+            if about.primvars {
+                all |= self.colors.refresh(hydra, instancer, &mut changed)?;
+            }
         } else {
             self.count = self.instances.len();
         }
-        if about.primvars {
-            all |= self.colors.refresh(hydra, instancer, &mut changed)?;
-        }
         all |= had_colors != self.colors.fit(self.count);
-        // Colors stay with the entries, wherever the instances go.
-        all |= before.is_some() && self.colors.one_each;
         if all {
             changed = (0..self.end).collect();
         } else {
@@ -466,15 +501,21 @@ impl Lists {
         Ok(Difference { before, changed })
     }
 
-    /// Takes over a new list of native instances. Says which entry each had before.
-    fn replace_instances(&mut self, paths: Vec<String>) -> Vec<Option<usize>> {
+    /// Takes over a new list of native instances, and reads those that were not in the last
+    /// one. Says which entry each had before.
+    fn replace_instances(
+        &mut self,
+        paths: Vec<String>,
+        read: &dyn Fn(&str) -> Instance,
+    ) -> Vec<Option<usize>> {
         let known = paths.iter().map(|path| self.entry_of.get(path).copied());
         let before: Vec<Option<usize>> = known.collect();
-        let mut take = |entry: usize| std::mem::replace(&mut self.steps[entry], Ok(None));
-        self.steps = before
-            .iter()
-            .map(|entry| entry.map_or(Ok(None), &mut take))
-            .collect();
+        let mut old: Vec<_> = self.read.drain(..).map(Some).collect();
+        let list = paths.iter().zip(&before).map(|(path, entry)| {
+            let known = entry.and_then(|entry| old[entry].take());
+            known.unwrap_or_else(|| read(path))
+        });
+        self.read = list.collect();
         self.entry_of = paths.iter().cloned().zip(0..).collect();
         self.instances = paths;
         before
@@ -482,16 +523,18 @@ impl Lists {
 
     /// Where a copy is, seen from the instancer.
     fn place(&self, entry: usize) -> Option<Place> {
-        Some(Place {
-            to_world: self.step(entry).ok()??,
-            color: self.colors.of(entry, self.count),
-        })
+        let to_world = self.step(entry).ok()??;
+        let color = match self.read.get(entry) {
+            Some(instance) => instance.color,
+            None => self.colors.of(entry, self.count),
+        };
+        Some(Place { to_world, color })
     }
 
     /// Something with a size of zero counts as hidden.
     fn step(&self, entry: usize) -> Step {
         let step = match &self.points {
-            None => self.steps.get(entry).cloned().ok_or(TOO_SHORT)??,
+            None => self.read.get(entry).ok_or(TOO_SHORT)?.step.clone()?,
             Some(_) if self.shown.get(entry) == Some(&false) => None,
             Some(points) => Some(step_of(points, entry)?),
         };
@@ -558,7 +601,7 @@ fn compare_steps(old: &bridge::Steps, new: &bridge::Steps, changed: &mut Vec<usi
         || compare(old_turns, new_turns, width.max(1), changed)
 }
 
-/// The colors that come with the copies.
+/// The colors that a point instancer has for its copies.
 #[derive(Default)]
 struct Colors {
     from: Option<UniquePtr<bridge::Primvars>>,

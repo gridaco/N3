@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 use std::rc::Rc;
 
-use glam::DAffine3;
+use glam::{DAffine3, Vec3};
 
 use crate::bridge::{self, Prim, Topics};
-use crate::copies::{Found, Instancer, Instances, Spot, Step};
+use crate::color;
+use crate::copies::{Found, Instance, Instancer, Instances, Spot, Step};
 use crate::name::Name;
 use crate::units::{affine, shrinks_to_a_point};
 
@@ -276,7 +277,7 @@ impl Things {
         let around = self.prototype_of(prim);
         let instances = Instances {
             changed,
-            step: &|path| self.step(path),
+            read: &|path| self.instance(hydra, path),
             name: &|path| {
                 let instance = self.all.get(path);
                 instance.map_or(path.to_owned(), |thing| path_inside(&thing.prim, around))
@@ -305,6 +306,26 @@ impl Things {
         self.instancers.insert(path.to_owned(), instancer);
         self.set_missing(path, missing);
         noticed
+    }
+
+    /// Reads a native instance. Hydra also has a list with the colors of all of them, but not
+    /// what color space each is in.
+    fn instance(&self, hydra: &bridge::Hydra, path: &str) -> Instance {
+        let read = hydra.primvars(path);
+        let read = read.and_then(|primvars| color::display(&primvars));
+        let (color, missing) = match read {
+            Ok((colors, missing)) if matches!(colors.spread.as_str(), "" | "constant") => {
+                (colors.numbers.first_chunk().copied(), missing)
+            }
+            // USD only hands down what is one for all.
+            Ok(_) => (None, Vec::new()),
+            Err(error) => (None, vec![format!("Its color cannot be read: {error}.")]),
+        };
+        Instance {
+            step: self.step(path),
+            color: color.map(Vec3::from_array),
+            missing,
+        }
     }
 
     /// From the prototype to the instancer, for a native instance.

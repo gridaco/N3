@@ -140,7 +140,8 @@ impl<T: Target> Following<T> {
         changes.changed.retain(is_there);
         for Change { path, about, .. } in &changes.changed {
             todo.about.insert(path.clone(), *about);
-            if about.prim && self.things.describe(self.hydra.prim(path)) {
+            let is_different = about.prim && self.things.describe(self.hydra.prim(path));
+            if is_different || about.primvars {
                 self.tell_instancer(path, &mut todo);
             }
         }
@@ -199,7 +200,8 @@ impl<T: Target> Following<T> {
         gone
     }
 
-    /// An instance is a thing by itself, but its place counts in the instancer's lists.
+    /// An instance is a thing by itself, but its place and its color count in the
+    /// instancer's lists.
     fn tell_instancer(&self, instance: &str, todo: &mut Todo) {
         if let Some(instancer) = self.things.stands_in(instance) {
             let instances = todo.instances.entry(instancer.to_owned()).or_default();
@@ -333,6 +335,11 @@ impl<T: Target> Following<T> {
             if let Some(instancer) = self.things.instancer(path) {
                 let broken = instancer.broken();
                 list.extend(broken.map(|(name, count, why)| left_out(name, why, count)));
+                let instances = instancer.missing_of_instances();
+                list.extend(instances.map(|(path, what)| Missing {
+                    path,
+                    what: what.to_owned(),
+                }));
                 if thing.prim.is_for_pictures() {
                     missing.extend(self.lost_prototypes(instancer));
                 }

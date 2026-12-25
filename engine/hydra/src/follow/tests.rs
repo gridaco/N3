@@ -211,6 +211,107 @@ fn a_color_from_above_changes_together_with_something_else() {
     assert_eq!(live.scene().objects[0].color, None);
 }
 
+/// Only the group is animated. OpenUSD does not tell what is below that it has another color.
+#[test]
+fn the_color_of_a_group_changes_for_everything_in_it() {
+    let mut live = follow_text(
+        "group",
+        r#"
+def Xform "Group"
+{
+    color3f[] primvars:displayColor.timeSamples = {
+        0: [(1, 0, 0)],
+        10: [(0, 1, 0)],
+    }
+    def Cube "Box"
+    {
+    }
+    def "Chair" (
+        instanceable = true
+        references = </Chair>
+    )
+    {
+    }
+    def PointInstancer "Books"
+    {
+        rel prototypes = </Group/Books/Book>
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        def Cube "Book"
+        {
+        }
+    }
+}
+class "Chair"
+{
+    def Cube "Seat"
+    {
+    }
+}
+"#,
+    );
+    let colors = |live: &mut Live| {
+        live.update();
+        let objects = live.scene().objects.into_iter();
+        objects.map(|object| object.color).collect::<Vec<_>>()
+    };
+    assert_eq!(colors(&mut live), [Some(Vec3::X); 3]);
+    live.stage.show_frame(10.0);
+    assert_eq!(colors(&mut live), [Some(Vec3::Y); 3]);
+    let blue = "over \"Group\"\n{\ncolor3f[] primvars:displayColor = [(0, 0, 1)]\n}\n";
+    live.stage.overlay(blue);
+    assert_eq!(colors(&mut live), [Some(Vec3::Z); 3]);
+}
+
+/// The instance that stays moves up in Hydra's list, to where the other one was, and gets the
+/// color that the other one had.
+#[test]
+fn an_instance_takes_the_place_of_another() {
+    let mut live = follow_text(
+        "places",
+        r#"
+def "First" (
+    instanceable = true
+    references = </Chair>
+)
+{
+    color3f[] primvars:displayColor = [(0, 1, 0)]
+}
+def "Second" (
+    instanceable = true
+    references = </Chair>
+)
+{
+    color3f[] primvars:displayColor = [(1, 0, 0)]
+}
+class "Chair"
+{
+    def Cube "Seat"
+    {
+    }
+}
+"#,
+    );
+    live.stage.overlay(
+        r#"
+over "First" (
+    active = false
+)
+{
+}
+over "Second"
+{
+    color3f[] primvars:displayColor = [(0, 1, 0)]
+}
+"#,
+    );
+    live.update();
+    let scene = live.scene();
+    assert_eq!(scene.objects.len(), 1);
+    assert_eq!(scene.object_path(0), "/Second/Seat");
+    assert_eq!(scene.objects[0].color, Some(Vec3::Y));
+}
+
 #[test]
 fn hiding_keeps_the_shape() {
     let mut live = follow_text("hidden", SHELF);
