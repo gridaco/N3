@@ -7,6 +7,8 @@
 //! [`watch`] looks at the other half of the question: how soon a window gets that close.
 
 mod brightness;
+#[cfg(test)]
+mod by_hand;
 mod compare;
 mod cycles;
 mod error;

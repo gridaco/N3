@@ -187,10 +187,11 @@ mod tests {
 
     use super::*;
 
-    fn view(file: &str, camera: &str, size: [u32; 2]) -> View {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/usd");
+    const WHITE_BALL: &str = "../../fixtures/usd/n3/white-ball.usda";
+
+    fn view(scene: &str, camera: &str, size: [u32; 2]) -> View {
         let mut view = View::made_up(size);
-        view.scene = fixtures.join(file);
+        view.scene = Path::new(env!("CARGO_MANIFEST_DIR")).join(scene);
         view.camera = camera.into();
         view.samples = 16;
         view
@@ -199,7 +200,7 @@ mod tests {
     /// All the way from the file to the numbers: a white ball under an even sky vanishes.
     #[test]
     fn the_white_ball_vanishes() {
-        let view = view("n3/white-ball.usda", "/World/Camera", [64, 48]);
+        let view = view(WHITE_BALL, "/World/Camera", [64, 48]);
         let drawing = Ours::open().unwrap().draw(&view).unwrap();
         assert_eq!(drawing.leaves_out, []);
         assert_eq!(drawing.picture.size(), [64, 48]);
@@ -214,9 +215,18 @@ mod tests {
 
     #[test]
     fn a_camera_that_is_not_there_is_named() {
-        let view = view("n3/white-ball.usda", "/World/Nobody", [8, 8]);
+        let view = view(WHITE_BALL, "/World/Nobody", [8, 8]);
         let refused = Ours::open().unwrap().draw(&view).unwrap_err();
         assert!(refused.to_string().contains("/World/Nobody"), "{refused}");
+    }
+
+    /// Such samples are not in the picture, so it could look right and be too dark.
+    #[test]
+    fn a_picture_with_broken_samples_is_refused() {
+        let mut view = view("tests/corner.usda", "/Scene/Camera", [8, 4]);
+        view.frame = 9.0;
+        let refused = Ours::open().unwrap().draw(&view).unwrap_err();
+        assert!(refused.to_string().contains("went wrong"), "{refused}");
     }
 
     #[test]

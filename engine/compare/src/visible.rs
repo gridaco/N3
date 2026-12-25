@@ -304,6 +304,13 @@ mod tests {
     }
 
     #[test]
+    fn a_mistake_is_seen_whole_wherever_it_is() {
+        let (worst, _) = worst_spots(&map(&[([30, 42], 0.05)]), &map(&[]), 240, 1, 30);
+        assert_eq!(worst[0].corner, [30, 42]);
+        assert!((worst[0].ours - 0.05).abs() < 1e-6, "{worst:?}");
+    }
+
+    #[test]
     fn a_difference_within_the_goal_never_stands_out() {
         let (worst, chance) = worst_spots(&map(&[([24, 48], 0.019)]), &map(&[]), 240, 1, 30);
         assert_eq!(chance, 0.0);

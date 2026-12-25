@@ -394,9 +394,8 @@ mod tests {
 
     #[test]
     fn a_box_that_moves_is_followed() {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/usd");
         let mut view = View::made_up([192, 108]);
-        view.scene = fixtures.join("n3/room-moves.usda");
+        view.scene = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/room-moves-dark.usda");
         view.camera = "/Room/Camera".into();
         view.frame = 1.0;
         view.samples = 64;

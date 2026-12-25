@@ -532,6 +532,47 @@ mod tests {
         assert!(script.contains(&format!("VERSION = \"{VERSION}\"")));
     }
 
+    /// A picture is kept under the hash of its request.
+    #[test]
+    fn whatever_changes_a_picture_changes_its_request() {
+        let cycles = Cycles {
+            blender: PathBuf::new(),
+            python: PathBuf::new(),
+            scripts: Path::new(env!("CARGO_MANIFEST_DIR")).join("cycles"),
+            cache: PathBuf::new(),
+            threads: 1,
+            on_wait: |_| {},
+        };
+        let mut view = View::made_up([64, 48]);
+        view.files = vec![Fingerprint {
+            path: "/scene.usda".into(),
+            sha256: "as it was".into(),
+        }];
+        let how = How::new(Look::Fair, 0);
+        let request = |view: &View, how| cycles.request(view, how).unwrap();
+        let first = request(&view, how);
+        assert_eq!(request(&view, how), first);
+        let changes: [fn(&mut View, &mut How); 12] = [
+            |view, _| view.files[0].sha256 = "as it is now".into(),
+            |view, _| view.files.clear(),
+            |view, _| view.missing.push("/picture.png".into()),
+            |view, _| view.frame = 2.0,
+            |view, _| view.camera = "/Other".into(),
+            |view, _| view.size = [48, 64],
+            |view, _| view.samples += 1,
+            |view, _| view.bounces += 1,
+            |_, how| how.seed += 1,
+            |_, how| how.look = Look::Artist,
+            |_, how| how.filter = Filter::Box,
+            |_, how| how.lights_in_view = false,
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let (mut view, mut how) = (view.clone(), how);
+            change(&mut view, &mut how);
+            assert_ne!(request(&view, how), first, "change {i}");
+        }
+    }
+
     #[test]
     fn the_last_words_say_what_went_wrong() {
         let blender = b"Traceback:\nValueError: no such camera\nError: script failed, file: 'x'\n";

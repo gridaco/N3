@@ -313,6 +313,12 @@ mod tests {
     }
 
     #[test]
+    fn only_what_shines_or_is_clear_may_be_off_by_more() {
+        let kinds = [Kind::Matte, Kind::Light, Kind::Shiny, Kind::Glass];
+        assert_eq!(kinds.map(|kind| GOAL.of(kind)), [0.01, 0.01, 0.03, 0.03]);
+    }
+
+    #[test]
     fn strong_noise_is_called_noise() {
         // Every pixel is off by about its own brightness; 1624 of them cannot settle one percent.
         let all = measured(1.0, [0.0, 0.5, 0.2], [0.0, 0.5, 0.2]);
@@ -368,19 +374,24 @@ mod tests {
 
     #[test]
     fn a_handful_of_pixels_is_not_judged() {
+        // Those at the edges do not count.
         let mut shown = vec![0; 90 * 60];
         for row in 10..18 {
-            shown[row * 90 + 10..row * 90 + 18].fill(1); // 36 of these 64 are not at its edge
+            shown[row * 90 + 10..row * 90 + 18].fill(1);
+        }
+        for row in 10..20 {
+            shown[row * 90 + 30..row * 90 + 40].fill(2);
         }
         let reference = drawing(
             Picture::plain([90, 60], 0.5),
             shown,
-            &[("/Dot", Kind::Matte)],
+            &[("/Dot", Kind::Matte), ("/Button", Kind::Matte)],
         );
         let ours = Picture::plain([90, 60], 0.6);
         let all = by_object(&ours, &reference, &reference.picture, 1.0, GOAL, false);
-        assert_eq!(of(&all, "/Dot").pixels, 36);
-        assert_eq!(of(&all, "/Dot").verdict, Verdict::NotJudged);
+        let judged = |path| (of(&all, path).pixels, of(&all, path).verdict);
+        assert_eq!(judged("/Dot"), (6 * 6, Verdict::NotJudged));
+        assert_eq!(judged("/Button"), (8 * 8, Verdict::Off));
     }
 
     #[test]

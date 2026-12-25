@@ -131,16 +131,7 @@ pub fn compare(
     ours: impl FnOnce(&View) -> Result<Picture, OurError>,
 ) -> Result<Comparison, Error> {
     let ours = checked(ours(view), view)?;
-    let mut many = view.clone();
-    many.samples = reference_samples;
-    let reference = cycles.draw(&many, How::new(Look::Fair, REFERENCE))?;
-    let again = cycles.draw(view, How::new(Look::Fair, AGAIN))?;
-    let artist = cycles.draw(view, How::new(Look::Artist, REFERENCE))?;
-    let drawings = Drawings {
-        reference,
-        again,
-        artist,
-    };
+    let drawings = Drawings::ask(view, reference_samples, |view, how| cycles.draw(view, how))?;
     Ok(measure(view, reference_samples, goals, ours, drawings))
 }
 
@@ -149,6 +140,23 @@ pub(crate) struct Drawings {
     pub reference: Drawing,
     pub again: Drawing,
     pub artist: Drawing,
+}
+
+impl Drawings {
+    /// `draw` is [`Cycles::draw`], or what stands in for it in a test.
+    fn ask(
+        view: &View,
+        reference_samples: u32,
+        mut draw: impl FnMut(&View, How) -> Result<Drawing, Error>,
+    ) -> Result<Self, Error> {
+        let mut many = view.clone();
+        many.samples = reference_samples;
+        Ok(Self {
+            reference: draw(&many, How::new(Look::Fair, REFERENCE))?,
+            again: draw(view, How::new(Look::Fair, AGAIN))?,
+            artist: draw(view, How::new(Look::Artist, REFERENCE))?,
+        })
+    }
 }
 
 pub(crate) fn measure(
@@ -317,7 +325,8 @@ pub(crate) fn write_json(name: &str, numbers: &impl Serialize, folder: &Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{compared, compared_with_noise};
+    use crate::Kind;
+    use crate::testing::{compared, compared_with_noise, drawing};
 
     fn verdicts(comparison: &Comparison) -> Vec<(&str, Verdict)> {
         let objects = comparison.numbers.objects.iter();
@@ -334,9 +343,31 @@ mod tests {
         assert_eq!(close_up([1000, 60]), 60);
     }
 
+    /// With the same random numbers Cycles would be closer to itself than anybody can be, and
+    /// a reference as noisy as ours would excuse our mistakes.
+    #[test]
+    fn the_reference_has_more_samples_and_chance_has_its_own_random_numbers() {
+        let view = View::made_up([8, 8]);
+        let nothing = drawing(Picture::plain(view.size, 0.5), vec![0; 64], &[]);
+        let asked = Drawings::ask(&view, 2048, |view, how| {
+            let folder = format!("{:?} {} {}", how.look, view.samples, how.seed).into();
+            Ok(Drawing {
+                folder,
+                ..nothing.clone()
+            })
+        });
+        let asked = asked.unwrap();
+        assert_eq!(asked.reference.folder, Path::new("Fair 2048 0"));
+        assert_eq!(asked.again.folder, Path::new("Fair 256 1"));
+        assert_eq!(asked.artist.folder, Path::new("Artist 256 0"));
+    }
+
     #[test]
     fn the_same_scene_with_other_noise_has_no_findings() {
         let comparison = compared(0.1, 220.0);
+        // The ball is what shines most, with a brightness of 0.6.
+        assert_eq!(comparison.numbers.exposure, 1.3);
+        assert_eq!(comparison.numbers.spots.len(), 3);
         assert!(
             verdicts(&comparison)
                 .iter()
@@ -371,6 +402,41 @@ mod tests {
         );
         let off = comparison.numbers.objects[0].ours.off();
         assert!((off - 0.03).abs() < 0.005, "{off}");
+    }
+
+    /// A thousand tiles, each too small to be judged, and a lamp that outshines them all.
+    #[test]
+    fn a_small_mistake_on_many_small_things_shows_in_all_light_together() {
+        const LAMP: u32 = 1;
+        let size = [320, 200];
+        let tile = |i: usize| (i / 320 / 8 * 40 + i % 320 / 8) as u32 + LAMP + 1;
+        let is_lamp = |i: usize| i / 320 < 40 && i % 320 < 40;
+        let shown = (0..320 * 200).map(|i| if is_lamp(i) { LAMP } else { tile(i) });
+        let picture = |light: f32| {
+            let pixels = (0..320 * 200).map(|i| [if is_lamp(i) { 500.0 } else { light }; 3]);
+            Picture::new(size, pixels.collect()).unwrap()
+        };
+        let mut objects = vec![("/Tile", Kind::Matte); 1001];
+        objects[0] = ("/Lamp", Kind::Light);
+        let mut reference = drawing(picture(0.3), shown.collect(), &objects);
+        reference.notes = vec![Note {
+            text: "Curves are not drawn.".into(),
+            paths: vec!["/Hair".into()],
+        }];
+        let drawings = Drawings {
+            again: reference.clone(),
+            artist: reference.clone(),
+            reference,
+        };
+        let view = View::made_up(size);
+        let comparison = measure(&view, 2048, Goals::FINISHED, picture(0.291), drawings);
+        let verdicts = verdicts(&comparison);
+        assert_eq!(verdicts[0], ("/Lamp", Verdict::Good));
+        assert!(verdicts[1..].iter().all(|(_, v)| *v == Verdict::NotJudged));
+        let light = comparison.numbers.light;
+        assert!((light.ours.off() + 0.03).abs() < 1e-4, "{light:?}");
+        assert_eq!(light.verdict, Verdict::Off);
+        assert_eq!(comparison.numbers.cycles_leaves_out.len(), 1);
     }
 
     #[test]

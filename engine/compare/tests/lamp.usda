@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """A white wall and a round lamp in front of it, which is as wide as it is close, so that the light in the middle
+can be worked out by hand. The camera is behind the lamp, where nothing of it can be seen. For by_hand.rs."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # It shows 4 by 2 meters.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (0, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Plane "Wall"
+    {
+        uniform token axis = "Z"
+        double width = 4
+        double length = 2
+        color3f[] primvars:displayColor = [(1, 1, 1)]
+    }
+
+    def DiskLight "Lamp"
+    {
+        float inputs:radius = 1
+        double3 xformOp:translate = (0, 0, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

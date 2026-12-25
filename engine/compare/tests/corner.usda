@@ -1,0 +1,65 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """A white wall on a white floor under an even sky, seen by a flat camera, so that the light can be
+worked out by hand. One meter is 16 pixels. For by_hand.rs and ours.rs."""
+    endTimeCode = 9
+    metersPerUnit = 1
+    startTimeCode = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # It shows 4 by 2 meters. At frame 3 its exposure doubles the light.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100)
+        float exposure.timeSamples = {
+            1: 0,
+            5: 2,
+        }
+        double3 xformOp:translate = (0, 0.5, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Plane "Wall"
+    {
+        uniform token axis = "Z"
+        double width = 2
+        double length = 1
+        color3f[] primvars:displayColor = [(1, 1, 1)]
+        double3 xformOp:translate = (0, 0.5, -1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # The camera sees only its edge.
+    def Plane "Floor"
+    {
+        uniform token axis = "Y"
+        double width = 2
+        double length = 2
+        color3f[] primvars:displayColor = [(1, 1, 1)]
+    }
+
+    def BasisCurves "Hair"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(0, 0, 0), (0, 1, 0)]
+        float[] widths = [0.01]
+    }
+
+    # At the end it is brighter than any number can hold.
+    def DomeLight "Sky"
+    {
+        float inputs:intensity.timeSamples = {
+            1: 50,
+            5: 50,
+            9: 1e36,
+        }
+    }
+}
