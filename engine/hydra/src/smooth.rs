@@ -47,6 +47,11 @@ struct Fineness {
     /// How far an edge may be from the surface, as a part of the size of the cage. The middle
     /// of a face that bends in both directions can be off by twice that.
     off: f64,
+    /// How far the normals between two points may be from those of the surface, as an angle. When
+    /// the points are closer than `seen`, a part of the size as well, that may be more: twice as
+    /// much at half the distance.
+    turned: f64,
+    seen: f64,
     /// Every edge gets this many cuts, as long as that makes no more than so many triangles.
     /// Not for the shape, but so that values become smooth on flat meshes too.
     cuts: i32,
@@ -62,8 +67,16 @@ struct Fineness {
 ///
 /// A triangle takes about a hundred bytes on the graphics card, so that a hundred meshes with
 /// `most` triangles need two gigabytes. The eleven had 35,000 on average.
+///
+/// None of that shows a wide face beside a narrow one, which is as flat as it can be and still
+/// mirrors the wrong things: the light on it turned over a tenth of the way instead of right at
+/// the edge. On a golden ball full of tight edges, such places looked up to 0.35 different, and
+/// with these normals like all others. With half of `turned` nothing got better that chance does
+/// not explain, but a chess set had a quarter more triangles. Like this it has 7 % more.
 const FINE: Fineness = Fineness {
     off: 1.0 / 8000.0,
+    turned: 0.04,
+    seen: 1.0 / 250.0,
     cuts: 8,
     always: 2000,
     most: 200_000,
@@ -138,7 +151,9 @@ fn smooth_as(
         linear: &linear.rows(),
         linear_width: linear.width,
         by_corner,
-        off: faces.off(points, fineness.off),
+        off: faces.part(points, fineness.off),
+        turned: fineness.turned,
+        seen: faces.part(points, fineness.seen),
         least: least.clamp(1, fineness.cuts),
         most: fineness.most,
     })
@@ -267,9 +282,9 @@ impl Faces {
         faces
     }
 
-    /// How far the triangles may be from the surface: a part of the diagonal of the box
-    /// around the cage, but not less than what its points are rounded to.
-    fn off(&self, points: &[Vec3], part: f64) -> f64 {
+    /// A part of the diagonal of the box around the cage, but not less than what its points are
+    /// rounded to.
+    fn part(&self, points: &[Vec3], part: f64) -> f64 {
         let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         for &corner in &self.corners {
             low = low.min(points[corner as usize]);

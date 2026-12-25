@@ -147,6 +147,8 @@ fn cone() -> (bridge::Mesh, Vec<Vec3>) {
 fn evenly(cuts: usize, mesh: &bridge::Mesh, points: &[Vec3], given: &[Given]) -> Smooth {
     let fineness = Fineness {
         off: f64::INFINITY,
+        turned: f64::INFINITY,
+        seen: 1.0,
         cuts: cuts as i32,
         always: usize::MAX,
         most: usize::MAX,
@@ -769,6 +771,7 @@ fn values_are_smooth_on_flat_meshes_too() {
 fn as_needed((cage, points): (bridge::Mesh, Vec<Vec3>), part: f64) -> Smooth {
     let fineness = Fineness {
         off: part,
+        turned: f64::INFINITY,
         cuts: 1,
         ..FINE
     };
@@ -785,7 +788,7 @@ fn as_needed((cage, points): (bridge::Mesh, Vec<Vec3>), part: f64) -> Smooth {
     };
     let fine = evenly(16, &cage, &points, &[]);
     let worst = fine.points.iter().map(nearest).fold(0.0, f32::max);
-    let off = Faces::of(&cage).off(&points, part) as f32;
+    let off = Faces::of(&cage).part(&points, part) as f32;
     assert!(
         (0.5 * off..2.0 * off).contains(&worst),
         "{}: {worst} of {off}",
@@ -806,6 +809,136 @@ fn there_are_as_many_triangles_as_the_eye_needs() {
     }
     // Its faces have many cuts at one end, fewer at the other, and none at the sides.
     as_needed(cone(), 1.0 / 3000.0);
+
+    // When it bends evenly, the light on it is even as well.
+    for (cage, points) in [cube("catmullClark"), ring("catmullClark", 8, 6)] {
+        let by_shape = Fineness {
+            turned: f64::INFINITY,
+            ..FINE
+        };
+        let [by_shape, by_both] = [by_shape, FINE].map(|fineness| {
+            let smooth = smooth_as(&cage, &points, &[], &fineness).unwrap();
+            smooth.faces.len()
+        });
+        assert_eq!(by_both, by_shape);
+    }
+}
+
+/// A box from -1 to 1 with narrow faces along its edges. That is how people keep edges tight.
+fn tight_box(narrow: f32) -> (bridge::Mesh, Vec<Vec3>) {
+    let places = [-1.0, narrow - 1.0, 1.0 - narrow, 1.0];
+    let mut points: Vec<Vec3> = Vec::new();
+    let mut corners = Vec::new();
+    for axis in 0..3 {
+        for side in [-1.0, 1.0] {
+            for face in 0..9 {
+                let (i, j) = (face % 3, face / 3);
+                let around = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                let mut around = around.map(|(i, j)| {
+                    let mut point = [0.0; 3];
+                    point[axis] = side;
+                    point[(axis + 1) % 3] = places[i];
+                    point[(axis + 2) % 3] = places[j];
+                    Vec3::from(point)
+                });
+                if side < 0.0 {
+                    around.reverse();
+                }
+                corners.extend(around.map(|point| {
+                    let known = points.iter().position(|known| *known == point);
+                    known.unwrap_or_else(|| {
+                        points.push(point);
+                        points.len() - 1
+                    }) as i32
+                }));
+            }
+        }
+    }
+    (mesh("catmullClark", &[4; 54], &corners), points)
+}
+
+/// Neither every edge nor small meshes get more cuts than they need.
+const NO_MORE: Fineness = Fineness { cuts: 1, ..FINE };
+
+/// Places inside of all triangles, each with the normal that the renderer makes for it.
+fn inside(smooth: &Smooth) -> Vec<(Vec3, Vec3)> {
+    let shares = (0..=10).flat_map(|a| (0..=10 - a).map(move |b| [a, b, 10 - a - b]));
+    let shares: Vec<_> = shares
+        .map(|shares| shares.map(|share| share as f32 / 10.0))
+        .collect();
+    let mut all = Vec::new();
+    for corners in triangles(smooth) {
+        for shares in &shares {
+            let blend = |of: &[Vec3]| {
+                let parts = corners.iter().zip(shares);
+                parts.map(|(&corner, share)| of[corner] * share).sum()
+            };
+            let normal: Vec3 = blend(&smooth.normals);
+            all.push((blend(&smooth.points), normal.normalize()));
+        }
+    }
+    all
+}
+
+#[test]
+fn light_is_even_up_to_a_tight_edge() {
+    let look = |narrow: f32, fineness: &Fineness| {
+        let (cage, points) = tight_box(narrow);
+        let smooth = smooth_as(&cage, &points, &[], fineness).unwrap();
+        assert_closed(&smooth);
+        // The lid is flat nearly up to its edges, but the last point before each is far away.
+        let is_on_lid = |place: Vec3| place.z > 0.99 && place.truncate().abs().max_element() < 0.98;
+        let normals = inside(&smooth).into_iter();
+        let on_lid = normals.filter(|(place, _)| is_on_lid(*place));
+        let angles = on_lid.map(|(_, normal)| normal.angle_between(Vec3::Z));
+        (angles.fold(0.0, f32::max), smooth.faces.len())
+    };
+    let by_shape = Fineness {
+        turned: f64::INFINITY,
+        ..NO_MORE
+    };
+    let (turned, _) = look(0.001, &by_shape);
+    assert!(turned > 0.5, "there is nothing to repair: {turned}");
+    let (turned, triangles) = look(0.001, &NO_MORE);
+    assert!(turned < 0.01, "{turned}");
+    // Only the faces at the corners of the box have to be cut in both directions. And in the end
+    // the pieces are so small that nobody sees which way they face.
+    let both_ways = 24 * 2 * 8 * 8;
+    assert!(
+        (both_ways..both_ways * 5 / 4).contains(&triangles),
+        "{triangles}"
+    );
+    assert_eq!(look(1e-6, &NO_MORE).1, triangles);
+}
+
+#[test]
+fn both_sides_of_a_sharp_edge_count() {
+    // A sheet with a fold in the middle. One half is flat, the other turns up like a page, all
+    // of it close to one place.
+    for lifted in [3.0, 1.0] {
+        let (mut cage, mut points) = grid(4);
+        for point in &mut points {
+            if point.x == 3.0 {
+                point.x = 2.01;
+            }
+            if point.x > 2.0 && point.y == lifted {
+                point.z = 1.0;
+            }
+        }
+        cage.rules.creases = (10..15).collect();
+        cage.rules.crease_lengths = vec![5];
+        cage.rules.crease_sharpness = vec![10.0];
+        let smooth = smooth_as(&cage, &points, &[], &NO_MORE).unwrap();
+        let mut along: Vec<_> = smooth
+            .points
+            .iter()
+            .filter(|point| point.y == 2.0 && (1.0..=2.0).contains(&point.x))
+            .map(|point| point.x)
+            .collect();
+        along.sort_by(f32::total_cmp);
+        along.dedup();
+        assert!(along.len() > 3, "{lifted}: {along:?}");
+    }
 }
 
 #[test]
@@ -835,6 +968,20 @@ fn a_wild_cage_does_not_become_endless() {
             .len()
             >= cage.counts.len()
     );
+
+    // Nearly flat, but with edges that take many triangles to look right.
+    let (cage, points) = tight_box(0.001);
+    let limited = Fineness {
+        most: 1000,
+        ..NO_MORE
+    };
+    let smooth = smooth_as(&cage, &points, &[], &limited).unwrap();
+    assert!(
+        (500..=1000).contains(&smooth.faces.len()),
+        "{}",
+        smooth.faces.len()
+    );
+    assert_closed(&smooth);
 }
 
 #[test]

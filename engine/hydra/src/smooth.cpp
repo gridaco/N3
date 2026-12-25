@@ -186,10 +186,19 @@ class Smoother {
         int from = -1;
     };
 
+    // A point on the face that is being measured.
+    struct Spot {
+        GfVec3d place, du, dv, normal;
+        double uv[2];
+    };
+
     bool IsSmooth(int edge) const;
     int Group(int corner);
     void Join();
     void Measure();
+    void LookAt(Spot &spot) const;
+    int CutsForNormals(int corner, const Spot &from, const Spot &to);
+    bool BendsEvenly(const Spot &from, const Spot &middle, const Spot &to) const;
     void Decide();
     Bfr::Tessellation Pattern(int face) const;
     size_t Triangles() const;
@@ -212,6 +221,9 @@ class Smoother {
     // a face with four corners if only its edges were straight.
     std::vector<double> bends_, twists_;
     double off_;
+    // How often an edge has to be cut because of the normals. Zero: nobody has asked yet.
+    std::vector<int> turns_;
+    std::vector<Spot> spots_, more_spots_;
     std::vector<int> cuts_;
 
     // Corners of the cage with the same root get one point.
@@ -294,11 +306,8 @@ void Smoother::Join() {
 void Smoother::Measure() {
     bends_.assign(level_.GetNumEdges(), 0.0);
     twists_.assign(level_.GetNumFaces(), 0.0);
-    struct End {
-        GfVec3d place, du, dv, normal;
-        double uv[2];
-    };
-    std::vector<End> ends;
+    turns_.assign(level_.GetNumEdges(), 0);
+    std::vector<Spot> ends;
     for (int face = 0; face < level_.GetNumFaces(); ++face) {
         if (!surfaces_->InitVertexSurface(face, &smooth_surface_)) {
             continue;
@@ -308,14 +317,12 @@ void Smoother::Measure() {
         const int size = parameters.GetFaceSize();
         ends.resize(size);
         for (int corner = 0; corner < size; ++corner) {
-            End &end = ends[corner];
-            parameters.GetVertexCoord(corner, end.uv);
-            smooth_patch_.At(end.uv, end.place.data(), end.du.data(), end.dv.data());
-            end.normal = Normal(end.du, end.dv);
+            parameters.GetVertexCoord(corner, ends[corner].uv);
+            LookAt(ends[corner]);
         }
         for (int corner = 0; corner < size; ++corner) {
             const int edge = level_.GetFaceEdges(face)[corner];
-            const End &from = ends[corner], &to = ends[(corner + 1) % size];
+            const Spot &from = ends[corner], &to = ends[(corner + 1) % size];
             // In a face with many corners, each corner has parameters of its own.
             double early[2], late[2];
             parameters.GetEdgeCoord(corner, 0.25, early);
@@ -332,6 +339,10 @@ void Smoother::Measure() {
             const double bend = std::max(seen(6.0 * way - 4.0 * start - 2.0 * stop, from.normal),
                                          seen(2.0 * start + 4.0 * stop - 6.0 * way, to.normal));
             bends_[edge] = std::max(bends_[edge], bend / 8.0);
+            // Where the surface is smooth, both sides have the same normals.
+            if (is_outline || turns_[edge] == 0) {
+                turns_[edge] = std::max(turns_[edge], CutsForNormals(corner, from, to));
+            }
         }
         if (parameters.GetType() == Bfr::Parameterization::QUAD) {
             const GfVec3d twist = ends[0].place - ends[1].place + ends[2].place - ends[3].place;
@@ -339,6 +350,56 @@ void Smoother::Measure() {
             twists_[face] = std::abs(twist * normal.GetNormalized()) / 4.0;
         }
     }
+}
+
+void Smoother::LookAt(Spot &spot) const {
+    smooth_patch_.At(spot.uv, spot.place.data(), spot.du.data(), spot.dv.data());
+    spot.normal = Normal(spot.du, spot.dv);
+}
+
+// Light falls on a triangle as if the surface bent evenly from one corner to the next. But
+// beside a narrow face, a wide one does all its bending at that end: people put narrow faces
+// along an edge to keep it tight. This says how often the edge of a face has to be cut until
+// that shows no more.
+int Smoother::CutsForNormals(int corner, const Spot &from, const Spot &to) {
+    const auto parameters = smooth_surface_.GetParameterization();
+    const auto look = [&](double part) {
+        Spot spot;
+        parameters.GetEdgeCoord(corner, part, spot.uv);
+        LookAt(spot);
+        return spot;
+    };
+    int cuts = cage_.least;
+    spots_.assign(1, from);
+    for (int cut = 1; cut < cuts; ++cut) {
+        spots_.push_back(look(double(cut) / cuts));
+    }
+    spots_.push_back(to);
+    for (; 2 * cuts <= MOST_CUTS; cuts *= 2) {
+        bool is_even = true;
+        more_spots_.clear();
+        for (int piece = 0; piece < cuts; ++piece) {
+            const Spot middle = look((piece + 0.5) / cuts);
+            is_even &= BendsEvenly(spots_[piece], middle, spots_[piece + 1]);
+            more_spots_.push_back(spots_[piece]);
+            more_spots_.push_back(middle);
+        }
+        if (is_even) {
+            break;
+        }
+        more_spots_.push_back(to);
+        spots_.swap(more_spots_);
+    }
+    return cuts;
+}
+
+bool Smoother::BendsEvenly(const Spot &from, const Spot &middle, const Spot &to) const {
+    const GfVec3d way = to.place - from.place;
+    const double length = way.GetLength();
+    const double part = length > 0.0 ? (middle.place - from.place) * way / (length * length) : 0.0;
+    const GfVec3d blended = GfLerp(std::clamp(part, 0.0, 1.0), from.normal, to.normal).GetNormalized();
+    const double off = (blended - middle.normal).GetLength();
+    return off * std::min(1.0, length / cage_.seen) <= cage_.turned;
 }
 
 // Decides how often each edge is cut. Both faces at an edge have to do it alike, or there
@@ -350,16 +411,18 @@ void Smoother::Decide() {
         return;
     }
     Measure();
+    // Half as long pieces are off by a quarter as much, and so are their normals.
+    double fewer = 1.0;
     const auto decide = [&] {
         for (int edge = 0; edge < level_.GetNumEdges(); ++edge) {
-            // Half as long pieces are off by a quarter as much.
-            const double cuts = std::ceil(std::sqrt(bends_[edge] / off_));
+            const double cuts = std::ceil(std::max(std::sqrt(bends_[edge] / off_), turns_[edge] * fewer));
             cuts_[edge] = cuts > least ? int(std::min(cuts, double(MOST_CUTS))) : least;
         }
     };
     decide();
     while (Triangles() > cage_.most) {
         off_ *= 1.5;
+        fewer /= std::sqrt(1.5);
         decide();
     }
 }

@@ -166,6 +166,10 @@ mod ffi {
         by_corner: Vec<ByCorner>,
         /// How far the triangles may be from the surface, in the unit of the points.
         off: f64,
+        /// How far the normals on them may be from those of the surface, as an angle. Pieces of
+        /// an edge shorter than `seen` may be off by more.
+        turned: f64,
+        seen: f64,
         /// How often each edge is cut at least.
         least: i32,
         /// How many triangles it may become, unless the least is more already.
