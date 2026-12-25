@@ -7,6 +7,7 @@ mod tiles;
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytemuck::AnyBitPattern;
@@ -38,6 +39,7 @@ pub struct Picture {
     seed: u32,
     /// Where all samples are in their pixels, seen from the middle, unless they are spread.
     place_in_pixel: Option<Vec2>,
+    edition: u64,
 
     view: wgpu::Buffer,
     slice: wgpu::Buffer,
@@ -84,6 +86,12 @@ const MOST_BOUNCES: u32 = 128;
 
 /// Beyond this, adding one more sample to the sum would round off too much of it.
 const MOST_SAMPLES: u32 = 1 << 16;
+
+/// See [`Picture::edition`].
+fn new_edition() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
 
 pub(crate) const FIRST_HIT_SHADER: &str = include_str!("../shaders/first_hit.wgsl");
 
@@ -204,6 +212,7 @@ impl Picture {
                 bounces: 16,
                 seed: 0,
                 place_in_pixel: None,
+                edition: new_edition(),
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
                 film: storage("film", FILM_BYTES * pixels),
@@ -288,6 +297,13 @@ impl Picture {
         self.place_in_pixel
     }
 
+    /// A number that changes whenever the picture starts over, and when the card has given up
+    /// some of its work. As long as it stays the same, the picture only gets better. No two
+    /// pictures ever have the same one.
+    pub fn edition(&self) -> u64 {
+        self.edition
+    }
+
     /// How many samples every pixel has, 65,536 at most, as soon as the card is done with what
     /// it was given. Some pixels may already have more. However many there are, the picture is
     /// not finished while it [is provisional](Self::is_provisional).
@@ -355,6 +371,7 @@ impl Picture {
 
     pub(crate) fn start_over(&mut self) {
         self.guides.start_over(self.samples());
+        self.edition = new_edition();
         self.scene = None;
         self.handed_in = 0;
         self.next_cell = 0;
@@ -527,6 +544,7 @@ impl Picture {
         for done in self.receipts.collect(&self.gpu)? {
             self.pace.learn(&done);
             if done.outcome != Outcome::Drawn && !done.is_outdated {
+                self.edition = new_edition();
                 self.again.push_back(done.part);
             }
         }

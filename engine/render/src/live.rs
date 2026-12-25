@@ -43,6 +43,11 @@ impl LivePicture {
         self.full.size()
     }
 
+    /// The size of the picture for while things move.
+    pub fn quick_size(&self) -> UVec2 {
+        self.quick.size()
+    }
+
     /// May come at any time, and as often as you like.
     pub fn set_camera(&mut self, camera: Camera) {
         self.camera = camera;
@@ -54,21 +59,17 @@ impl LivePicture {
         self.full.set_bounces(bounces);
     }
 
-    /// Whether its pictures keep guides for noise removers: the small ones [`Guides::Moving`], and
-    /// the large ones [`Guides::Still`].
+    /// Which guides for noise removers the small pictures keep, and which the large ones.
     ///
-    /// Each of the small ones then looks through [another place](Picture::place_in_pixel) in its
-    /// pixels. So together they know more about the edges of things than any of them alone.
-    pub fn keep_guides(&mut self, keeps: bool) -> Result<(), Error> {
-        let [quick, full] = if keeps {
-            [Guides::Moving, Guides::Still]
-        } else {
-            [Guides::None; 2]
-        };
+    /// With [`Guides::Moving`], each of the small ones looks through [another
+    /// place](Picture::place_in_pixel) in its pixels. So together they know more about the edges
+    /// of things than any of them alone.
+    pub fn keep_guides(&mut self, quick: Guides, full: Guides) -> Result<(), Error> {
         self.full.set_guides(full)?;
         self.quick.set_guides(quick)?;
+        let changes = quick == Guides::Moving;
         self.quick
-            .set_place_in_pixel(keeps.then(|| place(self.begun)));
+            .set_place_in_pixel(changes.then(|| place(self.begun)));
         Ok(())
     }
 
@@ -116,7 +117,7 @@ impl LivePicture {
         // anyway, and must not show the new world through an old camera.
         if !self.quick.is_underway() || !self.quick.draws(scene.version()) {
             self.quick.set_camera(self.camera);
-            if self.quick.guides() != Guides::None {
+            if self.quick.guides() == Guides::Moving {
                 self.begun = self.begun.wrapping_add(1);
                 self.quick.set_place_in_pixel(Some(place(self.begun)));
             }
@@ -127,14 +128,23 @@ impl LivePicture {
     /// The best picture there is. While there is none, keep showing the last one. The card may
     /// still be busy with it, so reading it back can fail with [`Error::NotDrawnYet`].
     pub fn best(&self) -> Option<&Picture> {
-        let (quick, full) = (&self.quick, &self.full);
         // With as many samples, the full picture is no noisier and shows more detail.
-        let best = if full.samples() >= quick.samples() {
-            full
+        if self.full.samples() >= self.quick.samples() {
+            self.full()
         } else {
-            quick
-        };
-        (best.samples() > 0).then_some(best)
+            self.quick()
+        }
+    }
+
+    /// The small picture for while things move, when all of it is drawn or on its way.
+    pub fn quick(&self) -> Option<&Picture> {
+        Some(&self.quick).filter(|picture| picture.samples() > 0)
+    }
+
+    /// The large picture for when they stand still, once each of its pixels has a sample or
+    /// will have one soon.
+    pub fn full(&self) -> Option<&Picture> {
+        Some(&self.full).filter(|picture| picture.samples() > 0)
     }
 }
 
@@ -211,6 +221,7 @@ mod tests {
             let is_there = |best: &Picture| *best.camera() == camera(step);
             draw_until((&mut renderer, &mut scene, &mut live), is_there);
             assert_eq!(live.best().unwrap().size(), SIZE / 2);
+            assert_eq!(live.quick_size(), SIZE / 2);
         }
         assert_eq!(live.usual_budget(&scene), LONGEST);
         let is_sharp = |best: &Picture| best.size() == SIZE;
@@ -229,7 +240,7 @@ mod tests {
     #[test]
     fn a_picture_on_the_move_never_looks_through_the_same_place_twice() {
         let (mut renderer, mut scene, mut live) = open();
-        live.keep_guides(true).unwrap();
+        live.keep_guides(Guides::Moving, Guides::Still).unwrap();
         let mut places = Vec::new();
         for step in 1..=32 {
             live.set_camera(camera(step));
@@ -271,7 +282,7 @@ mod tests {
             (Guides::Still, None)
         );
 
-        live.keep_guides(false).unwrap();
+        live.keep_guides(Guides::None, Guides::None).unwrap();
         assert!(live.best().is_none());
         draw_until((&mut renderer, &mut scene, &mut live), |_| true);
         let best = live.best().unwrap();

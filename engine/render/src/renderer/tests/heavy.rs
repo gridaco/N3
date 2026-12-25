@@ -69,6 +69,7 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
 
     picture.set_camera(AT_THE_SQUARE.camera());
+    let edition = picture.edition();
     let mut given_up = 0;
     loop {
         renderer
@@ -92,6 +93,8 @@ fn what_is_too_much_comes_in_smaller_pieces() {
         }
     }
     assert!(given_up > 0);
+    // Who has made something of the parts that are drawn again can see that they were.
+    assert_ne!(picture.edition(), edition);
 
     assert_eq!(picture.broken_samples(), 0);
     let colors = picture.read_color().unwrap();

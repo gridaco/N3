@@ -1,5 +1,7 @@
 //! What becomes of a picture when something changes after it was drawn.
 
+use std::collections::HashSet;
+
 use super::lights::seen;
 use super::materials::add;
 use super::*;
@@ -71,11 +73,13 @@ fn what_was_drawn_before_a_change_leaves_no_trace() {
     ];
     let mut renderer = renderer(RaySearch::Software);
     let (mut scene, walls, mut picture) = open(&renderer);
+    let mut editions = HashSet::from([picture.edition()]);
     let mut before = draw(&mut renderer, &mut scene, &mut picture);
     for (last, (what, change)) in changes.iter().enumerate() {
         change(&mut scene, walls, &mut picture);
         let changed = draw(&mut renderer, &mut scene, &mut picture);
         assert!(changed != before, "the new {what} does not show");
+        assert!(editions.insert(picture.edition()), "{what}");
 
         let (mut scene, walls, mut picture) = open(&renderer);
         for (_, change) in &changes[..=last] {
@@ -83,6 +87,11 @@ fn what_was_drawn_before_a_change_leaves_no_trace() {
         }
         let fresh = draw(&mut renderer, &mut scene, &mut picture);
         assert!(changed == fresh, "the new {what} shows more than itself");
+        let edition = picture.edition();
+        assert!(editions.insert(edition), "{what}");
+        // It only gets better.
+        renderer.finish(&mut scene, &mut picture, 5).unwrap();
+        assert_eq!(picture.edition(), edition);
         before = changed;
     }
 }
