@@ -44,6 +44,11 @@ KNOWN = (
         "Hydra leaves out prototypes that are kept in a `class`, although USD's documentation "
         "recommends that place. We cannot show them, but say so.",
     ),
+    (
+        "scenes/copies.usda",
+        "/World/Fence",
+        "Hydra cannot copy something from elsewhere into a native instance. We say so.",
+    ),
 )
 
 

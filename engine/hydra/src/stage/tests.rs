@@ -338,6 +338,26 @@ fn lights_have_the_sizes_and_beams_that_usd_says() {
 }
 
 #[test]
+fn a_lamp_that_looks_different_is_named() {
+    let scene = read_text(
+        "lamps",
+        r#"def PointInstancer "Lamps"
+        {
+            rel prototypes = </Lamps/Bulb>
+            int[] protoIndices = [0, 0, 0]
+            point3f[] positions = [(0, 0, 0), (5, 0, 0), (9, 0, 0)]
+            float3[] scales = [(1, 1, 1), (2, 2, 2), (2, 1, 1)]
+            def SphereLight "Bulb"
+            {
+            }
+        }"#,
+    );
+    assert_eq!(scene.lights.len(), 3);
+    let what = "It is stretched to an egg. A ball with as much surface is shown instead.";
+    assert_eq!(missing(&scene), [("/Lamps[2]".into(), what.into())]);
+}
+
+#[test]
 fn copies_of_copies_are_where_they_belong() {
     let scene = read_text(
         "copies",
@@ -605,6 +625,9 @@ fn what_is_not_shown_is_listed() {
         )
         {
         }
+        def HermiteCurves "Hair"
+        {
+        }
         def Xform "Glass" (
             instanceable = true
             references = </Pane>
@@ -652,6 +675,7 @@ fn what_is_not_shown_is_listed() {
             "/Gray",
             "It is a material, which is not shown yet. Shapes have their own color instead.",
         ),
+        ("/Hair", "It is a `HermiteCurves`, which is not shown yet."),
         (
             "/Points",
             "Hydra has nothing at /Points/Prototypes/A, and skips what is in a `class`. Copies left out: 2.",
@@ -858,14 +882,64 @@ fn instancers_say_what_they_lack() {
         }
         def PointInstancer "Nothing"
         {
+        }
+        def PointInstancer "Off" (
+            inactiveIds = [0]
+        )
+        {
+            rel prototypes = </Off/A>
+            int[] protoIndices = [0]
+            point3f[] positions = [(0, 0, 0)]
+            def Cube "A"
+            {
+            }
+        }
+        class "Forest"
+        {
+            def PointInstancer "Trees"
+            {
+                rel prototypes = [</Tree>, </Forest/Trees/Bush>]
+                int[] protoIndices = [0, 1, 0]
+                point3f[] positions = [(0, 0, 0), (5, 0, 0), (9, 0, 0)]
+                def Cube "Bush"
+                {
+                }
+            }
+        }
+        def Cube "Tree"
+        {
+        }
+        def Xform "West" (
+            instanceable = true
+            references = </Forest>
+        )
+        {
+        }
+        def Xform "East" (
+            instanceable = true
+            references = </Forest>
+        )
+        {
         }"#,
     );
-    assert_eq!(paths(&scene), ["/Colors[0]", "/Colors[1]", "/Colors[2]"]);
+    let expected = [
+        "/Colors[0]",
+        "/Colors[1]",
+        "/Colors[2]",
+        "/East/Trees[1]",
+        "/Tree",
+        "/West/Trees[1]",
+    ];
+    assert_eq!(paths(&scene), expected);
     assert!(scene.objects.iter().all(|object| object.color.is_none()));
     let expected = [
         (
             "/Colors",
             "It has 2 colors, but needs 3. They are not used.",
+        ),
+        (
+            "/East/Trees",
+            "Hydra cannot copy /Tree into a native instance. Copies left out: 4.",
         ),
         (
             "/Loop/Points",

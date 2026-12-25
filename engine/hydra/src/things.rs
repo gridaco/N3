@@ -193,9 +193,13 @@ impl Things {
         } else if self.all.contains_key(&instancer) && self.all.contains_key(&prototype) {
             self.instancers.get(&instancer)?.copies(&prototype)
         } else {
-            missing.push(format!(
-                "Its copies are made by {instancer}, which is not in the scene. It is left out."
-            ));
+            // When it is in what native instances share, each of them has an instancer like
+            // it. Those say what is left out.
+            if !instancer.starts_with("/__Prototype_") {
+                missing.push(format!(
+                    "Its copies are made by {instancer}, which is not in the scene. It is left out."
+                ));
+            }
             return None;
         }?;
         if !prim.problem.is_empty() {

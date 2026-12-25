@@ -87,8 +87,9 @@ impl Stage {
         Ok(self.to_ours() * to_world)
     }
 
-    /// Puts something elsewhere in the world, where it then stays in all frames. The
-    /// transform is of the same kind as the one from [`Self::place_of`].
+    /// Puts something elsewhere in the world. The transform is of the same kind as the one
+    /// from [`Self::place_of`]. From then on the thing keeps its place in whatever is
+    /// around it, in all frames, so it goes along when that moves.
     ///
     /// Something inside an instance cannot move by itself, and neither can a copy that is
     /// only a number in the lists of a point instancer. [`Self::handle`] finds the

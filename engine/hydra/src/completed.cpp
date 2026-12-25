@@ -9,6 +9,7 @@
 #include <pxr/imaging/hd/sceneIndexPrimView.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usdGeom/gprim.h>
 #include <pxr/usd/usdGeom/tokens.h>
 
 using namespace pxr;
@@ -80,6 +81,14 @@ HdSceneIndexPrim Completed::GetPrim(const SdfPath &path) const {
     HdSceneIndexPrim prim = scene->GetPrim(path);
     if (!prim.dataSource || path.IsAbsoluteRootPath()) {
         return prim;
+    }
+    if (prim.primType.IsEmpty() && prim.dataSource->GetNames().empty()) {
+        // OpenUSD says nothing at all about shapes that it does not know, such as
+        // `HermiteCurves`. They would look like a group.
+        const UsdPrim shape = stage_->GetPrimAtPath(path);
+        if (shape && shape.IsA<UsdGeomGprim>()) {
+            prim.primType = shape.GetTypeName();
+        }
     }
     if (prim.primType == HdPrimTypeTokens->instancer && switches_copies_off(path)) {
         // OpenUSD only tells that something is animated after somebody has looked at it.

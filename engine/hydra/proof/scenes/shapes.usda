@@ -174,4 +174,9 @@ def Xform "A" (
         matrix4d xformOp:transform = ( (1, 0, 0, 0), (0.5, 1, 0, 0), (0, 0.25, 2, 0), (3, 2, 1, 1) )
         uniform token[] xformOpOrder = ["xformOp:transform"]
     }
+
+    # Hydra says nothing about these curves.
+    def HermiteCurves "Hair"
+    {
+    }
 }

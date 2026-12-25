@@ -385,18 +385,19 @@ impl Instancer {
         self.prototypes.keys().map(String::as_str)
     }
 
-    /// How many copies of a prototype are shown, for each copy of the instancer.
+    /// How many copies of a prototype are shown.
     pub fn count_shown(&self, prototype: &str) -> usize {
-        let entries = self.prototypes.get(prototype).map(|known| &known.entries);
-        let entries = entries.into_iter().flat_map(|entries| entries.iter());
-        entries
-            .filter(|&&entry| self.lists.place(entry as usize).is_some())
-            .count()
+        self.copies(prototype).map_or(0, |copies| {
+            let places = copies.lookup(copies.len());
+            let is_shown = |&copy: &usize| places.at(copy).is_some();
+            (0..copies.len()).filter(is_shown).count()
+        })
     }
 
-    /// Whether it says where copies would be, for any prototype.
+    /// Whether it says where copies would be, for any prototype. Those that are switched off
+    /// do not count.
     pub fn has_places(&self) -> bool {
-        self.lists.count > 0
+        (0..self.lists.count).any(|entry| self.lists.is_shown(entry))
     }
 }
 

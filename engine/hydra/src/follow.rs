@@ -13,6 +13,7 @@ use n3_render as render;
 use crate::Error;
 use crate::bridge::{self, Change, Changes, Prim, Topics};
 use crate::cameras::{Cameras, missing_settings};
+use crate::copies::Instancer;
 use crate::lamps::Lamps;
 use crate::lights::Kind;
 use crate::scene::{Camera, Missing, Settings};
@@ -341,7 +342,7 @@ impl<T: Target> Following<T> {
                     what: what.to_owned(),
                 }));
                 if thing.prim.is_for_pictures() {
-                    missing.extend(self.lost_prototypes(instancer));
+                    missing.extend(self.lost_prototypes(path, instancer));
                 }
             }
             if !missing.is_empty() {
@@ -381,28 +382,30 @@ impl<T: Target> Following<T> {
     }
 
     /// Hydra skips some prototypes, and their copies would be gone without a word: those that
-    /// are kept in a `class`, although USD's documentation recommends that place, and those
-    /// that have the instancer itself in them.
-    fn lost_prototypes(&self, instancer: &crate::copies::Instancer) -> Vec<String> {
+    /// are kept in a `class`, although USD's documentation recommends that place, those that
+    /// have the instancer itself in them, and those that are elsewhere when the instancer is
+    /// in a native instance.
+    fn lost_prototypes(&self, path: &str, instancer: &Instancer) -> Vec<String> {
         if instancer.prototypes().next().is_none() && instancer.has_places() {
             return vec!["It has places for copies, but Hydra finds nothing to copy.".to_owned()];
         }
-        let is_lost = |root: &&str| {
-            let root = self.things.get(root);
-            root.is_none_or(|root| root.prim.instancers.is_empty())
-        };
-        let lost = instancer.prototypes().filter(is_lost);
-        lost.filter_map(|root| {
-            let count = instancer.count_shown(root);
+        let lost = instancer.prototypes().filter_map(|root| {
             // Hydra puts a name of its own behind the path, one for each instancer.
-            let path = root.rsplit_once("/ForInstancer").map_or(root, |(path, _)| path);
-            (count > 0).then(|| {
-                format!(
-                    "Hydra has nothing at {path}, and skips what is in a `class`. Copies left out: {count}."
-                )
-            })
-        })
-        .collect()
+            let name = root
+                .rsplit_once("/ForInstancer")
+                .map_or(root, |(name, _)| name);
+            let known = self.things.get(root).map(|root| &root.prim.instancers);
+            let why = match known {
+                Some(instancers) if instancers.iter().any(|known| known == path) => return None,
+                Some(instancers) if !instancers.is_empty() => {
+                    format!("Hydra cannot copy {name} into a native instance.")
+                }
+                _ => format!("Hydra has nothing at {name}, and skips what is in a `class`."),
+            };
+            let count = instancer.count_shown(root);
+            (count > 0).then(|| format!("{why} Copies left out: {count}."))
+        });
+        lost.collect()
     }
 
     fn missing_settings(&self) -> Vec<Missing> {

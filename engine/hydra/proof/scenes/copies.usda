@@ -218,6 +218,14 @@ def Xform "World"
         rel material:binding = </World/Shiny>
     }
 
+    # What this one makes copies of is not in the instance.
+    def "Fence" (
+        instanceable = true
+        references = </Posts>
+    )
+    {
+    }
+
     def "Plain" (
         instanceable = true
         references = </Box>
@@ -340,6 +348,16 @@ class Xform "Wall"
         )
         {
         }
+    }
+}
+
+class "Posts"
+{
+    def PointInstancer "Posts"
+    {
+        rel prototypes = </World/Original>
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(0, 0, 0), (0, 5, 0)]
     }
 }
 
