@@ -17,6 +17,7 @@ use super::library::Library;
 use super::network::Network;
 use super::pictures::Pictures;
 use super::steps::{Act, Step, Wire};
+use super::value::Kind;
 use super::walk::{Axes, Call, Walk};
 use super::wiring::Numbers;
 
@@ -137,12 +138,14 @@ pub fn look(
 /// Lists what a material has besides its surface.
 fn report_the_rest(walk: &mut Walk, network: &Network) {
     if let Some(link) = &network.displacement {
-        // Many files connect it without giving it any height.
-        let height = walk.call(link.node).numbers_or(
-            "displacement",
-            super::value::Kind::Float,
-            Numbers::one(0.0),
-        );
+        let mut call = walk.call(link.node);
+        // Many files connect it without giving it any height. Of other nodes, nobody knows how
+        // high they are.
+        let height = match call.node() {
+            "displacement" => call.numbers("displacement"),
+            "UsdPreviewSurface" => call.numbers_or("displacement", Kind::Float, Numbers::one(0.0)),
+            _ => Numbers::one(1.0),
+        };
         if !height.is(0.0) {
             walk.misses("Its bumps that move the surface itself are left out.");
         }

@@ -10,7 +10,6 @@ use crate::material::library::library;
 use crate::material::network::{Given, Link, Node};
 use crate::material::steps::Act;
 use crate::material::testing::{Album, World, file, link, make, node, numbers, text};
-use crate::material::value::Kind;
 
 /// How a material looks at one place, and what is missing.
 #[derive(Debug, PartialEq)]
@@ -655,36 +654,32 @@ fn no_setting_is_forgotten() {
 
 #[test]
 fn whatever_else_a_material_has_is_listed() {
-    let mut network = network(vec![
-        node(PREVIEW, &[]),
-        node(
-            "ND_displacement_float",
-            &[("displacement", numbers(&[0.0]))],
-        ),
-    ]);
-    let other = |node| {
-        Some(Link {
-            node,
-            output: "out".into(),
-        })
-    };
-    network.displacement = other(1);
-    assert_eq!(see(&network).missing, [""; 0]);
-    network.nodes[1] = node(
-        "ND_displacement_float",
-        &[("displacement", numbers(&[0.5]))],
-    );
-    assert_eq!(
-        see(&network).missing,
-        ["Its bumps that move the surface itself are left out."]
-    );
-    // USD's surface can have them as well.
-    network.displacement = other(0);
-    assert_eq!(see(&network).missing, [""; 0]);
-    network.nodes[0] = node(PREVIEW, &[("displacement", numbers(&[0.5]))]);
-    assert_eq!(see(&network).missing.len(), 1);
+    let mut network = network(vec![node(PREVIEW, &[]), node(PREVIEW, &[])]);
+    let other = Some(Link {
+        node: 1,
+        output: "out".into(),
+    });
+    let bumps = "Its bumps that move the surface itself are left out.";
+    network.displacement = other.clone();
+    for (identifier, height, missing) in [
+        ("ND_displacement_float", &[0.0][..], None),
+        ("ND_displacement_float", &[0.5], Some(bumps)),
+        ("ND_displacement_vector3", &[0.0; 3], None),
+        ("ND_displacement_vector3", &[0.0, 0.0, 0.5], Some(bumps)),
+        // USD's surface can have them as well.
+        (PREVIEW, &[], None),
+        (PREVIEW, &[0.5], Some(bumps)),
+        // This node is not known, and could do anything.
+        ("Waves", &[], Some(bumps)),
+    ] {
+        let inputs = [("displacement", numbers(height))];
+        let inputs = if height.is_empty() { &[] } else { &inputs[..] };
+        network.nodes[1] = node(identifier, inputs);
+        let found = see(&network).missing;
+        assert_eq!(found, Vec::from_iter(missing), "{identifier} {height:?}");
+    }
     network.displacement = None;
-    network.volume = other(1);
+    network.volume = other;
     assert_eq!(
         see(&network).missing,
         ["What fills the inside of its shapes, such as fog, is left out."]
