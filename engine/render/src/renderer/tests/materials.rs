@@ -537,6 +537,60 @@ fn a_material_looks_the_same_next_to_others() {
     }
 }
 
+/// The same when neighbors are of different kinds everywhere. All of them glow, so a pixel is
+/// black only if somebody has forgotten its path.
+#[test]
+fn no_path_is_forgotten_between_other_kinds() {
+    let size = uvec2(96, 64);
+    // Every pixel looks at a tile of its own.
+    let shot = Shot {
+        eye: dvec3(48.0, 32.0, 48.0),
+        target: dvec3(48.0, 32.0, 0.0),
+        half_width: 1.0,
+        size,
+    };
+    let kinds = one_of_each();
+    let tiles_of = |kind: usize| {
+        let (mut points, mut triangles) = (Vec::new(), Vec::new());
+        // A few more than there are pixels, because rays also look a little beyond the edges.
+        for (x, y) in (0..size.y + 8).flat_map(|y| (0..size.x + 8).map(move |x| (x, y))) {
+            // The rows are in different orders.
+            if (x * x + 3 * y * y + x * y) as usize % kinds.len() == kind {
+                let first = points.len() as u32;
+                let corners = [
+                    vec2(0.0, 0.0),
+                    vec2(1.0, 0.0),
+                    vec2(1.0, 1.0),
+                    vec2(0.0, 1.0),
+                ];
+                let place = uvec2(x, y).as_vec2() - 4.0;
+                points.extend(corners.map(|corner| (place + corner).extend(0.0)));
+                triangles.extend([[0, 1, 2], [0, 2, 3]].map(|t: [u32; 3]| t.map(|i| first + i)));
+            }
+        }
+        (points, triangles)
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        for (kind, settings) in kinds.iter().enumerate() {
+            let material = made_of(OpenPbr {
+                emission_luminance: 1.0,
+                ..*settings
+            });
+            add(&mut scene, &tiles_of(kind), material, DAffine3::IDENTITY);
+        }
+        let mut picture = renderer.new_picture(size, shot.camera()).unwrap();
+        for seed in 0..8 {
+            picture.set_seed(seed);
+            renderer.finish(&mut scene, &mut picture, 1).unwrap();
+            let colors = picture.read_color().unwrap();
+            let black = colors.iter().filter(|color| **color == Vec3::ZERO);
+            assert_eq!(black.count(), 0, "{search:?}, seed {seed}");
+        }
+    }
+}
+
 /// Through a thick pane of clear glass, everything is moved to the side a little and loses
 /// what the glass reflects and absorbs. Snell, Fresnel and Beer know how much.
 #[test]
