@@ -813,6 +813,66 @@ fn a_frame_switches_off_the_copies_of_another_prototype() {
     assert_eq!(paths(&stage.read().unwrap()), ["/Things[0]/Sphere"]);
 }
 
+/// A copy without a number cannot be switched off. OpenUSD reads on behind the end of the list
+/// and finds whatever lies there, often a zero.
+#[test]
+fn there_can_be_fewer_numbers_than_copies() {
+    let scene = read_text(
+        "few-numbers",
+        r#"def PointInstancer "Things" (
+            inactiveIds = [0, 7]
+        )
+        {
+            rel prototypes = [</Things/Box>, </Things/Ball>]
+            int[] protoIndices = [0, 0, 0, 1, 1]
+            int64[] ids = [7, 8, 0]
+            point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0)]
+            def Cube "Box"
+            {
+            }
+            def Sphere "Ball"
+            {
+            }
+        }"#,
+    );
+    assert_eq!(paths(&scene), ["/Things[1]", "/Things[3]", "/Things[4]"]);
+    assert_eq!(missing(&scene), []);
+}
+
+/// OpenUSD writes in front of a list for a negative number.
+#[test]
+fn copies_of_nothing_are_left_out() {
+    let mut stage = open_text(
+        "of-nothing",
+        r#"def PointInstancer "Things" (
+            inactiveIds = [4]
+        )
+        {
+            rel prototypes = [</Things/Box>, </Things/Ball>]
+            int[] protoIndices.timeSamples = {
+                0: [0, 1, 0, 1, 0, 1],
+                10: [0, -1, 1, 2147483647, -5],
+            }
+            point3f[] positions = [
+                (0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (5, 0, 0)
+            ]
+            def Cube "Box"
+            {
+            }
+            def Sphere "Ball"
+            {
+            }
+        }"#,
+    );
+    let scene = stage.read().unwrap();
+    assert_eq!((paths(&scene).len(), missing(&scene)), (5, vec![]));
+    stage.show_frame(10.0);
+    let scene = stage.read().unwrap();
+    assert_eq!(paths(&scene), ["/Things[0]", "/Things[2]"]);
+    let what = "Nothing says what some of its copies are. Copies left out: 3.";
+    assert_eq!(missing(&scene), [("/Things".into(), what.into())]);
+}
+
 #[test]
 fn a_file_that_has_changed_is_read_again() {
     // Somebody looks at it, saves it again in another program and opens it once more.

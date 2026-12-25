@@ -11,6 +11,7 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usdImaging/usdImaging/sceneIndex.h>
 
+#include "n3-hydra/src/completed.h"
 #include "n3-hydra/src/hydra.h"
 #include "n3-hydra/src/loops.h"
 #include "n3-hydra/src/mended.h"
@@ -79,6 +80,7 @@ class Stage : public pxr::TfWeakBase {
     Loops loops_;
     pxr::UsdImagingSceneIndexRefPtr hydra_;
     pxr::TfRefPtr<Mended> mended_;
+    pxr::TfRefPtr<Completed> completed_;
     std::unique_ptr<BelowMaterials> below_materials_;
     // OpenUSD has lost track of what Hydra has to know.
     bool is_lost_ = false;

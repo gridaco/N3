@@ -460,9 +460,13 @@ impl<T: Target> Following<T> {
     /// have the instancer itself in them, and those that are elsewhere when the instancer is
     /// in a native instance.
     fn lost_prototypes(&self, path: &str, instancer: &Instancer) -> Vec<String> {
-        if instancer.prototypes().next().is_none() && instancer.has_places() {
+        let unknown = instancer.count_unknown();
+        if unknown > 0 && instancer.prototypes().next().is_none() {
             return vec!["It has places for copies, but Hydra finds nothing to copy.".to_owned()];
         }
+        let unknown = (unknown > 0).then(|| {
+            format!("Nothing says what some of its copies are. Copies left out: {unknown}.")
+        });
         let lost = instancer.prototypes().filter_map(|root| {
             let name = self.things.name_of_prototype(path, root);
             let why = match self.things.get(root).map(|root| &root.prim) {
@@ -476,7 +480,7 @@ impl<T: Target> Following<T> {
             let count = instancer.count_shown(root);
             (count > 0).then(|| format!("{why} Copies left out: {count}."))
         });
-        lost.collect()
+        lost.chain(unknown).collect()
     }
 
     fn missing_settings(&self) -> Vec<Missing> {

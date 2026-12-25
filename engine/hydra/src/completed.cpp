@@ -1,5 +1,6 @@
 #include "n3-hydra/src/completed.h"
 
+#include <algorithm>
 #include <vector>
 
 #include <pxr/imaging/hd/instancerTopologySchema.h>
@@ -10,6 +11,7 @@
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usdGeom/gprim.h>
+#include <pxr/usd/usdGeom/pointInstancer.h>
 #include <pxr/usd/usdGeom/tokens.h>
 
 using namespace pxr;
@@ -71,6 +73,28 @@ class Below : public HdContainerDataSource {
     HdContainerDataSourceHandle above_;
 };
 
+// Which copies an instancer makes: what OpenUSD says, or what we say when it must not be asked. This
+// must not hold on to the scene either.
+class Copies : public HdContainerDataSource {
+  public:
+    HD_DECLARE_DATASOURCE(Copies);
+
+    TfTokenVector GetNames() override { return topology_->GetNames(); }
+
+    HdDataSourceBaseHandle Get(const TfToken &name) override {
+        const HdDataSourceBaseHandle ours = scene_ ? scene_->own_lists(path_, name) : nullptr;
+        return ours ? ours : topology_->Get(name);
+    }
+
+  private:
+    Copies(const HdContainerDataSourceHandle &topology, const TfWeakPtr<const Completed> &scene, const SdfPath &path)
+        : topology_(topology), scene_(scene), path_(path) {}
+
+    HdContainerDataSourceHandle topology_;
+    TfWeakPtr<const Completed> scene_;
+    SdfPath path_;
+};
+
 } // namespace
 
 Completed::Completed(const HdSceneIndexBaseRefPtr &scene, const UsdStageRefPtr &stage)
@@ -90,9 +114,8 @@ HdSceneIndexPrim Completed::GetPrim(const SdfPath &path) const {
             prim.primType = shape.GetTypeName();
         }
     }
-    if (prim.primType == HdPrimTypeTokens->instancer && switches_copies_off(path)) {
-        // OpenUSD only tells that something is animated after somebody has looked at it.
-        HdInstancerTopologySchema::GetFromParent(prim.dataSource).GetInstanceIndices();
+    if (prim.primType == HdPrimTypeTokens->instancer) {
+        prim.dataSource = with_own_lists(path, prim.dataSource);
     }
     const SdfPath above = path.GetParentPath();
     // The root hands nothing down. And its data holds on to the stage.
@@ -111,6 +134,59 @@ SdfPathVector Completed::GetChildPrimPaths(const SdfPath &path) const {
 bool Completed::switches_copies_off(const SdfPath &path) const {
     const UsdPrim prim = stage_->GetPrimAtPath(path);
     return prim && prim.HasMetadata(UsdGeomTokens->inactiveIds);
+}
+
+HdContainerDataSourceHandle Completed::with_own_lists(const SdfPath &path,
+                                                      const HdContainerDataSourceHandle &instancer) const {
+    const auto lists = HdInstancerTopologySchema::GetFromParent(instancer).GetContainer();
+    if (!lists) {
+        return instancer;
+    }
+    const auto copies = Copies::New(lists, TfCreateWeakPtr(this), path);
+    if (switches_copies_off(path)) {
+        // OpenUSD only tells that something is animated after somebody has looked at it.
+        copies->Get(HdInstancerTopologySchemaTokens->instanceIndices);
+    }
+    const auto ours = HdRetainedContainerDataSource::New(HdInstancerTopologySchema::GetSchemaToken(), copies);
+    return HdOverlayContainerDataSource::New(ours, instancer);
+}
+
+// OpenUSD believes everything that these lists say. For a negative number in `protoIndices` it writes
+// in front of a list, and a very large one takes all memory. And when some copies are switched off, but
+// there are fewer `ids` than copies, it reads on behind their end and finds whatever lies there. Here a
+// copy of nothing is none, and one without a number cannot be switched off.
+HdDataSourceBaseHandle Completed::own_lists(const SdfPath &path, const TfToken &name) const {
+    const bool wants_prototypes = name == HdInstancerTopologySchemaTokens->prototypes;
+    const UsdGeomPointInstancer instancer(stage_->GetPrimAtPath(path));
+    if (!instancer || (!wants_prototypes && name != HdInstancerTopologySchemaTokens->instanceIndices)) {
+        return nullptr;
+    }
+    SdfPathVector prototypes;
+    VtIntArray which;
+    VtInt64Array ids;
+    instancer.GetPrototypesRel().GetForwardedTargets(&prototypes);
+    instancer.GetProtoIndicesAttr().Get(&which, frame_);
+    instancer.GetIdsAttr().Get(&ids, frame_);
+    const auto is_one = [&](int number) { return number >= 0 && size_t(number) < prototypes.size(); };
+    const bool lacks_ids = !ids.empty() && ids.size() < which.size() && switches_copies_off(path);
+    if (!lacks_ids && std::all_of(which.cbegin(), which.cend(), is_one)) {
+        return nullptr;
+    }
+    if (wants_prototypes) {
+        const VtArray<SdfPath> all(prototypes.begin(), prototypes.end());
+        return HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New(all);
+    }
+    std::vector<VtIntArray> copies(prototypes.size());
+    for (size_t copy = 0; copy < which.size(); ++copy) {
+        if (is_one(which[copy])) {
+            copies[which[copy]].push_back(copy);
+        }
+    }
+    std::vector<HdDataSourceBaseHandle> lists;
+    for (const VtIntArray &list : copies) {
+        lists.push_back(HdRetainedTypedSampledDataSource<VtIntArray>::New(list));
+    }
+    return HdRetainedSmallVectorDataSource::New(lists.size(), lists.data());
 }
 
 // Which of the values that have changed everything below inherits. OpenUSD tells it when there is

@@ -16,7 +16,6 @@
 
 #include "n3-hydra/src/ask.h"
 #include "n3-hydra/src/bridge.rs.h"
-#include "n3-hydra/src/completed.h"
 
 using namespace pxr;
 
@@ -75,10 +74,11 @@ void Stage::make_hydra() {
     between.overridesSceneIndexCallback = [&](const HdSceneIndexBaseRefPtr &scene,
                                               const HdContainerDataSourceHandle &) {
         mended_ = TfCreateRefPtr(new Mended(scene, stage_));
-        const auto completed = TfCreateRefPtr(new Completed(mended_, stage_));
+        completed_ = TfCreateRefPtr(new Completed(mended_, stage_));
+        completed_->set_frame(frame_);
         // OpenUSD knows how far things get by their `velocities` between two samples, but does not
         // use it by itself.
-        return HdsiVelocityMotionResolvingSceneIndex::New(completed);
+        return HdsiVelocityMotionResolvingSceneIndex::New(completed_);
     };
     hydra_ = UsdImagingSceneIndex::New(arguments, between);
     // Hydra itself would start at frame 0.
@@ -122,6 +122,7 @@ void Stage::look_for_ids(const UsdNotice::ObjectsChanged &change, const UsdStage
 
 void Stage::show_frame(double frame) {
     frame_ = UsdTimeCode(frame);
+    completed_->set_frame(frame_);
     try_on_hydra([&] { hydra_->SetTime(frame_); });
 }
 

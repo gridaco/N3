@@ -409,10 +409,19 @@ impl Instancer {
         })
     }
 
-    /// Whether it says where copies would be, for any prototype. Those that are switched off
-    /// do not count.
-    pub fn has_places(&self) -> bool {
-        (0..self.lists.count).any(|entry| self.lists.is_shown(entry))
+    /// How many copies have a place, but no prototype. Those that are switched off do not
+    /// count.
+    pub fn count_unknown(&self) -> usize {
+        let mut is_known = vec![false; self.lists.count];
+        for prototype in self.prototypes.values() {
+            for &entry in &*prototype.entries {
+                if let Some(known) = is_known.get_mut(entry as usize) {
+                    *known = true;
+                }
+            }
+        }
+        let is_missing = |&entry: &usize| !is_known[entry] && self.lists.is_shown(entry);
+        (0..is_known.len()).filter(is_missing).count() * self.outer.iter().flatten().count()
     }
 }
 
