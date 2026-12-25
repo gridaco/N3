@@ -47,8 +47,8 @@ fn gray_can_become_a_color() {
 #[test]
 fn bytes_stay_bytes() {
     let made = |channels, bytes: &[u8], meaning| {
-        let (pixels, known) = raw(channels, Numbers::Bytes(bytes.to_vec())).pixels(meaning);
-        known.unwrap();
+        let (pixels, missing) = raw(channels, Numbers::Bytes(bytes.to_vec())).pixels(meaning);
+        assert_eq!(missing, [""; 0]);
         (pixels.format, pixels.bytes)
     };
     let plain = Meaning::Plain;
@@ -80,8 +80,8 @@ fn bytes_stay_bytes() {
 #[test]
 fn gray_for_screens_becomes_light() {
     // Half of what a screen can take is 21% of its light.
-    let (pixels, known) = raw(2, Numbers::Bytes(vec![128, 128])).pixels(Meaning::Srgb);
-    known.unwrap();
+    let (pixels, missing) = raw(2, Numbers::Bytes(vec![128, 128])).pixels(Meaning::Srgb);
+    assert_eq!(missing, [""; 0]);
     assert_eq!(pixels.format, TextureFormat::Rg16Float);
     assert_close(&halves(&pixels), &[0.2159, 0.502]);
     let (pixels, _) = raw(1, Numbers::Shorts(vec![0, 32_768, 65_535])).pixels(Meaning::Srgb);
@@ -92,28 +92,43 @@ fn gray_for_screens_becomes_light() {
 #[test]
 fn other_color_spaces_become_ours() {
     let space = Meaning::Space("lin_ap1_scene");
-    let (pixels, known) = raw(3, Numbers::Floats(vec![1.0, 0.0, 0.0])).pixels(space);
-    known.unwrap();
+    let (pixels, missing) = raw(3, Numbers::Floats(vec![1.0, 0.0, 0.0])).pixels(space);
+    assert_eq!(missing, [""; 0]);
     assert_eq!(pixels.format, TextureFormat::Rgba16Float);
     // The primary red of ACEScg, from the matrix that the Academy publishes.
     assert_close(&halves(&pixels), &[1.7051, -0.1302, -0.0240, 1.0]);
-    let (pixels, known) = raw(1, Numbers::Bytes(vec![255])).pixels(space);
-    known.unwrap();
+    let (pixels, missing) = raw(1, Numbers::Bytes(vec![255])).pixels(space);
+    assert_eq!(missing, [""; 0]);
     assert_close(&halves(&pixels), &[1.0]);
 
-    let (pixels, known) = raw(1, Numbers::Bytes(vec![51])).pixels(Meaning::Space("my_space"));
-    assert!(known.unwrap_err().contains("my_space"));
+    let (pixels, missing) = raw(1, Numbers::Bytes(vec![51])).pixels(Meaning::Space("my_space"));
+    assert!(missing[0].contains("my_space"));
     assert_close(&halves(&pixels), &[0.2]);
 }
 
 #[test]
 fn numbers_that_are_too_large_keep_all_bits() {
-    let (pixels, _) = raw(1, Numbers::Floats(vec![1e6, f32::NAN])).pixels(Meaning::Plain);
+    let (pixels, missing) = raw(1, Numbers::Floats(vec![1e6, 2.0])).pixels(Meaning::Plain);
     assert_eq!(pixels.format, TextureFormat::R32Float);
-    assert_eq!(pixels.bytes, bytemuck::cast_slice::<f32, u8>(&[1e6, 0.0]));
-    let broken = vec![f32::INFINITY, f32::NAN, 2.0];
-    let (pixels, _) = raw(1, Numbers::Floats(broken)).pixels(Meaning::Plain);
-    assert_eq!(halves(&pixels), [0.0, 0.0, 2.0]);
+    assert_eq!(pixels.bytes, bytemuck::cast_slice::<f32, u8>(&[1e6, 2.0]));
+    assert_eq!(missing, [""; 0]);
+}
+
+/// A sky can have a sun that was too bright for its camera.
+#[test]
+fn numbers_without_an_end_count_as_nothing() {
+    for (broken, expected) in [
+        (vec![f32::INFINITY, 0.5, 2.0], [0.0, 0.5, 2.0]),
+        (vec![0.5, f32::NEG_INFINITY, 2.0], [0.5, 0.0, 2.0]),
+        (vec![0.5, 2.0, f32::NAN], [0.5, 2.0, 0.0]),
+    ] {
+        let (pixels, missing) = raw(1, Numbers::Floats(broken)).pixels(Meaning::Plain);
+        assert_eq!(halves(&pixels), expected);
+        assert_eq!(
+            missing,
+            ["Some of its numbers are infinite or undefined. They count as 0."]
+        );
+    }
 }
 
 #[test]

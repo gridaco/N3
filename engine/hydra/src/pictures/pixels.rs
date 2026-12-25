@@ -89,10 +89,11 @@ impl Raw {
         }
     }
 
-    /// The pixels for the graphics card. Says so when the color space is unknown.
-    pub fn pixels(self, meaning: Meaning) -> (Pixels, Result<(), String>) {
+    /// The pixels for the graphics card, and what about them is not as the file has it.
+    pub fn pixels(self, meaning: Meaning) -> (Pixels, Vec<String>) {
         let (size, channels) = (self.size, self.channels);
         let has_color = channels >= 3;
+        let mut missing = Vec::new();
         let (format, bytes) = match (self.numbers, meaning) {
             (Numbers::Bytes(bytes), Meaning::Plain) if channels == 1 => {
                 (TextureFormat::R8Unorm, bytes)
@@ -110,24 +111,20 @@ impl Raw {
             ),
             (numbers, meaning) => {
                 let mut floats = numbers.floats();
-                let known = make_linear(&mut floats, channels, meaning);
-                let (format, bytes) = as_floats(floats, channels);
-                let pixels = Pixels {
-                    size,
-                    format,
-                    bytes,
-                };
-                return (pixels, known);
+                missing.extend(make_linear(&mut floats, channels, meaning).err());
+                if drop_infinite(&mut floats) {
+                    let what = "Some of its numbers are infinite or undefined. They count as 0.";
+                    missing.push(what.to_owned());
+                }
+                as_floats(floats, channels)
             }
         };
-        (
-            Pixels {
-                size,
-                format,
-                bytes,
-            },
-            Ok(()),
-        )
+        let pixels = Pixels {
+            size,
+            format,
+            bytes,
+        };
+        (pixels, missing)
     }
 
     /// The same picture with another number of pixels, each the average of what it covers.
@@ -267,12 +264,18 @@ fn make_linear(numbers: &mut [f32], channels: usize, meaning: Meaning) -> Result
     Ok(())
 }
 
+/// One broken pixel would spread over everything that its light reaches. Says whether there
+/// was one.
+fn drop_infinite(numbers: &mut [f32]) -> bool {
+    let mut was_there = false;
+    for number in numbers.iter_mut().filter(|number| !number.is_finite()) {
+        (*number, was_there) = (0.0, true);
+    }
+    was_there
+}
+
 /// Half precision has more than enough digits for light, and room for all but the strongest.
 fn as_floats(mut numbers: Vec<f32>, channels: usize) -> (TextureFormat, Vec<u8>) {
-    // One broken pixel would spread over everything that its light reaches.
-    for number in numbers.iter_mut().filter(|number| !number.is_finite()) {
-        *number = 0.0;
-    }
     if channels == 3 {
         numbers = four_each(numbers, 3, 1.0);
     }

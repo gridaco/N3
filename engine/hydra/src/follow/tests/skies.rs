@@ -172,9 +172,14 @@ fn a_picture_that_cannot_be_shown_leaves_the_sky_dark() {
             shows("../../textures.usda"),
             "textures.usda cannot be read:",
         ),
+        // UsdLux has this one.
         (
             format("mirroredBall"),
-            "Its picture is laid out as `mirroredBall`, which is not known.",
+            "Its picture is laid out as `mirroredBall`, which cannot be shown yet.",
+        ),
+        (
+            format("doughnut"),
+            "Its picture is laid out as `doughnut`, which is not known.",
         ),
     ] {
         say(&mut live, "/Sky", &what);

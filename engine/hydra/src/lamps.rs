@@ -357,6 +357,9 @@ impl<T: Target> Dome<T> {
                     };
                     finder.find_in_color(&file, colors)
                 }
+                known @ ("mirroredBall" | "angular" | "cubeMapVerticalCross") => Err(format!(
+                    "Its picture is laid out as `{known}`, which cannot be shown yet."
+                )),
                 other => Err(format!(
                     "Its picture is laid out as `{other}`, which is not known."
                 )),

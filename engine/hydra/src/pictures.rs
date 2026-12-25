@@ -346,9 +346,9 @@ fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
         channels: raw.channels,
         tiles: None,
     };
-    let (pixels, known) = raw.pixels(meaning(&colors));
-    let unknown = known.err().into_iter();
-    missing.extend(unknown.map(|what| format!("Its picture {path}: {what}")));
+    let (pixels, wrong) = raw.pixels(meaning(&colors));
+    let wrong = wrong.into_iter();
+    missing.extend(wrong.map(|what| format!("Its picture {path}: {what}")));
     Read {
         pixels,
         about,
