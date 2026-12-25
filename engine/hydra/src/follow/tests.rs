@@ -241,6 +241,15 @@ def Xform "Group"
         {
         }
     }
+    def PointInstancer "Stones"
+    {
+        rel prototypes = </Stone>
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+    }
+}
+def Cube "Stone"
+{
 }
 class "Chair"
 {
@@ -252,15 +261,18 @@ class "Chair"
     );
     let colors = |live: &mut Live| {
         live.update();
-        let objects = live.scene().objects.into_iter();
-        objects.map(|object| object.color).collect::<Vec<_>>()
+        let scene = live.scene();
+        let objects = 0..scene.objects.len();
+        let in_group = objects.filter(|&index| scene.object_path(index).starts_with("/Group"));
+        let colors = in_group.map(|index| scene.objects[index].color);
+        colors.collect::<Vec<_>>()
     };
-    assert_eq!(colors(&mut live), [Some(Vec3::X); 3]);
+    assert_eq!(colors(&mut live), [Some(Vec3::X); 4]);
     live.stage.show_frame(10.0);
-    assert_eq!(colors(&mut live), [Some(Vec3::Y); 3]);
+    assert_eq!(colors(&mut live), [Some(Vec3::Y); 4]);
     let blue = "over \"Group\"\n{\ncolor3f[] primvars:displayColor = [(0, 0, 1)]\n}\n";
     live.stage.overlay(blue);
-    assert_eq!(colors(&mut live), [Some(Vec3::Z); 3]);
+    assert_eq!(colors(&mut live), [Some(Vec3::Z); 4]);
 }
 
 /// The instance that stays moves up in Hydra's list, to where the other one was, and gets the
@@ -330,6 +342,23 @@ def PointInstancer "Hidden"
     {
     }
 }
+def PointInstancer "Swarm"
+{
+    rel prototypes = </Swarm/Bee>
+    int[] protoIndices = [0, 0]
+    int64[] ids.timeSamples = {
+        0: [1, 2],
+        10: [2, 1],
+    }
+    point3f[] positions.timeSamples = {
+        0: [(0, 0, 0), (1, 0, 0)],
+        10: [(2, 0, 0), (3, 0, 0)],
+    }
+    int64[] invisibleIds = [2]
+    def Cube "Bee"
+    {
+    }
+}
 def PointInstancer "Off" (
     inactiveIds = [1, 3]
 )
@@ -380,9 +409,11 @@ def PointInstancer "Off" (
     );
     check("/Hidden", &say("Hidden", ""), &["/Hidden[0]", "/Hidden[1]"]);
 
-    check("/Off", &nothing, &["/Off[0]/Cube", "/Off[2]/Cube"]);
     let frame = |frame| move |stage: &mut Stage| stage.show_frame(frame);
-    check("/Off", &frame(10.0), &["/Off[0]/Sphere", "/Off[2]/Cube"]);
+    check("/Swarm", &nothing, &["/Swarm[0]"]);
+    check("/Off", &nothing, &["/Off[0]/Cube", "/Off[2]/Cube"]);
+    check("/Swarm", &frame(10.0), &["/Swarm[1]"]);
+    check("/Off", &nothing, &["/Off[0]/Sphere", "/Off[2]/Cube"]);
     check("/Off", &frame(0.0), &["/Off[0]/Cube", "/Off[2]/Cube"]);
     let balls = say("Off", "int[] protoIndices = [1, 0, 1, 0]");
     check("/Off", &balls, &["/Off[0]/Sphere", "/Off[2]/Sphere"]);

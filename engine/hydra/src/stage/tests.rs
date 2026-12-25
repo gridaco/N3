@@ -498,6 +498,16 @@ fn one_color_is_handed_down() {
                     }
                 }
             }
+            def PointInstancer "Bushes"
+            {
+                rel prototypes = [</Red/Bushes/Bush>, </Stone>]
+                int[] protoIndices = [0, 1]
+                point3f[] positions = [(0, 0, 9), (5, 0, 9)]
+                color3f[] primvars:displayColor = [(0, 1, 0)]
+                def Cube "Bush"
+                {
+                }
+            }
             def Xform "Chair" (
                 instanceable = true
                 references = </Chair>
@@ -523,6 +533,9 @@ fn one_color_is_handed_down() {
                 )
             }
         }
+        def Cube "Stone"
+        {
+        }
         class "Chair"
         {
             def Cube "Seat"
@@ -534,11 +547,14 @@ fn one_color_is_handed_down() {
     let gray = ((0.5f32 + 0.055) / 1.055).powf(2.4);
     let expected = [
         ("/Red/Box", Some(Vec3::X)),
+        ("/Red/Bushes[0]", Some(Vec3::Y)),
+        ("/Red/Bushes[1]", Some(Vec3::Y)),
         ("/Red/Chair/Seat", Some(Vec3::X)),
         ("/Red/GrayChair/Seat", Some(Vec3::splat(gray))),
         ("/Red/OddChair/Seat", None),
         ("/Red/Trees[0]", Some(Vec3::Y)),
         ("/Red/Trees[1]", Some(Vec3::Z)),
+        ("/Stone", None),
     ];
     let found = objects(&scene);
     assert_eq!(found.len(), expected.len(), "{found:?}");
@@ -764,6 +780,40 @@ fn points_and_copies_go_on_by_their_speed() {
             vec3(0.0, 1.0, 4.0)
         ]
     );
+}
+
+/// OpenUSD leaves out a prototype while all its copies are switched off. That it is another one
+/// at this frame, it only tells if somebody has looked at the copies before.
+#[test]
+fn a_frame_switches_off_the_copies_of_another_prototype() {
+    let mut stage = open_text(
+        "switched-off",
+        r#"def PointInstancer "Things" (
+            inactiveIds = [1]
+        )
+        {
+            rel prototypes = [</Things/Box>, </Things/Ball>]
+            int[] protoIndices.timeSamples = {
+                0: [0, 1],
+                10: [1, 0],
+            }
+            point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+            def Xform "Box"
+            {
+                def Cube "Cube"
+                {
+                }
+            }
+            def Xform "Ball"
+            {
+                def Sphere "Sphere"
+                {
+                }
+            }
+        }"#,
+    );
+    stage.show_frame(10.0);
+    assert_eq!(paths(&stage.read().unwrap()), ["/Things[0]/Sphere"]);
 }
 
 #[test]
