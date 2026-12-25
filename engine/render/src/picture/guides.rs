@@ -44,7 +44,7 @@ pub enum Guide {
 }
 
 /// The rows that each pixel has in `guides.wgsl`, and where a guide is in them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Place {
     pub rows: u32,
     pub row: u32,
@@ -109,12 +109,13 @@ struct Shown {
     objects: wgpu::Buffer,
 }
 
-/// Matches `GuideSettings` in `guides.wgsl`.
+/// Matches `GuideSettings` in `notes.wgsl`.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct SettingsRow {
     rows: u32,
-    padding: [u32; 3],
+    has_layers: u32,
+    padding: [u32; 2],
     to_picture: [[f32; 4]; 3],
     to_picture_before: [[f32; 4]; 3],
     zero_before: [f32; 3],
@@ -200,10 +201,11 @@ impl Kept {
         Ok(())
     }
 
-    /// Tells the shaders about it.
-    pub fn write_settings(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+    /// Tells the shaders about it, and whether the picture keeps layers as well.
+    pub fn write_settings(&self, gpu: &Gpu, has_layers: bool, encoder: &mut wgpu::CommandEncoder) {
         let mut row = SettingsRow {
             rows: self.guides.rows(),
+            has_layers: has_layers.into(),
             ..bytemuck::Zeroable::zeroed()
         };
         let numbers = |rows: [DVec4; 3]| rows.map(|row| row.as_vec4().to_array());

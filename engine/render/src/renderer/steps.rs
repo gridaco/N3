@@ -13,6 +13,7 @@ use crate::{Error, openpbr};
 const PATHS: &str = include_str!("../shaders/paths.wgsl");
 const DICE: &str = include_str!("../shaders/dice.wgsl");
 const TRAITS: &str = include_str!("../shaders/traits.wgsl");
+const NOTES: &str = include_str!("../shaders/notes.wgsl");
 const GUIDES: &str = include_str!("../shaders/guides.wgsl");
 
 /// The two programs that do nearly all of the work.
@@ -36,6 +37,7 @@ pub(super) struct Layouts<'a> {
     pub scene: &'a wgpu::BindGroupLayout,
     pub count: &'a wgpu::BindGroupLayout,
     pub guides: &'a wgpu::BindGroupLayout,
+    pub sort: &'a wgpu::BindGroupLayout,
 }
 
 #[derive(Debug)]
@@ -45,6 +47,7 @@ pub(super) struct Steps {
     pub count_kinds: wgpu::ComputePipeline,
     pub begin: wgpu::ComputePipeline,
     pub note: wgpu::ComputePipeline,
+    pub sort: wgpu::ComputePipeline,
     pub finish: wgpu::ComputePipeline,
     searching: Searching,
     /// One for each [`Knowledge`].
@@ -122,6 +125,7 @@ impl Steps {
             scene,
             count,
             guides,
+            sort,
         } = layouts;
         let counting = Program::new(
             gpu,
@@ -134,6 +138,20 @@ impl Steps {
                 WORK_SHADER,
                 PATHS,
                 include_str!("../shaders/count.wgsl"),
+            ],
+        );
+        let sorting = Program::new(
+            gpu,
+            "sort",
+            &[paths, scene, sort],
+            &[
+                RAY_SHADER,
+                FIRST_HIT_SHADER,
+                FILM_SHADER,
+                WORK_SHADER,
+                PATHS,
+                NOTES,
+                include_str!("../shaders/sort.wgsl"),
             ],
         );
         let searching = Searching {
@@ -149,6 +167,7 @@ impl Steps {
             count_kinds: counting.step(gpu, "count_kinds", &[]),
             begin: shading.matte.step(gpu, "begin", &[]),
             note: shading.matte.step(gpu, "note", &[]),
+            sort: sorting.step(gpu, "sort", &[]),
             finish: shading.matte.step(gpu, "finish", &[]),
             searches: Knowledge::ALL.map(|knowledge| match knowledge {
                 Knowledge::Solid => Later::Ready(searching.searches(knowledge)),
@@ -425,6 +444,7 @@ fn shading_program(
         PATHS,
         DICE,
         TRAITS,
+        NOTES,
         GUIDES,
     ];
     let parts: Vec<&str> = before

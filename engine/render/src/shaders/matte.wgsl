@@ -52,8 +52,11 @@ fn matte_density(scattering: Scattering, direction: vec3f) -> f32 {
     return max(dot(direction, scattering.normal), 0.0) / PI;
 }
 
-// A direction for a path to go on, by chance.
+// A direction for a path to go on, by chance. No light comes back from what is black, so the path
+// ends there. Drawings that only glow are like that.
 fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
     let direction = on_matte_hemisphere(u.xy, scattering.normal);
-    return Scattered(direction, scattering.color, matte_density(scattering, direction), RAYS_FROM_MATTE);
+    let is_black = all(scattering.color == vec3f(0.0));
+    let density = select(matte_density(scattering, direction), 0.0, is_black);
+    return Scattered(direction, scattering.color, density, RAYS_FROM_MATTE);
 }

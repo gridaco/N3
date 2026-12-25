@@ -8,6 +8,9 @@ const RAYS_MIRROR = 4u;
 const RAYS_GLASS = 8u;
 const RAYS_SHADOW = 16u;
 
+// The object's own light belongs to the layer of artwork.
+const ARTWORK = 32u;
+
 // Light on matte things comes from all sides. Whatever throws a shadow takes some of it away, and
 // if matte things do not see it, it is black for them.
 const RAYS_FROM_MATTE = RAYS_MATTE | RAYS_SHADOW;

@@ -1,6 +1,34 @@
-// Paints the picture so far over a texture of the caller.
+// Paints the picture so far over a texture of the caller, or one of its layers.
+
+// 0: the whole picture. 1: only the scene. 2: only artwork.
+override LAYER: u32 = 0u;
 
 @group(0) @binding(2) var<storage, read> film: array<Exposed>;
+// What `sort.wgsl` has put here is missing in the other one. Only one empty pixel if the picture
+// keeps no layers.
+@group(0) @binding(3) var<storage, read> artwork: array<Exposed>;
+
+// The light of all samples of a pixel, and how many of them have seen something.
+fn sum_in(pixel: u32) -> vec4f {
+    var scene = vec4f(film[pixel].light, solid_samples_in(film[pixel]));
+    var drawn = vec4f(0.0);
+    if pixel < arrayLength(&artwork) {
+        drawn = vec4f(artwork[pixel].light, solid_samples_in(artwork[pixel]));
+        // Both have counted them.
+        scene.a -= drawn.a;
+    }
+    switch LAYER {
+        case 1u: {
+            return scene;
+        }
+        case 2u: {
+            return drawn;
+        }
+        default: {
+            return scene + drawn;
+        }
+    }
+}
 
 // Blends the four closest pixels, for a texture that is larger than the picture.
 @fragment
@@ -16,11 +44,11 @@ fn paint(corner: Corner) -> @location(0) vec4f {
     for (var i = 0u; i < 4u; i++) {
         let step = vec2f(f32(i & 1u), f32(i >> 1u));
         let weights = mix(1.0 - part, part, step);
-        let pixel = film[pixel_at(first + step)];
-        let samples = samples_in(pixel);
+        let pixel = pixel_at(first + step);
+        let samples = samples_in(film[pixel]);
         // Zero where all samples went wrong.
         if samples > 0.0 {
-            sum += weights.x * weights.y * (vec4f(pixel.light, solid_samples_in(pixel)) / samples);
+            sum += weights.x * weights.y * (sum_in(pixel) / samples);
             weight_of_all += weights.x * weights.y;
         }
     }

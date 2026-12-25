@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
 use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, Place};
-use crate::{LightId, ObjectId, Picture, Seen};
+use crate::{Layer, LightId, ObjectId, Picture, Seen};
 
 /// Paints what a picture shows over textures of the caller.
 #[derive(Debug)]
@@ -23,22 +23,33 @@ impl Painter {
         ];
         let guide = &[cover, FILM_SHADER, include_str!("../shaders/guide.wgsl")];
         Self {
-            paint: Brush::new(gpu, "paint", paint, 1),
+            paint: Brush::new(gpu, "paint", paint, 2),
             mask: Brush::new(gpu, "mask", mask, 2),
             guide: Brush::new(gpu, "guide", guide, 2),
         }
     }
 
-    pub fn paint(&mut self, gpu: &Gpu, picture: &Picture, target: Target) {
+    /// Without a `layer`, the whole picture.
+    pub fn paint(&mut self, gpu: &Gpu, picture: &Picture, layer: Option<Layer>, target: Target) {
+        let number = match layer {
+            None => 0,
+            Some(Layer::Scene) => 1,
+            Some(Layer::Artwork) => 2,
+        };
+        let content = [picture.film(), picture.artwork()];
         self.paint
-            .cover(gpu, picture, &[picture.film()], None, target);
+            .cover(gpu, picture, &content, vec![("LAYER", number)], target);
     }
 
     pub fn guide(&mut self, gpu: &Gpu, picture: &Picture, place: Place, target: Target) {
         let [_, sums, _] = picture.guide_buffers();
         let content = [picture.film(), sums];
-        self.guide
-            .cover(gpu, picture, &content, Some(place), target);
+        let constants = vec![
+            ("ROWS", place.rows),
+            ("ROW", place.row),
+            ("IS_LAST", place.is_last.into()),
+        ];
+        self.guide.cover(gpu, picture, &content, constants, target);
     }
 
     pub fn mask(&mut self, gpu: &Gpu, picture: &Picture, things: &[Seen], target: Target) {
@@ -52,7 +63,7 @@ impl Painter {
         });
         gpu.write_within(target.encoder, &wanted, bytes);
         let content = [picture.first_hits(), &wanted];
-        self.mask.cover(gpu, picture, &content, None, target);
+        self.mask.cover(gpu, picture, &content, vec![], target);
     }
 }
 
@@ -90,6 +101,9 @@ fn wanted(things: &[Seen]) -> Vec<u32> {
     lists
 }
 
+/// The numbers that a shader leaves open, with their names.
+type Constants = Vec<(&'static str, u32)>;
+
 /// One way to cover a texture.
 #[derive(Debug)]
 struct Brush {
@@ -97,8 +111,8 @@ struct Brush {
     label: &'static str,
     shader: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
-    /// One for each format and guide that was asked for so far.
-    pipelines: HashMap<(wgpu::TextureFormat, Option<Place>), wgpu::RenderPipeline>,
+    /// One for each format, and for all constants that were asked for so far.
+    pipelines: HashMap<(wgpu::TextureFormat, Constants), wgpu::RenderPipeline>,
 }
 
 impl Brush {
@@ -121,13 +135,12 @@ impl Brush {
         }
     }
 
-    /// `place` says which guide it is, if it is one.
     fn cover(
         &mut self,
         gpu: &Gpu,
         picture: &Picture,
         content: &[&wgpu::Buffer],
-        place: Option<Place>,
+        constants: Constants,
         target: Target,
     ) {
         let Target {
@@ -153,7 +166,7 @@ impl Brush {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(self.pipeline(gpu, format, place));
+        pass.set_pipeline(self.pipeline(gpu, format, constants));
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -162,7 +175,7 @@ impl Brush {
         &mut self,
         gpu: &Gpu,
         format: wgpu::TextureFormat,
-        place: Option<Place>,
+        constants: Constants,
     ) -> &wgpu::RenderPipeline {
         let Self {
             label,
@@ -170,15 +183,11 @@ impl Brush {
             layout,
             pipelines,
         } = self;
-        pipelines.entry((format, place)).or_insert_with(|| {
-            let constants = place.map(|place| {
-                [
-                    ("ROWS", f64::from(place.rows)),
-                    ("ROW", f64::from(place.row)),
-                    ("IS_LAST", f64::from(u8::from(place.is_last))),
-                ]
-            });
-            let constants = constants.as_ref().map_or(&[][..], |constants| constants);
+        let numbers = constants
+            .iter()
+            .map(|&(name, number)| (name, number.into()));
+        let numbers: Vec<_> = numbers.collect();
+        pipelines.entry((format, constants)).or_insert_with(|| {
             let layout = gpu
                 .device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -200,7 +209,7 @@ impl Brush {
                         module: shader,
                         entry_point: Some(label),
                         compilation_options: wgpu::PipelineCompilationOptions {
-                            constants,
+                            constants: &numbers,
                             ..Default::default()
                         },
                         targets: &[Some(format.into())],
@@ -224,8 +233,8 @@ mod tests {
     use super::super::{Camera, Renderer};
     use crate::gpu::testing::test_gpu;
     use crate::{
-        Guide, Guides, Light, LightForm, Material, Object, Picture, Projection, RaySearch, Scene,
-        Seen, Shape, Sky,
+        Guide, Guides, Layer, Light, LightForm, Material, Object, Picture, Projection, RaySearch,
+        Role, Scene, Seen, Shape, Sky,
     };
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -374,6 +383,69 @@ mod tests {
                 assert!(off < 1e-4, "{scale}, pixel {i}: {painted:?}, not {right}");
             }
         }
+    }
+
+    /// Each layer is what can be read back, and both together are the whole picture. Pictures
+    /// that keep none are painted as ever.
+    #[test]
+    fn layers_can_be_painted() {
+        let (mut renderer, mut scene) = open();
+        // A drawing covers the right half of the picture, and half of what is there.
+        let points = [
+            vec3(0.0, -1.0, -1.0),
+            vec3(1.0, -1.0, -1.0),
+            vec3(1.0, 1.0, -1.0),
+            vec3(0.0, 1.0, -1.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let mut material = Material::unlit(vec3(0.7, 0.1, 30.0));
+        material.settings.geometry_opacity = 0.5;
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(material).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        let drawing = scene.add_object(object).unwrap();
+        let role = Role {
+            layer: Layer::Artwork,
+            ..Default::default()
+        };
+        scene.set_role(drawing, role).unwrap();
+        scene.set_sky(Sky::even(SKY)).unwrap();
+        let mut picture = picture(&mut renderer, &mut scene, 1);
+        picture.keep_layers(true).unwrap();
+        renderer.finish(&mut scene, &mut picture, 16).unwrap();
+        let size = picture.size();
+        let whole = covered(size, |encoder, target| {
+            renderer.paint(&picture, encoder, target, FORMAT)
+        });
+        let [ours, drawn] = [Layer::Scene, Layer::Artwork].map(|layer| {
+            let painted = covered(size, |encoder, target| {
+                renderer.paint_layer(&picture, layer, encoder, target, FORMAT)
+            });
+            let painted: Vec<Vec4> = painted.into_iter().map(Vec4::from).collect();
+            assert_eq!(painted, picture.read_layer(layer).unwrap());
+            painted
+        });
+        assert!(drawn[7].w > 0.0 && ours[7].w > 0.0 && drawn[0] == Vec4::ZERO);
+        for ((whole, ours), drawn) in whole.into_iter().zip(ours).zip(drawn) {
+            assert_eq!(Vec4::from(whole), ours + drawn);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "does not keep layers")]
+    fn a_picture_without_layers_has_none_to_paint() {
+        let (mut renderer, mut scene) = open();
+        let picture = picture(&mut renderer, &mut scene, 1);
+        covered(picture.size(), |encoder, target| {
+            renderer.paint_layer(&picture, Layer::Scene, encoder, target, FORMAT)
+        });
     }
 
     /// The picture is cut into two slices, and the first one is not enough.

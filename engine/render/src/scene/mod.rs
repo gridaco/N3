@@ -41,7 +41,7 @@ pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
 use role::Roles;
-pub use role::{Rays, Role};
+pub use role::{Layer, Rays, Role};
 pub use shape::{NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;

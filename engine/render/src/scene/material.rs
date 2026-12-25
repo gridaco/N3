@@ -30,6 +30,25 @@ impl Material {
         }
     }
 
+    /// Shows its own color and nothing else, however bright or dark it is around it: what falls on
+    /// it goes nowhere, and it gives off so many nits of red, green and blue. For drawings, titles
+    /// and screens. A [`Network`] can take [the color](Setting::EmissionColor) from a texture.
+    ///
+    /// It lights what is around it, like everything that glows. [`Role`](crate::Role) shows how to
+    /// keep it from that.
+    pub fn unlit(color: Vec3) -> Self {
+        Self {
+            settings: OpenPbr {
+                base_weight: 0.0,
+                specular_weight: 0.0,
+                emission_luminance: 1.0,
+                emission_color: color,
+                ..Default::default()
+            },
+            network: Network::default(),
+        }
+    }
+
     /// Matte, in the color that the shape has under this name, or white.
     #[cfg(test)]
     pub(crate) fn of_shape(name: &str) -> Self {

@@ -7,24 +7,16 @@ use super::floor::{floor, floor_shot};
 use super::lights::{Way, renderer_that_finds, unseen};
 use super::materials::add;
 use super::*;
-use crate::{Beyond, LightForm, ObjectId, OpenPbr, Setting, Space, Step, Texture};
+use crate::{Beyond, LightForm, ObjectId, Setting, Space, Step, Texture};
 
 /// So many surfaces a ray can go through: `MOST_HOLES` in `holes.wgsl`.
 const MOST_HOLES: usize = 64;
 
 /// Glows, and gives no other light back.
 pub(super) fn glowing(color: Vec3, opacity: f32) -> Material {
-    Material {
-        settings: OpenPbr {
-            base_weight: 0.0,
-            specular_weight: 0.0,
-            emission_luminance: 1.0,
-            emission_color: color,
-            geometry_opacity: opacity,
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+    let mut material = Material::unlit(color);
+    material.settings.geometry_opacity = opacity;
+    material
 }
 
 /// Two by two meters, upright.

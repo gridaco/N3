@@ -8,7 +8,7 @@ pub(super) struct Waiting {
     pub paths: wgpu::Buffer,
     pub hits: wgpu::Buffer,
     pub shadow_rays: wgpu::Buffer,
-    /// What the paths find out for the guides of the picture.
+    /// What the paths find out for the guides and layers of the picture.
     pub notes: wgpu::Buffer,
     /// Which paths take part in this round and in the next.
     pub round: wgpu::Buffer,
@@ -31,7 +31,7 @@ const KINDS: u64 = Kind::ALL.len() as u64;
 const THREE: u64 = 12;
 
 impl Waiting {
-    /// `rows` is how many rows of guides each path can have.
+    /// `rows` is how many rows of notes each path can have.
     pub fn new(gpu: &Gpu, count_layout: &wgpu::BindGroupLayout, (paths, rows): (u32, u32)) -> Self {
         let buffer = |label, size, usage| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -61,7 +61,7 @@ impl Waiting {
         }
     }
 
-    /// For how many paths there is room, and for how many rows of guides.
+    /// For how many paths there is room, and for how many rows of notes.
     pub fn room(&self) -> (u32, u32) {
         let paths = self.paths.size() / PATH;
         (paths as u32, (self.notes.size() / ROW_BYTES / paths) as u32)
@@ -108,7 +108,7 @@ pub(super) fn count_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
         })
 }
 
-/// Matches bind group 2 in `guides.wgsl`.
+/// Matches bind group 2 in `notes.wgsl` and `guides.wgsl`.
 pub(super) fn guide_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     let mut entries = vec![uniform_entry(0)];
     entries.extend(storage_entries(1..3, false));
@@ -116,6 +116,17 @@ pub(super) fn guide_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("guides"),
+            entries: &entries,
+        })
+}
+
+/// Matches bind group 2 in `notes.wgsl` and `sort.wgsl`.
+pub(super) fn sort_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    let mut entries = vec![uniform_entry(0)];
+    entries.extend(storage_entries(1..3, false));
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sort"),
             entries: &entries,
         })
 }

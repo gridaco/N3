@@ -601,6 +601,7 @@ pub(super) fn change(renderer: &mut Renderer, sources: Sources) {
         scene: &renderer.scenes.layout,
         count: &renderer.count_layout,
         guides: &renderer.guide_layout,
+        sort: &renderer.sort_layout,
     };
     renderer.steps = Steps::new(&renderer.gpu, &renderer.search, &layouts, sources);
 }

@@ -1,20 +1,25 @@
 use std::collections::BTreeMap;
 
-/// Who sees an object, and what it is in front of. An ordinary object has the default: everybody
-/// sees it, and it is in front of what is farther away.
+/// Who sees an object, what it is in front of, and in which layer it is shown. An ordinary object
+/// has the default: everybody sees it, it is in front of what is farther away, and it belongs to
+/// the scene. As long as all objects have it, roles take no time at all. A scene in which some rays
+/// do not meet everything takes a few percent longer to draw, and one with different orders about a
+/// sixth.
 ///
 /// ```
-/// use n3_render::{Rays, Role};
+/// use n3_render::{Layer, Rays, Role};
 ///
 /// // Hides behind the camera's back: it throws shadows and shows in mirrors.
 /// let unseen = Role {
 ///     seen_by: Rays::all() - Rays::CAMERA,
 ///     ..Default::default()
 /// };
-/// // Lies on top of a wall, without a gap between them.
-/// let poster = Role {
+/// // A drawing on a wall, without a gap between them. With `Material::unlit` it looks as it was
+/// // drawn, and it does not light the room.
+/// let drawing = Role {
+///     seen_by: Rays::all() - Rays::MATTE,
 ///     order: 1,
-///     ..Default::default()
+///     layer: Layer::Artwork,
 /// };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,6 +42,22 @@ pub struct Role {
     /// Light that has gone through glass does not meet what else is in the same place. So what
     /// lies under glass, without a gap, needs a greater order than the glass.
     pub order: i32,
+    /// Only matters for pictures that [keep layers](crate::Picture::keep_layers).
+    pub layer: Layer,
+}
+
+/// A part of a picture. Both parts together are the whole picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Layer {
+    /// Everything that the other one does not have.
+    #[default]
+    Scene,
+    /// The light that artwork gives off by itself, where the camera sees it: right away or
+    /// through holes, but not through glass or in a mirror.
+    ///
+    /// Drawings have their final colors already. In a layer of their own they stay out of what a
+    /// host does to the light of a scene to make it fit on a screen.
+    Artwork,
 }
 
 impl Default for Role {
@@ -44,6 +65,7 @@ impl Default for Role {
         Self {
             seen_by: Rays::all(),
             order: 0,
+            layer: Layer::Scene,
         }
     }
 }
@@ -80,11 +102,12 @@ impl Role {
             .contains(Rays::MATTE | Rays::MIRROR | Rays::GLASS)
     }
 
-    /// Who sees the object, as `roles.wgsl` reads it, together with some number about it. A scene
-    /// has room for fewer than 2²⁶ objects, so there is always room for a number that counts them.
+    /// All but the order, as `roles.wgsl` reads it, together with some number about the object. A
+    /// scene has room for fewer than 2²⁶ objects, so there is always room for one that counts them.
     pub(super) fn word_with(&self, number: u32) -> u32 {
         let seen_by: u32 = (self.seen_by & Rays::all()).bits().into();
-        seen_by | number << 6
+        let is_artwork = u32::from(self.layer == Layer::Artwork);
+        seen_by | is_artwork << 5 | number << 6
     }
 }
 
@@ -167,8 +190,9 @@ mod tests {
             let role = Role {
                 seen_by: Rays::CAMERA | Rays::SHADOW,
                 order,
+                layer: Layer::Artwork,
             };
-            assert_eq!(ranks.word(&role), 1 | 16 | rank << 6, "{order}");
+            assert_eq!(ranks.word(&role), 1 | 16 | 32 | rank << 6, "{order}");
         }
     }
 
@@ -204,12 +228,12 @@ mod tests {
         assert!(!roles.hide_something());
     }
 
-    /// Bits that mean nothing must not change the rank.
+    /// Bits that mean nothing must not change the layer and the rank.
     #[test]
     fn unknown_rays_do_not_count() {
         let role = Role {
             seen_by: Rays::from_bits_retain(0xff),
-            order: 5,
+            ..Default::default()
         };
         assert_eq!(with_orders([0]).ranks().word(&role), 31);
     }

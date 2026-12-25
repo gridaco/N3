@@ -186,7 +186,11 @@ fn follow(
         let other = glow_density(ray, hit, left);
         trusted = trust((*path).density, other);
     }
-    (*path).found += trusted * (*path).carries * scattering.glow;
+    var glow = trusted * (*path).carries * scattering.glow;
+    if from_camera {
+        glow = without_artwork(index, surface.object, glow);
+    }
+    (*path).found += glow;
     if has_guides {
         note_light(*path, index, scattering.glow);
         note_surface(path, index, surface, traits_of(scattering, viewer), hit.distance);
@@ -425,10 +429,6 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
     paths[to_light.path].found += to_light.light * left * stop.scattering.glow;
 }
 
-// The bits of 2 to the power of 111. As many samples as a picture may have, all just below
-// it, are together still a number.
-const TOO_LARGE = 0x77000000u;
-
 @compute @workgroup_size(64)
 fn finish(@builtin(global_invocation_id) id: vec3u) {
     let given_up = is_given_up();
@@ -455,10 +455,4 @@ fn finish(@builtin(global_invocation_id) id: vec3u) {
     film[path.pixel].light += select(path.found, vec3f(0.0), saw_nothing);
     film[path.pixel].counts += select(ONE_SOLID_SAMPLE, ONE_SAMPLE, saw_nothing);
     add_notes(id.x, path.pixel);
-}
-
-// The bits of larger numbers are larger, and those of anything that is not a number even more
-// so. That would stay in the picture forever.
-fn is_usable(numbers: vec4f) -> bool {
-    return all((bitcast<vec4u>(numbers) & vec4u(0x7fffffffu)) < vec4u(TOO_LARGE));
 }

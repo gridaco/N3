@@ -75,6 +75,12 @@ impl LivePicture {
         Ok(())
     }
 
+    /// See [`Picture::keep_layers`].
+    pub fn keep_layers(&mut self, keep: bool) -> Result<(), Error> {
+        self.full.keep_layers(keep)?;
+        self.quick.keep_layers(keep)
+    }
+
     /// Whether this is a good moment to change the scene. At other times a change throws
     /// away what is half drawn, and when that happens at every call, nothing is ever
     /// shown.

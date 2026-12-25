@@ -12,6 +12,8 @@
 //                              meet, what happens there, and is anything between it
 //                              and the lamp it picked?
 //   glow                       if it picked something that glows instead: how bright is that?
+//   sort                       only for some pictures: in which layer is what the paths
+//                              found, and which thing did they see first?
 //   finish                     what the paths found goes into the picture
 //
 // Paths end at different times. So `count` runs in between and makes the next passes

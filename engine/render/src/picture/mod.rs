@@ -16,7 +16,7 @@ use glam::{Affine3A, DVec3, UVec2, Vec2, Vec3, Vec4, Vec4Swizzles};
 use crate::gpu::Gpu;
 use crate::scene::{Bound, Key};
 use crate::trace::rows;
-use crate::{Camera, Error, LightId, ObjectId, Projection};
+use crate::{Camera, Error, Layer, LightId, ObjectId, Projection};
 
 use guides::Kept;
 pub use guides::{Guide, Guides};
@@ -46,6 +46,10 @@ pub struct Picture {
     view: wgpu::Buffer,
     slice: wgpu::Buffer,
     film: wgpu::Buffer,
+    /// The light that artwork gives off, if the picture keeps layers. It is not in `film` then.
+    /// Otherwise there is only one empty pixel.
+    artwork: wgpu::Buffer,
+    keeps_layers: bool,
     first_hits: wgpu::Buffer,
     size_on_card: wgpu::Buffer,
     guides: Kept,
@@ -131,9 +135,16 @@ pub(crate) struct Exposed {
 }
 
 impl Exposed {
+    const BYTES: u64 = size_of::<Self>() as u64;
+
     /// Not zero, even when all samples went wrong.
     fn divisor(&self) -> f32 {
         self.samples.max(1).into()
+    }
+
+    /// Light and alpha: the mean of all samples.
+    fn mean(&self) -> Vec4 {
+        Vec3::from(self.light).extend(self.solid.into()) / self.divisor()
     }
 }
 
@@ -200,15 +211,26 @@ impl Slice {
     }
 }
 
+/// A buffer that the steps write, and that can be read back.
+fn storage(gpu: &Gpu, label: &str, size: u64) -> wgpu::Buffer {
+    gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 impl Picture {
     pub(crate) fn new(gpu: &Gpu, size: UVec2, camera: Camera) -> Result<Self, Error> {
-        const FILM_BYTES: u64 = size_of::<Exposed>() as u64;
         let what = "the picture";
         if size.min_element() == 0 {
             return Err(Error::NoPixels);
         }
         let pixels = u64::from(size.x) * u64::from(size.y);
-        if pixels > gpu.largest_buffer() / FILM_BYTES.max(FirstHit::BYTES) {
+        if pixels > gpu.largest_buffer() / Exposed::BYTES.max(FirstHit::BYTES) {
             return Err(Error::OutOfMemory { what });
         }
         let guides = Kept::new(gpu, Guides::None, pixels)?;
@@ -218,16 +240,6 @@ impl Picture {
                     label: Some(label),
                     size,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            };
-            let storage = |label, size| {
-                gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(label),
-                    size,
-                    usage: wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_SRC
-                        | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 })
             };
@@ -245,8 +257,10 @@ impl Picture {
                 edition: new_edition(),
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
-                film: storage("film", FILM_BYTES * pixels),
-                first_hits: storage("first hits", FirstHit::BYTES * pixels),
+                film: storage(gpu, "film", Exposed::BYTES * pixels),
+                artwork: storage(gpu, "no artwork", Exposed::BYTES),
+                keeps_layers: false,
+                first_hits: storage(gpu, "first hits", FirstHit::BYTES * pixels),
                 size_on_card,
                 guides,
                 scene: None,
@@ -304,8 +318,7 @@ impl Picture {
     /// [`Renderer::paint_guide`]: crate::Renderer::paint_guide
     pub fn set_guides(&mut self, guides: Guides) -> Result<(), Error> {
         if guides != self.guides.guides {
-            let pixels = u64::from(self.size.x) * u64::from(self.size.y);
-            self.guides = Kept::new(&self.gpu, guides, pixels)?;
+            self.guides = Kept::new(&self.gpu, guides, self.pixels())?;
             self.start_over();
         }
         Ok(())
@@ -313,6 +326,38 @@ impl Picture {
 
     pub fn guides(&self) -> Guides {
         self.guides.guides
+    }
+
+    /// Whether to keep what [artwork](Layer::Artwork) gives off apart from all other light, for
+    /// [`Renderer::paint_layer`]. That takes another 16 bytes for each pixel, and a little time.
+    /// When there is no room for it, the picture stays as it was.
+    ///
+    /// [`Renderer::paint_layer`]: crate::Renderer::paint_layer
+    pub fn keep_layers(&mut self, keep: bool) -> Result<(), Error> {
+        if keep != self.keeps_layers {
+            let pixels = if keep { self.pixels() } else { 1 };
+            self.artwork = self.gpu.checked("the layers of the picture", || {
+                storage(&self.gpu, "artwork", Exposed::BYTES * pixels)
+            })?;
+            self.keeps_layers = keep;
+            self.start_over();
+        }
+        Ok(())
+    }
+
+    pub fn keeps_layers(&self) -> bool {
+        self.keeps_layers
+    }
+
+    /// # Panics
+    ///
+    /// If the picture does not keep layers.
+    pub(crate) fn expect_layers(&self) {
+        assert!(self.keeps_layers, "the picture does not keep layers");
+    }
+
+    fn pixels(&self) -> u64 {
+        u64::from(self.size.x) * u64::from(self.size.y)
     }
 
     /// Lets all lines of sight go through the same place in their pixels: so many pixels to the
@@ -532,12 +577,18 @@ impl Picture {
         gpu.write_within(encoder, &self.slice, bytemuck::bytes_of(&row));
         if slice.starts_over {
             encoder.clear_buffer(&self.film, 0, None);
+            encoder.clear_buffer(&self.artwork, 0, None);
             self.receipts.start_over(encoder);
             let view = (&self.camera, self.size);
             self.guides.begin(gpu, view, scene, encoder)?;
         }
-        self.guides.write_settings(gpu, encoder);
+        self.guides.write_settings(gpu, self.keeps_layers, encoder);
         Ok(())
+    }
+
+    /// How many rows the paths need for `notes.wgsl`.
+    pub(crate) fn rows_of_notes(&self) -> u32 {
+        self.guides().rows() + u32::from(self.keeps_layers)
     }
 
     /// See [`Kept::buffers`].
@@ -547,6 +598,12 @@ impl Picture {
 
     pub(crate) fn film(&self) -> &wgpu::Buffer {
         &self.film
+    }
+
+    /// What is missing in [`Self::film`] because the picture keeps layers. One empty pixel if it
+    /// does not.
+    pub(crate) fn artwork(&self) -> &wgpu::Buffer {
+        &self.artwork
     }
 
     pub(crate) fn first_hits(&self) -> &wgpu::Buffer {
@@ -601,8 +658,35 @@ impl Picture {
 
     /// The picture so far, as linear light. Rows start at the top. Waits for the card.
     pub fn read_color(&self) -> Result<Vec<Vec3>, Error> {
-        let color = |pixel: &Exposed| Vec3::from(pixel.light) / pixel.divisor();
-        Ok(self.read_film()?.iter().map(color).collect())
+        let color = |pixel: &Exposed| pixel.mean().xyz();
+        let mut colors: Vec<Vec3> = self.read_film(&self.film)?.iter().map(color).collect();
+        if self.keeps_layers {
+            for (color, artwork) in colors.iter_mut().zip(self.read_film(&self.artwork)?) {
+                *color += artwork.mean().xyz();
+            }
+        }
+        Ok(colors)
+    }
+
+    /// Light and alpha of one layer, like [`Self::read_color`] and [`Self::read_alpha`]. What
+    /// both layers have, added up, is the whole picture. Waits for the card.
+    ///
+    /// # Panics
+    ///
+    /// If the picture does not [keep layers](Self::keep_layers).
+    pub fn read_layer(&self, layer: Layer) -> Result<Vec<Vec4>, Error> {
+        self.expect_layers();
+        let artwork = self.read_film(&self.artwork)?;
+        Ok(match layer {
+            Layer::Artwork => artwork.iter().map(Exposed::mean).collect(),
+            Layer::Scene => (self.read_film(&self.film)?.iter().zip(&artwork))
+                .map(|(all, artwork)| {
+                    // The film has counted the samples of both.
+                    let solid = all.solid - artwork.solid;
+                    Exposed { solid, ..*all }.mean()
+                })
+                .collect(),
+        })
     }
 
     /// How much of every pixel is covered: one where the camera sees objects, lights or a
@@ -612,12 +696,12 @@ impl Picture {
     /// The colors are those of what is there, times how much of it is there. So this lays the
     /// picture over something else: `color + (1.0 - alpha) * what_is_behind`.
     pub fn read_alpha(&self) -> Result<Vec<f32>, Error> {
-        let alpha = |pixel: &Exposed| f32::from(pixel.solid) / pixel.divisor();
-        Ok(self.read_film()?.iter().map(alpha).collect())
+        let alpha = |pixel: &Exposed| pixel.mean().w;
+        Ok(self.read_film(&self.film)?.iter().map(alpha).collect())
     }
 
-    fn read_film(&self) -> Result<Vec<Exposed>, Error> {
-        self.read(&self.film, 0..self.film.size())
+    fn read_film(&self, film: &wgpu::Buffer) -> Result<Vec<Exposed>, Error> {
+        self.read(film, 0..film.size())
     }
 
     /// One of the guides, for every pixel. Where that is a single number, x, y and z have it.
@@ -628,7 +712,7 @@ impl Picture {
     /// If the picture does not [keep](Self::set_guides) this one.
     pub fn read_guide(&self, guide: Guide) -> Result<Vec<Vec3>, Error> {
         let place = self.place_of(guide);
-        let film = self.read_film()?;
+        let film = self.read_film(&self.film)?;
         let [_, sums, _] = self.guide_buffers();
         let rows: Vec<Vec4> = self.read(sums, 0..sums.size())?;
         let rows = rows.chunks(place.rows as usize).zip(&film);

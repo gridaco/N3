@@ -6,7 +6,7 @@ use crate::gpu::Gpu;
 use crate::picture::{FULL_LOAD, Slice};
 use crate::scene::{Bound, Common, Demands};
 use crate::trace::Search;
-use crate::{Camera, Error, Guide, LivePicture, Picture, RaySearch, Scene, Seen, filter};
+use crate::{Camera, Error, Guide, Layer, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
 mod later;
 mod painter;
@@ -16,7 +16,7 @@ mod waiting;
 
 use painter::{Painter, Target};
 use steps::{Layouts, SOURCES, Steps};
-use waiting::{Visits, Waiting, count_layout, guide_layout, path_layout};
+use waiting::{Visits, Waiting, count_layout, guide_layout, path_layout, sort_layout};
 
 /// Draws scenes with the graphics device its caller opened. One for each device is enough
 /// for any number of scenes and pictures.
@@ -30,6 +30,7 @@ pub struct Renderer {
     path_layout: wgpu::BindGroupLayout,
     count_layout: wgpu::BindGroupLayout,
     guide_layout: wgpu::BindGroupLayout,
+    sort_layout: wgpu::BindGroupLayout,
     steps: Steps,
     filter: wgpu::Buffer,
     waiting: Waiting,
@@ -49,11 +50,13 @@ impl Renderer {
             let path_layout = path_layout(&gpu);
             let count_layout = count_layout(&gpu);
             let guide_layout = guide_layout(&gpu);
+            let sort_layout = sort_layout(&gpu);
             let layouts = Layouts {
                 paths: &path_layout,
                 scene: &scenes.layout,
                 count: &count_layout,
                 guides: &guide_layout,
+                sort: &sort_layout,
             };
             let table = filter::table();
             let filter = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -73,6 +76,7 @@ impl Renderer {
                 path_layout,
                 count_layout,
                 guide_layout,
+                sort_layout,
                 filter,
             })
         })?
@@ -148,7 +152,39 @@ impl Renderer {
             view: target,
             format,
         };
-        self.painter.paint(&self.gpu, picture, target);
+        self.painter.paint(&self.gpu, picture, None, target);
+    }
+
+    /// Like [`Self::paint`], but paints only one of the picture's layers. What both paint, added
+    /// up, is what `paint` paints, colors and alpha.
+    ///
+    /// So a host can change the light of the scene, for example to make it fit on a screen, and lay
+    /// its artwork over it as it was drawn. This is right wherever the artwork is, however much of
+    /// it is there, and whatever is behind it:
+    ///
+    /// ```text
+    /// scene.a * film_look(scene.rgb / scene.a) + artwork.rgb
+    ///     + (1.0 - scene.a - artwork.a) * background
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If the picture does not [keep layers](Picture::keep_layers).
+    pub fn paint_layer(
+        &mut self,
+        picture: &Picture,
+        layer: Layer,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        picture.expect_layers();
+        let target = Target {
+            encoder,
+            view: target,
+            format,
+        };
+        self.painter.paint(&self.gpu, picture, Some(layer), target);
     }
 
     /// Like [`Self::paint`], but paints ones where one of `things` is the first that the
@@ -241,7 +277,7 @@ impl Renderer {
         picture.collect()?;
         picture.camera().check()?;
         let (paths, rows) = self.waiting.room();
-        let asked = (picture.most_paths(), picture.guides().rows());
+        let asked = (picture.most_paths(), picture.rows_of_notes());
         if paths < asked.0 || rows < asked.1 {
             let room = (paths.max(asked.0), rows.max(asked.1));
             self.waiting = self.gpu.checked("the waiting paths", || {
@@ -261,7 +297,9 @@ impl Renderer {
             picture.begin(&slice, &bound, &mut encoder)?;
             scene.record_changes(&mut encoder);
             let groups = [&picture_bound, &self.bind_guides(picture)];
-            let passes = self.record(&mut encoder, &slice, &bound, usable, groups);
+            let sorts = self.bind_layers(picture);
+            let sorts = sorts.as_ref();
+            let passes = self.record(&mut encoder, &slice, &bound, usable, groups, sorts);
             picture.submit(slice, encoder, passes)?;
         }
         Ok(())
@@ -299,8 +337,20 @@ impl Renderer {
         self.gpu.bind_group("guides", &self.guide_layout, &buffers)
     }
 
+    /// In the order of the bind groups in `notes.wgsl` and `sort.wgsl`. `None`: the picture has
+    /// nothing to sort.
+    fn bind_layers(&self, picture: &Picture) -> Option<wgpu::BindGroup> {
+        if !picture.keeps_layers() {
+            return None;
+        }
+        let [settings, ..] = picture.guide_buffers();
+        let buffers = [settings, &self.waiting.notes, picture.artwork()];
+        Some(self.gpu.bind_group("sort", &self.sort_layout, &buffers))
+    }
+
     /// Follows the slice's paths from the camera to their ends. Returns how many programs
-    /// that starts. The bind groups are those of the picture and of its guides.
+    /// that starts. The bind groups are those of the picture and of its guides, and `sorts` that
+    /// of its layers, if it has any.
     ///
     /// For wgpu it is a single pass: its dispatches run one after the other, and each sees
     /// what the ones before it wrote.
@@ -311,6 +361,7 @@ impl Renderer {
         scene: &Bound,
         usable: Demands,
         [picture, guides]: [&wgpu::BindGroup; 2],
+        sorts: Option<&wgpu::BindGroup>,
     ) -> u32 {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("slice"),
@@ -369,6 +420,9 @@ impl Renderer {
                     run(&searches.shadow, search, Visits::ShadowRays);
                 }
             }
+        }
+        if let Some(sorts) = sorts {
+            run(&steps.sort, sorts, Visits::Slice);
         }
         run(&steps.finish, guides, Visits::Slice);
         started

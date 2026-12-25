@@ -9,6 +9,7 @@ use crate::gpu::testing::{open_gpu, searches, test_gpu};
 use crate::{FirstHit, Material, NamedValues, Object, Projection, Seen, Shape, Sky, Values};
 
 mod alpha;
+mod artwork;
 mod camera;
 mod changes;
 mod far;

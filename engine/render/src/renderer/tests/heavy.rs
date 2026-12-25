@@ -68,6 +68,7 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     let mut picture = renderer
         .new_picture(AT_THE_SKY.size, AT_THE_SKY.camera())
         .unwrap();
+    picture.keep_layers(true).unwrap();
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
 
     picture.set_camera(AT_THE_SQUARE.camera());
@@ -101,9 +102,11 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     assert_eq!(picture.broken_samples(), 0);
     let colors = picture.read_color().unwrap();
     assert!(largest_error(&colors, Vec3::splat(0.5)) < 1e-5);
-    let film: Vec<Exposed> = renderer.gpu.read(picture.film()).unwrap();
-    // Nothing is missing, and nothing is there twice.
-    assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
+    for film in [picture.film(), picture.artwork()] {
+        let film: Vec<Exposed> = renderer.gpu.read(film).unwrap();
+        // Nothing is missing, and nothing is there twice.
+        assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
+    }
 }
 
 /// A pass ends with its slowest thread. So that one counts, whichever it is.

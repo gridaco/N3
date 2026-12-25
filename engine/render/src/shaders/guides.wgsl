@@ -13,21 +13,6 @@
 // is one. The rule for that is the one of Cycles. A moving picture has everything, about the
 // first surface that the pixel shows.
 
-struct GuideSettings {
-    // For each pixel: none, two or four.
-    rows: u32,
-    // From the world to the picture. x and y are in pixels, and have to be divided by z. When
-    // there is no picture before, both are zero: then everything is nowhere, and nothing moves.
-    to_picture: array<vec4f, 3>,
-    // The same for the picture before, whose coordinates had another zero.
-    to_picture_before: array<vec4f, 3>,
-    // Where the zero of now was in the coordinates before.
-    zero_before: vec3f,
-}
-
-@group(2) @binding(0) var<uniform> guide_settings: GuideSettings;
-// The rows of every path in the slice.
-@group(2) @binding(1) var<storage, read_write> notes: array<vec4f>;
 // The sums of all samples, for every pixel.
 @group(2) @binding(2) var<storage, read_write> guides: array<vec4f>;
 // The scene's objects as they were in the picture before.
@@ -53,6 +38,18 @@ fn start_notes(path: ptr<function, Path>, index: u32) {
     for (var row = 0u; row < rows; row++) {
         notes[index * rows + row] = vec4f(0.0);
     }
+    if guide_settings.has_layers == 1u {
+        notes[place_of_artwork(index)] = NO_ARTWORK;
+    }
+}
+
+// The camera sees an object that gives off light. Returns what of that belongs to the scene.
+fn without_artwork(index: u32, object: u32, glow: vec3f) -> vec3f {
+    if guide_settings.has_layers == 0u || (objects[object].role_and_glow & ARTWORK) == 0u {
+        return glow;
+    }
+    notes[place_of_artwork(index)] = vec4f(glow, 0.0);
+    return vec3f(0.0);
 }
 
 // Something that shines, with its color. Whether more is behind it is up to the caller.
