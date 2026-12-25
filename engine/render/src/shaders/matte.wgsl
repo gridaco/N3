@@ -17,6 +17,11 @@ fn scattering_at(surface: Surface, look: Look, matte_normal: vec3f, view: vec3f,
     return Scattering(glow, matte_normal, color);
 }
 
+// Whether light from behind can come through.
+fn is_open(look: Look) -> bool {
+    return false;
+}
+
 // What is left of light that has come this far through the inside of something.
 fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f32) -> vec3f {
     return vec3f(1.0);

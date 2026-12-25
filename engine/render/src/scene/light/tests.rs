@@ -13,6 +13,7 @@ use crate::scene::{
 use crate::trace::{RAY_SHADER, Search};
 use crate::{RaySearch, Texture};
 
+mod choices;
 mod domes;
 
 fn empty_scene() -> Scene {

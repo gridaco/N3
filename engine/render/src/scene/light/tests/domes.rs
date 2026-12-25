@@ -21,7 +21,8 @@ struct Question {
 struct Answer {
     /// What there is to see in the direction of the question.
     color: Vec3,
-    padding: u32,
+    /// Of the whole sky.
+    mean: f32,
     /// A direction chosen by the numbers of the question, and what there is to see.
     direction: Vec3,
     density: f32,
@@ -31,13 +32,14 @@ struct Answer {
 
 const QUESTION: &str = "
 struct Question { direction: vec3f, padding: u32, u: vec2f, padding_too: vec2f }
-struct Answer { color: vec3f, padding: u32, direction: vec3f, density: f32, chosen: vec3f, density_again: f32 }
+struct Answer { color: vec3f, mean: f32, direction: vec3f, density: f32, chosen: vec3f, density_again: f32 }
 
 fn answer(q: Question) -> Answer {
-    let light = lights[0];
+    let light = surroundings.lights[0];
     let towards = point_on_light(light, vec3f(1.0, 2.0, 3.0), q.u);
     var answer: Answer;
     answer.color = radiance_against(light, q.direction);
+    answer.mean = mean_of_dome(light);
     answer.direction = towards.direction;
     answer.density = towards.density;
     if towards.density > 0.0 {
@@ -183,6 +185,9 @@ fn bright_parts_of_a_sky_are_chosen_more_often() {
         let right = dome.sum(|_| 1.0);
         let off = (sum / right - 1.0).abs().max_element();
         assert!(off < 2e-3, "{name}: {sum} instead of {right}");
+        // Only for a rough idea of how much it gives compared to other lights.
+        let mean = f64::from(answers[0].mean) * 12.0 * PI / right.element_sum();
+        assert!((0.9..1.15).contains(&mean), "{name}: {mean} of its mean");
         // Black parts are never chosen, except where they are blended with others.
         let right = if name == "half of it black" {
             0.51

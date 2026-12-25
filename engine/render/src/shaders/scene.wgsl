@@ -74,7 +74,9 @@ struct Light {
     // Of a dome, in the list of textures: its picture, and which directions to choose.
     picture: u32,
     chances: u32,
-    padding: vec2u,
+    // Its node in the tree of all lights.
+    leaf: u32,
+    padding: u32,
 }
 
 // Forms.
@@ -86,17 +88,40 @@ const TUBE = 3u;
 const SUN = 4u;
 const DOME = 5u;
 
+// All lights below one place in their tree. The next node is the first branch from here, and
+// `after` is the next node that is not on this branch. Leaves have nothing in between.
+struct LightNode {
+    // The box around them. What is infinitely far away has none.
+    low: vec3f,
+    // How much light they have together. Only the shares count.
+    light: f32,
+    high: vec3f,
+    // The middle of the directions that they face, as in `direction_from`. What is infinitely
+    // far away is around this direction.
+    axis: u32,
+    // How far they turn away from the axis, and how far light reaches away from it at most:
+    // two cosines, for `unpack2x16snorm`.
+    turn_and_reach: u32,
+    // Leaf: which light it is.
+    light_row: u32,
+    after: u32,
+    padding: u32,
+}
+
 struct Surroundings {
     // Light from everywhere that nothing else covers.
     sky: vec3f,
-    light_count: u32,
+    // How many nodes the tree of all lights has.
+    light_nodes: u32,
     // What the camera sees there.
     backdrop: vec3f,
     // The shading program for paths that met nothing.
     kind_of_nothing: u32,
     // Where the world's zero is, seen from the zero of the coordinates here.
     zero: vec3f,
-    padding: u32,
+    // The first node of what is infinitely far away.
+    first_far: u32,
+    lights: array<Light>,
 }
 
 @group(1) @binding(0) var<storage, read> points: array<vec4f>;
@@ -107,9 +132,8 @@ struct Surroundings {
 @group(1) @binding(4) var<storage, read> objects: array<PlacedObject>;
 @group(1) @binding(5) var<storage, read> materials: array<Material>;
 @group(1) @binding(6) var<storage, read> steps: array<vec4u>;
-@group(1) @binding(7) var<storage, read> lights: array<Light>;
-// Not a uniform, because these cannot be in one group with a list of textures.
-@group(1) @binding(8) var<storage, read> surroundings: Surroundings;
+@group(1) @binding(7) var<storage, read> surroundings: Surroundings;
+@group(1) @binding(8) var<storage, read> light_tree: array<LightNode>;
 
 fn to_world_point(object: PlacedObject, p: vec3f) -> vec3f {
     return vec3f(dot(object.to_world[0], vec4f(p, 1.0)), dot(object.to_world[1], vec4f(p, 1.0)), dot(object.to_world[2], vec4f(p, 1.0)));

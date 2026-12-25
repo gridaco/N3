@@ -55,7 +55,8 @@ struct Slice {
 
 struct Path {
     origin: vec3f,
-    // How many surfaces it has met, or one of the marks below.
+    // How many surfaces it has met, in the lowest eight bits, and above them what
+    // `packed_receiver` says about the last one. Or one of the marks below.
     surfaces: u32,
     direction: vec3f,
     // How likely this direction was, per solid angle.
@@ -213,6 +214,10 @@ fn middle_ray(pixel: vec2u) -> Ray {
 
 fn camera_to_world(v: vec4f) -> vec3f {
     return vec3f(dot(view.to_world[0], v), dot(view.to_world[1], v), dot(view.to_world[2], v));
+}
+
+fn surfaces_met(path: Path) -> u32 {
+    return path.surfaces & 0xffu;
 }
 
 fn ray_of(path: Path) -> Ray {

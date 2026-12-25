@@ -63,6 +63,16 @@ fn dome_density(light: Light, direction: vec3f) -> f32 {
     return density_of_cell(light, cell);
 }
 
+// The mean of all directions and of the three colors.
+fn mean_of_dome(light: Light) -> f32 {
+    let last = textureNumLevels(textures[light.chances]) - 1u;
+    let sum = dot(textureLoad(textures[light.chances], vec2u(0u), last), vec4f(1.0));
+    // The table has all pixels in it, each multiplied by the sine of its angle to a pole. The
+    // mean of that sine is 2 / PI.
+    let pixels = vec2f(textureDimensions(textures[light.picture]));
+    return sum * PI / (6.0 * pixels.x * pixels.y);
+}
+
 // How many cells the sky is divided into. Each pixel of the first level has four.
 fn grid_of(light: Light) -> vec2u {
     return 2u * textureDimensions(textures[light.chances], 0);

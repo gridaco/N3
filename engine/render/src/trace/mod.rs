@@ -13,6 +13,8 @@ use crate::Error;
 use crate::gpu::Gpu;
 use crate::scene::{Geometry, Stored};
 
+pub(crate) use tree::{Below, Cuboid, Tree};
+
 /// Shader types both searches share. Goes before [`Search::shader`].
 pub(crate) const RAY_SHADER: &str = include_str!("../shaders/ray.wgsl");
 

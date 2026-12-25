@@ -86,7 +86,8 @@ pub(super) struct LightRow {
     serial: u32,
     picture: u32,
     chances: u32,
-    padding: [u32; 2],
+    leaf: u32,
+    padding: u32,
 }
 
 impl LightRow {
@@ -150,18 +151,26 @@ impl LightRow {
         }
         row
     }
+
+    /// `leaf` is its node in the tree of all lights.
+    pub fn with_leaf(self, leaf: u32) -> Self {
+        Self { leaf, ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(super) struct SurroundingsRow {
     pub sky: [f32; 3],
-    pub light_count: u32,
+    pub light_nodes: u32,
     pub backdrop: [f32; 3],
     pub kind_of_nothing: u32,
     pub zero: [f32; 3],
-    pub padding: u32,
+    pub first_far: u32,
 }
+
+/// In one buffer, the rows of all lights follow after the [`SurroundingsRow`]. This divides both.
+pub(super) type Piece = [u32; 4];
 
 /// A direction in one word: a point on an octahedron unfolded into a square, 16 bits a
 /// side. Off by less than a hundredth of a degree. After Cigolle and others, "A Survey

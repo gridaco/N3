@@ -58,7 +58,7 @@ fn seen_along(ray: Ray) -> Hit {
 
 // What a path meets next.
 fn next_stop(path: Path) -> Hit {
-    let purpose = ROLLS_PER_SURFACE * path.surfaces + ROLL_WAY_THROUGH;
+    let purpose = ROLLS_PER_SURFACE * surfaces_met(path) + ROLL_WAY_THROUGH;
     return stop_of(ray_of(path), roll(dice_of(path.pixel), purpose).y);
 }
 

@@ -42,6 +42,12 @@ fn has_inside(settings: OpenPbr) -> bool {
     return EnableTranslucency && settings.transmission_weight > 0.0 && settings.geometry_thin_walled != 1.0;
 }
 
+// Whether light from behind can come through.
+fn is_open(look: Look) -> bool {
+    let is_thin = EnableThinWall && look.settings.geometry_thin_walled == 1.0;
+    return is_thin || (EnableTranslucency && look.settings.transmission_weight > 0.0);
+}
+
 // What is left of light that has come this far through the inside of something.
 fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f32) -> vec3f {
     if surface.side > 0.0 || !has_inside(look.settings) {

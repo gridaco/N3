@@ -32,6 +32,7 @@ use light::MOST_LIGHTS;
 pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
+use light::tree::{LightNode, LightTree, Source};
 pub use light::{Beam, Light, LightForm};
 pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Material, OpenPbr};
@@ -40,7 +41,7 @@ pub use shape::{NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
 use table::{Shared, Table};
-use tables::{LightRow, MaterialRow, ObjectRow, ShapeRow, SurroundingsRow};
+use tables::{LightRow, MaterialRow, ObjectRow, Piece, ShapeRow, SurroundingsRow};
 pub use tangents::tangents;
 pub use texture::Texture;
 
@@ -153,11 +154,13 @@ pub struct Scene {
     ready: Demands,
     objects: Table<Object, ObjectRow>,
     lights: Slots<StoredLight>,
-    /// One for each light, without gaps, so that the card can pick one by its number.
-    light_rows: GrowingBuffer<LightRow>,
     lights_changed: bool,
     sky: Sky,
-    surroundings: wgpu::Buffer,
+    /// A [`SurroundingsRow`], and then a [`LightRow`] for each light, without gaps.
+    surroundings: GrowingBuffer<Piece>,
+    light_tree: GrowingBuffer<LightNode>,
+    /// The first node of the tree that is infinitely far away.
+    first_far: u32,
     common: Common,
     /// What the shaders read. Dropped when a change made it wrong.
     bound: Option<Bound>,
@@ -219,15 +222,11 @@ impl Scene {
             ready: Demands::default(),
             objects: Table::new(gpu, "objects"),
             lights: Slots::new(),
-            light_rows: GrowingBuffer::new(gpu, "lights", wgpu::BufferUsages::empty()),
             lights_changed: true,
             sky: Sky::default(),
-            surroundings: gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("surroundings"),
-                size: size_of::<SurroundingsRow>() as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            surroundings: GrowingBuffer::new(gpu, "lights", wgpu::BufferUsages::empty()),
+            light_tree: GrowingBuffer::new(gpu, "light tree", wgpu::BufferUsages::empty()),
+            first_far: 0,
             common: common.clone(),
             bound: None,
             version: new_version(),
@@ -629,11 +628,20 @@ impl Scene {
             }
         })?;
         if self.lights_changed {
-            let lights = self.lights.iter();
-            let rows: Vec<_> = lights
-                .map(|(key, stored)| LightRow::new(key, &stored.light, stored.chances, origin))
+            let sources = self.lights.iter();
+            let sources = sources.map(|(_, stored)| Source::of(&stored.light, origin));
+            let tree = LightTree::over(sources.collect());
+            let rows: Vec<_> = (self.lights.iter().zip(&tree.leaves))
+                .map(|((key, stored), &leaf)| {
+                    LightRow::new(key, &stored.light, stored.chances, origin).with_leaf(leaf)
+                })
                 .collect();
-            self.light_rows.replace(gpu, &rows)?;
+            let rows: &[Piece] = bytemuck::cast_slice(&rows);
+            const FIRST: usize = size_of::<SurroundingsRow>() / size_of::<Piece>();
+            self.surroundings.resize(gpu, FIRST + rows.len())?;
+            self.surroundings.write(gpu, FIRST, rows);
+            self.light_tree.replace(gpu, &tree.nodes)?;
+            self.first_far = tree.first_far;
             self.lights_changed = false;
         }
         let kinds = demands.kinds.iter();
@@ -643,13 +651,14 @@ impl Scene {
         kinds.insert(kind_of_nothing);
         let surroundings = SurroundingsRow {
             sky: self.sky.light.into(),
-            light_count: self.lights.len() as u32,
+            light_nodes: self.light_tree.len() as u32,
             backdrop: self.sky.backdrop.into(),
             kind_of_nothing: kind_of_nothing as u32,
             zero: (-origin).as_vec3().into(),
-            padding: 0,
+            first_far: self.first_far,
         };
-        gpu.write(&self.surroundings, 0, bytemuck::bytes_of(&surroundings));
+        self.surroundings
+            .write(gpu, 0, bytemuck::cast_slice(&[surroundings]));
         let buffers = [
             self.geometry.points.buffer(),
             self.geometry.triangles.buffer(),
@@ -658,8 +667,8 @@ impl Scene {
             self.objects.rows.buffer(),
             self.materials.rows.buffer(),
             self.steps.buffer(),
-            self.light_rows.buffer(),
-            &self.surroundings,
+            self.surroundings.buffer(),
+            self.light_tree.buffer(),
         ];
         let textures = (0..self.textures.places())
             .map(|index| self.textures.at(index).map(|(_, shared)| &shared.thing));

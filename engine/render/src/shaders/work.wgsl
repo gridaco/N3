@@ -20,6 +20,7 @@ const WORK_PER_ROW = 1u;
 const WORK_PER_OCTAVE = 1u;
 // Lights are simple. One is half a step, and half a unit of work.
 const LIGHTS_PER_STEP = 2u;
+const WORK_PER_FORK = 8u;
 
 // What one thread may do in one pass at most. So every pass ends, after about 30
 // milliseconds. No thread comes near it in a scene that makes sense.

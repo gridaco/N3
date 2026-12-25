@@ -6,9 +6,12 @@ use super::TextureId;
 use crate::SceneError;
 use crate::range::all_fit;
 
+pub(super) mod tree;
+
 /// How shaders find the light of a light. Goes behind [`super::SURFACE_SHADER`], because some
 /// lights have pictures.
 pub(crate) const SHADER: &str = concat!(
+    include_str!("../shaders/light_tree.wgsl"),
     include_str!("../shaders/lights.wgsl"),
     include_str!("../shaders/flat_lights.wgsl"),
     include_str!("../shaders/round_lights.wgsl"),

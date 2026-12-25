@@ -94,7 +94,11 @@ fn direction_from(word: u32) -> vec3f {
     if word == 0x80008000u {
         return vec3f(0.0);
     }
-    let p = max(vec2f(bitcast<vec2i>(vec2u(word << 16u, word)) >> vec2u(16u)) / 32767.0, vec2f(-1.0));
+    return unfolded(max(vec2f(bitcast<vec2i>(vec2u(word << 16u, word)) >> vec2u(16u)) / 32767.0, vec2f(-1.0)));
+}
+
+// The direction to a point on an octahedron that was unfolded into a square.
+fn unfolded(p: vec2f) -> vec3f {
     var direction = vec3f(p, 1.0 - abs(p.x) - abs(p.y));
     if direction.z < 0.0 {
         let side = select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));

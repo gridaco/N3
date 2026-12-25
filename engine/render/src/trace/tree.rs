@@ -9,13 +9,13 @@ use glam::{Affine3A, Vec3, Vec3A};
 
 /// The smallest upright box around something.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Cuboid {
-    low: Vec3A,
-    high: Vec3A,
+pub(crate) struct Cuboid {
+    pub low: Vec3A,
+    pub high: Vec3A,
 }
 
 impl Cuboid {
-    const NOTHING: Self = Self {
+    pub const NOTHING: Self = Self {
         low: Vec3A::INFINITY,
         high: Vec3A::NEG_INFINITY,
     };
@@ -36,7 +36,7 @@ impl Cuboid {
         }))
     }
 
-    fn with(self, other: Self) -> Self {
+    pub fn with(self, other: Self) -> Self {
         Self {
             low: self.low.min(other.low),
             high: self.high.max(other.high),
@@ -48,7 +48,7 @@ impl Cuboid {
     }
 
     /// Half its surface. The chance that a ray meets it grows with that.
-    fn size(&self) -> f32 {
+    pub fn size(&self) -> f32 {
         let sides = self.high - self.low;
         sides.dot(Vec3A::new(sides.y, sides.z, sides.x))
     }
@@ -57,7 +57,7 @@ impl Cuboid {
 /// Matches `TreeNode` in `trace_software.wgsl`.
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-pub(super) struct TreeNode {
+pub(crate) struct TreeNode {
     low: Vec3,
     /// Leaf: how many items it holds. Zero: an inner node.
     count: u32,
@@ -101,10 +101,16 @@ impl TreeNode {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Below {
+    Nodes([usize; 2]),
+    Item(u32),
+}
+
 /// A box tree. The root is the first node. Leaves hold a range of `order`, which names the
 /// items.
 #[derive(Debug, Clone)]
-pub(super) struct Tree {
+pub(crate) struct Tree {
     pub nodes: Vec<TreeNode>,
     pub order: Vec<u32>,
 }
@@ -119,8 +125,19 @@ impl Tree {
     }
 
     /// For the objects of a scene, with one in each leaf. This happens after every move.
+    /// Children come after their parents.
     pub fn over_objects(items: &[Cuboid], levels: u32) -> Self {
         Self::joined(items).or_balanced(items, 1, levels)
+    }
+
+    /// What is below a node of a tree with one item in each leaf.
+    pub fn below(&self, node: usize) -> Below {
+        let node = &self.nodes[node];
+        if node.is_leaf() {
+            Below::Item(self.order[node.first as usize])
+        } else {
+            Below::Nodes(node.children())
+        }
     }
 
     fn or_balanced(self, items: &[Cuboid], per_leaf: u32, levels: u32) -> Self {

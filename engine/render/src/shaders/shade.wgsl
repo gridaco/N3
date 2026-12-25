@@ -18,7 +18,7 @@ fn note(@builtin(global_invocation_id) id: vec3u) {
     let in_sight = light_in_sight(ray, reach_of(hit));
     var seen = FirstHit(FARTHEST, SEEN_NOTHING, 0u, 0u);
     if in_sight.light != NO_LIGHT {
-        let light = lights[in_sight.light];
+        let light = surroundings.lights[in_sight.light];
         seen = FirstHit(in_sight.distance, SEEN_LIGHT, light.index, light.serial);
     } else if hit.distance >= 0.0 {
         seen = FirstHit(hit.distance, SEEN_OBJECT, hit.object, objects[hit.object].serial);
@@ -90,12 +90,13 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
 // `to_light` becomes the ray that has to reach a lamp. False: the path ends here.
 fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<function, ShadowRay>) -> bool {
     let ray = ray_of(*path);
-    let from_camera = (*path).surfaces == 0u;
+    let met = surfaces_met(*path);
+    let from_camera = met == 0u;
     let has_guides = (*path).guides != 0u;
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.distance < FARTHEST {
-            let light = radiance_against(lights[in_sight.light], ray.direction);
+            let light = radiance_against(surroundings.lights[in_sight.light], ray.direction);
             (*path).found += light;
             if has_guides {
                 let place = ray.origin + in_sight.distance * ray.direction;
@@ -112,7 +113,8 @@ fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<functio
             return false;
         }
     } else {
-        var light = light_on_the_way(ray, reach_of(hit), (*path).density);
+        let left = receiver_from(ray.origin, (*path).surfaces >> 8u);
+        var light = light_on_the_way(ray, reach_of(hit), (*path).density, left);
         if hit.distance < 0.0 {
             light += surroundings.sky;
         }
@@ -144,15 +146,19 @@ fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<functio
         note_surface(path, index, surface, traits_of(scattering, viewer), hit.distance);
     }
     // The last stretch only picks up light.
-    if (*path).surfaces > view.max_bounces {
+    if met > view.max_bounces {
         return false;
     }
 
     let dice = dice_of((*path).pixel);
-    let first_roll = ROLLS_PER_SURFACE * (*path).surfaces;
+    let first_roll = ROLLS_PER_SURFACE * met;
     let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
     let place_on_light = roll(dice, first_roll + ROLL_PLACE_ON_LIGHT);
-    *to_light = light_from_lights(surface, look, scattering, choice.x, place_on_light);
+    // From where the next ray starts if it does not go through, and with a direction as rough as
+    // the path remembers it. So that ray knows exactly which lights could have been chosen here.
+    let asks = packed_receiver(surface.facing, is_open(look));
+    let receiver = receiver_from(leave(surface, surface.facing), asks);
+    *to_light = light_from_lights(surface, look, scattering, receiver, choice.x, place_on_light);
     (*to_light).light *= (*path).carries;
 
     let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
@@ -174,7 +180,7 @@ fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<functio
     (*path).origin = leave(surface, next.direction);
     (*path).direction = next.direction;
     (*path).density = next.density;
-    (*path).surfaces += 1u;
+    (*path).surfaces = (asks << 8u) | (met + 1u);
     return true;
 }
 
@@ -246,26 +252,36 @@ fn cross_in_reach(light: Light, ray: Ray, reach: f32) -> f32 {
     return select(-1.0, distance, ALMOST_THERE * distance < reach);
 }
 
-// The host accepts no more lights than a thread can visit.
-fn lights_to_visit() -> u32 {
-    let count = min(surroundings.light_count, arrayLength(&lights));
+// How many nodes of the tree there are to look at. The host accepts no more lights than a thread
+// can visit.
+fn nodes_to_visit() -> u32 {
+    let count = surroundings.light_nodes;
     let steps = count / LIGHTS_PER_STEP;
     return select(0u, count, may_do(steps, steps));
+}
+
+fn has_light(node: u32) -> bool {
+    return light_tree[node].after == node + 1u;
 }
 
 // The closest light on a line of sight. To the camera, lights are solid. A sun is behind
 // everything else, and a dome is not a thing that somebody could point at.
 fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
     var closest = LightInSight(FARTHEST, NO_LIGHT);
-    let count = lights_to_visit();
-    for (var i = 0u; i < count; i++) {
-        if lights[i].seen_by_camera == 0u || lights[i].form == DOME {
+    let count = nodes_to_visit();
+    for (var node = 0u; node < count; node++) {
+        if !has_light(node) {
             continue;
         }
-        let distance = cross_in_reach(lights[i], ray, reach);
+        let row = light_tree[node].light_row;
+        let light = surroundings.lights[row];
+        if light.seen_by_camera == 0u || light.form == DOME {
+            continue;
+        }
+        let distance = cross_in_reach(light, ray, reach);
         let is_closest = closest.light == NO_LIGHT || distance < closest.distance;
         if distance >= 0.0 && is_closest {
-            closest = LightInSight(distance, i);
+            closest = LightInSight(distance, row);
         }
     }
     return closest;
@@ -274,10 +290,13 @@ fn light_in_sight(ray: Ray, reach: f32) -> LightInSight {
 // What the camera sees where nothing is in the way. Whatever is infinitely far away adds up.
 fn sky_in_sight(ray: Ray) -> vec3f {
     var sum = surroundings.backdrop;
-    let count = lights_to_visit();
-    for (var i = 0u; i < count; i++) {
-        let light = lights[i];
-        if light.seen_by_camera == 1u && light.form >= SUN && cross_light(light, ray) >= 0.0 {
+    let count = nodes_to_visit();
+    for (var node = surroundings.first_far; node < count; node++) {
+        if !has_light(node) {
+            continue;
+        }
+        let light = surroundings.lights[light_tree[node].light_row];
+        if light.seen_by_camera == 1u && cross_light(light, ray) >= 0.0 {
             sum += radiance_against(light, ray.direction);
         }
     }
@@ -285,31 +304,36 @@ fn sky_in_sight(ray: Ray) -> vec3f {
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
-// stop it.
-fn light_on_the_way(ray: Ray, reach: f32, density: f32) -> vec3f {
+// stop it. The ray has just left a surface that could have asked them itself.
+fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: Receiver) -> vec3f {
     var sum = vec3f(0.0);
-    let count = lights_to_visit();
-    for (var i = 0u; i < count; i++) {
-        let light = lights[i];
+    var way: WayDown;
+    let count = nodes_to_visit();
+    for (var node = 0u; node < count; node++) {
+        if !has_light(node) {
+            continue;
+        }
+        let light = surroundings.lights[light_tree[node].light_row];
         let distance = cross_in_reach(light, ray, reach);
         if distance < 0.0 {
             continue;
         }
         // `light_from_lights` could have found it as well.
-        let other = light_density(light, ray.origin, ray.direction, distance) / f32(surroundings.light_count);
+        let chance = chance_of_light(left, light.leaf, &way);
+        let other = chance * light_density(light, ray.origin, ray.direction, distance);
         sum += trust(density, other) * radiance_against(light, ray.direction);
     }
     return sum;
 }
 
 // Light that comes to a surface straight from one light, chosen by chance.
-fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, choice: f32, place: vec2f) -> ShadowRay {
+fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, receiver: Receiver, choice: f32, place: vec2f) -> ShadowRay {
     var ray: ShadowRay;
-    let count = surroundings.light_count;
-    if count == 0u {
+    let pick = light_by_chance(receiver, choice);
+    if pick.chance <= 0.0 {
         return ray;
     }
-    let light = lights[min(u32(choice * f32(count)), count - 1u)];
+    let light = surroundings.lights[pick.row];
     let towards = point_on_light(light, surface.position, place);
     if towards.density <= 0.0 || !can_go(surface, look, towards.direction) {
         return ray;
@@ -327,7 +351,7 @@ fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, choic
         ray.direction = normalize(way);
         ray.distance = ALMOST_THERE * length(way);
     }
-    let density = towards.density / f32(count);
+    let density = pick.chance * towards.density;
     // `light_on_the_way` could have found it as well.
     let other = scatter_density(scattering, towards.direction);
     ray.light = trust(density, other) * arrives / density;

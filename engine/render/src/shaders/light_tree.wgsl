@@ -1,0 +1,240 @@
+// Which light should a surface ask? One that probably gives it much. To find it, the surface goes
+// down in a tree of all lights. At every fork, the chance of a branch is its share of the light
+// that they all seem to give.
+//
+// The tree is from "Importance Sampling of Many Lights with Adaptive Tree Splitting" by Conty
+// Estevez and Kulla (2018), but their rule for how much a branch seems to give works with angles.
+// They say little about a box that is large or close by, as those around whole branches mostly
+// are. Here heights take their place, which makes better choices with less work.
+
+// A surface that wants light.
+struct Receiver {
+    position: vec3f,
+    // Upright on it, on the side of the viewer.
+    facing: vec3f,
+    // Light that comes from behind counts as well.
+    is_open: bool,
+}
+
+// What a path has to remember of a surface, together with a position, in 24 bits. So the next ray
+// can ask which lights the surface would have chosen.
+fn packed_receiver(facing: vec3f, is_open: bool) -> u32 {
+    var p = facing.xy / (abs(facing.x) + abs(facing.y) + abs(facing.z));
+    if facing.z < 0.0 {
+        p = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
+    }
+    // Upright and level directions stay exactly what they are.
+    let steps = vec2u(round((clamp(p, vec2f(-1.0), vec2f(1.0)) + 1.0) * MIDDLE_STEP));
+    return steps.x | (steps.y << 12u) | (u32(is_open) << 23u);
+}
+
+fn receiver_from(position: vec3f, word: u32) -> Receiver {
+    let steps = vec2u(word & 0xfffu, (word >> 12u) & 0x7ffu);
+    return Receiver(position, unfolded(vec2f(steps) / MIDDLE_STEP - 1.0), (word >> 23u) == 1u);
+}
+
+const MIDDLE_STEP = vec2f(2047.0, 1023.0);
+
+struct Pick {
+    // The light's row in the table.
+    row: u32,
+    // How likely this was. Zero: no light seems to reach the surface.
+    chance: f32,
+}
+
+fn light_by_chance(receiver: Receiver, u: f32) -> Pick {
+    var rest = u;
+    var fork = first_fork();
+    var steps = 0u;
+    for (; steps < MOST_FORKS && !is_leaf(fork) && fork.chance > 0.0; steps++) {
+        var branches = branches_at(fork, receiver);
+        // Whatever rounding says, one is taken that has a chance.
+        while rest >= branches.chances.x && any(branches.chances.yzw > vec3f(0.0)) {
+            rest -= branches.chances.x;
+            branches = without_first(branches);
+        }
+        rest = min(rest / branches.chances.x, ALMOST_ONE);
+        fork = first_of(branches, fork.chance);
+    }
+    may_do(steps, steps * WORK_PER_FORK);
+    if !is_leaf(fork) || fork.chance <= 0.0 {
+        return Pick(0u, 0.0);
+    }
+    return Pick(light_tree[fork.first - 1u].light_row, fork.chance);
+}
+
+// How likely `light_by_chance` takes the light with this leaf. Whoever asks for several lights
+// has to ask in the order of their leaves.
+fn chance_of_light(receiver: Receiver, leaf: u32, way: ptr<function, WayDown>) -> f32 {
+    var fork = first_fork();
+    if (*way).last.end > leaf {
+        fork = (*way).last;
+        (*way).last = (*way).before;
+    } else if (*way).before.end > leaf {
+        fork = (*way).before;
+    }
+    var steps = 0u;
+    for (; steps < MOST_FORKS && !is_leaf(fork) && fork.chance > 0.0; steps++) {
+        *way = WayDown(fork, (*way).last);
+        var branches = branches_at(fork, receiver);
+        for (var i = 1u; i < BRANCHES && branches.ends.x <= leaf; i++) {
+            branches = without_first(branches);
+        }
+        fork = first_of(branches, fork.chance);
+    }
+    may_do(steps, steps * WORK_PER_FORK);
+    return select(0.0, fork.chance, is_leaf(fork));
+}
+
+// Where somebody is in the tree.
+struct Fork {
+    // All its branches lie between these nodes. A light has none.
+    first: u32,
+    end: u32,
+    // How likely it was to get here.
+    chance: f32,
+}
+
+fn first_fork() -> Fork {
+    let nodes = surroundings.light_nodes;
+    return Fork(0u, nodes, select(0.0, 1.0, nodes > 0u));
+}
+
+fn is_leaf(fork: Fork) -> bool {
+    return fork.first == fork.end;
+}
+
+// No tree is taller: `LEVELS` in `scene/light/tree.rs`, and the first fork.
+const MOST_FORKS = 33u;
+
+// The last two forks on the way to the light that somebody has asked for last. The next light
+// that a ray crosses is mostly on one of their branches, too.
+struct WayDown {
+    last: Fork,
+    before: Fork,
+}
+
+// How many branches start at one fork at most. Matches `BRANCHES` in `scene/light/tree.rs`.
+const BRANCHES = 4u;
+
+// Those of a fork, from left to right. If there are fewer, the others have no chance.
+struct Branches {
+    // Where the first one begins.
+    begin: u32,
+    // Where each of them ends, and the next one begins.
+    ends: vec4u,
+    // How likely it is to take each of them.
+    chances: vec4f,
+}
+
+fn without_first(branches: Branches) -> Branches {
+    return Branches(branches.ends.x, branches.ends.yzww, vec4f(branches.chances.yzw, 0.0));
+}
+
+// The fork at the end of the first branch.
+fn first_of(branches: Branches, chance: f32) -> Fork {
+    return Fork(branches.begin + 1u, branches.ends.x, chance * branches.chances.x);
+}
+
+// Both those who choose and those who ask how likely that was have their chances from here. Only
+// so are they sure to agree.
+fn branches_at(fork: Fork, receiver: Receiver) -> Branches {
+    var branches = Branches(fork.first, vec4u(fork.end), vec4f(1.0, 0.0, 0.0, 0.0));
+    if light_tree[fork.first].after == fork.end {
+        // There is no choice.
+        return branches;
+    }
+    var node = fork.first;
+    var light = vec4f(0.0);
+    for (var i = 0u; i < BRANCHES; i++) {
+        var from_here = 0.0;
+        if node < fork.end {
+            let branch = light_tree[node];
+            from_here = light_from_branch(branch, node, receiver);
+            node = branch.after;
+        }
+        // Everybody moves up one place. In the end, the first branch is in front.
+        light = vec4f(light.yzw, from_here);
+        branches.ends = vec4u(branches.ends.yzw, node);
+    }
+    let sum = light.x + light.y + light.z + light.w;
+    if sum <= 0.0 {
+        branches.chances.x = 0.0;
+        return branches;
+    }
+    branches.chances = light / sum;
+    if fork.first == 0u && surroundings.first_far < surroundings.light_nodes {
+        let is_lit = select(vec4f(0.0), vec4f(1.0), light > vec4f(0.0));
+        let fair = is_lit / dot(is_lit, vec4f(1.0));
+        branches.chances = mix(branches.chances, fair, FAIR_SHARE);
+    }
+    return branches;
+}
+
+// Whether a sun reaches a surface or a wall is in the way, the tree cannot know. Neither the sun
+// nor the lamps in a room may be forgotten when the others seem to be much brighter. So on the
+// first fork, where they meet, this share of the chances is the same for all.
+const FAIR_SHARE = 0.5;
+
+// How much light seems to come from a branch. It may be wrong, and then the picture is noisier.
+// Zero only where no light can come from.
+fn light_from_branch(branch: LightNode, node: u32, receiver: Receiver) -> f32 {
+    let cosines = unpack2x16snorm(branch.turn_and_reach);
+    let turn = cosines.x;
+    let reach = cosines.y;
+    let axis = direction_from(branch.axis);
+    if node >= surroundings.first_far {
+        var height = dot(axis, receiver.facing);
+        if receiver.is_open {
+            height = abs(height);
+        }
+        var light = branch.light;
+        if branch.after == node + 1u && surroundings.lights[branch.light_row].form == DOME {
+            light *= mean_of_dome(surroundings.lights[branch.light_row]);
+        }
+        return light * max(cosine_beyond(height, turn), 0.0);
+    }
+
+    let half = 0.5 * (branch.high - branch.low);
+    let way = 0.5 * (branch.high + branch.low) - receiver.position;
+    // How high above the surface the box is: its middle, and its highest corner.
+    var height = dot(way, receiver.facing);
+    if receiver.is_open {
+        height = abs(height);
+    }
+    let highest = height + dot(half, abs(receiver.facing));
+    // The other way around, how far the surface is in front of the lights.
+    let depth = -dot(way, axis);
+    let deepest = depth + dot(half, abs(axis));
+    if highest <= 0.0 || (reach >= 0.0 && deepest <= 0.0) {
+        return 0.0;
+    }
+    let squared = dot(way, way);
+    let radius_squared = dot(half, half);
+    // What shines to half of the world was dealt with above.
+    if reach > -1.0 && reach != 0.0 && squared > radius_squared {
+        // From the axis to the closest direction in which something in the box can be.
+        let beside = cosine_beyond(depth / sqrt(squared), sqrt(1.0 - radius_squared / squared));
+        if beside <= reach {
+            return 0.0;
+        }
+    }
+    // Nobody knows where in the box the lights are, so half way from the middle to the corner
+    // has to do. They are not all in the middle either, even when the surface is there.
+    let away_squared = max(max(squared, 0.25 * radius_squared), 1e-30);
+    let away = sqrt(away_squared);
+    let arriving = min(0.5 * (highest + max(height, 0.0)) / away, 1.0);
+    let leaving = cosine_beyond(clamp(0.5 * (deepest + max(depth, 0.0)) / away, -1.0, 1.0), turn);
+    return branch.light * arriving * max(leaving, LEAST_LEAVING) / away_squared;
+}
+
+// Some lights of a branch may face the surface even when most of them do not.
+const LEAST_LEAVING = 0.1;
+
+// The cosine of how much one angle is larger than another. Zero degrees if it is not.
+fn cosine_beyond(cosine: f32, limit: f32) -> f32 {
+    if cosine >= limit {
+        return 1.0;
+    }
+    return cosine * limit + sqrt(max((1.0 - cosine * cosine) * (1.0 - limit * limit), 0.0));
+}
