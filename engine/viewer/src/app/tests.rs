@@ -6,6 +6,8 @@ use crate::canvas::ENOUGH;
 use crate::testing::{SIZE, TestWindow, fixture};
 use crate::theme::BACKGROUND;
 
+mod typing;
+
 const ROOM: &str = "n3/room.usda";
 
 /// The middle of the picture, which is left of the panel.

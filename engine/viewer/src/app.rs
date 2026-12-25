@@ -65,6 +65,8 @@ pub struct App {
     /// The card may have lost the letters of the interface.
     needs_letters: bool,
     pub(crate) wants_file: bool,
+    /// Somebody types into a field, so the next keys belong to the text.
+    is_typing: bool,
     /// What the last update prepared to be painted.
     interface: Option<Interface>,
     /// Every text in the window and where it is.
@@ -152,6 +154,7 @@ impl App {
             restarts: Vec::new(),
             needs_letters: false,
             wants_file: false,
+            is_typing: false,
             interface: None,
             #[cfg(test)]
             texts: Vec::new(),
@@ -398,11 +401,13 @@ impl App {
                 self.drawing_failed(&error);
             }
         });
+        self.is_typing = ui.ctx().text_edit_focused();
     }
 
     fn follow_keys(&mut self, ui: &Ui) {
-        // While somebody types, the keys belong to the text.
-        if ui.ctx().text_edit_focused() || Popup::is_any_open(ui.ctx()) {
+        // At Escape the text has already lost the keys when this one comes here. So what
+        // counts is who had them at the end of the last frame.
+        if self.is_typing || Popup::is_any_open(ui.ctx()) {
             return;
         }
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));

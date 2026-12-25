@@ -1,5 +1,6 @@
 //! The side of the window: what is open, how it is seen and what is missing.
 
+use egui::emath::round_to_decimals;
 use egui::{
     Align, Button, ComboBox, DragValue, Label, Layout, Panel, ProgressBar, RichText, ScrollArea,
     Slider, SliderClamping, Ui, vec2,
@@ -11,6 +12,9 @@ use crate::theme::{self, title};
 use crate::world::World;
 
 const WIDTH: f32 = 280.0;
+
+/// Places are shown to the millimeter.
+const DECIMALS: usize = 3;
 
 impl App {
     pub(crate) fn panel(&mut self, ui: &mut Ui) {
@@ -160,17 +164,25 @@ impl App {
                     .prefix(format!("{name} "))
                     .suffix(" m")
                     .speed(0.01)
-                    .fixed_decimals(3)
+                    .fixed_decimals(DECIMALS)
                     .update_while_editing(false);
                 let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
                 let field = ui.add_sized(size, field);
-                if field.drag_started() || field.gained_focus() {
+                let shown = round_to_decimals(place.translation[axis], DECIMALS);
+                if field.drag_started() {
                     self.moves.begin(path, place);
                 }
-                if field.changed() {
+                if field.dragged() && field.changed() {
                     self.moves.put(to);
+                } else if field.changed() && to.translation[axis] != shown {
+                    // Typed. It arrives when the keys may already belong to another field, so
+                    // it is a move by itself. Who only looks into a field leaves behind what
+                    // it shows.
+                    self.moves.begin(path, place);
+                    self.moves.put(to);
+                    self.moves.finish();
                 }
-                if field.drag_stopped() || field.lost_focus() {
+                if field.drag_stopped() {
                     self.moves.finish();
                 }
                 field.on_hover_text("In meters. Y points up.");
