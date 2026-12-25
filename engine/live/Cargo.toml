@@ -1,0 +1,18 @@
+[package]
+name = "n3-live"
+description = "Live pictures without noise, for windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+n3-denoise = { path = "../denoise" }
+n3-render = { path = "../render" }
+wgpu.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+pollster.workspace = true

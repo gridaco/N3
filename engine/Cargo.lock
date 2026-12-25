@@ -1303,6 +1303,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "n3-live"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "n3-denoise",
+ "n3-render",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "n3-render"
 version = "0.0.0"
 dependencies = [

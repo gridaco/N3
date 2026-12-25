@@ -1,0 +1,554 @@
+use std::sync::OnceLock;
+
+use glam::{DAffine3, DVec3, UVec2, Vec3, dvec3, uvec2, vec3};
+use n3_render::{
+    Camera, Light, LightForm, Material, Needs, Object, ObjectId, Projection, RaySearch, Shape,
+    ShapeId,
+};
+
+use super::*;
+
+const SIZE: UVec2 = uvec2(256, 192);
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+
+/// One real device, shared by all tests.
+fn gpu() -> &'static (wgpu::Device, wgpu::Queue) {
+    static GPU: OnceLock<(wgpu::Device, wgpu::Queue)> = OnceLock::new();
+    GPU.get_or_init(|| {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()));
+        let adapter = adapter.expect("these tests need a graphics card");
+        let needs = Needs::of(&adapter, RaySearch::Software);
+        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("tests"),
+            required_features: needs.features,
+            required_limits: needs.limits,
+            ..Default::default()
+        }));
+        device.expect("the graphics card refused what the renderer needs")
+    })
+}
+
+/// A window that nobody sees.
+struct Window {
+    renderer: Renderer,
+    scene: Scene,
+    /// Two meters wide and deep, lying on the ground.
+    sheet: ShapeId,
+    clean: CleanPicture,
+    screen: wgpu::Texture,
+}
+
+fn camera() -> Camera {
+    camera_at(0.0)
+}
+
+/// So many meters to the right.
+fn camera_at(x: f64) -> Camera {
+    let to_world = DAffine3::from_translation(dvec3(x, 1.0, 3.0)) * DAffine3::from_rotation_x(-0.2);
+    let proportion = SIZE.x as f32 / SIZE.y as f32;
+    Camera::centered(to_world, Projection::Perspective, 0.6, proportion)
+}
+
+/// An empty scene, and the shape for everything that will be in it.
+fn new_scene(renderer: &Renderer) -> (Scene, ShapeId) {
+    let mut scene = renderer.new_scene().unwrap();
+    let points = [
+        vec3(-1.0, 0.0, -1.0),
+        vec3(-1.0, 0.0, 1.0),
+        vec3(1.0, 0.0, 1.0),
+        vec3(1.0, 0.0, -1.0),
+    ];
+    let sheet = Shape {
+        points: &points,
+        triangles: &[[0, 1, 2], [0, 2, 3]],
+        normals: None,
+        named: &[],
+    };
+    let sheet = scene.add_shape(&sheet).unwrap();
+    (scene, sheet)
+}
+
+impl Window {
+    /// Nothing is in it yet.
+    fn open(intel: &Path) -> Self {
+        let (device, queue) = gpu();
+        let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
+        let (scene, sheet) = new_scene(&renderer);
+        let live = renderer.new_live_picture(SIZE, camera()).unwrap();
+        let screen = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("screen"),
+            size: wgpu::Extent3d {
+                width: SIZE.x,
+                height: SIZE.y,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        Self {
+            clean: CleanPicture::new(device, queue, live, intel).unwrap(),
+            renderer,
+            scene,
+            sheet,
+            screen,
+        }
+    }
+
+    fn add(&mut self, material: Material, to_world: DAffine3) -> ObjectId {
+        let object = Object {
+            shape: self.sheet,
+            material: self.scene.add_material(material).unwrap(),
+            to_world,
+        };
+        self.scene.add_object(object).unwrap()
+    }
+
+    /// A room whose lamp only lights the ceiling. That is hard to draw, so there is a lot of
+    /// noise. Returns a red sheet that floats in the middle of it.
+    fn add_room(&mut self) -> ObjectId {
+        let large = DAffine3::from_scale(dvec3(4.0, 1.0, 4.0));
+        self.add(Material::matte(Vec3::splat(0.7)), large);
+        let above = DAffine3::from_translation(3.0 * DVec3::Y);
+        self.add(Material::matte(Vec3::splat(0.8)), above * large);
+        let lamp = LightForm::Rectangle {
+            center: dvec3(0.0, 2.5, 0.0),
+            right: 0.7 * Vec3::X,
+            // It shines up.
+            up: 0.7 * Vec3::Z,
+        };
+        let light = Light {
+            form: lamp,
+            radiance: Vec3::splat(80.0),
+            beam: None,
+            seen_by_camera: true,
+        };
+        self.scene.add_light(light).unwrap();
+        let above = DAffine3::from_translation(0.7 * DVec3::Y);
+        let small = DAffine3::from_scale(dvec3(0.5, 1.0, 0.5));
+        self.add(Material::matte(vec3(0.8, 0.2, 0.1)), above * small)
+    }
+
+    /// A wall like a washboard. It is white all over, so only its light and its directions tell
+    /// the folds apart.
+    fn add_folds(&mut self) {
+        for i in 0..24 {
+            let lean = if i % 2 == 0 { 0.7 } else { -0.7 };
+            let place = DAffine3::from_translation(dvec3(0.0, 0.1 + 0.08 * f64::from(i), 0.0));
+            let upright = DAffine3::from_rotation_x(std::f64::consts::FRAC_PI_2 + lean);
+            let strip = DAffine3::from_scale(dvec3(1.2, 1.0, 0.05));
+            self.add(Material::matte(Vec3::splat(0.8)), place * upright * strip);
+        }
+    }
+
+    /// Many small tiles that glow in all directions and in all colors. They have no noise.
+    fn add_tiles(&mut self) {
+        for i in 0..70 {
+            let mut glow = Material::matte(Vec3::ZERO);
+            glow.settings.emission_luminance = 1.0;
+            let color = (vec3(0.618, 0.755, 0.570) * i as f32).fract();
+            glow.settings.emission_color = 0.1 + 0.7 * color;
+            let place = dvec3(
+                0.3 * (f64::from(i % 10) - 4.5),
+                0.3 * f64::from(i / 10),
+                -0.2 * f64::from(i % 3),
+            );
+            let turn = DAffine3::from_rotation_z(2.4 * f64::from(i));
+            let upright = DAffine3::from_rotation_x(std::f64::consts::FRAC_PI_2);
+            let to_world = DAffine3::from_translation(place) * turn * upright;
+            self.add(glow, to_world * DAffine3::from_scale(DVec3::splat(0.09)));
+        }
+    }
+
+    /// One frame. Returns whether something was painted.
+    fn frame(&mut self, budget: Duration) -> bool {
+        let Self {
+            renderer,
+            scene,
+            clean,
+            ..
+        } = self;
+        clean.advance(renderer, scene, budget).unwrap();
+        let mut encoder = gpu().0.create_command_encoder(&Default::default());
+        let screen = self.screen.create_view(&Default::default());
+        let painted = clean.paint(renderer, &mut encoder, &screen, FORMAT);
+        gpu().1.submit([encoder.finish()]);
+        gpu().0.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        painted
+    }
+
+    /// Looks through another camera and waits until the picture shows that.
+    fn look_through(&mut self, camera: Camera) {
+        self.clean.live_mut().set_camera(camera);
+        self.frames_until(|clean| {
+            let best = clean.live().best();
+            best.is_some_and(|best| *best.camera() == camera)
+        });
+    }
+
+    /// Walks to the right, and looks at each step. Returns where it has come to.
+    fn walk(&mut self) -> Camera {
+        for step in 1..=40 {
+            self.look_through(camera_at(0.007 * f64::from(step)));
+            // Each small picture is clean before anybody sees it.
+            assert!(matches!(self.clean.shown, Shown::Moving(_)), "{step}");
+        }
+        *self.clean.live().best().unwrap().camera()
+    }
+
+    /// Lets Apple's noise remover prepare, which takes a few pictures' time. Says whether there
+    /// is one, because older Macs have none. Then there is not much to test.
+    fn has_apple(&mut self) -> bool {
+        self.frames_until(|clean| clean.quick.is_some());
+        let moving = self.clean.moving.tool.as_mut();
+        moving.is_ok_and(|moving| moving.wait().is_ok())
+    }
+
+    fn frames_until(&mut self, is_there: impl Fn(&CleanPicture) -> bool) {
+        for _ in 0..3_000 {
+            self.frame(Duration::from_millis(5));
+            if is_there(&self.clean) {
+                return;
+            }
+        }
+        panic!("that takes too long");
+    }
+
+    /// What is on the screen.
+    fn colors(&self) -> Vec<Vec3> {
+        let row = (16 * SIZE.x).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let copy = gpu().0.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("copy to read"),
+            size: u64::from(row * SIZE.y),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu().0.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.screen.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &copy,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            self.screen.size(),
+        );
+        encoder.map_buffer_on_submit(&copy, wgpu::MapMode::Read, .., |_| {});
+        gpu().1.submit([encoder.finish()]);
+        gpu().0.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = copy.get_mapped_range(..).unwrap();
+        bytes
+            .chunks_exact(row as usize)
+            .flat_map(|row| bytemuck::cast_slice::<u8, [f32; 4]>(&row[..16 * SIZE.x as usize]))
+            .map(|&[red, green, blue, _]| vec3(red, green, blue))
+            .collect()
+    }
+
+    /// The scene as it is now, through this camera, without any noise to speak of.
+    fn right(&mut self, camera: Camera) -> Vec<Vec3> {
+        self.noisy(camera, 1024)
+    }
+
+    /// The same with only so many samples.
+    fn noisy(&mut self, camera: Camera, samples: u32) -> Vec<Vec3> {
+        let mut picture = self.renderer.new_picture(SIZE, camera).unwrap();
+        picture.set_seed(samples);
+        self.renderer
+            .finish(&mut self.scene, &mut picture, samples)
+            .unwrap();
+        picture.read_color().unwrap()
+    }
+}
+
+/// How far apart two pictures are in the middle of all pixels.
+fn difference(one: &[Vec3], other: &[Vec3]) -> f32 {
+    assert_eq!(one.len(), other.len());
+    // Lamps are too bright to say anything about noise.
+    let squares = one
+        .iter()
+        .zip(other)
+        .map(|(one, other)| one.min(Vec3::ONE).distance_squared(other.min(Vec3::ONE)));
+    (squares.sum::<f32>() / one.len() as f32).sqrt()
+}
+
+/// The means of blocks of eight by eight pixels, which have much less noise.
+fn blurred(colors: &[Vec3]) -> Vec<Vec3> {
+    const BLOCK: u32 = 8;
+    let blocks = SIZE / BLOCK;
+    let mut means = vec![Vec3::ZERO; blocks.element_product() as usize];
+    for (i, color) in (0..).zip(colors) {
+        let block = uvec2(i % SIZE.x, i / SIZE.x) / BLOCK;
+        means[(block.y * blocks.x + block.x) as usize] +=
+            color.min(Vec3::ONE) / (BLOCK * BLOCK) as f32;
+    }
+    means
+}
+
+fn samples_of(clean: &CleanPicture) -> u32 {
+    match &clean.shown {
+        Shown::Still(_, state) => state.samples,
+        Shown::Noisy { .. } | Shown::Moving(_) => 0,
+    }
+}
+
+#[test]
+fn pictures_at_rest_get_clean() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.frames_until(|clean| samples_of(clean) >= FIRST);
+    let shown = window.colors();
+    let samples = samples_of(&window.clean);
+    let right = window.right(camera());
+    let noise = difference(&window.noisy(camera(), samples), &right);
+    let left = difference(&shown, &right);
+    assert!(left < noise / 3.0, "{left} of {noise} at {samples} samples");
+
+    // It goes on until it is good enough, but it only starts again when that is worth it.
+    let mut last = samples;
+    while !window.clean.is_finished(128) {
+        window.frames_until(|clean| samples_of(clean) != last);
+        let next = samples_of(&window.clean);
+        assert!(next >= (last + 1).next_power_of_two(), "{last} {next}");
+        last = next;
+    }
+    assert!(last >= 128);
+    let left_at_the_end = difference(&window.colors(), &right);
+    assert!(left_at_the_end < 0.7 * left, "{left_at_the_end} of {left}");
+}
+
+/// Somebody walks along the room.
+#[test]
+fn pictures_in_motion_get_clean() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    if !window.has_apple() {
+        return;
+    }
+    let camera = window.walk();
+    let shown = window.colors();
+    let right = window.right(camera);
+    let noise = difference(&window.noisy(camera, 1), &right);
+    let left = difference(&shown, &right);
+    assert!(left < 0.4 * noise, "{left} of {noise}");
+}
+
+/// What is wrong with the tiles is not noise. They are at the wrong place then, or not sharp.
+#[test]
+fn edges_stay_sharp_in_motion() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_tiles();
+    if !window.has_apple() {
+        return;
+    }
+    let camera = window.walk();
+    let shown = window.colors();
+    let right = window.right(camera);
+    let left = difference(&shown, &right);
+    assert!(left < 0.055, "{left}");
+}
+
+/// Folds of one color look like a flat wall to a noise remover that does not know their directions.
+#[test]
+fn folds_stay_sharp_in_motion() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.add_folds();
+    if !window.has_apple() {
+        return;
+    }
+    let camera = window.walk();
+    let right = window.right(camera);
+    let left = difference(&window.colors(), &right);
+    assert!(left < 0.19, "{left}");
+}
+
+/// Noise removal takes a while, and somebody may turn the camera meanwhile.
+#[test]
+fn nobody_sees_what_was_there_before() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.has_apple();
+    turn_away(&mut window);
+    // Older Macs only have Intel's.
+    window.clean.moving = Remover::new(Err(n3_denoise::Error::Unsupported("Too old".into())));
+    window.clean.keep_guides().unwrap();
+    turn_away(&mut window);
+}
+
+fn turn_away(window: &mut Window) {
+    // There is nothing at all.
+    let mut away = camera();
+    away.to_world *= DAffine3::from_rotation_y(std::f64::consts::PI);
+    for step in 0..6 {
+        window.clean.live_mut().set_camera(camera());
+        // A clean picture of the room is on its way.
+        window.frames_until(|clean| clean.given.is_some_and(|given| given.samples >= 4 << step));
+        window.look_through(away);
+        // From now on it never comes back.
+        for _ in 0..8 {
+            let brightest = window.colors().into_iter().fold(Vec3::ZERO, Vec3::max);
+            assert!(brightest.max_element() < 1e-3, "{brightest}");
+            window.frame(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Somebody opens another file in the same window.
+#[test]
+fn another_scene_begins_afresh() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_tiles();
+    if !window.has_apple() {
+        return;
+    }
+    let camera = window.walk();
+    // This one is empty.
+    (window.scene, window.sheet) = new_scene(&window.renderer);
+    let live = window.renderer.new_live_picture(SIZE, camera).unwrap();
+    window.clean.go_on_with(live).unwrap();
+    window.look_through(camera);
+    assert!(matches!(window.clean.shown, Shown::Moving(_)));
+    let brightest = window.colors().into_iter().fold(Vec3::ZERO, Vec3::max);
+    assert!(brightest.max_element() < 1e-3, "{brightest}");
+}
+
+#[test]
+fn a_change_shows_as_soon_as_there_is_a_picture_of_it() {
+    let mut window = Window::open(&CleanPicture::intel());
+    let sheet = window.add_room();
+    window.has_apple();
+    window.frames_until(|clean| samples_of(clean) >= FIRST);
+    let object = *window.scene.object(sheet).unwrap();
+    let beside = DAffine3::from_translation(dvec3(1.2, 0.0, 0.0));
+    let moved = Object {
+        to_world: beside * object.to_world,
+        ..object
+    };
+    let before = window.colors();
+    window.scene.set_object(sheet, moved).unwrap();
+    // Until then the old one stays.
+    window.frame(Duration::ZERO);
+    assert!(difference(&before, &window.colors()) < 1e-6);
+    window.frames_until(|clean| !matches!(clean.shown, Shown::Still(..)));
+    window.frames_until(|clean| samples_of(clean) >= FIRST);
+    let right = blurred(&window.right(camera()));
+    let off = difference(&blurred(&window.colors()), &right);
+    assert!(off < 0.05, "{off}");
+}
+
+/// Pictures keep their noise then, and somebody hears why.
+#[test]
+fn without_noise_removers_there_are_pictures_too() {
+    let mut window = Window::open(Path::new("/nowhere"));
+    window.add_room();
+    if window.has_apple() {
+        // The one from when things moved stays until the noise is lower without it.
+        window.look_through(camera_at(0.1));
+        loop {
+            window.frame(Duration::from_millis(1));
+            let samples = window.clean.live().full().map_or(0, Picture::samples);
+            let is_clean = matches!(window.clean.shown, Shown::Moving(_));
+            assert_eq!(is_clean, samples < ALONE, "{samples}");
+            if samples >= ALONE {
+                break;
+            }
+        }
+    }
+    window.clean.moving = Remover::new(Err(n3_denoise::Error::Unsupported("Too old".into())));
+    window.clean.keep_guides().unwrap();
+    let problems: Vec<String> = window.clean.problems().collect();
+    let [moving, still] = &problems[..] else {
+        panic!("{problems:?}");
+    };
+    assert_eq!(
+        moving,
+        "Pictures in motion keep their noise: this computer cannot do it: Too old."
+    );
+    assert!(still.starts_with("Pictures that stand still keep their noise: "));
+    assert!(still.contains("get_intel.py"), "{still}");
+
+    window.frames_until(|clean| clean.is_finished(64));
+    // Nobody pays for guides that nobody needs.
+    let live = window.clean.live();
+    let (quick, full) = (live.quick().unwrap(), live.full().unwrap());
+    assert_eq!([quick, full].map(Picture::guides), [Guides::None; 2]);
+    let camera = *full.camera();
+    let right = blurred(&window.right(camera));
+    let off = difference(&blurred(&window.colors()), &right);
+    assert!(off < 0.05, "{off}");
+}
+
+/// Other programs can make the card lose work, but nobody waits forever for one that always
+/// fails.
+#[test]
+fn a_noise_remover_may_fail_now_and_then() {
+    use n3_denoise::Error::{DeviceLost, LostWork, OutOfMemory};
+    let mut remover = Remover::new(Ok(()));
+    for _ in 0..10 {
+        for _ in 0..3 {
+            remover.failed(LostWork).unwrap();
+        }
+        assert!(remover.tool.is_ok());
+        for _ in 0..6 {
+            remover.went_well();
+        }
+    }
+    for _ in 0..4 {
+        remover.failed(LostWork).unwrap();
+    }
+    assert!(matches!(remover.tool, Err(LostWork)));
+
+    let mut remover = Remover::new(Ok(()));
+    let everything_is_gone = remover.failed(DeviceLost);
+    assert!(matches!(everything_is_gone, Err(Error::DeviceLost)));
+    remover.failed(OutOfMemory { what: "a picture" }).unwrap();
+    assert!(remover.tool.is_err());
+}
+
+/// A window that somebody makes larger shows what it has until there is more.
+#[test]
+fn another_size_does_not_make_the_window_black() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.frames_until(|clean| clean.is_finished(64));
+    let before = window.colors();
+    let larger = window
+        .renderer
+        .new_live_picture(SIZE + 32, camera())
+        .unwrap();
+    window.clean.go_on_with(larger).unwrap();
+    // It has no time at all to draw.
+    assert!(window.frame(Duration::ZERO));
+    assert!(difference(&before, &window.colors()) < 1e-6);
+    // Then everything begins anew, though both pictures have been through the same.
+    window.frames_until(|clean| clean.live().quick().is_some());
+    assert_eq!(samples_of(&window.clean), 0);
+    window.frames_until(|clean| samples_of(clean) >= FIRST);
+    assert!(samples_of(&window.clean) < 64);
+    assert_eq!(window.clean.live().size(), SIZE + 32);
+}
+
+/// It takes a moment until the programs for metal are ready. Until then it looks matte.
+#[test]
+fn a_picture_is_finished_when_metal_looks_like_metal() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    let mut metal = Material::matte(Vec3::splat(0.9));
+    metal.settings.base_metalness = 1.0;
+    metal.settings.specular_roughness = 0.1;
+    let upright = DAffine3::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    let above = DAffine3::from_translation(dvec3(0.0, 1.0, -0.8));
+    window.add(metal, above * upright);
+    window.frames_until(|clean| clean.is_finished(FIRST));
+    let right = blurred(&window.right(camera()));
+    let off = difference(&blurred(&window.colors()), &right);
+    assert!(off < 0.05, "{off}");
+}
