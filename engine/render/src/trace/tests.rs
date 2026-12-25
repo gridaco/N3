@@ -1,9 +1,12 @@
 //! Rays with known answers, for both ways of searching.
 
+use bytemuck::{AnyBitPattern, NoUninit};
 use glam::{EulerRot, Mat3, Quat, Vec2, vec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask, searches, test_gpu};
+
+mod roles;
 
 /// Matches `Ray` in `ray.wgsl`.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -30,17 +33,23 @@ struct Answer {
 }
 
 const ANSWER: &str = "
+const GOES_ON = false;
+const HAS_ROLES = false;
+const ORDERED = false;
 alias Question = Ray;
 struct Answer { closest: Hit, blocked: u32, padding: u32 }
 
 fn answer(ray: Ray) -> Answer {
-    var closest = closest_hit(ray);
-    let any = any_hit(ray);
+    var closest = closest_hit(ray, RAYS_CAMERA);
+    let any = any_hit(ray, RAYS_CAMERA);
     // Not one, but both of them.
     closest.gave_up += any.gave_up;
     return Answer(closest, u32(any.distance >= 0.0), 0u);
 }
 ";
+
+/// The role of things that everybody sees, and that have no order.
+const ORDINARY: u32 = 31;
 
 /// Shapes, and a tracer that knows them.
 struct World {
@@ -82,13 +91,19 @@ impl World {
     }
 
     fn place(&mut self, objects: &[(usize, Affine3A)]) {
+        let ordinary = |&(shape, to_world)| (shape, to_world, ORDINARY);
+        self.place_with_roles(&objects.iter().map(ordinary).collect::<Vec<_>>());
+    }
+
+    fn place_with_roles(&mut self, objects: &[(usize, Affine3A, u32)]) {
         let objects: Vec<_> = objects
             .iter()
             .enumerate()
-            .map(|(index, &(shape, to_world))| Placement {
+            .map(|(index, &(shape, to_world, role))| Placement {
                 object: index as u32,
                 shape: shape as u32,
                 to_world,
+                role,
             })
             .collect();
         self.tracer
@@ -103,14 +118,18 @@ impl World {
     }
 
     fn try_to_ask(&mut self, rays: &[Ray]) -> Vec<Answer> {
+        self.ask_with(ANSWER, rays)
+    }
+
+    fn ask_with<Q: NoUninit, A: AnyBitPattern>(&mut self, answer: &str, questions: &[Q]) -> Vec<A> {
         let (enables, functions) = self.search.shader();
         let bound = self.tracer.bind_group(&self.gpu);
         ask(
             &self.gpu,
-            &[enables, RAY_SHADER, LONELY_WORK_SHADER, functions, ANSWER],
+            &[enables, RAY_SHADER, LONELY_WORK_SHADER, functions, answer],
             [None, None, Some((self.search.layout(), &bound))],
             |encoder| self.tracer.record_changes(encoder),
-            rays,
+            questions,
         )
     }
 }

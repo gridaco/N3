@@ -23,8 +23,8 @@ pub use picture::{FirstHit, Guide, Guides, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
     Beam, Beyond, Binary, Bounds, Light, LightForm, LightId, Material, MaterialId, NamedValues,
-    Network, Object, ObjectId, OpenPbr, Scene, Setting, Shape, ShapeId, Sky, Space, Step, Texture,
-    TextureId, Unary, Values, Wire, tangents,
+    Network, Object, ObjectId, OpenPbr, Rays, Role, Scene, Setting, Shape, ShapeId, Sky, Space,
+    Step, Texture, TextureId, Unary, Values, Wire, tangents,
 };
 pub use trace::RaySearch;
 // Their types are part of this interface, so callers need exactly these versions.

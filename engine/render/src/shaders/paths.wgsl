@@ -71,8 +71,9 @@ struct Path {
     carries: vec3f,
     pixel: u32,
     found: vec3f,
-    // How much of the pixel's guides it has still to find, as a color in one word. Zero: they
-    // are complete, or nobody wants them.
+    // How much of the pixel's guides it has still to find, as a color in the lowest 24 bits.
+    // Zero: they are complete, or nobody wants them. The bits above say which rays it is one
+    // of, once it has met something.
     guides: u32,
 }
 
@@ -91,8 +92,12 @@ struct ShadowRay {
     light: vec3f,
     // Zero: it goes to a lamp. Otherwise to a point on something that glows, and `hits` says
     // which, at this place counted from 1. Then `light` is only a share of what comes from there.
+    // The highest eight bits say which rays such a one is one of, as in `roles.wgsl`.
     goal: u32,
 }
+
+// All but the highest eight bits.
+const GOAL = 0xffffffu;
 
 // How many kinds of materials there are, each with its own shading program.
 const KINDS = 6u;
@@ -263,9 +268,19 @@ fn surfaces_met(path: Path) -> u32 {
     return path.surfaces & 0xffu;
 }
 
+// Which rays a path is one of, as in `roles.wgsl`.
+fn rays_of(path: Path) -> u32 {
+    return select(path.guides >> 24u, RAYS_CAMERA, path.surfaces == 0u);
+}
+
 fn ray_of(path: Path) -> Ray {
     if path.surfaces == 0u {
         return Ray(path.origin, view.near, path.direction, view.far);
     }
     return Ray(path.origin, 0.0, path.direction, FARTHEST);
+}
+
+// How far a ray gets.
+fn reach_of(hit: Hit) -> f32 {
+    return select(hit.distance, FARTHEST, hit.distance < 0.0);
 }

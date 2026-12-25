@@ -13,7 +13,7 @@ use crate::{Beyond, LightForm, ObjectId, OpenPbr, Setting, Space, Step, Texture}
 const MOST_HOLES: usize = 64;
 
 /// Glows, and gives no other light back.
-fn glowing(color: Vec3, opacity: f32) -> Material {
+pub(super) fn glowing(color: Vec3, opacity: f32) -> Material {
     Material {
         settings: OpenPbr {
             base_weight: 0.0,

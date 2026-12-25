@@ -41,8 +41,9 @@ pub(super) struct ObjectRow {
     pub material: u32,
     /// Together with the row's index, the object's name.
     pub serial: u32,
-    /// Its number in the tree of all lights, counted from 1. Zero: it is not in there.
-    pub glow: u32,
+    /// See [`Role::word_with`](super::Role::word_with). The number is that in the tree of all
+    /// lights, counted from 1. Zero: it is not in there.
+    pub role_and_glow: u32,
 }
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

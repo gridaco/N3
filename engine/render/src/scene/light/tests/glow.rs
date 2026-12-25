@@ -5,6 +5,7 @@ use glam::DAffine3;
 
 use super::choices::{Dice, ROOM, some_lamp};
 use super::*;
+use crate::scene::StoredObject;
 use crate::scene::light::known::received_from;
 use crate::{Material, Object, ObjectId, OpenPbr, Shape, ShapeId};
 
@@ -197,7 +198,7 @@ type StoredMesh = (ShapeId, Vec<Vec3>, Vec<[u32; 3]>);
 
 /// The triangles of all objects.
 fn triangles_in(scene: &Scene, shapes: &[StoredMesh]) -> Vec<Triangle> {
-    let of_object = |(key, object): (Key, &Object)| {
+    let of_object = |(key, StoredObject { object, .. }): (Key, &StoredObject)| {
         let is_it = |shape: &&StoredMesh| shape.0 == object.shape;
         let (_, points, triangles) = shapes.iter().find(is_it).unwrap();
         let material = scene.materials.things.get(object.material.0).unwrap();

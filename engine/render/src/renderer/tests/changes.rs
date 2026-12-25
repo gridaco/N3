@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use super::floor::{floor, floor_shot};
 use super::lights::seen;
 use super::materials::{add, made_of};
+use super::roles::seen_by;
 use super::*;
-use crate::{LightForm, ObjectId, OpenPbr};
+use crate::{LightForm, ObjectId, OpenPbr, Rays};
 
 /// A picture of a scene, and an object in it that can be changed.
 struct Stage {
@@ -159,7 +160,7 @@ fn glowing(color: Vec3, opacity: f32) -> Material {
 /// also changes how often it is chosen.
 #[test]
 fn what_glowed_before_a_change_leaves_no_trace() {
-    let changes: [Change; 10] = [
+    let changes: [Change; 12] = [
         ("lamp", |stage| {
             let lamp = LightForm::Ball {
                 center: dvec3(0.0, 2.0, 0.0),
@@ -187,6 +188,14 @@ fn what_glowed_before_a_change_leaves_no_trace() {
         ("veil", |stage| stage.paint(glowing(Vec3::X, 0.5))),
         ("darkness", |stage| stage.paint(glowing(Vec3::ZERO, 1.0))),
         ("light", |stage| stage.paint(glowing(Vec3::Y, 1.0))),
+        ("drawing", |stage| {
+            let role = seen_by(!Rays::MATTE);
+            stage.scene.set_role(stage.object, role).unwrap();
+        }),
+        ("light card", |stage| {
+            let role = seen_by(!Rays::CAMERA);
+            stage.scene.set_role(stage.object, role).unwrap();
+        }),
         // Only the copy stays.
         ("gap", |stage| {
             stage.scene.remove_object(stage.object).unwrap()

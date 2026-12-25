@@ -57,6 +57,15 @@ CHANGES = [
         const vec3 scale_for_metal_reflection = openpbr_square(metal_average_fresnel) * after_all_bounces * darkened_metal;
 """,
     ),
+    (
+        "impl/openpbr_fuzz_lobe.h",
+        """\
+        sampled_type = OpenPBR_BsdfLobeTypeGlossy | OpenPBR_BsdfLobeTypeReflection;
+""",
+        """\
+        sampled_type = OpenPBR_BsdfLobeTypeDiffuse | OpenPBR_BsdfLobeTypeReflection;
+""",
+    ),
 ]
 
 NOTICE = f"""\

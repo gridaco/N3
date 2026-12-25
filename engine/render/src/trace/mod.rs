@@ -18,7 +18,10 @@ use crate::scene::{Geometry, Stored};
 pub(crate) use tree::{Below, Cuboid, Tree};
 
 /// Shader types both searches share. Goes before [`Search::shader`].
-pub(crate) const RAY_SHADER: &str = include_str!("../shaders/ray.wgsl");
+pub(crate) const RAY_SHADER: &str = concat!(
+    include_str!("../shaders/ray.wgsl"),
+    include_str!("../shaders/roles.wgsl"),
+);
 
 /// How the renderer looks for what a ray meets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,6 +67,7 @@ impl Search {
                 "",
                 concat!(
                     include_str!("../shaders/trace.wgsl"),
+                    include_str!("../shaders/places.wgsl"),
                     include_str!("../shaders/trace_software.wgsl")
                 ),
             ),
@@ -71,6 +75,7 @@ impl Search {
                 "enable wgpu_ray_query;",
                 concat!(
                     include_str!("../shaders/trace.wgsl"),
+                    include_str!("../shaders/places.wgsl"),
                     include_str!("../shaders/trace_hardware.wgsl")
                 ),
             ),
@@ -86,6 +91,8 @@ pub(crate) struct Placement {
     /// The index the shape was given.
     pub shape: u32,
     pub to_world: Affine3A,
+    /// Who sees it, and what it is in front of. `roles.wgsl` knows what the bits mean.
+    pub role: u32,
 }
 
 /// Holds the search structures for all shapes and all placed objects.

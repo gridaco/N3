@@ -1,27 +1,37 @@
-// The two questions about a ray. A walk through the scene answers them. There are two kinds of
-// walks, one in `trace_software.wgsl` and the other in `trace_hardware.wgsl`.
+// The questions about a ray. A walk through the scene answers them. There are two kinds of walks,
+// one in `trace_software.wgsl` and the other in `trace_hardware.wgsl`. A ray only meets objects
+// that some of its `rays` see. Their names are in `roles.wgsl`.
 
 const NO_ANSWER = Hit(-1.0, 0u, 0u, 1u, vec2f(0.0));
 
-fn closest_hit(ray: Ray) -> Hit {
-    return search_if_sound(ray, false);
+fn closest_hit(ray: Ray, rays: u32) -> Hit {
+    var place = NO_PLACE;
+    return next_hit(ray, rays, &place);
+}
+
+// What comes after a `place` where the ray has gone through a surface. That becomes the place of
+// the next one.
+fn next_hit(ray: Ray, rays: u32, place: ptr<function, Place>) -> Hit {
+    return search_if_sound(ray, rays, place, false);
 }
 
 // The first thing found in the ray's way, not necessarily the closest.
-fn any_hit(ray: Ray) -> Hit {
-    return search_if_sound(ray, true);
+fn any_hit(ray: Ray, rays: u32) -> Hit {
+    var place = NO_PLACE;
+    return search_if_sound(ray, rays, &place, true);
 }
 
-fn search_if_sound(ray: Ray, any: bool) -> Hit {
+fn search_if_sound(ray: Ray, rays: u32, place: ptr<function, Place>, any: bool) -> Hit {
     if !is_sound(ray) {
         return NO_ANSWER;
     }
-    var walk = begin_walk(ray);
+    var walk = begin_walk(ray, rays, *place);
     while !walk.is_done {
         if !walk_on(&walk, any) {
             return NO_ANSWER;
         }
     }
+    *place = walk.place;
     return walk.best;
 }
 

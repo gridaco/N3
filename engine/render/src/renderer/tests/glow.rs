@@ -19,7 +19,7 @@ fn glowing(color: Vec3) -> Material {
 }
 
 /// A square with sides of one meter, facing up.
-fn square() -> Mesh {
+pub(super) fn square() -> Mesh {
     let corners = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)];
     let points = corners.map(|(x, z)| vec3(x, 0.0, z));
     (points.into(), vec![[0, 1, 2], [0, 2, 3]])
@@ -34,11 +34,11 @@ fn cake(pieces: u32) -> Mesh {
     (points, (0..pieces).map(|i| [0, i + 1, next(i)]).collect())
 }
 
-fn at(x: f64, y: f64, z: f64) -> DAffine3 {
+pub(super) fn at(x: f64, y: f64, z: f64) -> DAffine3 {
     DAffine3::from_translation(dvec3(x, y, z))
 }
 
-fn size(x: f64, y: f64, z: f64) -> DAffine3 {
+pub(super) fn size(x: f64, y: f64, z: f64) -> DAffine3 {
     DAffine3::from_scale(dvec3(x, y, z))
 }
 
@@ -47,10 +47,10 @@ fn turned(angle: f64) -> DAffine3 {
 }
 
 /// A triangle in the world, and the light that comes from both of its sides.
-type Lit = ([DVec3; 3], Vec3);
+pub(super) type Lit = ([DVec3; 3], Vec3);
 
 /// Seen from outside, all of them go around in the same direction.
-fn placed((points, triangles): &Mesh, to_world: DAffine3, light: Vec3) -> Vec<Lit> {
+pub(super) fn placed((points, triangles): &Mesh, to_world: DAffine3, light: Vec3) -> Vec<Lit> {
     let corner = |point: u32| to_world.transform_point3(points[point as usize].as_dvec3());
     let is_mirrored = to_world.matrix3.determinant() < 0.0;
     let triangle = |&[a, b, c]: &[u32; 3]| {
@@ -61,7 +61,7 @@ fn placed((points, triangles): &Mesh, to_world: DAffine3, light: Vec3) -> Vec<Li
 }
 
 /// What the floor looks like below them. Nobody sees the back of a closed shape.
-fn floor_below(shot: &Shot, lit: &[Lit], is_closed: bool) -> FloorPicture {
+pub(super) fn floor_below(shot: &Shot, lit: &[Lit], is_closed: bool) -> FloorPicture {
     FloorPicture::new(shot, |point| {
         let gives = |([a, b, c], light): &Lit| {
             if is_closed && (b - a).cross(c - a).dot(point - a) <= 0.0 {
@@ -73,7 +73,7 @@ fn floor_below(shot: &Shot, lit: &[Lit], is_closed: bool) -> FloorPicture {
     })
 }
 
-fn shot() -> Shot {
+pub(super) fn shot() -> Shot {
     Shot {
         size: uvec2(96, 64),
         ..floor_shot()
@@ -82,10 +82,10 @@ fn shot() -> Shot {
 
 /// Points on whatever glows are chosen, and rays meet them. Each way alone has to give the right
 /// picture, and so have both together.
-struct Ways(Vec<(Way, Off, Renderer)>);
+pub(super) struct Ways(pub(super) Vec<(Way, Off, Renderer)>);
 
 impl Ways {
-    fn new(search: RaySearch) -> Self {
+    pub(super) fn new(search: RaySearch) -> Self {
         let precise = Off {
             total: 0.0015,
             typical: 0.01,
@@ -107,7 +107,7 @@ impl Ways {
     }
 
     /// Hangs things above the floor and compares it with what it should look like.
-    fn check(
+    pub(super) fn check(
         &mut self,
         name: &str,
         right: &FloorPicture,

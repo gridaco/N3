@@ -5,20 +5,40 @@ use glam::Affine3A;
 use super::geometry::Stored;
 use super::light::tree::Source;
 use super::slots::Key;
-use super::{Kind, Object, Scene, ShapeId};
+use super::{Kind, Kinds, Object, Scene, ShapeId, StoredObject};
 use crate::Error;
 
 impl Scene {
-    /// What kind of thing an object is, if it glows.
-    pub(super) fn glow_kind(&self, object: &Object) -> Option<Kind> {
+    /// What kind of thing an object is, if it glows and surfaces can choose it. If only some rays
+    /// see it, only those that meet it bring its light, and nobody chooses in vain.
+    pub(super) fn glow_kind(&self, StoredObject { object, role }: &StoredObject) -> Option<Kind> {
+        if !role.is_seen_from_surfaces() {
+            return None;
+        }
         let material = self.materials.things.get(object.material.0);
         material.and_then(|shared| shared.thing.material.glow_kind())
     }
 
     /// Takes that from before a change, and from after it.
     pub(super) fn glow_changed(&mut self, before: Option<Kind>, now: Option<Kind>) {
-        self.glowing_changed |= before != now;
+        if before != now {
+            self.glowing_changed = true;
+            self.glow_kinds = None;
+        }
         self.lights_changed |= before.or(now).is_some();
+    }
+
+    /// That of all objects together.
+    pub(super) fn glow_kinds(&mut self) -> Kinds {
+        if let Some(kinds) = self.glow_kinds {
+            return kinds;
+        }
+        let objects = self.objects.things.iter();
+        let kinds = objects
+            .filter_map(|(_, object)| self.glow_kind(object))
+            .collect();
+        self.glow_kinds = Some(kinds);
+        kinds
     }
 
     /// Every object that glows and that surfaces can choose, as a source of light. The order is
@@ -54,9 +74,9 @@ impl Scene {
 
     fn all_glowing(&self) -> impl Iterator<Item = (Key, &Object)> {
         self.glowing.iter().map(|&key| {
-            let object = self.objects.things.get(key);
-            let object = object.expect("without it, the list would be another one");
-            (key, object)
+            let stored = self.objects.things.get(key);
+            let stored = stored.expect("without it, the list would be another one");
+            (key, &stored.object)
         })
     }
 

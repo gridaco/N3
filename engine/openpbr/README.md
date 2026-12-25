@@ -28,7 +28,12 @@ each time. Adobe counts two bounces, whatever happens after that, which makes da
 quarter too bright. Here all bounces count, with the formula by Kulla and Conty that Cycles uses as
 well ("Revisiting Physically Based Shading at Imageworks", 2017). A test compares it with light that
 was followed between the bumps: a few percent are missing, and at most 15 at full roughness.
-`make.py` has the change.
+
+Light that fuzz reflects is called diffuse, not glossy. That changes nothing about the light itself.
+But the renderer wants to know whether it left something matte or a mirror, because some objects are
+only seen in mirrors, and fuzz is as matte as felt.
+
+`make.py` has both changes.
 
 ## What it cannot do
 

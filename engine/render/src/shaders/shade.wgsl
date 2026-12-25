@@ -94,7 +94,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
         if CHOOSES_GLOW && goal.distance >= 0.0 {
             // Nobody needs any more what was there.
             hits[at] = goal;
-            to_light.goal = at + 1u;
+            to_light.goal |= at + 1u;
         }
         shadow_rays[next_number(NEXT_SHADOW_RAYS)] = to_light;
     }
@@ -137,7 +137,8 @@ fn follow(
     let ray = ray_of(*path);
     let met = surfaces_met(*path);
     let from_camera = met == 0u;
-    let has_guides = (*path).guides != 0u;
+    let rays = rays_of(*path);
+    let has_guides = ((*path).guides & 0xffffffu) != 0u;
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.distance < FARTHEST {
@@ -158,15 +159,16 @@ fn follow(
             return false;
         }
     } else {
-        var light = light_on_the_way(ray, reach_of(hit), (*path).density, (*path).surfaces >> 8u);
-        if hit.distance < 0.0 {
+        let reach = reach_of_light(hit);
+        var light = light_on_the_way(ray, reach, (*path).density, (*path).surfaces >> 8u);
+        if reach == FARTHEST {
             light += surroundings.sky;
         }
         (*path).found += (*path).carries * light;
         if has_guides {
             note_light(*path, index, light);
         }
-        if hit.distance < 0.0 {
+        if hit.distance < 0.0 || is_black(hit, rays) {
             return false;
         }
     }
@@ -206,7 +208,7 @@ fn follow(
     if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
         *to_light = light_from_lamp(surface, look, scattering, receiver, pick, place_on_light);
     } else if pick.chance > 0.0 && CHOOSES_GLOW {
-        let u = roll(dice, first_roll + ROLL_TRIANGLE).x;
+        let u = roll(dice, first_roll + ROLL_TRIANGLE);
         *to_light = light_from_glow(surface, look, scattering, receiver, pick, u, place_on_light, goal);
     }
     (*to_light).light *= (*path).carries;
@@ -231,6 +233,7 @@ fn follow(
     (*path).direction = next.direction;
     (*path).density = next.density;
     (*path).surfaces = (asks << 8u) | (met + 1u);
+    (*path).guides = ((*path).guides & 0xffffffu) | (next.rays << 24u);
     return true;
 }
 
@@ -263,6 +266,8 @@ struct Scattered {
     share: vec3f,
     // How likely that was. Zero: it does not go on.
     density: f32,
+    // Which rays it goes on with, as in `roles.wgsl`.
+    rays: u32,
 }
 
 // The smooth normal and the triangle itself have to agree on which side a direction is.
@@ -279,9 +284,9 @@ fn can_go(surface: Surface, look: Look, direction: vec3f) -> bool {
     return above * dot(direction, surface.facing) > 0.0;
 }
 
-// How far a ray gets.
-fn reach_of(hit: Hit) -> f32 {
-    return select(hit.distance, FARTHEST, hit.distance < 0.0);
+// Whether the ray met something only because that throws shadows.
+fn is_black(hit: Hit, rays: u32) -> bool {
+    return (objects[hit.object].role_and_glow & rays & ~RAYS_SHADOW) == 0u;
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
@@ -349,13 +354,13 @@ fn light_from_glow(
     scattering: Scattering,
     receiver: Receiver,
     pick: Pick,
-    u: f32,
+    u: vec2f,
     place: vec2f,
     goal: ptr<function, Hit>,
 ) -> ShadowRay {
     var ray: ShadowRay;
     let object = pick.what & ~GLOWS;
-    let triangle = triangle_by_chance(object, receiver, u);
+    let triangle = triangle_by_chance(object, receiver, u.x);
     // What is flat does not light itself.
     let is_here = object == surface.object && triangle.what == surface.triangle;
     if triangle.chance <= 0.0 || is_here {
@@ -366,10 +371,13 @@ fn light_from_glow(
     if towards.density <= 0.0 || !can_go(surface, look, towards.direction) {
         return ray;
     }
-    let share = share_from(scattering, towards.direction);
+    // What stops paths stops this ray, too, or both ways would not find the same light.
+    var rays: u32;
+    let share = share_and_rays_from(scattering, towards.direction, u.y, &rays);
     if all(share == vec3f(0.0)) {
         return ray;
     }
+    ray.goal = rays << 24u;
     ray.origin = leave(surface, towards.direction);
     // On the other side of the surface, the same point is in a slightly different direction.
     let way = receiver.position - ray.origin + towards.distance * towards.direction;
@@ -406,7 +414,7 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     may_do(WORK / 2u, WORK);
-    let hit = hits[to_light.goal - 1u];
+    let hit = hits[(to_light.goal & GOAL) - 1u];
     let stop = stop_at(Ray(to_light.origin, 0.0, to_light.direction, FARTHEST), hit, vec3f(1.0));
     let left = left_after(stop.surface, stop.look, stop.scattering, hit.distance);
     tell_work();

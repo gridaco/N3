@@ -349,7 +349,11 @@ pub(crate) struct Demands {
     pub kinds: Kinds,
     /// Some surfaces have holes, or are only partly there.
     pub holes: bool,
-    /// The kinds of those materials that glow. Surfaces can choose them like lamps.
+    /// Some rays do not meet everything.
+    pub roles: bool,
+    /// Some surfaces are in front of others in the same place.
+    pub orders: bool,
+    /// The kinds of those things that glow and that surfaces can choose like lamps.
     pub glow: Kinds,
 }
 
@@ -359,6 +363,8 @@ impl Demands {
         Self {
             kinds: self.kinds.and(other.kinds),
             holes: self.holes && other.holes,
+            roles: self.roles && other.roles,
+            orders: self.orders && other.orders,
             glow: self.glow.and(other.glow),
         }
     }

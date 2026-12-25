@@ -10,10 +10,8 @@ struct Passage {
     surfaces: u32,
 }
 
-// Where to look on after a surface. The same ray always meets a triangle at exactly the same
-// distance, so the next larger number is enough.
-fn beyond(hit: Hit) -> f32 {
-    return max(bitcast<f32>(bitcast<u32>(hit.distance) + 1u), 1e-30);
+fn throws_shadow(hit: Hit) -> bool {
+    return hit.distance < 0.0 || (objects[hit.object].role_and_glow & RAYS_SHADOW) != 0u;
 }
 
 // Looks through the middle of each pixel. `note` writes down what is there.
@@ -27,11 +25,10 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
     // before it.
     var passage = Passage(0.5, 1.0, 0u);
     let ray = middle_ray(pixel);
-    var rest = ray;
-    var hit = closest_hit(rest);
+    var place = NO_PLACE;
+    var hit = next_hit(ray, RAYS_CAMERA, &place);
     while hit.distance >= 0.0 && goes_through(&passage, ray, hit) {
-        rest.t_min = beyond(hit);
-        hit = closest_hit(rest);
+        hit = next_hit(ray, RAYS_CAMERA, &place);
     }
     hits[id.x] = hit;
     tell_work();
@@ -55,11 +52,16 @@ struct Task {
     has_ray: bool,
     // Which ray of this round.
     ray: u32,
-    // As in `ShadowRay`, if this program knows about that.
+    // The lower bits of `ShadowRay.goal`, if this program knows about that.
     goal: u32,
     // Is done as well when there is no ray.
     walk: Walk,
     passage: Passage,
+    // Something that the ray has met, or has gone through, throws no shadow. Lamps and the sky
+    // shine through it, even where matte things see it.
+    lets_light_through: bool,
+    // The end of the path is known. Now it asks how far that light comes along it.
+    is_for_light: bool,
 }
 
 // Searches for all rays of this round.
@@ -145,11 +147,20 @@ fn take_ray(task: ptr<function, Task>) -> bool {
     }
     (*task).has_ray = true;
     (*task).ray = taken;
-    if TO_GLOW {
-        (*task).goal = shadow_rays[taken].goal;
+    var rays = RAYS_SHADOW;
+    if !TO_LAMPS {
+        rays = rays_of(paths[path]);
+    } else if TO_GLOW {
+        let goal = shadow_rays[taken].goal;
+        (*task).goal = goal & GOAL;
+        if goal != 0u {
+            rays = goal >> 24u;
+        }
     }
-    (*task).walk = begin_walk(ray);
+    (*task).walk = begin_walk(ray, rays, NO_PLACE);
     (*task).passage = Passage(chance_of(path), 1.0, 0u);
+    (*task).lets_light_through = false;
+    (*task).is_for_light = false;
     return true;
 }
 
@@ -157,6 +168,8 @@ fn take_ray(task: ptr<function, Task>) -> bool {
 fn end_walk(task: ptr<function, Task>) {
     let hit = (*task).walk.best;
     let ray = ray_number((*task).ray);
+    let rays = (*task).walk.rays;
+    (*task).lets_light_through |= HAS_ROLES && !throws_shadow(hit);
     var is_there = false;
     if has_goal(task) {
         let goal = hits[(*task).goal - 1u];
@@ -166,30 +179,44 @@ fn end_walk(task: ptr<function, Task>) {
         }
     }
     if !is_there && hit.distance >= 0.0 && goes_through(&(*task).passage, ray, hit) {
-        (*task).walk = begin_walk(Ray(ray.origin, beyond(hit), ray.direction, ray.t_max));
+        (*task).walk = begin_walk(ray, rays, (*task).walk.place);
         return;
     }
     if is_exhausted() {
         // Nobody knows whether it goes through. The thread is about to find out that it is over.
         return;
     }
-    (*task).has_ray = false;
     if has_goal(task) {
+        (*task).has_ray = false;
         // `glow` hands out what is left of its light.
         shadow_rays[(*task).ray].light *= select(0.0, (*task).passage.left, is_there);
         return;
     }
     if TO_LAMPS {
+        (*task).has_ray = false;
         if hit.distance < 0.0 {
             let to_light = shadow_rays[(*task).ray];
             paths[to_light.path].found += (*task).passage.left * to_light.light;
         }
         return;
     }
-    hits[(*task).ray] = hit;
+    var met = hit;
+    if (*task).is_for_light {
+        hits[(*task).ray].gave_up = bitcast<u32>(reach_of(hit));
+        met = hits[(*task).ray];
+    } else {
+        hits[(*task).ray] = with_reach_of_light(hit, reach_of(hit));
+        if (*task).lets_light_through && (rays & RAYS_SHADOW) != 0u {
+            (*task).is_for_light = true;
+            (*task).walk = begin_walk(ray, RAYS_SHADOW, NO_PLACE);
+            (*task).passage = Passage(chance_of(path_of((*task).ray)), 1.0, 0u);
+            return;
+        }
+    }
+    (*task).has_ray = false;
     var kind = surroundings.kind_of_nothing;
-    if hit.distance >= 0.0 {
-        kind = materials[objects[hit.object].material].kind;
+    if met.distance >= 0.0 {
+        kind = materials[objects[met.object].material].kind;
     }
     // One kind after the other, because threads that ask for a number together must ask for the
     // same one. All stay until the last kind is done: what a thread does right before it leaves a

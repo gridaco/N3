@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bevy_mikktspace.workspace = true
+bitflags.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 pollster.workspace = true

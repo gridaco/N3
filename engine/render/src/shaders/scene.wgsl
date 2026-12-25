@@ -7,9 +7,9 @@ struct PlacedObject {
     material: u32,
     // Together with the place in this table, the object's name.
     serial: u32,
-    // If surfaces can choose it because it glows: its number in the tree of all lights, counted
-    // from 1.
-    glow: u32,
+    // Who sees it, see `roles.wgsl`. Above these six bits, if surfaces can choose it because it
+    // glows: its number in the tree of all lights, counted from 1.
+    role_and_glow: u32,
 }
 
 struct Shape {

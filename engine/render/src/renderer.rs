@@ -4,7 +4,7 @@ use glam::UVec2;
 
 use crate::gpu::Gpu;
 use crate::picture::{FULL_LOAD, Slice};
-use crate::scene::{Bound, Common};
+use crate::scene::{Bound, Common, Demands};
 use crate::trace::Search;
 use crate::{Camera, Error, Guide, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
@@ -249,8 +249,9 @@ impl Renderer {
         }
         let demands = scene.demands();
         let ready = self.steps.prepare(demands, wait)?;
+        let usable = demands.and(ready);
         // When more gets ready, the scene has a new version, and the picture starts over.
-        picture.set_provisional(demands.and(ready) != demands);
+        picture.set_provisional(usable != demands);
         let bound = scene.bind(picture.eye(), ready)?;
         let version = scene.version();
         let picture_bound = self.bind_picture(picture);
@@ -259,7 +260,7 @@ impl Renderer {
             picture.begin(&slice, &bound, &mut encoder)?;
             scene.record_changes(&mut encoder);
             let groups = [&picture_bound, &self.bind_guides(picture)];
-            let passes = self.record(&mut encoder, &slice, &bound, groups);
+            let passes = self.record(&mut encoder, &slice, &bound, usable, groups);
             picture.submit(slice, encoder, passes)?;
         }
         Ok(())
@@ -307,6 +308,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         slice: &Slice,
         scene: &Bound,
+        usable: Demands,
         [picture, guides]: [&wgpu::BindGroup; 2],
     ) -> u32 {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -327,17 +329,17 @@ impl Renderer {
         let count = &waiting.count;
         let search = &scene.search;
         // Things that glow, as if they were lamps.
-        let can_choose = !scene.glow.is_empty();
+        let can_choose = !usable.glow.is_empty();
         let shades = scene.kinds.iter().map(|kind| {
             let shade = steps.shade(kind, can_choose);
             let shade = shade.expect("a scene only has kinds that are ready");
             (shade, Visits::Kind(kind))
         });
         let shades: Vec<_> = shades.collect();
-        let searches = steps.searches(scene.holes);
-        let searches = searches.expect("a scene only has holes when that is ready");
+        let searches = steps.searches(usable);
+        let searches = searches.expect("only what is ready is usable");
         let from_glow = can_choose.then(|| {
-            let steps = steps.seek(scene.holes).zip(steps.glow(scene.glow));
+            let steps = steps.seek(usable).zip(steps.glow(usable.glow));
             steps.expect("surfaces only choose what glows when that is ready")
         });
 

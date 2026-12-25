@@ -1,4 +1,10 @@
-// For scenes whose surfaces are all solid. `holes.wgsl` is for the others.
+// For scenes whose surfaces are all solid, and all in front of what is farther away, and that every
+// ray meets. `holes.wgsl` is for the others.
+
+// No ray goes on behind what it meets.
+const GOES_ON = false;
+const HAS_ROLES = false;
+const ORDERED = false;
 
 // Nothing gets past the first thing in the way of a lamp, wherever it is on that way.
 const ANYTHING_STOPS_LIGHT = true;

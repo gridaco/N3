@@ -127,6 +127,25 @@ fn share_from(scattering: Scattering, direction: vec3f) -> vec3f {
     return sum_of(openpbr_eval(scattering.prepared, direction), scattering, direction);
 }
 
+// The same, and which rays would have found this light. If more than one kind could have, one of
+// them is chosen by chance, about as often as `scatter` takes it for this direction.
+fn share_and_rays_from(scattering: Scattering, direction: vec3f, u: f32, rays: ptr<function, u32>) -> vec3f {
+    let share = openpbr_eval(scattering.prepared, direction);
+    let all = sum_of(share, scattering, direction);
+    var clear = share.specular;
+    let fuzz = scattering.prepared.fuzz_lobe;
+    if EnableSheenAndCoat && fuzz.presence > 0.0 {
+        // It is in there as well, but as matte as felt.
+        let towards = openpbr_world_to_local(fuzz.basis, direction);
+        clear -= openpbr_disney_sheen_f(fuzz, fuzz.view_dir_local, towards);
+    }
+    *rays = RAYS_FROM_MATTE;
+    if u * dot(all, vec3f(1.0)) < dot(clear, vec3f(1.0)) {
+        *rays = select(RAYS_GLASS, RAYS_MIRROR, dot(direction, scattering.facing) > 0.0);
+    }
+    return all;
+}
+
 // For the matte part, its own normal and the triangle have to agree on which side a direction
 // is. `can_go` sees to it for everything else.
 fn sum_of(share: OpenPBR_DiffuseSpecular, scattering: Scattering, direction: vec3f) -> vec3f {
@@ -147,7 +166,12 @@ fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
     var lobe: u32;
     openpbr_sample(scattering.prepared, u, &direction, &share, &density, &lobe);
     if density <= 0.0 {
-        return Scattered(vec3f(0.0), vec3f(0.0), 0.0);
+        return Scattered(vec3f(0.0), vec3f(0.0), 0.0, 0u);
     }
-    return Scattered(normalize(direction), sum_of(share, scattering, direction), density);
+    var rays = select(RAYS_MIRROR, RAYS_GLASS, (lobe & OpenPBR_BsdfLobeTypeTransmission) != 0u);
+    // Light that comes through a leaf or a lampshade shows nothing of what is behind it.
+    if (lobe & OpenPBR_BsdfLobeTypeDiffuse) != 0u {
+        rays = RAYS_FROM_MATTE;
+    }
+    return Scattered(normalize(direction), sum_of(share, scattering, direction), density, rays);
 }

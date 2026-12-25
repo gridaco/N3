@@ -8,7 +8,7 @@ use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask};
 use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
-use crate::{LightForm, ObjectId, OpenPbr, openpbr};
+use crate::{LightForm, ObjectId, OpenPbr, Rays, Role, openpbr};
 
 pub(super) fn made_of(settings: OpenPbr) -> Material {
     Material {
@@ -118,6 +118,7 @@ struct Scattered {
     direction: vec3f,
     share: vec3f,
     density: f32,
+    rays: u32,
 }
 
 const COUNT = 64u;
@@ -766,20 +767,32 @@ fn a_window_does_not_wait_for_programs() {
         ..Default::default()
     };
     for settings in [glass, not_there] {
-        programs_come_later(settings);
+        programs_come_later(settings, Role::default());
     }
+    // It takes other programs not to see what is there.
+    let red = OpenPbr {
+        base_color: Vec3::X,
+        specular_weight: 0.0,
+        ..Default::default()
+    };
+    let hidden = Role {
+        seen_by: Rays::empty(),
+        ..Default::default()
+    };
+    programs_come_later(red, hidden);
 }
 
-/// `settings` are those of something that is red until its program is ready, and then cannot
-/// be seen.
-fn programs_come_later(settings: OpenPbr) {
+/// `settings` and `role` are those of something that is red until its program is ready, and then
+/// cannot be seen.
+fn programs_come_later(settings: OpenPbr, role: Role) {
     let size = uvec2(32, 32);
     let to_world = DAffine3::from_translation(7.0 * DVec3::Z);
     let camera = Camera::centered(to_world, Projection::Perspective, 0.02, 1.0);
     let open = || {
         let renderer = renderer(RaySearch::Software);
         let mut scene = renderer.new_scene().unwrap();
-        add(&mut scene, &ball(96), made_of(settings), DAffine3::IDENTITY);
+        let ball = add(&mut scene, &ball(96), made_of(settings), DAffine3::IDENTITY);
+        scene.set_role(ball, role).unwrap();
         scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         (renderer, scene)
     };

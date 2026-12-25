@@ -4,7 +4,7 @@ use glam::Vec4;
 
 use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask};
-use crate::scene::{self, Demands, Kind, Kinds};
+use crate::scene::{self, Demands, Kind};
 use crate::trace::RAY_SHADER;
 use crate::{Network, ObjectId, Setting, Step, Wire};
 
@@ -77,8 +77,7 @@ fn answer(q: Question) -> Answer {
 pub fn looks(renderer: &Renderer, scene: &mut Scene, eye: DVec3, places: &[Place]) -> Vec<Look> {
     let ready = Demands {
         kinds: Kind::ALL.into_iter().collect(),
-        holes: false,
-        glow: Kinds::default(),
+        ..Demands::default()
     };
     let bound = scene.bind(eye, ready).unwrap();
     let shader = [

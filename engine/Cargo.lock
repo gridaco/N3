@@ -1324,6 +1324,7 @@ name = "n3-render"
 version = "0.0.0"
 dependencies = [
  "bevy_mikktspace",
+ "bitflags 2.13.2",
  "bytemuck",
  "glam",
  "pollster",

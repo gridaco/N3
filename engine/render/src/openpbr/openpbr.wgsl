@@ -5530,7 +5530,7 @@ fn openpbr_sample_lobe_10(lobe_81: OpenPBR_FuzzLobe_CoatingLobe_AggregateLobe, r
             let _e48 = (*pdf_11);
             let _e50 = openpbr_scale_diffuse_specular_1(_e46, (1f / _e48));
             (*weight_17) = _e50;
-            (*sampled_type_11) = 9u;
+            (*sampled_type_11) = 5u;
         }
     } else {
         {

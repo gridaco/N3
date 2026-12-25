@@ -2,6 +2,13 @@
 // picture, nets, veils. A veil that is there to a third has holes as well, only too fine to
 // see. Rays go through holes as if there was nothing, so that is no bounce.
 
+const GOES_ON = true;
+
+// Whether some rays do not meet everything.
+override HAS_ROLES = false;
+// Whether some surfaces are in front of others in the same place.
+override ORDERED = false;
+
 // All that matters here about how a surface looks.
 struct Look {
     opacity: f32,

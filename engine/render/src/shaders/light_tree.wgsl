@@ -58,7 +58,7 @@ fn chance_of_light(receiver: Receiver, leaf: u32, way: ptr<function, WayDown>) -
 
 // How likely somebody takes this triangle who first chooses a light and then a triangle.
 fn chance_of_triangle(receiver: Receiver, object: u32, triangle: u32) -> f32 {
-    let number = objects[object].glow;
+    let number = objects[object].role_and_glow >> 6u;
     if number == 0u {
         return 0.0;
     }

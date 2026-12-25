@@ -9,6 +9,7 @@ mod light;
 mod material;
 mod names;
 mod network;
+mod role;
 mod shape;
 mod slots;
 mod table;
@@ -39,6 +40,8 @@ pub use light::{Beam, Light, LightForm};
 pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
+use role::Roles;
+pub use role::{Rays, Role};
 pub use shape::{NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
@@ -155,7 +158,8 @@ pub struct Scene {
     demands: Option<Demands>,
     /// What can be drawn as it is. Materials of other kinds look matte, and holes solid.
     ready: Demands,
-    objects: Table<Object, ObjectRow>,
+    objects: Table<StoredObject, ObjectRow>,
+    roles: Roles,
     lights: Slots<StoredLight>,
     lights_changed: bool,
     sky: Sky,
@@ -167,6 +171,8 @@ pub struct Scene {
     glowing: Vec<Key>,
     /// Not all of them are in the list, or not only them.
     glowing_changed: bool,
+    /// The kinds of all objects that glow and that surfaces can choose. Unknown after a change.
+    glow_kinds: Option<Kinds>,
     common: Common,
     /// What the shaders read. Dropped when a change made it wrong.
     bound: Option<Bound>,
@@ -182,6 +188,12 @@ struct StoredMaterial {
     steps: Range<usize>,
     /// How many of the last steps are for the opacity.
     hole_steps: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct StoredObject {
+    object: Object,
+    role: Role,
 }
 
 #[derive(Debug)]
@@ -208,10 +220,6 @@ pub(crate) struct Bound {
     pub objects: wgpu::Buffer,
     /// The kinds of materials that paths can meet.
     pub kinds: Kinds,
-    /// Rays have to look for holes in what they meet.
-    pub holes: bool,
-    /// The kinds of things that glow and that surfaces can choose.
-    pub glow: Kinds,
 }
 
 impl Scene {
@@ -229,6 +237,7 @@ impl Scene {
             demands: None,
             ready: Demands::default(),
             objects: Table::new(gpu, "objects"),
+            roles: Roles::default(),
             lights: Slots::new(),
             lights_changed: true,
             sky: Sky::default(),
@@ -236,6 +245,7 @@ impl Scene {
             light_tree: (0..0, 0),
             glowing: Vec::new(),
             glowing_changed: false,
+            glow_kinds: Some(Kinds::default()),
             common: common.clone(),
             bound: None,
             version: new_version(),
@@ -405,36 +415,68 @@ impl Scene {
         self.check(&object)?;
         self.count_users(&object, 1);
         self.moved = true;
-        self.glow_changed(None, self.glow_kind(&object));
+        let role = Role::default();
+        self.roles.add(&role);
+        let stored = StoredObject { object, role };
+        self.glow_changed(None, self.glow_kind(&stored));
         self.changed(true);
-        Ok(ObjectId(self.objects.add(object)))
+        Ok(ObjectId(self.objects.add(stored)))
     }
 
-    /// Moves an object, or gives it another shape or material. It keeps its name.
+    /// Moves an object, or gives it another shape or material. It keeps its name and its role.
     pub fn set_object(&mut self, id: ObjectId, object: Object) -> Result<(), SceneError> {
-        let before = *self.object(id).ok_or(SceneError::Unknown("object"))?;
+        let before = *self.stored(id)?;
         self.check(&object)?;
-        if before != object {
+        if before.object != object {
             self.count_users(&object, 1);
-            self.count_users(&before, -1);
-            self.moved |= (before.shape, before.to_world) != (object.shape, object.to_world);
-            self.glow_changed(self.glow_kind(&before), self.glow_kind(&object));
-            *self.objects.change(id.0).expect("it was just there") = object;
+            self.count_users(&before.object, -1);
+            self.moved |= before.object.shape != object.shape;
+            self.moved |= before.object.to_world != object.to_world;
+            let now = StoredObject { object, ..before };
+            self.glow_changed(self.glow_kind(&before), self.glow_kind(&now));
+            *self.objects.change(id.0).expect("it was just there") = now;
             self.changed(true);
         }
         Ok(())
     }
 
+    fn stored(&self, id: ObjectId) -> Result<&StoredObject, SceneError> {
+        self.objects
+            .things
+            .get(id.0)
+            .ok_or(SceneError::Unknown("object"))
+    }
+
     pub fn object(&self, id: ObjectId) -> Option<&Object> {
-        self.objects.things.get(id.0)
+        Some(&self.objects.things.get(id.0)?.object)
+    }
+
+    /// Says who sees an object, and what it is in front of. It has the default until then.
+    pub fn set_role(&mut self, id: ObjectId, role: Role) -> Result<(), SceneError> {
+        let before = *self.stored(id)?;
+        if before.role != role {
+            self.roles.add(&role);
+            self.roles.remove(&before.role);
+            self.moved = true;
+            let now = StoredObject { role, ..before };
+            self.glow_changed(self.glow_kind(&before), self.glow_kind(&now));
+            *self.objects.change(id.0).expect("it was just there") = now;
+            self.changed(true);
+        }
+        Ok(())
+    }
+
+    pub fn role(&self, id: ObjectId) -> Option<&Role> {
+        Some(&self.objects.things.get(id.0)?.role)
     }
 
     pub fn remove_object(&mut self, id: ObjectId) -> Result<(), SceneError> {
         let gone = self.objects.things.remove(id.0);
-        let object = gone.ok_or(SceneError::Unknown("object"))?;
-        self.count_users(&object, -1);
+        let stored = gone.ok_or(SceneError::Unknown("object"))?;
+        self.count_users(&stored.object, -1);
+        self.roles.remove(&stored.role);
         self.moved = true;
-        self.glow_changed(self.glow_kind(&object), None);
+        self.glow_changed(self.glow_kind(&stored), None);
         self.changed(true);
         Ok(())
     }
@@ -570,16 +612,19 @@ impl Scene {
 
     /// What the materials of all objects need to be drawn as they are.
     pub(crate) fn demands(&mut self) -> Demands {
+        let glow = self.glow_kinds();
         *self.demands.get_or_insert_with(|| {
-            let mut demands = Demands::default();
+            let mut demands = Demands {
+                roles: self.roles.hide_something(),
+                orders: self.roles.have_orders(),
+                glow,
+                ..Default::default()
+            };
             for (_, shared) in self.materials.things.iter() {
                 if shared.users > 0 {
                     let material = &shared.thing.material;
                     demands.kinds.insert(Kind::of(material));
                     demands.holes |= material.has_holes();
-                    if let Some(kind) = material.glow_kind() {
-                        demands.glow.insert(kind);
-                    }
                 }
             }
             demands
@@ -636,10 +681,12 @@ impl Scene {
         };
         let gpu = &self.gpu;
         if self.moved {
-            let place = |(key, object): (Key, &Object)| Placement {
+            let ranks = self.roles.ranks();
+            let place = |(key, stored): (Key, &StoredObject)| Placement {
                 object: key.index,
-                shape: object.shape.0.index,
-                to_world: to_world(object),
+                shape: stored.object.shape.0.index,
+                to_world: to_world(&stored.object),
+                role: ranks.word(&stored.role),
             };
             let placed: Vec<Placement> = self.objects.things.iter().map(place).collect();
             self.tracer.place(gpu, &self.geometry, &placed)?;
@@ -655,17 +702,18 @@ impl Scene {
             let kind = ready.kinds.or_matte(Kind::of(material));
             MaterialRow::new(&material.settings, steps, *hole_steps, kind)
         })?;
-        self.objects.upload(gpu, |key, object| {
-            let to_world = to_world(object);
+        self.objects.upload(gpu, |key, stored| {
+            let StoredObject { object, role } = stored;
             let glow = self
                 .glowing
                 .binary_search_by_key(&key.index, |key| key.index);
+            let glow = glow.map_or(0, |number| number as u32 + 1);
             ObjectRow {
-                to_world: rows(&to_world),
+                to_world: rows(&to_world(object)),
                 shape: object.shape.0.index,
                 material: object.material.0.index,
                 serial: key.serial,
-                glow: glow.map_or(0, |number| number as u32 + 1),
+                role_and_glow: role.word_with(glow),
             }
         })?;
         if self.lights_changed {
@@ -727,8 +775,6 @@ impl Scene {
             tables: self.common.bind(gpu, buffers, textures),
             objects: self.objects.rows.buffer().clone(),
             kinds,
-            holes: demands.and(ready).holes,
-            glow: demands.and(ready).glow,
         };
         self.bound = Some(bound.clone());
         Ok(bound)

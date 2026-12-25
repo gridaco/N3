@@ -27,6 +27,7 @@ mod networks;
 mod numbers;
 mod openpbr;
 mod quick;
+mod roles;
 mod room;
 mod shadows;
 mod skies;

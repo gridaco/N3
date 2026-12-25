@@ -40,7 +40,8 @@ struct PlacedShape {
     to_shape: [f32; 12],
     object: u32,
     root: u32,
-    padding: [u32; 2],
+    role: u32,
+    padding: u32,
 }
 
 /// Matches `LeafTriangle` in `trace_software.wgsl`.
@@ -189,7 +190,8 @@ impl Software {
                     to_shape: rows(&object.to_world.inverse()),
                     object: object.object,
                     root: self.shape(object.shape).forks.start as u32,
-                    padding: [0; 2],
+                    role: object.role,
+                    padding: 0,
                 }
             })
             .collect();

@@ -37,6 +37,12 @@ fn share_from(scattering: Scattering, direction: vec3f) -> vec3f {
     return scattering.color * matte_density(scattering, direction);
 }
 
+// The same, and which rays would have found this light. All that this surface does is matte.
+fn share_and_rays_from(scattering: Scattering, direction: vec3f, u: f32, rays: ptr<function, u32>) -> vec3f {
+    *rays = RAYS_FROM_MATTE;
+    return share_from(scattering, direction);
+}
+
 // How likely `scatter` chooses a direction.
 fn scatter_density(scattering: Scattering, direction: vec3f) -> f32 {
     return matte_density(scattering, direction);
@@ -49,5 +55,5 @@ fn matte_density(scattering: Scattering, direction: vec3f) -> f32 {
 // A direction for a path to go on, by chance.
 fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
     let direction = on_matte_hemisphere(u.xy, scattering.normal);
-    return Scattered(direction, scattering.color, matte_density(scattering, direction));
+    return Scattered(direction, scattering.color, matte_density(scattering, direction), RAYS_FROM_MATTE);
 }

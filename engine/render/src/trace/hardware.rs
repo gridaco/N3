@@ -108,6 +108,8 @@ impl Hardware {
             let mut instance =
                 wgpu::TlasInstance::from_blas_transformed(blas, rows(&object.to_world));
             instance.custom_data = object.object;
+            // The rays that see it are in the lowest bits. No ray has any of the others.
+            instance.mask = object.role as u8;
             self.objects[slot] = Some(instance);
         }
         self.stale = true;

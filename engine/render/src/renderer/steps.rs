@@ -47,16 +47,16 @@ pub(super) struct Steps {
     pub note: wgpu::ComputePipeline,
     pub finish: wgpu::ComputePipeline,
     searching: Searching,
-    solid: Searches,
-    holes: Later<Searches>,
+    /// One for each [`Knowledge`].
+    searches: [Later<Searches>; Knowledge::ALL.len()],
     shading: Shading,
     /// One for each kind of material.
     shades: Shades,
     /// The same for scenes in which surfaces can choose what glows, and the steps that only they
-    /// need. The first of `seeks` is for scenes without holes, and the first of `glows` for things
+    /// need. There is one of `seeks` for each [`Knowledge`]. The first of `glows` is for things
     /// whose glow nothing covers.
     glowing_shades: Shades,
-    seeks: [Later<wgpu::ComputePipeline>; 2],
+    seeks: [Later<wgpu::ComputePipeline>; Knowledge::ALL.len()],
     glows: [Later<wgpu::ComputePipeline>; 2],
 }
 
@@ -68,6 +68,51 @@ pub(super) struct Searches {
     pub look: wgpu::ComputePipeline,
     pub search: wgpu::ComputePipeline,
     pub shadow: wgpu::ComputePipeline,
+}
+
+/// What a program that searches has to look for. Each knows everything that the ones before it know,
+/// too, and takes longer. So most scenes have programs that do not know all of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Knowledge {
+    /// Rays stop at the first thing.
+    Solid,
+    /// They go on through holes.
+    Holes,
+    /// Some rays do not meet everything.
+    Roles,
+    /// Some surfaces are in front of others in the same place.
+    Orders,
+}
+
+impl Knowledge {
+    const ALL: [Self; 4] = [Self::Solid, Self::Holes, Self::Roles, Self::Orders];
+
+    /// The least that is enough.
+    fn enough_for(demands: Demands) -> Self {
+        match demands {
+            Demands { orders: true, .. } => Self::Orders,
+            Demands { roles: true, .. } => Self::Roles,
+            Demands { holes: true, .. } => Self::Holes,
+            _ => Self::Solid,
+        }
+    }
+
+    /// What `holes.wgsl` wants to know. It takes the place of `solid.wgsl` for all but the first.
+    fn constants(self) -> Vec<(&'static str, f64)> {
+        let knows = |name, what| (name, f64::from(u8::from(self >= what)));
+        match self {
+            Self::Solid => Vec::new(),
+            _ => vec![
+                knows("HAS_ROLES", Self::Roles),
+                knows("ORDERED", Self::Orders),
+            ],
+        }
+    }
+}
+
+/// The first of these programs that is ready and knows enough.
+fn first_with<T: Send + 'static>(all: &[Later<T>], knowledge: Knowledge) -> Option<&T> {
+    all[knowledge as usize..].iter().find_map(Later::get)
 }
 
 impl Steps {
@@ -104,15 +149,17 @@ impl Steps {
             begin: shading.matte.step(gpu, "begin", &[]),
             note: shading.matte.step(gpu, "note", &[]),
             finish: shading.matte.step(gpu, "finish", &[]),
-            solid: searching.searches(false),
-            holes: Later::Missing,
+            searches: Knowledge::ALL.map(|knowledge| match knowledge {
+                Knowledge::Solid => Later::Ready(searching.searches(knowledge)),
+                _ => Later::Missing,
+            }),
             searching,
             shades: Kind::ALL.map(|kind| match kind {
                 Kind::Matte => Later::Ready(shading.shade(kind, false)),
                 _ => Later::Missing,
             }),
             glowing_shades: Kind::ALL.map(|_| Later::Missing),
-            seeks: [Later::Missing, Later::Missing],
+            seeks: Knowledge::ALL.map(|_| Later::Missing),
             glows: [Later::Missing, Later::Missing],
             shading,
         }
@@ -122,11 +169,9 @@ impl Steps {
     /// about a second, and this only waits for it when it is told to.
     pub fn prepare(&mut self, demands: Demands, wait: bool) -> Result<Demands, Error> {
         let gpu = &self.shading.gpu;
-        if demands.holes {
-            let searching = self.searching.clone();
-            self.holes.start(gpu, move || searching.searches(true));
-        }
-        self.holes.receive(wait)?;
+        let knowledge = Knowledge::enough_for(demands);
+        let searching = self.searching.clone();
+        self.searches[knowledge as usize].start(gpu, move || searching.searches(knowledge));
         let glow = !demands.glow.is_empty();
         // Whoever waits for what glows does not need the others in the meantime.
         if !(glow && wait) {
@@ -141,32 +186,36 @@ impl Steps {
                 self.glowing_shades[kind as usize].start(gpu, move || shading.shade(kind, true));
             }
             let searching = self.searching.clone();
-            let holes = demands.holes;
-            self.seeks[usize::from(holes)].start(gpu, move || searching.seek(holes));
+            self.seeks[knowledge as usize].start(gpu, move || searching.seek(knowledge));
             let shading = self.shading.clone();
             let is_covered = !is_bare(demands.glow);
             self.glows[usize::from(is_covered)].start(gpu, move || shading.glow(is_covered));
+        }
+        for searches in &mut self.searches {
+            searches.receive(wait)?;
         }
         let shades = self.shades.iter_mut().chain(&mut self.glowing_shades);
         let others = self.seeks.iter_mut().chain(&mut self.glows);
         for step in shades.chain(others) {
             step.receive(wait)?;
         }
-        let holes = self.holes.get().is_some();
         let mut kinds = demands.kinds.iter();
         let can_choose = kinds.all(|kind| self.shade(kind, true).is_some())
-            && self.seek(demands.holes).is_some()
-            && (holes || !demands.holes);
+            && self.seek(demands).is_some()
+            && self.searches(demands).is_some();
         let all = Kind::ALL.into_iter();
         let glow = all.clone().filter(|kind| {
             let only_this = std::iter::once(*kind).collect();
             can_choose && self.glow(only_this).is_some()
         });
+        let know = |knowledge| first_with(&self.searches, knowledge).is_some();
         Ok(Demands {
             kinds: all
                 .filter(|kind| self.shade(*kind, false).is_some())
                 .collect(),
-            holes,
+            holes: know(Knowledge::Holes),
+            roles: know(Knowledge::Roles),
+            orders: know(Knowledge::Orders),
             glow: glow.collect(),
         })
     }
@@ -182,8 +231,8 @@ impl Steps {
     }
 
     /// Does what the search for shadow rays does, also for those that lead to things that glow.
-    pub fn seek(&self, holes: bool) -> Option<&wgpu::ComputePipeline> {
-        self.seeks[usize::from(holes)].get()
+    pub fn seek(&self, demands: Demands) -> Option<&wgpu::ComputePipeline> {
+        first_with(&self.seeks, Knowledge::enough_for(demands))
     }
 
     /// For things of these kinds that glow.
@@ -196,13 +245,9 @@ impl Steps {
         }
     }
 
-    /// The same for the steps that search.
-    pub fn searches(&self, holes: bool) -> Option<&Searches> {
-        if holes {
-            self.holes.get()
-        } else {
-            Some(&self.solid)
-        }
+    /// The steps that search. More knowledge than necessary does not hurt.
+    pub fn searches(&self, demands: Demands) -> Option<&Searches> {
+        first_with(&self.searches, Knowledge::enough_for(demands))
     }
 }
 
@@ -217,9 +262,12 @@ struct Searching {
 }
 
 impl Searching {
-    fn searches(&self, holes: bool) -> Searches {
-        let program = self.program(holes);
-        let step = |entry, constants| program.step(&self.gpu, entry, constants);
+    fn searches(&self, knowledge: Knowledge) -> Searches {
+        let program = self.program(knowledge);
+        let step = |entry, more: &[_]| {
+            let constants = [&knowledge.constants(), more].concat();
+            program.step(&self.gpu, entry, &constants)
+        };
         Searches {
             look: step("look", &[]),
             search: step("search", &[]),
@@ -227,14 +275,14 @@ impl Searching {
         }
     }
 
-    fn seek(&self, holes: bool) -> wgpu::ComputePipeline {
-        let constants = [("TO_LAMPS", 1.0), ("TO_GLOW", 1.0)];
-        self.program(holes).step(&self.gpu, "search", &constants)
+    fn seek(&self, knowledge: Knowledge) -> wgpu::ComputePipeline {
+        let mut constants = knowledge.constants();
+        constants.extend([("TO_LAMPS", 1.0), ("TO_GLOW", 1.0)]);
+        let program = self.program(knowledge);
+        program.step(&self.gpu, "search", &constants)
     }
 
-    /// Looking for holes takes time, so scenes without any have a program that does not know
-    /// about them.
-    fn program(&self, holes: bool) -> Program {
+    fn program(&self, knowledge: Knowledge) -> Program {
         let (enables, search) = self.shader;
         let mut parts = vec![
             enables,
@@ -248,11 +296,11 @@ impl Searching {
             include_str!("../shaders/glowing_triangles.wgsl"),
             &self.source,
         ];
-        if holes {
+        if knowledge == Knowledge::Solid {
+            parts.push(include_str!("../shaders/solid.wgsl"));
+        } else {
             parts.insert(0, scene::ENABLE_TEXTURES);
             parts.extend([DICE, scene::SURFACE_SHADER, scene::HOLES_SHADER]);
-        } else {
-            parts.push(include_str!("../shaders/solid.wgsl"));
         }
         Program::new(&self.gpu, "search", &self.groups.each_ref(), &parts)
     }
