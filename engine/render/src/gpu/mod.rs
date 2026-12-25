@@ -174,9 +174,18 @@ impl Gpu {
         buffer: &wgpu::Buffer,
         part: Range<u64>,
     ) -> Result<Vec<T>, Error> {
+        self.read_parts(buffer, &[part])
+    }
+
+    /// The same for several parts, one behind the other. That takes hardly longer than one.
+    pub fn read_parts<T: AnyBitPattern>(
+        &self,
+        buffer: &wgpu::Buffer,
+        parts: &[Range<u64>],
+    ) -> Result<Vec<T>, Error> {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let letter = self.checked("a copy of the picture", || {
-            Letter::send(&self.device, &mut encoder, buffer, part)
+            Letter::send_all(&self.device, &mut encoder, buffer, parts)
         })?;
         self.wait_for(&letter, encoder)
     }

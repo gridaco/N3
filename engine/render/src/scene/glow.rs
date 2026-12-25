@@ -2,7 +2,9 @@
 
 use glam::Affine3A;
 
-use super::light::tree::{Glow, Source};
+use super::geometry::Stored;
+use super::light::tree::Source;
+use super::slots::Key;
 use super::{Kind, Object, Scene, ShapeId};
 use crate::Error;
 
@@ -37,30 +39,55 @@ impl Scene {
             // The card's table of objects says where they are in this list.
             self.objects.all_changed();
         }
+        self.grow_light_trees()?;
         let mut sources = Vec::with_capacity(self.glowing.len() + self.lights.len());
-        for number in 0..self.glowing.len() {
-            let key = self.glowing[number];
-            let object = self.objects.things.get(key);
-            let object = *object.expect("without it, the list would be another one");
-            let glow = self.glow_of(object.shape)?;
+        for (key, object) in self.all_glowing() {
+            let glow = self.shape(object.shape).glow;
+            let glow = glow.expect("every shape that glows has a tree by now");
             let material = self.materials.things.get(object.material.0);
-            let material = &material
-                .expect("what an object uses stays in the scene")
-                .thing;
-            let brightness = material.material.brightness();
-            sources.push(glow.placed(&to_world(&object), brightness, key.index));
+            let material = material.expect("what an object uses stays in the scene");
+            let brightness = material.thing.material.brightness();
+            sources.push(glow.placed(&to_world(object), brightness, key.index));
         }
         Ok(sources)
     }
 
-    /// A shape gets a tree over its triangles when something glows for the first time that has it.
-    fn glow_of(&mut self, id: ShapeId) -> Result<Glow, Error> {
+    fn all_glowing(&self) -> impl Iterator<Item = (Key, &Object)> {
+        self.glowing.iter().map(|&key| {
+            let object = self.objects.things.get(key);
+            let object = object.expect("without it, the list would be another one");
+            (key, object)
+        })
+    }
+
+    fn shape(&self, id: ShapeId) -> &Stored {
         let shape = self.shapes.things.get(id.0);
-        let shape = &shape.expect("what an object uses stays in the scene").thing;
-        if let Some(glow) = shape.glow {
-            return Ok(glow);
+        &shape.expect("what an object uses stays in the scene").thing
+    }
+
+    /// Shapes get a tree over their triangles when something glows for the first time that has
+    /// them. Few shapes ever do, so by then only the card has the triangles. It gives them back
+    /// for all shapes at once, because each time it has to be waited for.
+    fn grow_light_trees(&mut self) -> Result<(), Error> {
+        let glowing = self.all_glowing().map(|(_, object)| object.shape);
+        let new = glowing.filter(|id| self.shape(*id).glow.is_none());
+        let mut new: Vec<ShapeId> = new.collect();
+        new.sort_unstable_by_key(|id| id.0.index);
+        new.dedup();
+        if new.is_empty() {
+            return Ok(());
         }
-        let shape = self.shapes.change(id.0).expect("it was just there");
-        self.geometry.read_light_tree(&self.gpu, &mut shape.thing)
+        let shapes = new.iter().map(|id| self.shape(*id));
+        let (points, triangles) = self.geometry.read(&self.gpu, shapes)?;
+        let (mut points, mut triangles) = (&points[..], &triangles[..]);
+        for id in new {
+            let shape = &mut self.shapes.change(id.0).expect("it was just there").thing;
+            let (own_points, other_points) = points.split_at(shape.points.len());
+            let (own_triangles, other_triangles) = triangles.split_at(shape.triangles.len());
+            self.geometry
+                .grow_light_tree(&self.gpu, shape, own_points, own_triangles)?;
+            (points, triangles) = (other_points, other_triangles);
+        }
+        Ok(())
     }
 }

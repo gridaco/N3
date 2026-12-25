@@ -52,13 +52,18 @@ impl<T: NoUninit> Pool<T> {
         self.list.write(gpu, start, items);
     }
 
-    /// Copies a part back. Waits until the card has finished everything.
-    pub fn read(&self, gpu: &Gpu, part: &Range<usize>) -> Result<Vec<T>, Error>
+    /// Copies parts back, one behind the other. Waits until the card has finished everything.
+    pub fn read<'a>(
+        &self,
+        gpu: &Gpu,
+        parts: impl Iterator<Item = &'a Range<usize>>,
+    ) -> Result<Vec<T>, Error>
     where
         T: AnyBitPattern,
     {
-        let [start, end] = [part.start, part.end].map(|item| (item * size_of::<T>()) as u64);
-        gpu.read_part(self.buffer(), start..end)
+        let bytes = |item: usize| (item * size_of::<T>()) as u64;
+        let parts = parts.map(|part| bytes(part.start)..bytes(part.end));
+        gpu.read_parts(self.buffer(), &parts.collect::<Vec<_>>())
     }
 
     pub fn remove(&mut self, part: Range<usize>) {

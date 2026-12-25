@@ -286,8 +286,7 @@ impl Scene {
             .tracer
             .set_shape(gpu, index, &stored, points, triangles);
         if glows && known.is_ok() {
-            let grown = (self.geometry).grow_light_tree(gpu, &mut stored, points, triangles);
-            known = grown.map(|_| ());
+            known = (self.geometry).grow_light_tree(gpu, &mut stored, points, triangles);
         }
         if let Err(error) = known {
             self.geometry.remove(stored);

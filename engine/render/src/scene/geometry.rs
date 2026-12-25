@@ -83,27 +83,28 @@ impl Geometry {
         self.light_nodes.remove(stored.light_nodes);
     }
 
-    /// Makes a tree of lights over the triangles of a shape. Few shapes ever glow, so by then only
-    /// the card has them.
-    pub(super) fn read_light_tree(
-        &mut self,
+    /// The points of some shapes, one shape behind the other, and their triangles. Waits for the
+    /// card.
+    pub(super) fn read<'a>(
+        &self,
         gpu: &Gpu,
-        stored: &mut Stored,
-    ) -> Result<Glow, Error> {
-        let points = self.points.read(gpu, &stored.points)?;
-        let points = points.into_iter().map(|point| Vec4::from(point).truncate());
-        let triangles = self.triangles.read(gpu, &stored.triangles)?;
-        self.grow_light_tree(gpu, stored, &points.collect::<Vec<Vec3>>(), &triangles)
+        shapes: impl Iterator<Item = &'a Stored> + Clone,
+    ) -> Result<(Vec<Vec3>, Vec<[u32; 3]>), Error> {
+        let points = shapes.clone().map(|shape| &shape.points);
+        let points = self.points.read(gpu, points)?.into_iter();
+        let points = points.map(|point| Vec4::from(point).truncate()).collect();
+        let triangles = shapes.map(|shape| &shape.triangles);
+        Ok((points, self.triangles.read(gpu, triangles)?))
     }
 
-    /// The same for somebody who has them.
+    /// Makes a tree of lights over the triangles of a shape.
     pub(super) fn grow_light_tree(
         &mut self,
         gpu: &Gpu,
         stored: &mut Stored,
         points: &[Vec3],
         triangles: &[[u32; 3]],
-    ) -> Result<Glow, Error> {
+    ) -> Result<(), Error> {
         let corners = |triangle: &[u32; 3]| triangle.map(|point| points[point as usize]);
         let sources = (0..).zip(triangles);
         let sources =
@@ -113,9 +114,8 @@ impl Geometry {
         let Range { start, end } = stored.light_nodes;
         self.light_nodes.write(gpu, start, &tree.after(start).nodes);
         stored.row.light_nodes = [start as u32, end as u32];
-        let glow = Glow::of(triangles.iter().map(corners));
-        stored.glow = Some(glow);
-        Ok(glow)
+        stored.glow = Some(Glow::of(triangles.iter().map(corners)));
+        Ok(())
     }
 
     fn store(&mut self, gpu: &Gpu, shape: &Shape, stored: &mut Stored) -> Result<(), Error> {

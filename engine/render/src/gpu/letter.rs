@@ -35,9 +35,23 @@ impl<T> Letter<T> {
         from: &wgpu::Buffer,
         part: Range<u64>,
     ) -> Self {
-        let size = part.end - part.start;
-        let letter = Self::new(device, size);
-        encoder.copy_buffer_to_buffer(from, part.start, &letter.readable, 0, size);
+        Self::send_all(device, encoder, from, &[part])
+    }
+
+    /// The same for several parts. In the letter, they follow each other.
+    pub fn send_all(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        from: &wgpu::Buffer,
+        parts: &[Range<u64>],
+    ) -> Self {
+        let size = |part: &Range<u64>| part.end - part.start;
+        let letter = Self::new(device, parts.iter().map(size).sum());
+        let mut end = 0;
+        for part in parts {
+            encoder.copy_buffer_to_buffer(from, part.start, &letter.readable, end, size(part));
+            end += size(part);
+        }
         letter.seal(device, encoder);
         letter.post(encoder);
         letter
