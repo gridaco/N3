@@ -211,10 +211,16 @@ std::unique_ptr<Stage> Stage::again() const {
 }
 
 std::unique_ptr<Stage> open(rust::Str path) {
-    return OrThrow([&] {
+    return OrThrow([&]() -> std::unique_ptr<Stage> {
         const UsdStageRefPtr stage = UsdStage::Open(std::string(path));
-        // Without a stage OpenUSD has posted an error, which becomes an exception on the way out.
-        return stage ? std::make_unique<Stage>(stage) : nullptr;
+        if (!stage) {
+            // OpenUSD has posted an error, which becomes an exception on the way out.
+            return nullptr;
+        }
+        // Files that somebody still has open are not read again, although they could be different
+        // by now.
+        stage->Reload();
+        return std::make_unique<Stage>(stage);
     });
 }
 

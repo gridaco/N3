@@ -767,6 +767,14 @@ fn points_and_copies_go_on_by_their_speed() {
 }
 
 #[test]
+fn a_file_that_has_changed_is_read_again() {
+    // Somebody looks at it, saves it again in another program and opens it once more.
+    let _before = open_text("changed", "def Cube \"Old\"\n{\n}");
+    let after = read_text("changed", "def Cube \"New\"\n{\n}");
+    assert_eq!(paths(&after), ["/New"]);
+}
+
+#[test]
 fn files_that_cannot_be_opened_say_why() {
     let error = Stage::open("nowhere.usda").unwrap_err();
     assert!(
