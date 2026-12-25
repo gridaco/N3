@@ -1,11 +1,12 @@
 //! A scene that is open and followed into plain data, with a count of what that takes.
 
 use glam::Vec3;
-use n3_render::Error;
+use n3_render::{Error, SceneError};
 
 use crate::bridge;
 use crate::fingerprint::of_shape;
 use crate::follow::Following;
+use crate::material::Look;
 use crate::pictures::Pixels;
 use crate::scene::{DomeLight, Material, Scene, Shape};
 use crate::stage::Stage;
@@ -47,6 +48,8 @@ pub struct Counted {
     pub sent: Sent,
     /// Everything after this many more calls fails.
     pub works_for: Option<usize>,
+    /// Which materials it does not want, like a renderer with limits, and why.
+    pub refuses: Option<fn(&Look) -> Option<SceneError>>,
 }
 
 impl Live {
@@ -216,6 +219,14 @@ impl Counted {
         *which(&mut self.sent) += 1;
         Ok(&mut self.plain)
     }
+
+    fn check(&self, material: &target::Material<Self>) -> Result<(), Error> {
+        let target::Material::Look { look, .. } = material else {
+            return Ok(());
+        };
+        let why = self.refuses.and_then(|refuses| refuses(look));
+        why.map_or(Ok(()), |why| Err(why.into()))
+    }
 }
 
 fn plain(object: Placed<Counted>) -> Placed<Plain> {
@@ -278,11 +289,13 @@ impl Target for Counted {
     }
 
     fn add_material(&mut self, material: target::Material<Self>) -> Result<usize, Error> {
+        self.check(&material)?;
         self.count(|sent| &mut sent.materials)?
             .add_material(plain_material(&material))
     }
 
     fn set_material(&mut self, id: usize, material: target::Material<Self>) -> Result<(), Error> {
+        self.check(&material)?;
         self.count(|sent| &mut sent.materials)?
             .set_material(id, plain_material(&material))
     }

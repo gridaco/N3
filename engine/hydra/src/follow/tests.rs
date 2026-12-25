@@ -6,8 +6,11 @@ mod edits;
 mod graphs;
 mod live;
 mod materials;
+mod messages;
 mod random;
 mod skies;
+
+use std::path::Path;
 
 use glam::{DAffine3, Vec3, dvec3};
 
@@ -24,8 +27,11 @@ const MATERIALS: &str = concat!(
     "/src/follow/tests/materials.usda"
 );
 
+/// Where something is, in the same words as OpenUSD, which leaves `..` out.
 fn repository(path: &str) -> String {
-    format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crates.ancestors().nth(2).unwrap();
+    root.join(path).display().to_string()
 }
 
 fn scene_of_the_proof(name: &str) -> String {

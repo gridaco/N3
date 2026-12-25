@@ -62,11 +62,16 @@ pub fn everywhere(
     if given.spread.is_empty() {
         return None;
     }
-    let is_one = given.spread == "constant" && given.numbers.len() == given.width;
-    let called = called(name);
-    if !is_one {
+    let (called, count) = (called(name), given.numbers.len() / given.width.max(1));
+    if given.spread != "constant" {
         missing.push(format!(
             "Its {called} change along the surface, which a `{kind}` cannot show yet."
+        ));
+        return None;
+    }
+    if count != 1 {
+        missing.push(format!(
+            "It has {count} {called}, but needs 1. They are not used."
         ));
         return None;
     }

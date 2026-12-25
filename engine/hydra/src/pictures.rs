@@ -218,7 +218,12 @@ impl<T: Target> crate::material::Pictures for Finder<'_, T> {
         let all = &self.pictures.all;
         if !self.used.contains(&picture) {
             self.used.push(picture);
-            self.missing.extend(all[&picture].missing.iter().cloned());
+            // The same file can be here in several ways, and lacks the same in all of them.
+            for what in &all[&picture].missing {
+                if !self.missing.contains(what) {
+                    self.missing.push(what.clone());
+                }
+            }
         }
         let (_, about) = all[&picture].shown.as_ref().map_err(String::clone)?;
         // Those that are not there have no place in the material's list.
@@ -374,8 +379,137 @@ fn finish(key: &Key, mut raw: Raw, colors: Colors) -> Read {
 
 #[cfg(test)]
 mod tests {
+    use image::ExtendedColorType;
+    use n3_render::wgpu::TextureFormat;
+
     use super::file::Numbers;
     use super::*;
+    use crate::material::Pictures as _;
+    use crate::target::Plain;
+
+    /// Writes pictures with 8 bits, and says where they are.
+    fn written(name: &str, pictures: &[(&str, [u32; 2], &[u8])]) -> String {
+        let folder = format!("n3-hydra-{}-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, [width, height], pixels) in pictures {
+            let color = match pixels.len() / (width * height) as usize {
+                1 => ExtendedColorType::L8,
+                2 => ExtendedColorType::La8,
+                _ => ExtendedColorType::Rgb8,
+            };
+            image::save_buffer(folder.join(name), pixels, *width, *height, color).unwrap();
+        }
+        folder.display().to_string()
+    }
+
+    fn read(path: String, colors: Colors, room: usize) -> Read {
+        let key = Key {
+            path: path.into(),
+            colors,
+            room,
+        };
+        let read = if key.path.contains("<UDIM>") {
+            read_tiles(&key)
+        } else {
+            read_one(&key)
+        };
+        read.unwrap()
+    }
+
+    /// The first tile says for all of them what the numbers mean.
+    #[test]
+    fn tiles_are_one_picture() {
+        let folder = written(
+            "tiles",
+            &[
+                ("a.1001.png", [1, 1], &[255, 0, 0]),
+                ("a.1002.png", [1, 1], &[64]),
+            ],
+        );
+        let all = read(format!("{folder}/a.<UDIM>.png"), Colors::Auto, 1);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(all.colors, Colors::Srgb);
+        assert_eq!(all.pixels.format, TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(all.pixels.bytes, [255, 0, 0, 255, 64, 64, 64, 255]);
+        assert_eq!(all.missing, [""; 0]);
+    }
+
+    #[test]
+    fn gray_becomes_a_color_when_it_needs_room() {
+        let folder = written("room", &[("a.png", [1, 1], &[64, 128])]);
+        let with = |room| {
+            let read = read(format!("{folder}/a.png"), Colors::Auto, room);
+            (read.pixels.format, read.pixels.bytes, read.about.channels)
+        };
+        let two = (TextureFormat::Rg8Unorm, vec![64, 128], 2);
+        assert_eq!((with(1), with(2)), (two.clone(), two));
+        let four = (TextureFormat::Rgba8Unorm, vec![64, 64, 64, 128], 4);
+        assert_eq!(with(3), four);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Once, also when a material reads the same file in several ways.
+    #[test]
+    fn what_is_not_shown_of_a_picture_is_said() {
+        let folder = written(
+            "missing",
+            &[
+                ("a.png", [1, 1], &[255, 0, 0]),
+                ("long.png", [10_000, 1], &[7; 10_000]),
+                ("b.1001.png", [5000, 1], &[7; 5000]),
+                ("b.1002.png", [4, 1], &[7; 4]),
+            ],
+        );
+        for (name, colors, what) in [
+            (
+                "long.png",
+                [Colors::Plain, Colors::Srgb],
+                "Its picture long.png is 10000 x 1 pixels large. The graphics card gets it with 8192 x 1.",
+            ),
+            (
+                "b.<UDIM>.png",
+                [Colors::Plain, Colors::Srgb],
+                "The tiles of its picture b.<UDIM>.png are up to 5000 x 1 pixels large. The graphics card gets them with 4096 x 1.",
+            ),
+            (
+                "a.png",
+                [Colors::Plain, Colors::Named("crayons".into())],
+                "Its picture a.png: Its color space `crayons` is unknown. The colors are used as linear Rec. 709.",
+            ),
+        ] {
+            let file = File {
+                path: format!("{folder}/{name}").into(),
+                is_found: true,
+                color_space: "".into(),
+            };
+            let (mut pictures, mut target) = (Pictures::default(), Plain::default());
+            let mut finder = Finder::new(&mut pictures, &mut target);
+            for colors in colors {
+                finder.find(&file, colors, 1).unwrap();
+            }
+            assert_eq!(finder.used, [0, 1]);
+            let missing = finder.missing.iter();
+            let missing: Vec<_> = missing
+                .map(|what| what.replace(&format!("{folder}/"), ""))
+                .collect();
+            assert_eq!(missing, [what]);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn large_pictures_keep_their_proportions() {
+        for (size, expected) in [
+            ([8192, 3], [8192, 3]),
+            ([16384, 4096], [8192, 2048]),
+            ([3000, 10000], [2458, 8192]),
+            // Very long ones still have a height.
+            ([100_000, 3], [8192, 1]),
+        ] {
+            assert_eq!(fitting(size.into()), expected.into());
+        }
+    }
 
     #[test]
     fn files_know_what_they_mean() {
