@@ -16,6 +16,8 @@ pub struct World {
     pub scene: Scene,
     follower: Follower,
     missing: Vec<Reason>,
+    /// Something changed since somebody last looked at what is missing.
+    is_outdated: bool,
 }
 
 /// Why something is not shown, or not as the file has it, and where.
@@ -32,8 +34,10 @@ impl World {
             scene: renderer.new_scene()?,
             follower: Follower::new(Stage::open(path)?),
             missing: Vec::new(),
+            is_outdated: false,
         };
         world.follow()?;
+        world.look_again();
         Ok(world)
     }
 
@@ -55,7 +59,7 @@ impl World {
         asked.or((!self.cameras().is_empty()).then_some(0))
     }
 
-    /// What is not shown, or not as the file has it.
+    /// What is not shown, or not as the file has it. See [`Self::look_again`].
     pub fn missing(&self) -> &[Reason] {
         &self.missing
     }
@@ -85,13 +89,22 @@ impl World {
         Ok(())
     }
 
-    /// Hands the renderer what has changed. Says whether that was anything.
-    pub fn follow(&mut self) -> Result<bool, Error> {
-        let has_changed = self.follower.update(&mut self.scene)?;
-        if has_changed {
+    /// Hands the renderer what has changed.
+    pub fn follow(&mut self) -> Result<(), Error> {
+        self.is_outdated |= self.follower.update(&mut self.scene)?;
+        Ok(())
+    }
+
+    /// Finds out again what is missing, if anything has changed. Says whether it has.
+    ///
+    /// This goes through everything in the scene, and a hundred thousand things take longer
+    /// than a hand can wait. So it is not part of every step that a hand makes.
+    pub fn look_again(&mut self) -> bool {
+        let is_outdated = std::mem::take(&mut self.is_outdated);
+        if is_outdated {
             self.missing = reasons(&self.follower.missing());
         }
-        Ok(has_changed)
+        is_outdated
     }
 }
 

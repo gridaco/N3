@@ -352,7 +352,11 @@ impl App {
                     self.moves.refuse(&path, why_not(error));
                 }
             }
-            if world.follow()?
+            world.follow()?;
+            // A hand only changes places. What it may bring into the picture, or out of it,
+            // counts when it lets go.
+            if !self.moves.is_moving()
+                && world.look_again()
                 && let Some(selected) = &mut self.selected
             {
                 selected.parts = world.parts(&selected.path);

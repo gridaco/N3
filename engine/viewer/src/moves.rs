@@ -89,12 +89,17 @@ impl Moves {
         (known == path).then_some(why)
     }
 
+    /// Somebody has something in the hand.
+    pub fn is_moving(&self) -> bool {
+        self.now.is_some()
+    }
+
     pub fn can_undo(&self) -> bool {
-        self.now.is_none() && !self.done.is_empty()
+        !self.is_moving() && !self.done.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        self.now.is_none() && !self.undone.is_empty()
+        !self.is_moving() && !self.undone.is_empty()
     }
 
     /// Takes the last move back. While something moves, nothing happens.
