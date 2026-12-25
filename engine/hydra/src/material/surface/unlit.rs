@@ -6,6 +6,7 @@ use super::Surface;
 use crate::material::wiring::Numbers;
 
 pub fn read(surface: &mut Surface) {
+    surface.is_unlit = true;
     let nothing = Numbers::one(0.0);
     surface.set(BaseWeight, nothing);
     surface.set(SpecularWeight, nothing);

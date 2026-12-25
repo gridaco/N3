@@ -29,9 +29,12 @@ pub struct Look {
     pub steps: Vec<Step>,
     /// Which settings those are, and the step that has each of them.
     pub made: Vec<(Setting, Wire)>,
+    /// It is a drawing: who looks at it, also in a mirror or through glass, sees its light, but
+    /// that lights nothing else.
+    pub is_unlit: bool,
 }
 
-/// What a look asks of the shapes that have it.
+/// What a look asks of the things that have it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Wants {
     /// The names of values.
@@ -40,11 +43,16 @@ pub struct Wants {
     pub places: BTreeSet<Arc<str>>,
     /// The names of places on pictures that tangents are needed for.
     pub tangents: BTreeSet<Arc<str>>,
+    /// To light nothing, like [`Look::is_unlit`].
+    pub is_unlit: bool,
 }
 
 impl Look {
     pub fn wants(&self) -> Wants {
-        let mut wants = Wants::default();
+        let mut wants = Wants {
+            is_unlit: self.is_unlit,
+            ..Default::default()
+        };
         for step in &self.steps {
             match &step.act {
                 Act::Named { name, count, .. } => {
@@ -81,8 +89,8 @@ impl Look {
     pub fn without_steps(&self) -> Self {
         Self {
             settings: self.settings,
-            steps: Vec::new(),
-            made: Vec::new(),
+            is_unlit: self.is_unlit,
+            ..Default::default()
         }
     }
 }
@@ -111,6 +119,7 @@ pub fn look(
         call: walk.call(link.node),
         settings: OpenPbr::default(),
         made: Vec::new(),
+        is_unlit: false,
         meters: surroundings.meters,
     };
     match surface.call.node() {
@@ -125,7 +134,12 @@ pub fn look(
             return (None, vec![what]);
         }
     }
-    let Surface { settings, made, .. } = surface;
+    let Surface {
+        settings,
+        made,
+        is_unlit,
+        ..
+    } = surface;
     report_the_rest(&mut walk, network);
 
     let wires: Vec<Wire> = made
@@ -142,6 +156,7 @@ pub fn look(
         settings,
         steps,
         made,
+        is_unlit,
     };
     (Some(look), walk.missing)
 }
@@ -171,6 +186,7 @@ struct Surface<'c, 'a> {
     call: Call<'c, 'c, 'a>,
     settings: OpenPbr,
     made: Vec<(Setting, Numbers)>,
+    is_unlit: bool,
     meters: f32,
 }
 

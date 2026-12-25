@@ -40,10 +40,12 @@ impl Drawn {
                 .map(|material| &read.materials[material as usize]);
             let look = material.and_then(|material| material.look.as_ref());
             let same = |id: &render::ObjectId| {
+                let role = *self.scene.role(*id).unwrap();
                 let known = self.scene.object(*id).unwrap();
                 let material = self.scene.material(known.material).unwrap();
                 let has_network = material.network != Network::default();
                 known.to_world == object.to_world
+                    && role.seen_by.contains(render::Rays::MATTE) != object.is_unlit
                     && match look {
                         Some((look, _)) => {
                             (material.settings, has_network)

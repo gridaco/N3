@@ -192,6 +192,7 @@ pub fn glow(network: &Network, output: &str, places: &[usize]) -> Look {
         },
         steps,
         made: vec![(Setting::EmissionColor, wires[0])],
+        ..Default::default()
     }
 }
 

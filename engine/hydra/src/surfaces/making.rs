@@ -133,10 +133,12 @@ impl Ingredients {
             let Some(wants) = wants else {
                 continue;
             };
+            // Whether it lights others makes no difference to its shape.
             let Wants {
                 values,
                 places,
                 tangents,
+                ..
             } = &**wants;
             for (kind, names) in [(3, values), (4, places), (5, tangents)] {
                 for name in names {
@@ -342,6 +344,7 @@ mod tests {
             values: set(values),
             places: set(&values[..places]),
             tangents: set(tangents),
+            ..Default::default()
         }))
     }
 

@@ -71,6 +71,7 @@ where
                     shape,
                     material,
                     color,
+                    is_unlit: placed.is_unlit,
                 });
             }
         }

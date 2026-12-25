@@ -65,7 +65,10 @@ impl Target for render::Scene {
     }
 
     fn add_object(&mut self, object: Placed<Self>) -> Result<render::ObjectId, render::Error> {
-        Ok(self.add_object(object.into())?)
+        let role = role_of(&object);
+        let id = self.add_object(object.into())?;
+        self.set_role(id, role)?;
+        Ok(id)
     }
 
     fn set_object(
@@ -73,7 +76,9 @@ impl Target for render::Scene {
         id: render::ObjectId,
         object: Placed<Self>,
     ) -> Result<(), render::Error> {
-        Ok(self.set_object(id, object.into())?)
+        let role = role_of(&object);
+        self.set_object(id, object.into())?;
+        Ok(self.set_role(id, role)?)
     }
 
     fn remove_object(&mut self, id: render::ObjectId) -> Result<(), render::Error> {
@@ -96,6 +101,13 @@ impl Target for render::Scene {
         let backdrop = Some(backdrop);
         Ok(self.set_sky(render::Sky { light, backdrop })?)
     }
+}
+
+/// What is unlit gives no light to matte things, but still throws shadows.
+fn role_of(object: &Placed<render::Scene>) -> render::Role {
+    let mut role = render::Role::default();
+    role.seen_by.set(render::Rays::MATTE, !object.is_unlit);
+    role
 }
 
 impl From<Placed<render::Scene>> for render::Object {

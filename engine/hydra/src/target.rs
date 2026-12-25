@@ -60,6 +60,8 @@ pub struct Placed<T: Target + ?Sized> {
     pub shape: T::Shape,
     pub material: T::Material,
     pub to_world: DAffine3,
+    /// Its light is only for those who look at it. It lights nothing.
+    pub is_unlit: bool,
 }
 
 #[derive(Debug, Clone)]

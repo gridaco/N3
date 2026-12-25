@@ -150,6 +150,30 @@ fn a_material_can_ask_for_other_values() {
     assert_eq!(at(&live.scene(), "/Room/Table")[2], piece("Stone", &[]));
 }
 
+/// Whoever has it is told that it lights others now or does not do so any more. Its shape stays.
+#[test]
+fn a_material_can_become_a_drawing() {
+    let mut live = live();
+    let unlit = |live: &Live| {
+        let scene = live.scene();
+        let all = (0..scene.objects.len()).filter(|&index| scene.objects[index].is_unlit);
+        all.map(|index| scene.object_path(index))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unlit(&live), [""; 0]);
+    let expected = only(|work, sent| {
+        (work.materials_read, work.shapes_read) = (1, 2);
+        (sent.materials, sent.objects) = (1, 2);
+    });
+    let id = |id: &str| format!("uniform token info:id = \"{id}\"");
+    say(&mut live, "/Looks/Paint/Surface", &id("ND_surface_unlit"));
+    assert_eq!(live.update(), expected);
+    assert_eq!(unlit(&live), ["/Room/Table", "/Room/Box"]);
+    say(&mut live, "/Looks/Paint/Surface", &id("UsdPreviewSurface"));
+    assert_eq!(live.update(), expected);
+    assert_eq!(unlit(&live), [""; 0]);
+}
+
 #[test]
 fn another_binding_is_one_object_for_each_copy() {
     let mut live = live();

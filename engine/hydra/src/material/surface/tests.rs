@@ -18,6 +18,7 @@ struct Seen {
     normal: Option<Vec3>,
     coat_normal: Option<Vec3>,
     tangent: Option<Vec3>,
+    is_unlit: bool,
     missing: Vec<String>,
 }
 
@@ -69,6 +70,7 @@ fn see(network: &Network) -> Seen {
         normal: None,
         coat_normal: None,
         tangent: None,
+        is_unlit: look.is_unlit,
         missing,
     };
     for (setting, wire) in look.made {
@@ -591,7 +593,15 @@ fn a_surface_that_only_shines() {
         geometry_opacity: 0.5,
         ..Default::default()
     };
-    check(&one("ND_surface_unlit", &given), expected);
+    let seen = one("ND_surface_unlit", &given);
+    check(&seen, expected);
+    assert!(seen.is_unlit);
+    // Others light what is around them, also when they do nothing else.
+    let glowing = [
+        ("base_weight", numbers(&[0.0])),
+        ("emission_luminance", numbers(&[2.0])),
+    ];
+    assert!(!one(OPEN_PBR, &glowing).is_unlit);
     let seen = one("ND_surface_unlit", &[("transmission", numbers(&[0.5]))]);
     assert_eq!(
         seen.missing,

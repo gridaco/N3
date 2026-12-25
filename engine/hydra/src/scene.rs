@@ -154,6 +154,8 @@ pub struct Object {
     /// The color of all of it, without a material that can be shown. Only a shape without
     /// colors can have one. When both have none, the scene says nothing about the color.
     pub color: Option<Vec3>,
+    /// Its light is only for those who look at it, and lights nothing: a drawing.
+    pub is_unlit: bool,
 }
 
 /// A light that has a place or a direction.

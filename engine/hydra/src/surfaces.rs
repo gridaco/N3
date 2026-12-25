@@ -246,9 +246,11 @@ impl<T: Target> Surfaces<T> {
         let mut tell = Vec::with_capacity(groups.len());
         let known = surface.pieces.iter_mut().zip(groups).zip(wants);
         for ((piece, (material, parts)), wants) in known {
-            tell.push(piece.material != material || piece.wants.is_some() != wants.is_some());
+            let is_new = piece.material != material || piece.wants.is_some() != wants.is_some();
+            let was_unlit = piece.is_unlit();
             surface.unread.faces |= piece.parts != parts || piece.wants != wants;
             (piece.material, piece.parts, piece.wants) = (material, parts, wants);
+            tell.push(is_new || piece.is_unlit() != was_unlit);
         }
         Ok(tell)
     }
@@ -435,6 +437,7 @@ impl<T: Target> Surfaces<T> {
             shape,
             material,
             to_world,
+            is_unlit: piece.is_unlit(),
         };
         let copy = &mut piece.copies[copy];
         let answer = match *copy {
@@ -560,6 +563,11 @@ impl<T: Target> Piece<T> {
 
     fn has_material(&self) -> bool {
         !self.material.is_empty()
+    }
+
+    /// See [`Look::is_unlit`](crate::material::Look::is_unlit).
+    fn is_unlit(&self) -> bool {
+        self.wants.as_ref().is_some_and(|wants| wants.is_unlit)
     }
 }
 

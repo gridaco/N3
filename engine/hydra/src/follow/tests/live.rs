@@ -168,11 +168,12 @@ fn lines(scene: &Scene) -> Vec<String> {
             .material
             .map(|material| &scene.materials[material as usize].path);
         format!(
-            "object {} {:?} mirrored {} color {:?} material {material:?} shape {}",
+            "object {} {:?} mirrored {} color {:?} material {material:?} unlit {} shape {}",
             scene.object_path(index),
             object.to_world,
             object.mirrored,
             object.color,
+            object.is_unlit,
             shapes[object.shape as usize],
         )
     }));
@@ -240,6 +241,7 @@ fn plain(object: Placed<Counted>) -> Placed<Plain> {
         shape: object.shape,
         material: object.material,
         to_world: object.to_world,
+        is_unlit: object.is_unlit,
     }
 }
 
