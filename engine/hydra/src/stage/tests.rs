@@ -686,6 +686,62 @@ fn the_frame_can_be_chosen() {
     assert_eq!(middle(&mut stage), dvec3(4.0, 0.0, 0.0));
 }
 
+/// Where a file says how fast points and copies are, the next frame it has does not count.
+#[test]
+fn points_and_copies_go_on_by_their_speed() {
+    let mut stage = open_text(
+        "speed",
+        r#"(
+            metersPerUnit = 1
+            timeCodesPerSecond = 24
+        )
+        def PointInstancer "Points"
+        {
+            rel prototypes = </Points/Box>
+            int[] protoIndices = [0]
+            point3f[] positions.timeSamples = {
+                1: [(0, 0, 0)],
+                11: [(9, 0, 0)],
+            }
+            vector3f[] velocities.timeSamples = {
+                1: [(0, 24, 0)],
+                11: [(0, 0, 0)],
+            }
+            def Cube "Box"
+            {
+            }
+        }
+        def Mesh "Sail"
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points.timeSamples = {
+                1: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+                11: [(9, 0, 0), (9, 0, 0), (9, 0, 0)],
+            }
+            vector3f[] velocities.timeSamples = {
+                1: [(0, 0, 24), (0, 0, 24), (0, 0, 48)],
+                11: [(0, 0, 0), (0, 0, 0), (0, 0, 0)],
+            }
+        }"#,
+    );
+    stage.show_frame(3.0);
+    let scene = stage.read().unwrap();
+    let [(_, copy), (_, sail)] = &objects(&scene)[..] else {
+        panic!("{:?}", paths(&scene))
+    };
+    assert_eq!(copy.to_world.translation, dvec3(0.0, 2.0, 0.0));
+    assert_eq!(
+        scene.shapes[sail.shape as usize].points,
+        [
+            vec3(0.0, 0.0, 2.0),
+            vec3(1.0, 0.0, 2.0),
+            vec3(0.0, 1.0, 4.0)
+        ]
+    );
+}
+
 #[test]
 fn files_that_cannot_be_opened_say_why() {
     let error = Stage::open("nowhere.usda").unwrap_err();

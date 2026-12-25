@@ -92,6 +92,15 @@ const MESH: &[Idea] = &[
             "point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 2, 0)]",
             "point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 2, 0), (0, 0, 5)]",
             "point3f[] points = []",
+            "point3f[] points.timeSamples = { 1: [(0, 0, 0), (1, 0, 0), (0, 2, 0)], 7: [(0, 0, 9), (1, 0, 0), (0, 2, 0)] }",
+        ],
+    ),
+    (
+        "speed",
+        &[
+            "vector3f[] velocities.timeSamples = { 1: [(0, 0, 9), (0, 0, 0), (0, 0, 0)], 7: [(0, 9, 0), (0, 0, 0), (0, 0, 0)] }",
+            "vector3f[] velocities.timeSamples = { 1: [(9, 0, 0), (0, 0, 0), (0, 0, 0)], 7: [(0, 9, 0), (0, 0, 0), (0, 0, 0)] }",
+            "vector3f[] velocities = [(0, 0, 9)]",
         ],
     ),
     (
@@ -165,6 +174,15 @@ const INSTANCER: &[Idea] = &[
             "point3f[] positions = [(0, 0, 0), (1, 0, 9), (2, 0, 0), (3, 0, 0), (4, 0, 0)]",
             "point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0)]",
             "point3f[] positions = []",
+            "point3f[] positions.timeSamples = { 1: [(0, 0, 0), (1, 0, 0), (2, 0, 0)], 7: [(0, 0, 0), (1, 0, 5), (2, 0, 0)] }",
+        ],
+    ),
+    (
+        "speed",
+        &[
+            "vector3f[] velocities.timeSamples = { 1: [(0, 0, 9), (0, 0, 0), (0, 9, 0)], 7: [(0, 0, 0), (0, 0, 0), (0, 9, 0)] }",
+            "vector3f[] velocities.timeSamples = { 1: [(9, 0, 0), (0, 0, 0), (0, 9, 0)], 7: [(0, 0, 0), (0, 0, 0), (0, 9, 0)] }",
+            "vector3f[] velocities = []",
         ],
     ),
     (

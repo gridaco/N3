@@ -114,4 +114,6 @@ fn ours_gives_as_much_light_as_there_is() {
     };
     check_corner(&mut draw);
     check_lamp(&mut draw);
+    check_colors(&mut draw);
+    check_smooth(&mut draw);
 }

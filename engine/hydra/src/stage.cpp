@@ -5,6 +5,7 @@
 
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h>
 #include <pxr/usd/pcp/errors.h>
 #include <pxr/usd/usd/editContext.h>
 #include <pxr/usd/usdGeom/metrics.h>
@@ -66,7 +67,9 @@ void Stage::make_hydra() {
     UsdImagingSceneIndex::SceneIndexAppendCallbacks between;
     between.overridesSceneIndexCallback = [stage = stage_](const HdSceneIndexBaseRefPtr &scene,
                                                            const HdContainerDataSourceHandle &) {
-        return TfCreateRefPtr(new Completed(scene, stage));
+        // OpenUSD knows how far things get by their `velocities` between two samples, but does not
+        // use it by itself.
+        return HdsiVelocityMotionResolvingSceneIndex::New(TfCreateRefPtr(new Completed(scene, stage)));
     };
     hydra_ = UsdImagingSceneIndex::New(arguments, between);
     // Hydra itself would start at frame 0.

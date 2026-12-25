@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    doc = "Points and copies that go on by their speed. Between two frames of the file it decides where they are."
+    endTimeCode = 11
+    metersPerUnit = 1
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def PointInstancer "Copies"
+{
+    rel prototypes = </Copies/Box>
+    int[] protoIndices = [0, 0]
+    point3f[] positions.timeSamples = {
+        1: [(0, 0, 0), (0, 0, 5)],
+        11: [(10, 0, 0), (0, 0, 9)],
+    }
+    vector3f[] velocities.timeSamples = {
+        1: [(0, 24, 0), (0, 0, 12)],
+        11: [(0, 24, 0), (0, 0, 12)],
+    }
+    vector3f[] accelerations.timeSamples = {
+        1: [(0, 0, 0), (100, 0, 0)],
+        11: [(0, 0, 0), (100, 0, 0)],
+    }
+    quath[] orientations.timeSamples = {
+        1: [(1, 0, 0, 0), (1, 0, 0, 0)],
+        11: [(1, 0, 0, 0), (0, 1, 0, 0)],
+    }
+    vector3f[] angularVelocities.timeSamples = {
+        1: [(0, 0, 0), (0, 90, 0)],
+        11: [(0, 0, 0), (0, 90, 0)],
+    }
+
+    def Cube "Box"
+    {
+        double3 xformOp:scale = (1, 2, 3)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+}
+
+def Mesh "Sail"
+{
+    uniform token subdivisionScheme = "none"
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points.timeSamples = {
+        1: [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+        11: [(10, 0, 0), (11, 0, 0), (10, 1, 0)],
+    }
+    vector3f[] velocities.timeSamples = {
+        1: [(0, 24, 0), (0, 24, 0), (0, 48, 0)],
+        11: [(0, 24, 0), (0, 24, 0), (0, 48, 0)],
+    }
+}

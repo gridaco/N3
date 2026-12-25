@@ -204,7 +204,7 @@ class Reader:
 
     def mesh(self, prim, group):
         mesh = UsdGeom.Mesh(prim)
-        points = np.array(mesh.GetPointsAttr().Get(self.time) or [], "f4").reshape(-1, 3)
+        points = np.array(mesh.ComputePointsAtTime(self.time, self.time) or [], "f4").reshape(-1, 3)
         counts = np.array(mesh.GetFaceVertexCountsAttr().Get(self.time) or [], "i8")
         corners = np.array(mesh.GetFaceVertexIndicesAttr().Get(self.time) or [], "i8")
         fits = counts.sum() == len(corners) and (counts >= 0).all() and ((corners >= 0) & (corners < len(points))).all()
