@@ -40,12 +40,21 @@ from a usual metal. So white edges turned steel into something else. Here it is 
 reflects at that angle, as in Cycles. A test compares films on iron with exact ones: they are the
 same within 2%, where they were off by up to 72%.
 
+Panes without an inside (`geometry_thin_walled`) mirror and let through what the document asks for:
+the sum over all ways back and forth between their two sides, with what they absorb on the way.
+Adobe leaves the last part out, so that black glass mirrors twice too much. Rough panes keep all
+light, because both sides give back what gets lost between their bumps, as in Cycles. Adobe's lose
+up to half of it, and at flat angles have more than there is, from a part that is meant for solid
+glass. And what is seen through a rough pane is less blurred than what is seen in it, by another
+formula of Kulla and Conty.
+
 `make.py` has all of these changes.
 
 ## What it cannot do
 
-- Panes without an inside (`geometry_thin_walled`) lose light when they are rough, up to
-  half of it, and give too much at a flat angle.
+- A thin film does not color panes without an inside.
+- Where only a part of the light meets rough matte bumps (`base_diffuse_roughness`), some of it gets
+  lost between them: up to 12% on white leaves, where the other half goes through.
 - Light has only three wavelengths: 620, 540 and 450 nanometers for red, green and blue. A
   prism splits it into these three and not into a whole rainbow, and a film of more than about a
   micrometer has stronger colors than a real one.

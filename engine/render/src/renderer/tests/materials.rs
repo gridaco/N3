@@ -249,7 +249,7 @@ fn what_is_chosen_is_what_there_is() {
 }
 
 /// White materials of all kinds, by name. Nothing in them absorbs light.
-fn white_materials(roughness: f32) -> [(&'static str, OpenPbr); 11] {
+fn white_materials(roughness: f32) -> [(&'static str, OpenPbr); 14] {
     let plastic = OpenPbr {
         base_color: Vec3::ONE,
         specular_roughness: roughness,
@@ -289,6 +289,28 @@ fn white_materials(roughness: f32) -> [(&'static str, OpenPbr); 11] {
             "a prism",
             but(|m| (m.transmission_weight, m.transmission_dispersion_scale) = (1.0, 1.0)),
         ),
+        (
+            "a thin pane",
+            but(|m| (m.transmission_weight, m.geometry_thin_walled) = (1.0, true)),
+        ),
+        (
+            "a coated thin pane",
+            but(|m| {
+                m.transmission_weight = 1.0;
+                m.geometry_thin_walled = true;
+                m.coat_weight = 1.0;
+            }),
+        ),
+        (
+            "a leaf",
+            but(|m| {
+                m.subsurface_weight = 1.0;
+                m.subsurface_color = Vec3::ONE;
+                m.geometry_thin_walled = true;
+                // Bumps on each side only know their own half of the light.
+                m.base_diffuse_roughness = 0.0;
+            }),
+        ),
     ]
 }
 
@@ -309,15 +331,6 @@ fn white_materials_keep_all_light() {
             }
         }
     }
-    // Only a smooth one. Rough panes without an inside lose up to half of the light, and give
-    // too much of it at a flat angle.
-    let pane = OpenPbr {
-        transmission_weight: 1.0,
-        geometry_thin_walled: true,
-        specular_roughness: 0.1,
-        ..Default::default()
-    };
-    cases.push(("a thin pane".into(), pane, 45.0, 0.025));
     let questions: Vec<Question> = cases
         .iter()
         .map(|(_, settings, angle, _)| Question {

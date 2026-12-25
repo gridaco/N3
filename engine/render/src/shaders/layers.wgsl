@@ -134,7 +134,11 @@ fn traits_of(scattering: Scattering, viewer: vec3f) -> Traits {
         + scattering.skin * passed_by_shine(base.diffuse_lobe, viewer);
     if EnableThinWall {
         even += color_of_matte(base.thin_wall_diffuse_trans_lobe.flipped_lobe, viewer);
-        sharp += base.thin_wall_specular_trans_lobe.flipped_lobe.refl_trans_coeff.color;
+        // The lobes of a pane count for more, because each gives back what gets lost between bumps.
+        let through = base.thin_wall_specular_trans_lobe.flipped_lobe;
+        let alpha_through = openpbr_get_isotropic_alpha(through.microfacet_distr);
+        sharp += through.refl_trans_coeff.color * (1.0 - openpbr_look_up_ideal_metal_energy_complement(alpha_through, cosine));
+        sharp -= glossy.refl_trans_coeff.thin_wall_constant_reflection_albedo * openpbr_look_up_ideal_metal_energy_complement(alpha, cosine);
     }
     add_layer(&traits, left * sharp, alpha, glossy.normal_ff);
     add_layer(&traits, left * even, 1.0, scattering.matte_normal);

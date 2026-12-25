@@ -10,13 +10,18 @@ use crate::{Light, LightForm, OpenPbr, Setting, Step};
 
 /// A direction above the floor. It leans towards +Z, where the camera is, by so many degrees.
 /// More than a right angle is below the floor.
-fn leaning(degrees: f32) -> Vec3 {
+pub(super) fn leaning(degrees: f32) -> Vec3 {
     let (sine, cosine) = degrees.to_radians().sin_cos();
     vec3(0.0, cosine, sine)
 }
 
 /// How bright the middle of a floor looks on average, to a camera at this angle.
-fn seen_from(degrees: f32, renderer: &mut Renderer, scene: &mut Scene, samples: u32) -> Vec3 {
+pub(super) fn seen_from(
+    degrees: f32,
+    renderer: &mut Renderer,
+    scene: &mut Scene,
+    samples: u32,
+) -> Vec3 {
     let shot = Shot {
         eye: 5.0 * leaning(degrees).as_dvec3(),
         target: DVec3::ZERO,
@@ -28,7 +33,7 @@ fn seen_from(degrees: f32, renderer: &mut Renderer, scene: &mut Scene, samples: 
 }
 
 /// A floor and a sky that is evenly white.
-fn white_scene(renderer: &Renderer, material: Material) -> Scene {
+pub(super) fn white_scene(renderer: &Renderer, material: Material) -> Scene {
     let mut scene = renderer.new_scene().unwrap();
     scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
     add(&mut scene, &floor(), material, DAffine3::IDENTITY);
@@ -37,7 +42,7 @@ fn white_scene(renderer: &Renderer, material: Material) -> Scene {
 
 /// A round part of the sky, `width` radians wide. What faces it gets as much light as from a
 /// whole white sky.
-fn sun(towards: Vec3, width: f32) -> Light {
+pub(super) fn sun(towards: Vec3, width: f32) -> Light {
     let form = LightForm::Sun {
         direction: -towards,
         angle: width,
@@ -75,7 +80,7 @@ fn lifted(lean: f32, camera: f32) -> f32 {
 }
 
 /// The share of light that clear lacquer reflects at an angle, by Fresnel's formulas.
-fn fresnel(degrees: f32, ior: f32) -> f32 {
+pub(super) fn fresnel(degrees: f32, ior: f32) -> f32 {
     let angle = degrees.to_radians();
     let (outside, inside) = (angle.cos(), (angle.sin() / ior).asin().cos());
     let across = (outside - ior * inside) / (outside + ior * inside);
@@ -270,11 +275,9 @@ fn bumps_look_the_same_from_behind() {
 fn matte_parts_keep_their_normal() {
     let color = vec3(0.8, 0.5, 0.2);
     let [matte, hardly_metal] = matte_for_both_programs(color);
-    // Adobe's code lets too much light through rough leaves.
-    let smooth_leaf = OpenPbr {
+    let leaf = OpenPbr {
         subsurface_weight: 1.0,
         subsurface_color: color,
-        specular_roughness: 0.0,
         geometry_thin_walled: true,
         ..matte
     };
@@ -284,7 +287,7 @@ fn matte_parts_keep_their_normal() {
     for (settings, from_above, from_below) in [
         (matte, 1.0, 0.0),
         (hardly_metal, 1.0, 0.0),
-        (smooth_leaf, 0.5, 0.5),
+        (leaf, 0.5, 0.5),
     ] {
         let mut scene = leaning_floor(&renderer, settings, leaning(-45.0));
         let light = scene.add_light(sun(Vec3::Y, PI)).unwrap();

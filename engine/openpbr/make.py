@@ -77,6 +77,69 @@ CHANGES = [
         const openpbr_complex n_and_k = openpbr_compute_gulbrandsen_n_and_k(metal_F0[color_channel], metal_F82);
 """,
     ),
+    (
+        "impl/openpbr_bsdf.h",
+        """\
+        const float window_reflectance = openpbr_thin_wall_fresnel(relative_ior_for_trans_reflection, thin_wall_aware_cos_theta);
+        const float window_transmittance = 1.0f - openpbr_thin_wall_fresnel(relative_ior_for_refraction, thin_wall_aware_cos_theta);
+
+        thin_wall_specular_reflection_albedo = thin_wall_specular_transmission_albedo_scale * window_reflectance;
+        thin_wall_specular_transmission_albedo = tinted_trans * window_transmittance;
+""",
+        """\
+        const float front = openpbr_fresnel(relative_ior_for_trans_reflection, thin_wall_aware_cos_theta);
+        const float back = openpbr_fresnel(relative_ior_for_refraction, thin_wall_aware_cos_theta);
+        const vec3 crossed = final_transmission_tint * (1.0f - front) / (vec3(1.0f) - openpbr_square(final_transmission_tint) * front * back);
+        const vec3 window_reflectance = vec3(front) + crossed * back * final_transmission_tint * (1.0f - front);
+        const vec3 window_transmittance = crossed * (1.0f - back);
+
+        const float kept_in_front = 1.0f - openpbr_look_up_ideal_metal_energy_complement(specular_alpha, thin_wall_aware_cos_theta);
+        const float kept_behind = 1.0f - openpbr_look_up_ideal_metal_energy_complement(alpha_through_pane, thin_wall_aware_cos_theta);
+        thin_wall_specular_reflection_albedo = thin_wall_specular_transmission_albedo_scale * window_reflectance / kept_in_front;
+        thin_wall_specular_transmission_albedo = trans * window_transmittance / kept_behind;
+""",
+    ),
+    (
+        "impl/openpbr_bsdf.h",
+        """\
+    vec3 thin_wall_specular_reflection_albedo = vec3(0.0f);
+    vec3 thin_wall_specular_transmission_albedo = vec3(0.0f);
+""",
+        """\
+    const float pane_ior = max(relative_ior_for_refraction, 1.0f / relative_ior_for_refraction);
+    const float blur_of_pane = 3.4f * (pane_ior - 1.0f) * openpbr_square(pane_ior - 0.5f) / openpbr_cube(pane_ior);
+    const float alpha_through_pane = min(blur_of_pane * specular_alpha, 1.0f);
+    const vec2 anisotropic_alpha_through_pane = clamp(blur_of_pane * anisotropic_specular_alpha, vec2(MinMicrofacetAlpha), vec2(1.0f));
+
+    vec3 thin_wall_specular_reflection_albedo = vec3(0.0f);
+    vec3 thin_wall_specular_transmission_albedo = vec3(0.0f);
+""",
+    ),
+    (
+        "impl/openpbr_bsdf.h",
+        """\
+                                microfacet_distr,  // TODO: Incorporate IOR so blur reduces as IOR approaches 1.
+""",
+        """\
+                                OPENPBR_MAKE_STRUCT_3(OpenPBR_AnisotropicGGXSmithVNDFMicrofacetDistribution,
+                                                      anisotropic_alpha_through_pane,
+                                                      specular_anisotropy_basis_ff,
+                                                      alpha_through_pane),
+""",
+    ),
+    (
+        "impl/openpbr_bsdf.h",
+        """\
+                                relative_ior_for_refraction,
+                                scale_for_trans_reflection,
+                                tinted_trans_including_sss);
+""",
+        """\
+                                relative_ior_for_refraction,
+                                non_thin_wall_weight * scale_for_trans_reflection,
+                                thin_wall_aware_tinted_trans_including_sss);
+""",
+    ),
 ]
 
 NOTICE = f"""\

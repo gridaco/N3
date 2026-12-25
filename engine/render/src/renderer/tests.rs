@@ -33,6 +33,7 @@ mod mirrored;
 mod networks;
 mod numbers;
 mod openpbr;
+mod panes;
 mod quick;
 mod roles;
 mod room;
