@@ -1,0 +1,795 @@
+use std::ops::Range;
+use std::process::{self, Command};
+
+use objc2_metal::{MTLBuffer, MTLCommandQueue, MTLDevice};
+
+use super::*;
+use crate::testing::{Dice, Gpu, Picture, test_gpu};
+
+/// What there is to see at one place.
+#[derive(Clone, Copy)]
+struct Point {
+    light: [f32; 3],
+    surface: [f32; 3],
+    mirror: [f32; 3],
+    normal: [f32; 3],
+    roughness: f32,
+    depth: f32,
+    motion: [f32; 2],
+}
+
+/// A light wall that looks at the camera.
+const WALL: Point = Point {
+    light: [1.0; 3],
+    surface: [0.8; 3],
+    mirror: [0.0; 3],
+    normal: [0.0, 0.0, 1.0],
+    roughness: 1.0,
+    depth: 4.0,
+    motion: [0.0; 2],
+};
+
+impl Point {
+    fn layer(&self, layer: Layer) -> [f32; 4] {
+        let [r, g, b] = match layer {
+            Layer::Color => self.light,
+            Layer::SurfaceColor => self.surface,
+            Layer::MirrorColor => self.mirror,
+            Layer::Normal => self.normal,
+            Layer::Roughness => [self.roughness; 3],
+            Layer::Depth => [self.depth; 3],
+            Layer::Motion => [self.motion[0], self.motion[1], 0.0],
+        };
+        [r, g, b, 1.0]
+    }
+}
+
+/// A ball in front of a wall, on a floor, at places in the smaller picture.
+fn room([x, y]: [f32; 2]) -> Point {
+    let (across, up) = ((x - 110.0) / 50.0, (80.0 - y) / 50.0);
+    let inside = 1.0 - across * across - up * up;
+    let (surface, normal, light) = if inside > 0.0 {
+        let normal = [across, up, inside.sqrt()];
+        let light = 0.2 + (0.5 * normal[0] + 0.7 * normal[1] + 0.5 * normal[2]).max(0.0);
+        ([0.7, 0.2, 0.2], normal, light)
+    } else if y > 126.0 {
+        ([0.3, 0.4, 0.6], [0.0, 1.0, 0.0], 1.0 - 0.5 * x / 320.0)
+    } else {
+        ([0.8, 0.7, 0.6], [0.0, 0.0, 1.0], 0.4 + 0.6 * x / 320.0)
+    };
+    Point {
+        light: surface.map(|part| 10.0 * part * light),
+        surface,
+        normal,
+        ..WALL
+    }
+}
+
+const FROM: [u32; 2] = [320, 180];
+const TO: [u32; 2] = [640, 360];
+
+fn frame(time: u32) -> Frame {
+    // Halton's places, which are spread evenly no matter where one stops.
+    let place = |base: u32| {
+        let (mut index, mut step, mut place) = (time % 32 + 1, 1.0, 0.0);
+        while index > 0 {
+            step /= base as f32;
+            place += step * (index % base) as f32;
+            index /= base;
+        }
+        place - 0.5
+    };
+    Frame {
+        from: FROM,
+        to: TO,
+        place_in_pixel: [place(2), place(3)],
+        is_cut: time == 0,
+    }
+}
+
+/// On a Mac without it, the tests only make sure that it says so.
+fn open() -> Option<Moving> {
+    let gpu = test_gpu();
+    let moving = Moving::new(&gpu.device, &gpu.queue);
+    if Moving::is_supported(&gpu.device) {
+        return Some(moving.unwrap());
+    }
+    assert!(matches!(moving, Err(Error::Unsupported(_))));
+    None
+}
+
+/// What the caller paints when `see` says what there is at a place.
+fn points(frame: Frame, noise: Option<u32>, see: impl Fn([f32; 2]) -> Point) -> Vec<Point> {
+    let mut dice = Dice::new(noise.unwrap_or_default());
+    let [right, down] = frame.place_in_pixel;
+    let [width, height] = frame.from;
+    let places = (0..height).flat_map(|y| (0..width).map(move |x| [x as f32, y as f32]));
+    let look = |[x, y]: [f32; 2]| {
+        let mut point = see([x + 0.5 + right, y + 0.5 + down]);
+        if noise.is_some() {
+            // As if a single path had looked for the light: the mean stays, and single pixels
+            // are far from it.
+            let luck = -(1.0 - dice.roll()).ln();
+            point.light = point.light.map(|part| part * luck);
+        }
+        point
+    };
+    places.map(look).collect()
+}
+
+/// Hands in one picture, without the layer that is `missing`. Waits only for another size.
+fn hand_in(
+    moving: &mut Moving,
+    frame: Frame,
+    points: &[Point],
+    missing: Option<Layer>,
+) -> Result<wgpu::Texture, Error> {
+    loop {
+        let result = moving.next(frame, |layer, encoder, view, format| {
+            if missing == Some(layer) {
+                return;
+            }
+            let picture = Picture {
+                size: frame.from,
+                pixels: points.iter().map(|point| point.layer(layer)).collect(),
+            };
+            test_gpu().paint(&picture, encoder, view, format);
+        })?;
+        if let Some(texture) = result {
+            return Ok(texture.clone());
+        }
+        moving.wait()?;
+    }
+}
+
+/// Tries something again when the card has lost work meanwhile. Other programs can make this
+/// happen.
+fn undisturbed<T>(mut attempt: impl FnMut() -> Result<T, Error>) -> T {
+    for _ in 0..5 {
+        match attempt() {
+            Err(Error::LostWork) => {}
+            result => return result.unwrap(),
+        }
+    }
+    panic!("the card loses everything");
+}
+
+/// Shows pictures one after the other and gives back the last one. `see` is asked for a place
+/// and a time.
+fn show(
+    moving: &mut Moving,
+    times: Range<u32>,
+    is_noisy: bool,
+    see: impl Fn([f32; 2], u32) -> Point,
+) -> Result<Picture, Error> {
+    let mut last = None;
+    for time in times {
+        let noise = is_noisy.then_some(time + 1);
+        let points = points(frame(time), noise, |place| see(place, time));
+        last = Some(hand_in(moving, frame(time), &points, None)?);
+        moving.wait()?;
+    }
+    Ok(test_gpu().read(&last.expect("there is a picture")))
+}
+
+/// The same, whatever other programs do.
+fn film(
+    moving: &mut Moving,
+    times: Range<u32>,
+    is_noisy: bool,
+    see: impl Fn([f32; 2], u32) -> Point,
+) -> Picture {
+    undisturbed(|| show(moving, times.clone(), is_noisy, &see))
+}
+
+/// The larger picture that has to come out.
+fn right(see: impl Fn([f32; 2]) -> Point) -> Picture {
+    Picture::new(TO, |x, y| {
+        let mut sum = [0.0; 3];
+        for index in 0..16 {
+            let [across, down] = [index % 4, index / 4].map(|part| (part as f32 + 0.5) / 4.0);
+            let light = see([(x as f32 + across) / 2.0, (y as f32 + down) / 2.0]).light;
+            for (sum, light) in sum.iter_mut().zip(light) {
+                *sum += light / 16.0;
+            }
+        }
+        [sum[0], sum[1], sum[2], 1.0]
+    })
+}
+
+/// The number that only the card uses.
+fn scale(moving: &Moving) -> f32 {
+    let stage = moving.stage.as_ref().unwrap();
+    // SAFETY: the memory is as large as the number, and the card has nothing to do.
+    unsafe { stage.scale.contents().cast::<f32>().read_volatile() }
+}
+
+#[test]
+fn a_flat_picture_stays_what_it_is() {
+    let Some(mut moving) = open() else { return };
+    for (from, to, light) in [
+        ([4, 4], [4, 4], 1.0),
+        ([5, 7], [15, 21], 1e12),
+        ([64, 64], [128, 128], 1e-6),
+        ([321, 179], [481, 300], 1.0),
+        ([321, 179], [481, 300], 1e6),
+        ([321, 179], [481, 300], 1e-6),
+    ] {
+        let mut picture = None;
+        for time in 0..4 {
+            let frame = Frame {
+                from,
+                to,
+                ..frame(time)
+            };
+            let points = points(frame, None, |_| Point {
+                light: [light; 3],
+                ..WALL
+            });
+            let texture = hand_in(&mut moving, frame, &points, None).unwrap();
+            moving.wait().unwrap();
+            picture = Some(test_gpu().read(&texture));
+        }
+        let picture = picture.unwrap();
+        assert_eq!(picture.size, to);
+        assert!(picture.pixels.iter().all(|pixel| pixel[3] == 1.0));
+        let name = format!("{from:?} to {to:?} pixels of {light:e}");
+        let mean = picture.mean() / f64::from(light);
+        assert!((mean - 1.0).abs() < 0.01, "{name}: {mean} on the whole");
+        let off = picture.light().map(|part| (part / light - 1.0).abs());
+        let most = off.fold(0.0, f32::max);
+        assert!(most < 0.02, "{name}: {most} off");
+    }
+}
+
+#[test]
+fn a_noisy_picture_gets_much_closer_to_the_right_one() {
+    let Some(mut moving) = open() else { return };
+    let right = right(room);
+    let raw = points(frame(0), Some(1), room);
+    let raw = Picture::new(TO, |x, y| {
+        raw[(y / 2 * FROM[0] + x / 2) as usize].layer(Layer::Color)
+    });
+    let clean = film(&mut moving, 0..16, true, |place, _| room(place));
+    let (before, after) = (raw.distance(&right), clean.distance(&right));
+    assert!(after < before / 20.0, "{before} became {after}");
+    let light = clean.mean() / right.mean();
+    assert!((light - 1.0).abs() < 0.01, "{light} of the light is left");
+}
+
+#[test]
+fn an_edge_that_only_one_guide_shows_stays_sharp() {
+    let Some(mut moving) = open() else { return };
+    const DARK: Point = Point {
+        surface: [0.5; 3],
+        mirror: [0.2; 3],
+        roughness: 0.1,
+        ..WALL
+    };
+    let light = [1.5; 3];
+    let mut step = |bright: Point| {
+        let picture = film(&mut moving, 0..16, true, |[x, _], _| {
+            if x < 160.0 { DARK } else { bright }
+        });
+        let column = |x: u32| {
+            let part = Picture::new([2, TO[1]], |across, y| picture.at(x + across, y));
+            part.mean()
+        };
+        (column(323) - column(315)) / 0.5
+    };
+    let blind = step(Point { light, ..DARK });
+    assert!(blind < 0.3, "{blind} of the step without any guide");
+    for (name, bright) in [
+        (
+            "surface color",
+            Point {
+                surface: [0.75; 3],
+                light,
+                ..DARK
+            },
+        ),
+        (
+            "mirror color",
+            Point {
+                mirror: [0.5; 3],
+                light,
+                ..DARK
+            },
+        ),
+        (
+            "normal",
+            Point {
+                normal: [1.0, 0.0, 0.0],
+                light,
+                ..DARK
+            },
+        ),
+        (
+            "roughness",
+            Point {
+                roughness: 0.9,
+                light,
+                ..DARK
+            },
+        ),
+    ] {
+        let sharp = step(bright);
+        assert!(sharp > 0.7, "{sharp} of the step with the {name}");
+    }
+}
+
+/// The others can be told apart by what comes out, but these two do the same for most pictures.
+#[test]
+fn surface_color_and_mirror_color_are_not_mixed_up() {
+    use objc2_metal_fx::MTLFXTemporalDenoisedScalerBase;
+    let Some(mut moving) = open() else { return };
+    film(&mut moving, 0..1, false, |place, _| room(place));
+    let stage = moving.stage.as_ref().unwrap();
+    let painted = |layer| {
+        let painted = stage.layers.iter().find(|painted| painted.layer == layer);
+        painted.map(|painted| painted.raw.clone())
+    };
+    let scaler = stage.scaler.raw();
+    // SAFETY: these only ask.
+    let (surface, mirror) = unsafe {
+        (
+            scaler.diffuseAlbedoTexture(),
+            scaler.specularAlbedoTexture(),
+        )
+    };
+    assert_eq!(surface, painted(Layer::SurfaceColor));
+    assert_eq!(mirror, painted(Layer::MirrorColor));
+}
+
+#[test]
+fn the_picture_is_neither_mirrored_nor_shifted() {
+    let Some(mut moving) = open() else { return };
+    // Bright lines at all four edges, and two that cross at an uneven place.
+    let see = |[x, y]: [f32; 2]| {
+        let across = [0.8, 101.3, 319.2].map(|line: f32| (x - line).abs() < 0.8);
+        let down = [0.8, 60.7, 179.2].map(|line: f32| (y - line).abs() < 0.8);
+        let bright = across.contains(&true) || down.contains(&true);
+        let [light, surface] = if bright { [5.0, 0.9] } else { [0.1, 0.1] };
+        Point {
+            light: [light; 3],
+            surface: [surface; 3],
+            ..WALL
+        }
+    };
+    let off = film(&mut moving, 0..32, false, |place, _| see(place)).distance(&right(see));
+    // It is 0.36 when nobody says where in the pixel the camera looked, and 0.48 when both
+    // directions are wrong.
+    assert!(off < 0.2, "{off}");
+}
+
+#[test]
+fn a_moving_room_stays_sharp() {
+    let Some(mut moving) = open() else { return };
+    // Three pixels to the right and one down with each picture.
+    let see = |[x, y]: [f32; 2], time: u32| Point {
+        motion: [-3.0, -1.0],
+        ..room([x - 3.0 * time as f32 + 48.0, y - time as f32 + 16.0])
+    };
+    let last = film(&mut moving, 0..32, false, see);
+    let off = last.distance(&right(|place| see(place, 31)));
+    // It is 0.61 with motion that is ignored.
+    assert!(off < 0.1, "{off}");
+}
+
+#[test]
+fn what_is_in_front_covers_what_is_behind() {
+    let Some(mut moving) = open() else { return };
+    // A striped disk goes by in front of a striped wall. The camera can have both behind it, if
+    // its rays are parallel.
+    for [front, back] in [[2.0, 5.0], [2.0, 1e33], [-3.0, -1.0], [-1.0, 1.0]] {
+        let see = |[x, y]: [f32; 2], time: u32| {
+            let middle = 60.0 + 4.0 * time as f32;
+            let is_disk = (x - middle).hypot(y - 90.0) < 40.0;
+            let (stripe, colors) = if is_disk {
+                (
+                    (x - middle + 400.0) * 0.2,
+                    [[0.9, 0.1, 0.1], [0.9, 0.9, 0.1]],
+                )
+            } else {
+                ((x + y) * 0.15, [[0.1, 0.2, 0.7], [0.6, 0.7, 0.8]])
+            };
+            let surface = colors[stripe as usize % 2];
+            Point {
+                light: surface.map(|part| 5.0 * part),
+                surface,
+                depth: if is_disk { front } else { back },
+                motion: if is_disk { [-4.0, 0.0] } else { [0.0; 2] },
+                ..WALL
+            }
+        };
+        let last = film(&mut moving, 0..32, false, see);
+        let off = last.distance(&right(|place| see(place, 31)));
+        // It is 0.25 when the two are mixed up.
+        assert!(off < 0.21, "{front} before {back} meters: {off}");
+    }
+}
+
+#[test]
+fn light_that_changes_much_is_right_from_the_next_picture_on() {
+    let Some(mut moving) = open() else { return };
+    let right = right(room).mean();
+    undisturbed(|| {
+        show(&mut moving, 0..4, true, |place, _| room(place))?;
+        let mut time = 4;
+        for light in [1e3, 1.0, 1e-3, 1.0] {
+            let see = |place: [f32; 2], _: u32| {
+                let point = room(place);
+                Point {
+                    light: point.light.map(|part| part * light),
+                    ..point
+                }
+            };
+            // The picture with the change in it still has the scale for the old light.
+            show(&mut moving, time..time + 1, true, see)?;
+            let (row, first) = (moving.row, scale(&moving));
+            for time in time + 1..time + 6 {
+                let picture = show(&mut moving, time..time + 1, true, see)?;
+                let got = picture.mean() / f64::from(light) / right;
+                assert!((got - 1.0).abs() < 0.02, "{got} of the light {light}");
+            }
+            // And then there is no reason to change anything.
+            assert_eq!(moving.row, row);
+            assert_ne!(scale(&moving), first);
+            time += 6;
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn light_that_changes_a_little_makes_nothing_start_afresh() {
+    let Some(mut moving) = open() else { return };
+    undisturbed(|| {
+        show(&mut moving, 0..1, true, |place, _| room(place))?;
+        let before = (moving.row, scale(&moving));
+        show(&mut moving, 1..10, true, |place, time| {
+            let point = room(place);
+            let light = 1.0 + 0.1 * time as f32;
+            Point {
+                light: point.light.map(|part| part * light),
+                ..point
+            }
+        })?;
+        assert_eq!((moving.row, scale(&moving)), before);
+        Ok(())
+    });
+}
+
+#[test]
+fn light_that_few_pixels_have_is_not_lost() {
+    let Some(mut moving) = open() else { return };
+    let right = right(room).mean();
+    // As if only two paths of a hundred found the one bright spot that lights everything.
+    let last = undisturbed(|| {
+        let mut last = None;
+        for time in 0..16 {
+            let mut dice = Dice::new(time);
+            let mut points = points(frame(time), None, room);
+            for point in &mut points {
+                let luck = if dice.roll() < 0.02 { 50.0 } else { 0.0 };
+                point.light = point.light.map(|part| part * luck);
+            }
+            last = Some(hand_in(&mut moving, frame(time), &points, None)?);
+            moving.wait()?;
+        }
+        Ok(test_gpu().read(&last.expect("there is a picture")))
+    });
+    let got = last.mean() / right;
+    assert!((got - 1.0).abs() < 0.1, "{got} of the light");
+}
+
+#[test]
+fn light_that_cannot_be_counts_as_black() {
+    let Some(mut moving) = open() else { return };
+    // It is there from the first picture on, which decides how all light is scaled.
+    let mut with = |light: f32| {
+        film(&mut moving, 0..2, false, |place, _| {
+            let mut point = room(place);
+            if (place[0] - 200.0).hypot(place[1] - 60.0) < 3.0 {
+                point.light = [light; 3];
+            }
+            point
+        })
+    };
+    let black = with(0.0);
+    for light in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+        let found = with(light);
+        assert!(found == black, "{light}: off by {}", found.distance(&black));
+    }
+}
+
+#[test]
+fn a_pixel_that_is_far_too_bright_is_soon_forgotten() {
+    let Some(mut moving) = open() else { return };
+    let last = undisturbed(|| {
+        let mut last = None;
+        let mut row = None;
+        for time in 0..6 {
+            // In a smaller picture it would weigh so much that all pictures start afresh.
+            let frame = Frame {
+                from: TO,
+                ..frame(time)
+            };
+            let points = points(frame, None, |place| {
+                let mut point = room(place.map(|part| part / 2.0));
+                if time == 1 && place.map(f32::floor) == [400.0, 120.0] {
+                    // The scaler remembers light with 16 bits, which do not reach that far. It
+                    // knows how to deal with that, so we do not have to.
+                    point.light = [1e8; 3];
+                }
+                point
+            });
+            last = Some(hand_in(&mut moving, frame, &points, None)?);
+            moving.wait()?;
+            assert_eq!(*row.get_or_insert(moving.row), moving.row);
+        }
+        Ok(test_gpu().read(&last.expect("there is a picture")))
+    });
+    let off = last.distance(&right(room));
+    assert!(off < 0.1, "off by {off}");
+}
+
+#[test]
+fn numbers_that_are_not_finite_are_soon_forgotten() {
+    let Some(mut moving) = open() else { return };
+    let right = right(room);
+    const NAN: f32 = f32::NAN;
+    for (layer, ..) in stage::LAYERS {
+        let see = |place: [f32; 2], time: u32| {
+            let mut point = room(place);
+            if time == 2 && (place[0] - 200.0).hypot(place[1] - 60.0) < 3.0 {
+                match layer {
+                    Layer::Color => point.light = [f32::INFINITY; 3],
+                    Layer::SurfaceColor => point.surface = [NAN; 3],
+                    Layer::MirrorColor => point.mirror = [NAN; 3],
+                    Layer::Normal => point.normal = [NAN; 3],
+                    Layer::Roughness => point.roughness = NAN,
+                    Layer::Depth => point.depth = NAN,
+                    Layer::Motion => point.motion = [NAN; 2],
+                }
+            }
+            point
+        };
+        let last = film(&mut moving, 0..6, false, see);
+        let off = last.distance(&right);
+        // It is as much as without them.
+        assert!(off < 0.1, "{layer:?}: {off}");
+    }
+}
+
+#[test]
+fn after_a_cut_nothing_is_left_of_the_pictures_before() {
+    let Some(mut moving) = open() else { return };
+    let alone = film(&mut moving, 0..3, true, |place, _| room(place));
+    film(&mut moving, 0..5, true, |_, _| WALL);
+    // The first of these pictures is a cut.
+    let after = film(&mut moving, 0..3, true, |place, _| room(place));
+    assert!(alone == after, "off by {}", alone.distance(&after));
+}
+
+#[test]
+fn another_size_takes_a_moment() {
+    let Some(mut moving) = open() else { return };
+    film(&mut moving, 0..3, true, |_, _| WALL);
+    let smaller = Frame {
+        to: [480, 270],
+        ..frame(3)
+    };
+    let mut painted = 0;
+    let texture = moving.next(smaller, |_, _, _, _| painted += 1).unwrap();
+    assert!(texture.is_none());
+    assert_eq!(painted, 0);
+    // Whoever changes the mind meanwhile gets what was asked for last.
+    let alone = film(&mut open().unwrap(), 0..1, true, |place, _| room(place));
+    let back = film(&mut moving, 0..1, true, |place, _| room(place));
+    assert!(alone == back, "off by {}", alone.distance(&back));
+}
+
+#[test]
+fn a_caller_that_never_waits_gets_the_same_pictures() {
+    let Some(mut moving) = open() else { return };
+    let patient = film(&mut moving, 0..6, true, |place, _| room(place));
+    let painted: Vec<_> = (0..6)
+        .map(|time| points(frame(time), Some(time + 1), room))
+        .collect();
+    let hasty = undisturbed(|| {
+        let mut last = None;
+        for (time, points) in (0..).zip(&painted) {
+            last = Some(hand_in(&mut moving, frame(time), points, None)?);
+        }
+        let last = test_gpu().read(&last.expect("there is a picture"));
+        moving.wait().map(|()| last)
+    });
+    assert!(patient == hasty, "off by {}", patient.distance(&hasty));
+}
+
+#[test]
+fn what_is_lost_on_the_way_is_told_once() {
+    let Some(mut moving) = open() else { return };
+    film(&mut moving, 0..2, true, |place, _| room(place));
+    let points = points(frame(2), Some(2), room);
+    let mut losses = 0;
+    for time in 2..12 {
+        // Two pictures in a row miss something, and nobody waits for them.
+        let missing = [2, 3].contains(&time).then_some(Layer::Depth);
+        match hand_in(&mut moving, frame(time), &points, missing) {
+            Ok(_) => {}
+            Err(Error::LostWork) => losses += 1,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    moving.wait().unwrap();
+    assert_eq!(losses, 1);
+}
+
+#[test]
+fn sizes_that_are_said_ahead_are_ready_for_the_first_picture() {
+    let Some(mut moving) = open() else { return };
+    // The thread is still busy with the first ones when the last ones come.
+    moving.prepare(FROM, FROM).unwrap();
+    moving.prepare(FROM, [480, 270]).unwrap();
+    moving.prepare(FROM, TO).unwrap();
+    moving.wait().unwrap();
+    let mut painted = 0;
+    let texture = moving.next(frame(0), |_, _, _, _| painted += 1).unwrap();
+    assert!(texture.is_some());
+    assert_eq!(painted, stage::LAYERS.len());
+    let refused = moving.prepare(TO, FROM);
+    assert!(matches!(refused, Err(Error::Enlargement { .. })));
+}
+
+#[test]
+fn what_changes_no_size_disturbs_nothing() {
+    let Some(mut moving) = open() else { return };
+    let alone = film(&mut moving, 0..4, true, |place, _| room(place));
+    let after = undisturbed(|| {
+        show(&mut moving, 0..2, true, |place, _| room(place))?;
+        let wrong = Frame {
+            to: [100, 100],
+            ..frame(2)
+        };
+        let refused = moving.next(wrong, |_, _, _, _| panic!("there is nothing to paint"));
+        assert!(matches!(refused, Err(Error::Enlargement { .. })));
+        moving.prepare(FROM, TO)?;
+        show(&mut moving, 2..4, true, |place, _| room(place))
+    });
+    assert!(alone == after, "off by {}", alone.distance(&after));
+}
+
+#[test]
+fn painting_that_never_arrived_is_noticed() {
+    let Some(mut moving) = open() else { return };
+    let good = film(&mut moving, 0..3, true, |place, _| room(place));
+    let wall = points(frame(3), Some(3), |_| WALL);
+    for (missing, ..) in stage::LAYERS {
+        let texture = hand_in(&mut moving, frame(3), &wall, Some(missing)).unwrap();
+        assert!(matches!(moving.wait(), Err(Error::LostWork)), "{missing:?}");
+        // The caller may be showing it, so it had better be the picture before.
+        assert!(test_gpu().read(&texture) == good, "{missing:?}");
+        assert!(moving.is_fresh);
+        // It is said once.
+        moving.wait().unwrap();
+        film(&mut moving, 0..3, true, |place, _| room(place));
+    }
+}
+
+#[test]
+fn work_that_does_not_end_well_makes_the_picture_worthless() {
+    let Some(mut moving) = open() else { return };
+    film(&mut moving, 0..3, true, |place, _| room(place));
+    // Commands that nobody hands in are the only ones that surely do not end well.
+    let queue = moving.metal.newCommandQueue().unwrap();
+    let ends = |well: bool| {
+        let commands = queue.commandBuffer().unwrap();
+        if well {
+            objc2_metal::MTLCommandBuffer::commit(&*commands);
+        }
+        Handed::new(commands)
+    };
+    for well in [[false, true], [true, false]] {
+        moving.is_fresh = false;
+        moving.running.push_back(Run {
+            _stage: moving.stage.clone().unwrap(),
+            handed: well.map(ends),
+            found: Found::memory(&moving.metal).unwrap(),
+            row: moving.row,
+        });
+        assert!(matches!(moving.wait(), Err(Error::LostWork)));
+        assert!(moving.is_fresh);
+    }
+}
+
+#[test]
+fn pictures_leave_nothing_behind() {
+    let Some(mut moving) = open() else { return };
+    let small = Frame {
+        from: [64, 36],
+        to: [128, 72],
+        ..frame(1)
+    };
+    let points = points(small, None, |_| WALL);
+    let mut megabytes_after = |pictures: u32| {
+        for _ in 0..pictures {
+            // It does not matter here whether another program makes the card lose something.
+            let _ = hand_in(&mut moving, small, &points, None);
+            let _ = moving.wait();
+        }
+        let mut ask = Command::new("ps");
+        ask.args(["-o", "rss=", "-p", &process::id().to_string()]);
+        let answer = String::from_utf8(ask.output().unwrap().stdout).unwrap();
+        answer.trim().parse::<f64>().unwrap() / 1024.0
+    };
+    // The first ones fill what is used again and again. This thread is like that of a program
+    // without windows: nobody but us clears away what Apple's code leaves there.
+    let first = megabytes_after(200);
+    let last = megabytes_after(400);
+    assert!(last - first < 8.0, "{first} MB became {last} MB");
+}
+
+#[test]
+fn a_mistake_in_the_painting_is_told() {
+    let Some(mut moving) = open() else { return };
+    film(&mut moving, 0..3, true, |place, _| room(place));
+    let refused = moving.next(frame(3), |_, encoder, _, _| {
+        // Nobody can copy from a buffer into itself.
+        let buffer = test_gpu().device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        encoder.copy_buffer_to_buffer(&buffer, 0, &buffer, 0, 16);
+    });
+    assert!(matches!(refused, Err(Error::Device(_))));
+    // The scaler believes that it has seen that picture, so it has to forget all of them.
+    let next = film(&mut moving, 4..5, true, |place, _| room(place));
+    let alone = film(&mut open().unwrap(), 4..5, true, |place, _| room(place));
+    assert!(next == alone, "off by {}", next.distance(&alone));
+}
+
+#[test]
+fn sizes_that_cannot_be_are_refused() {
+    let Some(mut moving) = open() else { return };
+    for (from, to) in [
+        ([0, 10], [0, 10]),
+        ([3, 100], [6, 200]),
+        ([100, 3], [200, 6]),
+        ([8000, 8000], [16385, 16000]),
+    ] {
+        let frame = Frame {
+            from,
+            to,
+            ..frame(0)
+        };
+        let refused = moving.next(frame, |_, _, _, _| panic!("there is nothing to paint"));
+        assert!(matches!(refused, Err(Error::Size(_))), "{from:?} to {to:?}");
+    }
+    for to in [[99, 100], [100, 99], [301, 300], [300, 301]] {
+        let frame = Frame {
+            from: [100, 100],
+            to,
+            ..frame(0)
+        };
+        let refused = moving.next(frame, |_, _, _, _| panic!("there is nothing to paint"));
+        assert!(matches!(refused, Err(Error::Enlargement { .. })), "{to:?}");
+    }
+}
+
+#[test]
+fn a_device_that_is_gone_is_told() {
+    let gpu = Gpu::open();
+    if !Moving::is_supported(&gpu.device) {
+        return;
+    }
+    let mut moving = Moving::new(&gpu.device, &gpu.queue).unwrap();
+    assert!(moving.next(frame(0), |_, _, _, _| {}).unwrap().is_none());
+    moving.wait().unwrap();
+    gpu.device.destroy();
+    let next = moving.next(frame(1), |_, _, _, _| {});
+    assert!(matches!(next, Err(Error::DeviceLost | Error::Device(_))));
+}

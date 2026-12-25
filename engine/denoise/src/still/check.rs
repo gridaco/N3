@@ -1,10 +1,9 @@
 use std::ptr::NonNull;
 
 use objc2::rc::Retained;
-use objc2_foundation::{NSRange, NSString, ns_string};
+use objc2_foundation::NSRange;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder,
-    MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary, MTLSize,
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLComputeCommandEncoder,
 };
 
 use super::sheet::{MARGIN, Sheet};
@@ -94,20 +93,10 @@ kernel void surround(
 
 impl Check {
     pub fn new(device: &metal::Device) -> Result<Self, Error> {
-        let library = device
-            .newLibraryWithSource_options_error(&NSString::from_str(SOURCE), None)
-            .map_err(|error| Error::Device(error.localizedDescription().to_string()))?;
-        let program = |name: &NSString| {
-            let function = library
-                .newFunctionWithName(name)
-                .ok_or_else(|| Error::Device(format!("nobody has written {name}")))?;
-            device
-                .newComputePipelineStateWithFunction_error(&function)
-                .map_err(|error| Error::Device(error.localizedDescription().to_string()))
-        };
+        let program = metal::compile(device, SOURCE)?;
         Ok(Self {
-            look: program(ns_string!("look"))?,
-            surround: program(ns_string!("surround"))?,
+            look: program("look")?,
+            surround: program("surround")?,
             is_left: Memory::new(device, size_of::<u32>(), "a number")?,
         })
     }
@@ -148,22 +137,8 @@ impl Check {
             pass.setBuffer_offset_atIndex(Some(&self.is_left), 0, 4);
         }
         // One after the other, as Metal does it unless it is told otherwise.
-        for (program, [width, height]) in [
-            (&self.look, size.map(|side| side as usize)),
-            (&self.surround, color.whole),
-        ] {
-            pass.setComputePipelineState(program);
-            let across = program.threadExecutionWidth();
-            let size = |width, height| MTLSize {
-                width,
-                height,
-                depth: 1,
-            };
-            pass.dispatchThreads_threadsPerThreadgroup(
-                size(width, height),
-                size(across, program.maxTotalThreadsPerThreadgroup() / across),
-            );
-        }
+        metal::dispatch(&pass, &self.look, size.map(|side| side as usize));
+        metal::dispatch(&pass, &self.surround, color.whole);
         pass.endEncoding();
     }
 

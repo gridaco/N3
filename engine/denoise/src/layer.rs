@@ -16,8 +16,7 @@ pub enum Layer {
     Normal,
     /// From 0, a mirror, to 1, matte. It is the square root of GGX's alpha.
     Roughness,
-    /// Meters straight ahead of the camera. Infinite, or the largest number there is, for the
-    /// sky.
+    /// Meters straight ahead of the camera. A very large number for the sky.
     Depth,
     /// From a place in the picture now to where the same thing was in the picture before, in
     /// pixels to the right and down. The camera's own shaking within a pixel does not count.

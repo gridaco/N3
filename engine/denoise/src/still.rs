@@ -54,7 +54,7 @@ pub enum Quality {
 }
 
 /// No texture of a Mac is wider or higher.
-const LARGEST: u32 = 16384;
+pub(crate) const LARGEST: u32 = 16384;
 
 impl Still {
     /// Where `get_intel.py` puts the library, from the root of this repository.
@@ -115,32 +115,18 @@ impl Still {
         let normal = self.sheet(size, Layer::Normal)?;
         let sheets = [&*color, &*surface, &*normal];
 
-        let encoder = || {
-            self.device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("picture with noise"),
-                })
-        };
-        let (marked, looked) = self.checked(|| {
-            // What Metal records itself and what wgpu records must not share an encoder.
-            let (mut before, mut painting, mut after) = (encoder(), encoder(), encoder());
-            let (marked, ()) = metal::record(&mut before, |commands| {
-                self.check.mark(commands, sheets);
-            })?;
-            for (layer, sheet) in [Layer::Color, Layer::SurfaceColor, Layer::Normal]
-                .into_iter()
-                .zip(sheets)
-            {
-                paint(layer, &mut painting, &sheet.view, sheet.texture.format());
-            }
-            let (looked, ()) = metal::record(&mut after, |commands| {
-                self.check.look(commands, sheets);
-            })?;
-            self.queue
-                .submit([before.finish(), painting.finish(), after.finish()])
-                .ok_or(Error::DeviceLost)?;
-            Ok((marked, looked))
-        })?;
+        let [marked, looked] = metal::around(
+            &self.device,
+            &self.queue,
+            |commands| self.check.mark(commands, sheets),
+            |encoder| {
+                let layers = [Layer::Color, Layer::SurfaceColor, Layer::Normal];
+                for (layer, sheet) in layers.into_iter().zip(sheets) {
+                    paint(layer, encoder, &sheet.view, sheet.texture.format());
+                }
+            },
+            |commands| self.check.look(commands, sheets),
+        )?;
         Ok(Job {
             sheets: [color, surface, normal],
             quality,
@@ -203,21 +189,5 @@ impl Still {
         *place = None;
         let sheet = Arc::new(Sheet::new(&self.device, &self.metal, size, grain)?);
         Ok(place.insert(sheet).clone())
-    }
-
-    /// Runs `make`, and turns what the device says against it into an error.
-    fn checked<T>(&self, make: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let made = make();
-        let refused = pollster::block_on(validation.pop());
-        let full = pollster::block_on(memory.pop());
-        match (refused, full) {
-            (Some(error), _) => Err(Error::Device(error.to_string())),
-            (None, Some(_)) => Err(Error::OutOfMemory {
-                what: "the picture",
-            }),
-            (None, None) => made,
-        }
     }
 }

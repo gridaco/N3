@@ -30,6 +30,11 @@ nv-flip = "=0.2.0"
 objc2 = "=0.6.5"
 objc2-foundation = "=0.3.2"
 objc2-metal = "=0.3.2"
+objc2-metal-fx = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "MTLFXTemporalDenoisedScaler",
+  "MTLFXTemporalScaler",
+] }
 pollster = "=1.0.3"
 rfd = "=0.18.0"
 serde = { version = "=1.0.230", features = ["derive"] }

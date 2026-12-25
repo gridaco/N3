@@ -11,6 +11,8 @@ pub enum Error {
     Unsupported(String),
     #[error("a picture cannot have {} by {} pixels", .0[0], .0[1])]
     Size([u32; 2]),
+    #[error("{} by {} pixels cannot become {} by {}", .from[0], .from[1], .to[0], .to[1])]
+    Enlargement { from: [u32; 2], to: [u32; 2] },
     /// One picture at a time.
     #[error("the picture before this one is not finished yet")]
     Busy,

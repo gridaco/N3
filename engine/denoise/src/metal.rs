@@ -6,12 +6,15 @@
 use std::fmt;
 use std::ops::Deref;
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
+use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferStatus, MTLCommandQueue,
-    MTLComputePipelineState, MTLDevice, MTLResourceOptions,
+    MTLComputeCommandEncoder, MTLComputePipelineState, MTLDevice, MTLLibrary, MTLResourceOptions,
+    MTLSize, MTLTexture, MTLTextureType,
 };
+use wgpu::hal;
 use wgpu::hal::api::Metal;
 
 use crate::Error;
@@ -21,6 +24,7 @@ pub(crate) type Queue = ProtocolObject<dyn MTLCommandQueue>;
 pub(crate) type Commands = ProtocolObject<dyn MTLCommandBuffer>;
 pub(crate) type Buffer = ProtocolObject<dyn MTLBuffer>;
 pub(crate) type Program = ProtocolObject<dyn MTLComputePipelineState>;
+pub(crate) type Texture = ProtocolObject<dyn MTLTexture>;
 
 /// Metal's name for the caller's device.
 pub(crate) fn device_of(device: &wgpu::Device) -> Result<Retained<Device>, Error> {
@@ -88,6 +92,11 @@ impl Handed {
         }
         how_it_ended(self.0.status(), self.0.error().map(|error| error.code()))
     }
+
+    /// Whether [`Self::end`] would have to wait.
+    pub fn is_over(&self) -> bool {
+        self.0.status() >= MTLCommandBufferStatus::Completed
+    }
 }
 
 /// Everything that is not completed is lost. A card that is restarted says so with one of many
@@ -103,21 +112,143 @@ fn how_it_ended(status: MTLCommandBufferStatus, error: Option<isize>) -> Result<
     }
 }
 
+/// Has the caller paint between two pieces of work of ours, all of it in the caller's queue.
+///
+/// Neither wgpu nor Metal keeps alive what the two pieces use. Whoever calls this has to, until
+/// both have ended. After an error they have.
+pub(crate) fn around(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    before: impl FnOnce(&Commands),
+    paint: impl FnOnce(&mut wgpu::CommandEncoder),
+    after: impl FnOnce(&Commands),
+) -> Result<[Handed; 2], Error> {
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    // What Metal records itself and what wgpu records must not share an encoder.
+    let [mut first, mut painting, mut last] = [(); 3].map(|()| {
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("picture with noise"),
+        })
+    });
+    let handed = record(&mut first, before).and_then(|before| {
+        paint(&mut painting);
+        Ok([before, record(&mut last, after)?])
+    });
+    let submitted = queue.submit([first.finish(), painting.finish(), last.finish()]);
+
+    let refused = pollster::block_on(validation.pop());
+    let full = pollster::block_on(memory.pop());
+    let handed = handed?;
+    let error = match (refused, full, submitted) {
+        (Some(error), ..) => Error::Device(error.to_string()),
+        (_, Some(_), _) => Error::OutOfMemory {
+            what: "the picture",
+        },
+        (.., None) => Error::DeviceLost,
+        (.., Some(_)) => return Ok(handed),
+    };
+    for handed in handed {
+        let _ = handed.end();
+    }
+    Err(error)
+}
+
 /// Records into `encoder` without wgpu's help. Nothing else may be recorded into it.
-pub(crate) fn record<T>(
+fn record(
     encoder: &mut wgpu::CommandEncoder,
-    commands: impl FnOnce(&Commands) -> T,
-) -> Result<(Handed, T), Error> {
+    commands: impl FnOnce(&Commands),
+) -> Result<Handed, Error> {
     // SAFETY: the encoder is only used like this, and wgpu ends and hands in the commands.
     let recorded = unsafe {
         encoder.as_hal_mut::<Metal, _, _>(|encoder| {
             let raw = encoder?.raw_command_buffer()?;
-            let kept = objc2::Message::retain(raw);
-            Some((Handed::new(kept), commands(raw)))
+            // Apple's code leaves things in a pool. The caller's thread may have none, and then
+            // they would stay there forever.
+            autoreleasepool(|_| commands(raw));
+            Some(Handed::new(objc2::Message::retain(raw)))
         })
     };
     // Only a device that is gone does not give any.
     recorded.ok_or(Error::DeviceLost)
+}
+
+/// Compiles programs for the card. The answer finds each of them by its name.
+pub(crate) fn compile(
+    device: &Device,
+    source: &str,
+) -> Result<impl Fn(&str) -> Result<Retained<Program>, Error>, Error> {
+    let refused =
+        |error: Retained<NSError>| Error::Device(error.localizedDescription().to_string());
+    let library = device
+        .newLibraryWithSource_options_error(&NSString::from_str(source), None)
+        .map_err(refused)?;
+    Ok(move |name: &str| {
+        let function = library
+            .newFunctionWithName(&NSString::from_str(name))
+            .ok_or_else(|| Error::Device(format!("nobody has written {name}")))?;
+        library
+            .device()
+            .newComputePipelineStateWithFunction_error(&function)
+            .map_err(refused)
+    })
+}
+
+/// Runs `program` once for each place of a picture.
+pub(crate) fn dispatch(
+    pass: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+    program: &Program,
+    [width, height]: [usize; 2],
+) {
+    let size = |width, height| MTLSize {
+        width,
+        height,
+        depth: 1,
+    };
+    let across = program.threadExecutionWidth();
+    pass.setComputePipelineState(program);
+    pass.dispatchThreads_threadsPerThreadgroup(
+        size(width, height),
+        size(across, program.maxTotalThreadsPerThreadgroup() / across),
+    );
+}
+
+/// Lets wgpu use a texture of ours, which has a single layer without smaller copies.
+///
+/// It counts as written already. So something has to write to all of it before anybody reads.
+pub(crate) fn wrap(
+    device: &wgpu::Device,
+    raw: Retained<Texture>,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    let (width, height) = (raw.width() as u32, raw.height() as u32);
+    let same = wgpu::TextureDescriptor {
+        label: Some("noise removal"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    };
+    let extent = hal::CopyExtent {
+        width,
+        height,
+        depth: 1,
+    };
+    let kind = MTLTextureType::Type2D;
+    // SAFETY: the texture is from this device and has the shape that we say.
+    unsafe {
+        let raw = hal::metal::Device::texture_from_raw(raw, format, kind, 1, 1, extent, None);
+        device.create_texture_from_hal::<Metal>(raw, &same, wgpu::TextureUses::UNINITIALIZED, true)
+    }
 }
 
 #[cfg(test)]

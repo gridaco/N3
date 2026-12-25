@@ -1,8 +1,6 @@
 use objc2_metal::{
-    MTLBuffer, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType,
-    MTLTextureUsage,
+    MTLBuffer, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureUsage,
 };
-use wgpu::hal;
 
 use crate::Error;
 use crate::metal::{self, Memory};
@@ -95,48 +93,10 @@ impl Sheet {
             )
             .ok_or(Error::OutOfMemory { what: WHAT })?;
 
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let same = wgpu::TextureDescriptor {
-            label: Some("picture without noise"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: grain.format(),
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        };
-        let extent = hal::CopyExtent {
-            width,
-            height,
-            depth: 1,
-        };
-        // SAFETY: the texture is from this device and has the shape that we say. It counts as
-        // written, because every `start` writes to all of it before anybody can read it.
-        let texture = unsafe {
-            let raw = hal::metal::Device::texture_from_raw(
-                raw,
-                grain.format(),
-                MTLTextureType::Type2D,
-                1,
-                1,
-                extent,
-                None,
-            );
-            device.create_texture_from_hal::<hal::api::Metal>(
-                raw,
-                &same,
-                wgpu::TextureUses::UNINITIALIZED,
-                true,
-            )
-        };
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        let texture = metal::wrap(device, raw, grain.format(), usage);
         Ok(Self {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             texture,
