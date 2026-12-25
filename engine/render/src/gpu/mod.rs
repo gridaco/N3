@@ -203,10 +203,7 @@ impl Gpu {
                 timeout: None,
             })
             .map_err(|error| Error::Device(error.to_string()))?;
-        match letter.open() {
-            Ok(Some(values)) => Ok(values),
-            Ok(None) | Err(Lost) => Err(self.why_work_is_lost()),
-        }
+        letter.read().map_err(|Lost| self.why_work_is_lost())
     }
 
     /// Binds whole buffers to the places 0, 1, 2 and so on.

@@ -110,22 +110,31 @@ impl<T: AnyBitPattern> Letter<T> {
     /// the device is polled.
     pub fn open(&self) -> Result<Option<Vec<T>>, Lost> {
         match self.arrived.get() {
-            None => return Ok(None),
-            Some(false) => return Err(Lost),
-            Some(true) => {}
+            None => Ok(None),
+            Some(false) => Err(Lost),
+            Some(true) => self.read().map(Some),
         }
+    }
+
+    /// The values, for whoever has waited for the commands that send them. By then they are
+    /// there. But the news of it may have gone to another thread that asks the device as well, and
+    /// nobody knows when that one passes it on.
+    pub fn read(&self) -> Result<Vec<T>, Lost> {
         let bytes = self.readable.get_mapped_range(..).map_err(|_| Lost)?;
         let (values, seal) = bytes.split_at(bytes.len() - SEAL as usize);
         if seal != bytemuck::bytes_of(&self.seal) {
             return Err(Lost);
         }
         let values = values.chunks_exact(size_of::<T>());
-        Ok(Some(values.map(bytemuck::pod_read_unaligned).collect()))
+        Ok(values.map(bytemuck::pod_read_unaligned).collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
     use super::*;
     use crate::gpu::testing::test_gpu;
 
@@ -146,5 +155,36 @@ mod tests {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(letter.open().is_ok(), round % 2 == 0, "round {round}");
         }
+    }
+
+    /// The other thread is the host's, and does something slow when the card is done.
+    #[test]
+    fn nothing_is_lost_when_another_thread_hears_of_it_first() {
+        let gpu = test_gpu();
+        let device = &gpu.device;
+        let is_over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    device.poll(wgpu::PollType::Poll).unwrap();
+                }
+            });
+            let answers: Vec<_> = (0..30)
+                .map(|_| {
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    let hosts = Letter::<u8>::new(device, 0);
+                    hosts.seal(device, &mut encoder);
+                    let mode = wgpu::MapMode::Read;
+                    encoder.map_buffer_on_submit(&hosts.readable, mode, .., |_| {
+                        std::thread::sleep(Duration::from_millis(10));
+                    });
+                    gpu.run(encoder)
+                })
+                .collect();
+            is_over.store(true, Ordering::Relaxed);
+            for answer in answers {
+                answer.unwrap();
+            }
+        });
     }
 }
