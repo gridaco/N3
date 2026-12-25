@@ -438,22 +438,34 @@ impl Wiring {
     /// What the shape calls the places at which the first picture behind these numbers is
     /// read.
     pub fn places_behind(&self, a: Numbers) -> Option<Arc<str>> {
-        let picture = self.search(self.step_of(a)?, &|step| match step.act {
+        let picture = self.search(self.step_of(a)?, |step| match step.act {
             Act::Picture { .. } => Some(step.inputs[0]),
             _ => None,
         })?;
-        self.search(&self.steps[picture.0 as usize], &|step| match &step.act {
+        self.search(&self.steps[picture.0 as usize], |step| match &step.act {
             Act::Named { name, .. } => Some(name.clone()),
             _ => None,
         })
     }
 
     /// The first answer from a step or those before it.
-    fn search<T>(&self, step: &Step, found: &impl Fn(&Step) -> Option<T>) -> Option<T> {
-        found(step).or_else(|| {
-            let mut inputs = step.inputs.iter();
-            inputs.find_map(|input| self.search(&self.steps[input.0 as usize], found))
-        })
+    fn search<T>(&self, step: &Step, found: impl Fn(&Step) -> Option<T>) -> Option<T> {
+        // Many steps can need the same one, which has nothing new to say the second time.
+        let mut is_known = vec![false; self.steps.len()];
+        let mut todo = vec![step];
+        while let Some(step) = todo.pop() {
+            let answer = found(step);
+            if answer.is_some() {
+                return answer;
+            }
+            for input in step.inputs.iter().rev() {
+                let place = input.0 as usize;
+                if !std::mem::replace(&mut is_known[place], true) {
+                    todo.push(&self.steps[place]);
+                }
+            }
+        }
+        None
     }
 
     /// Only the steps that `wanted` need, and where these are among them.
@@ -577,6 +589,19 @@ mod tests {
             let a = named(w, "a", 3);
             w.multiply(a, zero)
         });
+    }
+
+    /// Each step needs the one before it twice, so there are more ways through them than anybody
+    /// could go.
+    #[test]
+    fn steps_are_searched_once() {
+        let mut wiring = Wiring::default();
+        let mut last = named(&mut wiring, "a", 2);
+        for _ in 0..100 {
+            let bent = wiring.unary(Unary::Sine, last);
+            last = wiring.add(bent, last);
+        }
+        assert_eq!(wiring.places_behind(last), None);
     }
 
     #[test]
