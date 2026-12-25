@@ -22,9 +22,9 @@ fn is_open(look: Look) -> bool {
     return false;
 }
 
-// What is left of light that has come this far through the inside of something.
-fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f32) -> vec3f {
-    return vec3f(1.0);
+// How much light loses on every meter below the surface. None gets there.
+fn absorption_inside(look: Look, scattering: Scattering) -> vec3f {
+    return vec3f(0.0);
 }
 
 // How the surface looks without any light.

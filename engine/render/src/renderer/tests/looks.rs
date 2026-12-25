@@ -77,7 +77,7 @@ fn answer(q: Question) -> Answer {
 pub fn looks(renderer: &Renderer, scene: &mut Scene, eye: DVec3, places: &[Place]) -> Vec<Look> {
     let ready = Demands {
         kinds: Kind::ALL.into_iter().collect(),
-        ..Demands::default()
+        ..Default::default()
     };
     let bound = scene.bind(eye, ready).unwrap();
     let shader = [

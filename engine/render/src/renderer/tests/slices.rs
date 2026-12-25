@@ -85,16 +85,45 @@ fn light_a_bulb(scene: &mut Scene) {
     add(scene, &ball(16), bulb, place);
 }
 
+/// Puts colored glass in front of the balls, and more of it around the shiny one.
+fn pour_a_drink(scene: &mut Scene) {
+    let drink = |color: Vec3| Material {
+        settings: OpenPbr {
+            transmission_weight: 1.0,
+            transmission_color: color,
+            transmission_depth: 0.5,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let around = |size: f64, x: f64, z: f64| {
+        DAffine3::from_translation(dvec3(x, 0.0, z)) * DAffine3::from_scale(DVec3::splat(size))
+    };
+    add(
+        scene,
+        &ball(64),
+        drink(vec3(0.9, 0.3, 0.2)),
+        around(1.1, 1.2, 0.0),
+    );
+    add(
+        scene,
+        &cube(),
+        drink(vec3(0.2, 0.6, 0.9)),
+        around(0.8, 0.5, 1.4),
+    );
+}
+
 /// Threads that search take one ray after the other. No ray gets lost, and none counts twice,
 /// whether each has a thread of its own or many share one.
 #[test]
 fn slices_of_all_sizes_draw_the_same() {
     type Change = fn(&mut Scene);
-    let changes: [(&str, &[Change]); 4] = [
+    let changes: [(&str, &[Change]); 5] = [
         ("solid", &[]),
         ("a net", &[hang_up_a_net]),
         ("a bulb", &[light_a_bulb]),
-        ("both", &[hang_up_a_net, light_a_bulb]),
+        ("a drink", &[pour_a_drink]),
+        ("everything", &[hang_up_a_net, light_a_bulb, pour_a_drink]),
     ];
     for search in searches() {
         let mut renderer = renderer(search);

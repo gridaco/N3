@@ -105,6 +105,24 @@ impl Material {
         self.settings.geometry_opacity < 1.0 || self.network.sets(Setting::GeometryOpacity)
     }
 
+    /// Whether some light may change on its way through what is below the surface.
+    pub(super) fn has_inside(&self) -> bool {
+        let settings = &self.settings;
+        let sets = |setting| self.network.sets(setting);
+        let is_more = |most: f32, setting| most > 0.0 || sets(setting);
+        let gets_in = is_more(settings.transmission_weight, Setting::TransmissionWeight)
+            && !settings.geometry_thin_walled;
+        // Without a depth, the color is that of the surface.
+        let is_deep = is_more(settings.transmission_depth, Setting::TransmissionDepth);
+        let has_color = settings.transmission_color.min_element() < 1.0
+            || sets(Setting::TransmissionColor)
+            || is_more(
+                settings.transmission_scatter.max_element(),
+                Setting::TransmissionScatter,
+            );
+        gets_in && is_deep && has_color
+    }
+
     /// Its kind, if some of its surface may give off light by itself.
     pub(super) fn glow_kind(&self) -> Option<Kind> {
         let OpenPbr {
@@ -442,6 +460,8 @@ pub(crate) struct Demands {
     pub orders: bool,
     /// The kinds of those things that glow and that surfaces can choose like lamps.
     pub glow: Kinds,
+    /// Light changes on its way through some of them, and paths remember what they are in.
+    pub insides: bool,
 }
 
 impl Demands {
@@ -453,6 +473,7 @@ impl Demands {
             roles: self.roles && other.roles,
             orders: self.orders && other.orders,
             glow: self.glow.and(other.glow),
+            insides: self.insides && other.insides,
         }
     }
 }

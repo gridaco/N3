@@ -114,12 +114,6 @@ struct Answer {
     chosen: vec3f,
     valid: f32,
 }
-struct Scattered {
-    direction: vec3f,
-    share: vec3f,
-    density: f32,
-    rays: u32,
-}
 
 const COUNT = 64u;
 
@@ -760,13 +754,18 @@ fn a_window_does_not_wait_for_programs() {
         transmission_weight: 1.0,
         ..Default::default()
     };
+    let hardly_colored = OpenPbr {
+        transmission_color: Vec3::splat(0.99),
+        transmission_depth: 1.0,
+        ..glass
+    };
     let not_there = OpenPbr {
         base_color: Vec3::X,
         specular_weight: 0.0,
         geometry_opacity: 0.0,
         ..Default::default()
     };
-    for settings in [glass, not_there] {
+    for settings in [glass, hardly_colored, not_there] {
         programs_come_later(settings, Role::default(), false);
     }
     // It takes other programs not to see what is there.
@@ -824,8 +823,15 @@ fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
     }
     // It is red for as long as the picture says that it may be, and no longer.
     let ((last, _), provisional) = shown.split_last().unwrap();
-    let is_red = |(color, _): &(Vec3, bool)| color.abs_diff_eq(Vec3::X, 0.01);
-    assert!(provisional.iter().all(is_red), "{provisional:?}");
+    let is_red = |(color, _): &&(Vec3, bool)| color.abs_diff_eq(Vec3::X, 0.01);
+    let mut others = provisional.iter().skip_while(is_red);
+    // The program that knows how glass colors light may come later than the one for glass. Until
+    // then, it is clear.
+    let takes_two = settings.transmission_depth > 0.0;
+    assert!(
+        others.all(|(color, _)| takes_two && color.y > 0.9),
+        "{provisional:?}"
+    );
     assert!(!provisional.is_empty() && last.y > 0.9, "{last}");
 
     let (mut renderer, mut scene, left_out) = open();

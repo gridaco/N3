@@ -48,14 +48,14 @@ fn is_open(look: Look) -> bool {
     return is_thin || (EnableTranslucency && look.settings.transmission_weight > 0.0);
 }
 
-// What is left of light that has come this far through the inside of something.
-fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f32) -> vec3f {
-    if surface.side > 0.0 || !has_inside(look.settings) {
-        return vec3f(1.0);
+// How much light loses on every meter below the surface.
+fn absorption_inside(look: Look, scattering: Scattering) -> vec3f {
+    if !has_inside(look.settings) {
+        return vec3f(0.0);
     }
     // Light that would go another way in there goes on straight.
-    let inside = scattering.prepared.volume;
-    return exp(-distance * inside.extinction_coefficient * (1.0 - inside.albedo));
+    let volume = scattering.prepared.volume;
+    return volume.extinction_coefficient * (1.0 - volume.albedo);
 }
 
 fn axes_around(normal: vec3f, tangent: vec3f) -> OpenPBR_Basis {

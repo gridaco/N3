@@ -29,6 +29,10 @@ impl Bounds {
         self.low.distance(self.high) / 2.0
     }
 
+    pub(crate) fn contains(&self, place: DVec3) -> bool {
+        place.cmpge(self.low).all() && place.cmple(self.high).all()
+    }
+
     /// The box around both.
     pub fn and(self, other: Self) -> Self {
         Self {

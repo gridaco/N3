@@ -47,6 +47,10 @@ struct View {
     one_by_focus: f32,
     // Where the lights start in `left_out`. Zero: nothing is left out.
     first_light_left_out: u32,
+    // 1: light changes on its way through some things, and `insides` has a row for every path.
+    has_insides: u32,
+    // 1: the camera is or may be in one of them. The last row of `insides` says in which.
+    is_in_something: u32,
 }
 
 // The part of the picture these passes work on.
@@ -104,6 +108,23 @@ struct ShadowRay {
 
 // All but the highest eight bits.
 const GOAL = 0xffffffu;
+
+// What a path is in, besides air: colored glass, and maybe a drink in it. There are four places,
+// and more than that only a path in a very strange scene would need. `insides.wgsl` fills them.
+struct Insides {
+    // The rows of the objects whose walls are around it, or NOBODY where a place is free.
+    objects: vec4u,
+    // The same for the ray to a light that the path has sent off last.
+    of_shadow_ray: vec4u,
+    // How much light is lost in each of them on every meter. Says nothing where a place is free.
+    absorption: array<vec3f, 4>,
+}
+
+const NOBODY = 0xffffffffu;
+
+fn is_among(objects: vec4u, object: u32) -> bool {
+    return any(objects == vec4u(object));
+}
 
 // How many kinds of materials there are, each with its own shading program.
 const KINDS = 6u;
@@ -169,6 +190,7 @@ const NOT_STARTED = 0xffffffffu;
 // What the camera looks through although it is there: one bit for each object of the scene, and
 // then one for each light.
 @group(0) @binding(10) var<storage, read> left_out: array<u32>;
+@group(0) @binding(11) var<storage, read_write> insides: array<Insides>;
 
 // All threads of the card have to wait in line for a number that they share. So those that run
 // together, in a subgroup, send one of them for all, here and in `next_number`.

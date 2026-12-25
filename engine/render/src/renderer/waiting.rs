@@ -10,6 +10,8 @@ pub(super) struct Waiting {
     pub shadow_rays: wgpu::Buffer,
     /// What the paths find out for the guides, layers and masks of the picture.
     pub notes: wgpu::Buffer,
+    /// What each path is in, and what the camera is in.
+    pub insides: wgpu::Buffer,
     /// Which paths take part in this round and in the next.
     pub round: wgpu::Buffer,
     /// How many workgroups that takes: `Workgroups` in `count.wgsl`.
@@ -17,12 +19,35 @@ pub(super) struct Waiting {
     /// Lets the steps that count write `workgroups`. The other steps must not hold a buffer
     /// that says how often they run.
     pub count: wgpu::BindGroup,
+    pub room: Room,
 }
 
-/// The sizes of `Path`, `Hit`, `ShadowRay` and the start of `Waiting` in the shaders.
+/// What there is room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Room {
+    pub paths: u32,
+    /// How many rows of notes each path can have.
+    pub rows: u32,
+    /// Whether paths can remember what they are in.
+    pub insides: bool,
+}
+
+impl Room {
+    /// Enough for either.
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            paths: self.paths.max(other.paths),
+            rows: self.rows.max(other.rows),
+            insides: self.insides || other.insides,
+        }
+    }
+}
+
+/// The sizes of `Path`, `Hit`, `ShadowRay`, `Insides` and the start of `Waiting` in the shaders.
 const PATH: u64 = 64;
 const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
+const INSIDES: u64 = 96;
 const ROUND: u64 = 28 + 4 * (4 + KINDS);
 
 const KINDS: u64 = Kind::ALL.len() as u64;
@@ -31,8 +56,7 @@ const KINDS: u64 = Kind::ALL.len() as u64;
 const THREE: u64 = 12;
 
 impl Waiting {
-    /// `rows` is how many rows of notes each path can have.
-    pub fn new(gpu: &Gpu, count_layout: &wgpu::BindGroupLayout, (paths, rows): (u32, u32)) -> Self {
+    pub fn new(gpu: &Gpu, count_layout: &wgpu::BindGroupLayout, room: Room) -> Self {
         let buffer = |label, size, usage| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -41,7 +65,7 @@ impl Waiting {
                 mapped_at_creation: false,
             })
         };
-        let paths = u64::from(paths);
+        let paths = u64::from(room.paths);
         let none = wgpu::BufferUsages::empty();
         let size = (3 + KINDS) * THREE;
         let workgroups = buffer("workgroups", size, wgpu::BufferUsages::INDIRECT);
@@ -51,20 +75,20 @@ impl Waiting {
             shadow_rays: buffer("waiting shadow rays", SHADOW_RAY * paths, none),
             notes: buffer(
                 "waiting notes",
-                ROW_BYTES * (u64::from(rows) * paths).max(1),
+                ROW_BYTES * (u64::from(room.rows) * paths).max(1),
+                none,
+            ),
+            insides: buffer(
+                "waiting insides",
+                INSIDES * if room.insides { paths + 1 } else { 1 },
                 none,
             ),
             // Lists that name paths: for this round, for the next, and for each kind.
             round: buffer("round", ROUND + (2 + KINDS) * 4 * paths, none),
             count: gpu.bind_group("count", count_layout, &[&workgroups]),
             workgroups,
+            room,
         }
-    }
-
-    /// For how many paths there is room, and for how many rows of notes.
-    pub fn room(&self) -> (u32, u32) {
-        let paths = self.paths.size() / PATH;
-        (paths as u32, (self.notes.size() / ROW_BYTES / paths) as u32)
     }
 }
 
@@ -137,6 +161,7 @@ pub(super) fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     entries.extend(storage_entries(2..3, true));
     entries.extend(storage_entries(3..10, false));
     entries.extend(storage_entries(10..11, true));
+    entries.extend(storage_entries(11..12, false));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("paths"),

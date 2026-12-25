@@ -178,7 +178,7 @@ fn end_walk(task: ptr<function, Task>) {
             arrive(&(*task).passage, ray, goal);
         }
     }
-    if !is_there && hit.distance >= 0.0 && goes_through(&(*task).passage, ray, hit) {
+    if !is_there && hit.distance >= 0.0 && !is_held(task, hit.object) && goes_through(&(*task).passage, ray, hit) {
         (*task).walk = begin_walk(ray, rays, (*task).walk.place);
         return;
     }
@@ -232,6 +232,20 @@ fn end_walk(task: ptr<function, Task>) {
             waits = false;
         }
     }
+}
+
+// Light that is in something has met it, so it is all there, also if half of the light went by as if
+// there was nothing. Only through its surface can light get out again: its walls have no holes from
+// inside.
+fn is_held(task: ptr<function, Task>, object: u32) -> bool {
+    if ANYTHING_STOPS_LIGHT || view.has_insides == 0u {
+        return false;
+    }
+    let path = path_of((*task).ray);
+    if TO_LAMPS {
+        return is_among(insides[path].of_shadow_ray, object);
+    }
+    return is_among(insides[path].objects, object);
 }
 
 // Whether a ray has come to the point of a triangle that it was sent to.

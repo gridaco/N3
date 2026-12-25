@@ -1,4 +1,4 @@
-use glam::{DAffine3, UVec2, Vec2, vec2};
+use glam::{DAffine3, DVec3, UVec2, Vec2, vec2};
 
 use crate::Error;
 use crate::range::{all_fit, is_usable};
@@ -55,6 +55,17 @@ impl Camera {
         } else {
             Err(Error::NoCamera)
         }
+    }
+
+    /// Where the line of sight through the middle of the picture begins.
+    pub(crate) fn start_of_sight(&self) -> DVec3 {
+        let middle = (self.window_low + self.window_high) / 2.0;
+        let near = self.near.max(0.0);
+        let start = match self.projection {
+            Projection::Perspective => (near * middle).extend(-near),
+            Projection::Parallel => middle.extend(-near),
+        };
+        self.to_world.transform_point3(start.as_dvec3())
     }
 
     /// A camera that sees equally far to both sides: `half_width` meters, one meter in

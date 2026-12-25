@@ -15,6 +15,12 @@ const ARTWORK = 32u;
 // if matte things do not see it, it is black for them.
 const RAYS_FROM_MATTE = RAYS_MATTE | RAYS_SHADOW;
 
+// Lamps and the sky shine along the way of matte rays through whatever throws no shadow, whether
+// matte things see it or not. For all others, it is up to what they meet themselves.
+fn rays_of_light(rays: u32) -> u32 {
+    return select(rays, RAYS_SHADOW, (rays & RAYS_SHADOW) != 0u);
+}
+
 // How far light from lamps and the sky comes along a path. That goes where the search says
 // whether it gave up, because nobody asks for that later.
 fn with_reach_of_light(hit: Hit, reach: f32) -> Hit {

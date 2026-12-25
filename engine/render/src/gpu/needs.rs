@@ -34,8 +34,8 @@ impl Needs {
             // Scenes live in a few very large buffers.
             max_buffer_size: most.max_buffer_size,
             max_storage_buffer_binding_size: most.max_storage_buffer_binding_size,
-            // Nine for the paths, nine for the scene, and three for the search.
-            max_storage_buffers_per_shader_stage: 21,
+            // Ten for the paths, nine for the scene, and three for the search.
+            max_storage_buffers_per_shader_stage: 22,
             max_binding_array_elements_per_shader_stage: MOST_TEXTURES,
             max_texture_dimension_2d: most.max_texture_dimension_2d,
             ..Default::default()

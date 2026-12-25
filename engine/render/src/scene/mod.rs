@@ -18,6 +18,7 @@ mod tangents;
 mod texture;
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Affine3A, DAffine3, DVec3, Vec3};
@@ -237,6 +238,9 @@ pub(crate) struct Bound {
     pub objects: wgpu::Buffer,
     /// The kinds of materials that paths can meet.
     pub kinds: Kinds,
+    /// The boxes around everything that changes light on its way through it. If there is anything,
+    /// paths remember what they are in.
+    pub insides: Arc<[Bounds]>,
 }
 
 impl Scene {
@@ -701,6 +705,7 @@ impl Scene {
                     let material = &shared.thing.material;
                     demands.kinds.insert(Kind::of(material));
                     demands.holes |= material.has_holes();
+                    demands.insides |= material.has_inside();
                 }
             }
             demands
@@ -851,9 +856,27 @@ impl Scene {
             tables: self.common.bind(gpu, buffers, textures),
             objects: self.objects.rows.buffer().clone(),
             kinds,
+            insides: if demands.and(ready).insides {
+                self.boxes_of_insides()
+            } else {
+                Arc::default()
+            },
         };
         self.bound = Some(bound.clone());
         Ok(bound)
+    }
+
+    fn boxes_of_insides(&self) -> Arc<[Bounds]> {
+        let has_inside = |object: &Object| {
+            let material = self.materials.things.get(object.material.0);
+            let material = material.expect("what an object uses stays in the scene");
+            material.thing.material.has_inside()
+        };
+        let objects = self.objects.things.iter();
+        objects
+            .filter(|(_, stored)| has_inside(&stored.object))
+            .map(|(key, _)| self.bounds_of(ObjectId(key)).expect("it was just there"))
+            .collect()
     }
 
     /// Finishes [`Self::bind`]. The next pass in `encoder` has to be one that searches.

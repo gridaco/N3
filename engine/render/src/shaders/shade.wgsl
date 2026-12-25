@@ -55,6 +55,11 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path.origin = sight.origin;
     path.direction = sight.direction;
     path.carries = vec3f(1.0);
+    if view.is_in_something == 1u {
+        insides[id.x] = insides[arrayLength(&insides) - 1u];
+    } else if view.has_insides == 1u {
+        insides[id.x].objects = vec4u(NOBODY);
+    }
     start_notes(&path, id.x);
     paths[id.x] = path;
     path_goes_on(id.x);
@@ -139,10 +144,16 @@ fn follow(
     let from_camera = met == 0u;
     let rays = rays_of(*path);
     let has_guides = ((*path).guides & 0xffffffu) != 0u;
+    let around = around_path(index);
+    let absorption = absorption_of(around);
+    // The camera sees nothing before its rays begin, and their directions are longer than others.
+    let begins = ray.t_min;
+    let meters = length(ray.direction);
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.distance < FARTHEST {
-            let light = radiance_against(surroundings.lights[in_sight.row], ray.direction);
+            let left = left_of_light(absorption, (in_sight.distance - begins) * meters);
+            let light = left * radiance_against(surroundings.lights[in_sight.row], ray.direction);
             (*path).found += light;
             note_thing(index, surroundings.lights[in_sight.row].serial, NO_ARTWORK);
             if has_guides {
@@ -152,7 +163,11 @@ fn follow(
             return false;
         }
         if hit.distance < 0.0 {
-            let light = sky_in_sight(ray);
+            var light = sky_in_sight(ray);
+            if any(absorption > vec3f(0.0)) {
+                // The camera is in something, and sees at least that.
+                light = left_of_light(absorption, FARTHEST) * select(light, vec3f(0.0), is_nothing(light));
+            }
             (*path).found += light;
             if has_guides {
                 note_end(path, index, light, SKY_DEPTH, vec4f(ray.direction, 0.0));
@@ -161,9 +176,10 @@ fn follow(
         }
     } else {
         let reach = reach_of_light(hit);
-        var light = light_on_the_way(ray, reach, (*path).density, (*path).surfaces >> 8u);
+        let on_light = absorption_of(seen_around(around, rays_of_light(rays)));
+        var light = light_on_the_way(ray, reach, (*path).density, (*path).surfaces >> 8u, on_light);
         if reach == FARTHEST {
-            light += surroundings.sky;
+            light += left_of_light(on_light, FARTHEST) * surroundings.sky;
         }
         (*path).found += (*path).carries * light;
         if has_guides {
@@ -174,12 +190,14 @@ fn follow(
         }
     }
     may_do(WORK / 2u, WORK);
+    let way = (hit.distance - begins) * meters;
+    (*path).carries *= left_of_light(absorption, way);
     let stop = stop_at(ray, hit, (*path).carries);
+    (*path).carries *= left_unnoticed(stop, around.objects, way);
     let surface = stop.surface;
     let look = stop.look;
     let viewer = stop.viewer;
     let scattering = stop.scattering;
-    (*path).carries *= left_after(surface, look, scattering, hit.distance * length(ray.direction));
     var trusted = 1.0;
     if CHOOSES_GLOW && !from_camera && any(scattering.glow > vec3f(0.0)) {
         // `light_from_glow` could have found it as well.
@@ -217,6 +235,14 @@ fn follow(
         *to_light = light_from_glow(surface, look, scattering, receiver, pick, u, place_on_light, goal);
     }
     (*to_light).light *= (*path).carries;
+    // What is around light that goes on behind the surface.
+    var behind = around;
+    if HAS_INSIDES {
+        if is_open(look) {
+            go_through(&behind, surface, absorption_inside(look, scattering));
+        }
+        send_off(to_light, index, surface, around, behind);
+    }
 
     let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
     let next = scatter(scattering, vec3f(roll(dice, first_roll + ROLL_DIRECTION), way_through));
@@ -239,7 +265,39 @@ fn follow(
     (*path).density = next.density;
     (*path).surfaces = (asks << 8u) | (met + 1u);
     (*path).guides = ((*path).guides & 0xffffffu) | (next.rays << 24u);
+    if HAS_INSIDES {
+        if dot(next.direction, surface.facing) < 0.0 {
+            insides[index].objects = seen_around(behind, next.rays).objects;
+            insides[index].absorption = behind.absorption;
+        } else {
+            insides[index].objects = seen_around(around, next.rays).objects;
+        }
+    }
     return true;
+}
+
+// What is left of light after its last stretch, if that led through the thing it has come to and
+// nobody knew: `objects` are those that count already.
+fn left_unnoticed(stop: Stop, objects: vec4u, way: f32) -> vec3f {
+    if stop.surface.side > 0.0 || is_among(objects, stop.surface.object) {
+        return vec3f(1.0);
+    }
+    return left_of_light(absorption_inside(stop.look, stop.scattering), way);
+}
+
+// What is around a ray to a light takes its share, too.
+fn send_off(ray: ptr<function, ShadowRay>, path: u32, surface: Surface, around: Around, behind: Around) {
+    if (*ray).distance <= 0.0 {
+        return;
+    }
+    var around_ray = around;
+    if dot((*ray).direction, surface.facing) < 0.0 {
+        around_ray = behind;
+    }
+    let rays = select((*ray).goal >> 24u, RAYS_SHADOW, (*ray).goal == 0u);
+    around_ray = seen_around(around_ray, rays);
+    (*ray).light *= left_of_light(absorption_of(around_ray), (*ray).distance);
+    insides[path].of_shadow_ray = around_ray.objects;
 }
 
 // Smooth normals and bumps can lean so far that the surface would mirror what is below it, and
@@ -264,17 +322,6 @@ fn lifted(given: vec3f, viewer: vec3f, facing: vec3f) -> vec3f {
     return normalize((seen + mirrored) * across + (height + least) * facing);
 }
 
-// Where light goes on after a surface.
-struct Scattered {
-    direction: vec3f,
-    // What it still carries of the light, given that it was chosen by chance.
-    share: vec3f,
-    // How likely that was. Zero: it does not go on.
-    density: f32,
-    // Which rays it goes on with, as in `roles.wgsl`.
-    rays: u32,
-}
-
 // The smooth normal and the triangle itself have to agree on which side a direction is.
 // Otherwise light would leak through at the edges of what looks round. A coat can have a normal
 // of its own: what is above either of them comes from there, and only what is below both has
@@ -297,7 +344,7 @@ fn is_black(hit: Hit, rays: u32) -> bool {
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
 // stop it. The ray has just left a surface that could have asked them itself: `left` is what
 // `packed_receiver` said there.
-fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: u32) -> vec3f {
+fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: u32, absorption: vec3f) -> vec3f {
     var sum = vec3f(0.0);
     var next = next_crossing(ray, reach, surroundings.first_light_node);
     if next.row == NO_LIGHT {
@@ -310,7 +357,8 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: u32) -> vec3f {
         // `light_from_lamp` could have found it as well.
         let chance = chance_of_light(receiver, light.leaf, &way);
         let other = chance * light_density(light, receiver, ray.direction, next.distance);
-        sum += trust_in(light, density, other) * radiance_against(light, ray.direction);
+        let arrives = left_of_light(absorption, next.distance) * radiance_against(light, ray.direction);
+        sum += trust_in(light, density, other) * arrives;
         next = next_crossing(ray, reach, next.after);
     }
     return sum;
@@ -421,7 +469,11 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
     may_do(WORK / 2u, WORK);
     let hit = hits[(to_light.goal & GOAL) - 1u];
     let stop = stop_at(Ray(to_light.origin, 0.0, to_light.direction, FARTHEST), hit, vec3f(1.0));
-    let left = left_after(stop.surface, stop.look, stop.scattering, hit.distance);
+    var known = vec4u(NOBODY);
+    if view.has_insides == 1u {
+        known = insides[to_light.path].of_shadow_ray;
+    }
+    let left = left_unnoticed(stop, known, hit.distance);
     tell_work();
     if is_exhausted() {
         paths[to_light.path].surfaces = BROKEN;

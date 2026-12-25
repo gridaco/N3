@@ -180,7 +180,8 @@ struct ViewRow {
     lens_radius: f32,
     one_by_focus: f32,
     first_light_left_out: u32,
-    padding: [u32; 2],
+    has_insides: u32,
+    is_in_something: u32,
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -631,6 +632,12 @@ impl Picture {
         part
     }
 
+    /// Whether the camera is close enough to something that changes light on its way through it.
+    pub(crate) fn may_be_in_something(&self, scene: &Bound) -> bool {
+        let start = self.camera.start_of_sight();
+        scene.insides.iter().any(|bounds| bounds.contains(start))
+    }
+
     /// Prepares the buffers for a slice.
     pub(crate) fn begin(
         &mut self,
@@ -657,7 +664,8 @@ impl Picture {
             lens_radius: self.camera.lens.map_or(0.0, |lens| lens.radius),
             one_by_focus: self.camera.lens.map_or(0.0, |lens| 1.0 / lens.focus),
             first_light_left_out: self.marks.first_light,
-            padding: [0; 2],
+            has_insides: (!scene.insides.is_empty()).into(),
+            is_in_something: self.may_be_in_something(scene).into(),
         };
         let part = slice.ticket.part;
         let row = SliceRow {

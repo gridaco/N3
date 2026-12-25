@@ -15,8 +15,8 @@ mod steps;
 mod waiting;
 
 use painter::{Painter, Target};
-use steps::{Layouts, SOURCES, Steps};
-use waiting::{Visits, Waiting, count_layout, guide_layout, path_layout, sort_layout};
+use steps::{Layouts, SOURCES, Skills, Steps};
+use waiting::{Room, Visits, Waiting, count_layout, guide_layout, path_layout, sort_layout};
 
 /// Draws scenes with the graphics device its caller opened. One for each device is enough
 /// for any number of scenes and pictures.
@@ -66,9 +66,14 @@ impl Renderer {
                 mapped_at_creation: false,
             });
             gpu.write(&filter, 0, bytemuck::cast_slice(&table));
+            let least = Room {
+                paths: 1,
+                rows: 1,
+                insides: false,
+            };
             Ok(Self {
                 steps: Steps::new(&gpu, &search, &layouts, SOURCES),
-                waiting: Waiting::new(&gpu, &count_layout, (1, 1)),
+                waiting: Waiting::new(&gpu, &count_layout, least),
                 painter: Painter::new(&gpu),
                 gpu: gpu.clone(),
                 search,
@@ -278,14 +283,6 @@ impl Renderer {
     ) -> Result<(), Error> {
         picture.collect()?;
         picture.camera().check()?;
-        let (paths, rows) = self.waiting.room();
-        let asked = (picture.most_paths(), picture.rows_of_notes());
-        if paths < asked.0 || rows < asked.1 {
-            let room = (paths.max(asked.0), rows.max(asked.1));
-            self.waiting = self.gpu.checked("the waiting paths", || {
-                Waiting::new(&self.gpu, &self.count_layout, room)
-            })?;
-        }
         let mut demands = scene.demands();
         // Whoever knows that some rays do not meet everything also knows what a picture leaves out.
         demands.roles |= picture.leaves_something_out();
@@ -294,6 +291,16 @@ impl Renderer {
         // When more gets ready, the scene has a new version, and the picture starts over.
         picture.set_provisional(usable != demands);
         let bound = scene.bind(picture.eye(), ready)?;
+        let room = self.waiting.room.or(Room {
+            paths: picture.most_paths(),
+            rows: picture.rows_of_notes(),
+            insides: !bound.insides.is_empty(),
+        });
+        if room != self.waiting.room {
+            self.waiting = self.gpu.checked("the waiting paths", || {
+                Waiting::new(&self.gpu, &self.count_layout, room)
+            })?;
+        }
         let version = scene.version();
         picture.find_left_out(scene)?;
         let picture_bound = self.bind_picture(picture);
@@ -301,10 +308,14 @@ impl Renderer {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
             picture.begin(&slice, &bound, &mut encoder)?;
             scene.record_changes(&mut encoder);
-            let groups = [&picture_bound, &self.bind_guides(picture)];
             let sorts = self.bind_sorting(picture);
-            let sorts = sorts.as_ref();
-            let passes = self.record(&mut encoder, &slice, &bound, usable, groups, sorts);
+            let groups = Groups {
+                picture: &picture_bound,
+                guides: &self.bind_guides(picture),
+                sorts: sorts.as_ref(),
+            };
+            let looks_around = picture.may_be_in_something(&bound);
+            let passes = self.record(&mut encoder, &slice, looks_around, &bound, usable, groups);
             picture.submit(slice, encoder, passes)?;
         }
         Ok(())
@@ -318,6 +329,7 @@ impl Renderer {
             hits,
             shadow_rays,
             round,
+            insides,
             ..
         } = &self.waiting;
         let buffers = [
@@ -332,6 +344,7 @@ impl Renderer {
             receipt,
             round,
             left_out,
+            insides,
         ];
         self.gpu.bind_group("picture", &self.path_layout, &buffers)
     }
@@ -356,8 +369,7 @@ impl Renderer {
     }
 
     /// Follows the slice's paths from the camera to their ends. Returns how many programs
-    /// that starts. The bind groups are those of the picture and of its guides, and `sorts` is
-    /// the one for its layers and masks, if it keeps any.
+    /// that starts.
     ///
     /// For wgpu it is a single pass: its dispatches run one after the other, and each sees
     /// what the ones before it wrote.
@@ -365,11 +377,16 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         slice: &Slice,
+        looks_around: bool,
         scene: &Bound,
         usable: Demands,
-        [picture, guides]: [&wgpu::BindGroup; 2],
-        sorts: Option<&wgpu::BindGroup>,
+        groups: Groups,
     ) -> u32 {
+        let Groups {
+            picture,
+            guides,
+            sorts,
+        } = groups;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("slice"),
             timestamp_writes: slice.ticket.stopwatch.on_pass(),
@@ -389,8 +406,12 @@ impl Renderer {
         let search = &scene.search;
         // Things that glow, as if they were lamps.
         let can_choose = !usable.glow.is_empty();
+        let needed = Skills {
+            glow: can_choose,
+            insides: usable.insides,
+        };
         let shades = scene.kinds.iter().map(|kind| {
-            let shade = steps.shade(kind, can_choose);
+            let shade = steps.shade(kind, needed);
             let shade = shade.expect("a scene only has kinds that are ready");
             (shade, Visits::Kind(kind))
         });
@@ -403,6 +424,11 @@ impl Renderer {
         });
 
         run(&steps.start, count, Visits::Once);
+        if looks_around {
+            let look_around = steps.look_around();
+            let look_around = look_around.expect("paths only know what they are in when it is");
+            run(look_around, search, Visits::Once);
+        }
         run(&steps.begin, guides, Visits::Slice);
         if slice.looks() {
             run(&searches.look, search, Visits::Slice);
@@ -434,6 +460,14 @@ impl Renderer {
         run(&steps.finish, guides, Visits::Slice);
         started
     }
+}
+
+/// How the steps see a picture.
+struct Groups<'a> {
+    picture: &'a wgpu::BindGroup,
+    guides: &'a wgpu::BindGroup,
+    /// For its layers and masks, if it keeps any.
+    sorts: Option<&'a wgpu::BindGroup>,
 }
 
 /// After something went wrong, nobody knows what is in the picture.
