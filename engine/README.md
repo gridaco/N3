@@ -21,8 +21,10 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
   changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, copies,
   cameras, lamps, and what moves over time.
-- **Live pictures.** While something moves, the picture has half the width and height. As soon as
-  it stands still, it becomes sharp.
+- **Live pictures.** While something moves, the renderer draws half the width and height with one
+  path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
+  soon as it stands still, more and more light comes in, and Intel's noise remover takes over. Both
+  are optional.
 - **The viewer.** Look around, select things, move them and undo it. The file is never changed.
 - **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
   gives color, depth, and which object is where, also the normals, surface colors and motion that
@@ -33,8 +35,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - Materials and skies from USD files. The renderer knows them, but the reader only hands over
   plain colors so far.
 - Curves, points and volumes.
-- Noise removal. Until then a picture needs some seconds to look clean.
-- Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet.
+- Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet. On the first
+  two, pictures keep their noise while something moves.
 
 The viewer lists what it cannot show of a file, and so does each comparison with Cycles.
 
