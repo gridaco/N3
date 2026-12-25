@@ -23,7 +23,7 @@ pub(super) struct Waiting {
 const PATH: u64 = 64;
 const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
-const ROUND: u64 = 32 + 4 * KINDS;
+const ROUND: u64 = 24 + 4 * (4 + KINDS);
 
 const KINDS: u64 = Kind::ALL.len() as u64;
 
@@ -74,9 +74,9 @@ pub(super) enum Visits {
     Once,
     /// Every path of the slice.
     Slice,
-    /// The paths that go on.
-    Paths,
-    /// The shadow rays of this round.
+    /// The rays that the paths of this round follow.
+    Rays,
+    /// Those from there to the lamps.
     ShadowRays,
     /// The paths of this round that have met a kind of material.
     Kind(Kind),
@@ -88,7 +88,7 @@ impl Visits {
         let place = match self {
             Self::Once => return pass.dispatch_workgroups(1, 1, 1),
             Self::Slice => return pass.dispatch_workgroups(slice.div_ceil(64), 1, 1),
-            Self::Paths => 0,
+            Self::Rays => 0,
             Self::ShadowRays => 1,
             Self::Kind(kind) => 2 + kind as u64,
         };

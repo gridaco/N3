@@ -15,7 +15,7 @@ mod steps;
 mod waiting;
 
 use painter::{Painter, Target};
-use steps::{Layouts, SHADE, Steps};
+use steps::{Layouts, SOURCES, Steps};
 use waiting::{Visits, Waiting, count_layout, guide_layout, path_layout};
 
 /// Draws scenes with the graphics device its caller opened. One for each device is enough
@@ -64,7 +64,7 @@ impl Renderer {
             });
             gpu.write(&filter, 0, bytemuck::cast_slice(&table));
             Ok(Self {
-                steps: Steps::new(&gpu, &search, &layouts, SHADE),
+                steps: Steps::new(&gpu, &search, &layouts, SOURCES),
                 waiting: Waiting::new(&gpu, &count_layout, (1, 1)),
                 painter: Painter::new(&gpu),
                 gpu: gpu.clone(),
@@ -326,19 +326,10 @@ impl Renderer {
         let steps = &self.steps;
         let count = &waiting.count;
         let search = &scene.search;
-        // With only one kind of material, all paths need the same step and nobody counts.
-        let many = scene.kinds.iter().count() > 1;
         let shades = scene.kinds.iter().map(|kind| {
             let shade = steps.shade(kind);
             let shade = shade.expect("a scene only has kinds that are ready");
-            (
-                shade,
-                if many {
-                    Visits::Kind(kind)
-                } else {
-                    Visits::Paths
-                },
-            )
+            (shade, Visits::Kind(kind))
         });
         let shades: Vec<_> = shades.collect();
         let searches = steps.searches(scene.holes);
@@ -355,10 +346,8 @@ impl Renderer {
         // only picks up light.
         let last = slice.bounces + 1;
         for round in 0..=last {
-            run(&searches.search, search, Visits::Paths);
-            if many {
-                run(&steps.count_kinds, count, Visits::Once);
-            }
+            run(&searches.search, search, Visits::Rays);
+            run(&steps.count_kinds, count, Visits::Once);
             for (shade, visits) in &shades {
                 run(shade, guides, *visits);
             }

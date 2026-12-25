@@ -1,0 +1,124 @@
+//! How many paths a slice has must not show.
+
+use std::time::Duration;
+
+use super::holes::sheet;
+use super::lights::unseen;
+use super::materials::add;
+use super::*;
+use crate::{Binary, LightForm, OpenPbr, Setting, Space, Step, Unary};
+
+/// Has as many pixels as a slice may have paths.
+const SHOT: Shot = Shot {
+    eye: dvec3(0.0, 1.0, 5.0),
+    target: DVec3::ZERO,
+    half_width: 0.6,
+    size: uvec2(1024, 512),
+};
+
+/// A matte ball and a shiny one on a floor, with a lamp above them.
+fn balls_on_a_floor(renderer: &Renderer) -> Scene {
+    let shiny = Material {
+        settings: OpenPbr::default(),
+        ..Default::default()
+    };
+    let at = |x, y, z| DAffine3::from_translation(dvec3(x, y, z));
+    let floor = DAffine3::from_scale_rotation_translation(
+        DVec3::splat(3.0),
+        glam::DQuat::from_rotation_x(-0.5 * std::f64::consts::PI),
+        dvec3(0.0, -1.0, 0.0),
+    );
+    let mut scene = renderer.new_scene().unwrap();
+    add(
+        &mut scene,
+        &ball(64),
+        Material::matte(Vec3::splat(0.7)),
+        at(-1.2, 0.0, 0.0),
+    );
+    add(&mut scene, &ball(64), shiny, at(1.2, 0.0, 0.0));
+    add(
+        &mut scene,
+        &sheet(),
+        Material::matte(Vec3::splat(0.5)),
+        floor,
+    );
+    let lamp = LightForm::Rectangle {
+        center: dvec3(0.0, 3.0, 1.0),
+        right: Vec3::X,
+        up: Vec3::Z,
+    };
+    scene.add_light(unseen(lamp, Vec3::splat(5.0))).unwrap();
+    scene.set_sky(Sky::even(Vec3::splat(0.2))).unwrap();
+    scene
+}
+
+/// Hangs up a cloth in front of the balls. It has round holes, and between them it lets half of
+/// the light through.
+fn hang_up_a_net(scene: &mut Scene) {
+    let mut net = Material::matte(Vec3::splat(0.6));
+    let place = net.network.add(Step::Position(Space::Shape));
+    let often = net.network.add(Step::value(20.0));
+    let place = net
+        .network
+        .add(Step::Binary(Binary::Multiply, place, often));
+    let wave = net.network.add(Step::Unary(Unary::Sine, place));
+    let [x, y] = [0, 1].map(|axis| net.network.add(Step::Pick(wave, [axis; 4])));
+    let both = net.network.add(Step::Binary(Binary::Multiply, x, y));
+    let half = net.network.add(Step::value(0.5));
+    let there = net.network.add(Step::Binary(Binary::Minimum, both, half));
+    net.network.set(Setting::GeometryOpacity, there);
+    let place = DAffine3::from_translation(dvec3(0.0, 0.0, 1.8));
+    add(scene, &sheet(), net, place);
+}
+
+/// Threads that search take one ray after the other. No ray gets lost, and none counts twice,
+/// whether each has a thread of its own or many share one.
+#[test]
+fn slices_of_all_sizes_draw_the_same() {
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = balls_on_a_floor(&renderer);
+        for has_holes in [false, true] {
+            if has_holes {
+                hang_up_a_net(&mut scene);
+            }
+            let new_picture = |renderer: &mut Renderer| {
+                let mut picture = renderer.new_picture(SHOT.size, SHOT.camera()).unwrap();
+                picture.set_bounces(4);
+                picture
+            };
+            let film = |renderer: &Renderer, picture: &Picture| -> Vec<[u32; 4]> {
+                assert_eq!((picture.samples(), picture.broken_samples()), (1, 0));
+                renderer.gpu.read(picture.film()).unwrap()
+            };
+            let everything = wgpu::PollType::wait_indefinitely();
+
+            // Slices grow. After a few samples, one holds the whole picture.
+            let mut large = new_picture(&mut renderer);
+            renderer.finish(&mut scene, &mut large, 8).unwrap();
+            large.set_seed(1);
+            renderer
+                .submit(&mut scene, &mut large, Duration::from_millis(1000), 1, true)
+                .unwrap();
+            renderer.gpu.device.poll(everything.clone()).unwrap();
+            assert_eq!(large.counted().len(), 1);
+            let at_once = film(&renderer, &large);
+
+            // Without any time, there is only the least progress that a slice may be.
+            let mut small = new_picture(&mut renderer);
+            small.set_seed(1);
+            let mut slices = 0;
+            while small.samples() == 0 {
+                renderer
+                    .submit(&mut scene, &mut small, Duration::ZERO, 1, true)
+                    .unwrap();
+                renderer.gpu.device.poll(everything.clone()).unwrap();
+                slices += small.counted().len();
+            }
+            assert!(slices >= 500, "{slices}");
+            let in_pieces = film(&renderer, &small);
+            let differ = std::iter::zip(&at_once, &in_pieces).filter(|(a, b)| a != b);
+            assert_eq!(differ.count(), 0, "{search:?}, holes: {has_holes}");
+        }
+    }
+}

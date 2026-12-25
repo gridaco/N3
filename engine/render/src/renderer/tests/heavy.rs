@@ -2,9 +2,11 @@
 
 use glam::Vec4;
 
+use super::lights::change;
 use super::networks::add;
 use super::*;
 use crate::picture::FULL_LOAD;
+use crate::renderer::steps::{SOURCES, Sources};
 use crate::{Binary, Error, Light, LightForm, Network, Setting, Space, Step};
 
 /// To find out how gray this is takes almost as long as a material may take.
@@ -102,6 +104,104 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     let film: Vec<[f32; 4]> = renderer.gpu.read(picture.film()).unwrap();
     // Nothing is missing, and nothing is there twice.
     assert!(film.iter().all(|pixel| pixel[3] == SAMPLES as f32));
+}
+
+/// A pass ends with its slowest thread. So that one counts, whichever it is.
+#[test]
+fn everybody_waits_for_one_slow_pixel() {
+    let shot = Shot {
+        size: uvec2(8, 8),
+        ..AT_THE_SQUARE
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    for slow in [uvec2(0, 0), uvec2(5, 2), uvec2(7, 7)] {
+        let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
+        // Right in front of the square, and as large as one pixel.
+        let corner = |x: u32, y: u32| {
+            let at = uvec2(x, y).as_vec2() / 8.0 - 0.5;
+            vec3(at.x, -at.y, 0.0) * (2.0 * 4.0 * shot.half_width) + 0.001 * Vec3::Z
+        };
+        let UVec2 { x, y } = slow;
+        let points = [(x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y)];
+        let points = points.map(|(x, y)| corner(x, y)).to_vec();
+        let pixel = (points, vec![[0, 1, 2], [0, 2, 3]]);
+        add(&mut scene, &pixel, laborious_gray());
+
+        let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+        picture.set_place_in_pixel(Some(Vec2::ZERO));
+        renderer
+            .submit(&mut scene, &mut picture, FULL_LOAD, 1, true)
+            .unwrap();
+        let everything = wgpu::PollType::wait_indefinitely();
+        renderer.gpu.device.poll(everything).unwrap();
+        let counted = picture.counted();
+        let [[_, _, waited]] = counted[..] else {
+            panic!("{counted:?}");
+        };
+        let steps = LABORIOUS_STEPS..LABORIOUS_STEPS + 100;
+        assert!(steps.contains(&waited), "{slow}: {waited}");
+        let colors = picture.read_color().unwrap();
+        let place = (slow.y * 8 + slow.x) as usize;
+        assert!(colors[place].abs_diff_eq(Vec3::splat(0.5), 1e-5), "{slow}");
+    }
+}
+
+/// Whoever is done with a ray takes the next one. With eight times as many rays every thread has
+/// more to do, but nobody waits longer.
+#[test]
+fn nobody_waits_as_long_as_there_are_rays_for_all() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
+    add(&mut scene, &ball(16), Material::matte(Vec3::ONE));
+    let mut waited = |size: UVec2| {
+        let shot = Shot {
+            size,
+            half_width: 0.4,
+            ..AT_THE_SQUARE
+        };
+        let mut picture = renderer.new_picture(size, shot.camera()).unwrap();
+        // From then on it is known that a whole sample is not too much at once.
+        renderer.finish(&mut scene, &mut picture, 16).unwrap();
+        renderer
+            .submit(&mut scene, &mut picture, FULL_LOAD, 17, true)
+            .unwrap();
+        let everything = wgpu::PollType::wait_indefinitely();
+        renderer.gpu.device.poll(everything).unwrap();
+        let counted = picture.counted();
+        assert_eq!(counted.len(), 1);
+        counted[0][2]
+    };
+    let one_ray_each = waited(uvec2(256, 256));
+    let eight_rays_each = waited(uvec2(1024, 512));
+    assert!(
+        eight_rays_each < 2 * one_ray_each,
+        "{one_ray_each} {eight_rays_each}"
+    );
+}
+
+/// Threads that have done enough take no more rays. If all of them stop, some rays are left, and
+/// what they would have found must not be missing from the picture.
+#[test]
+fn rays_that_nobody_takes_come_back() {
+    const SAMPLES: u32 = 4;
+    let enough = "const ENOUGH_STEPS = MOST_STEPS / 4u;";
+    assert_eq!(SOURCES.search.matches(enough).count(), 1);
+    // One ray each. That is not enough for large slices.
+    let search = &SOURCES.search.replace(enough, "const ENOUGH_STEPS = 1u;");
+    let mut renderer = renderer(RaySearch::Software);
+    change(&mut renderer, Sources { search, ..SOURCES });
+    let mut scene = square_of(&renderer, Material::matte(Vec3::splat(0.5)));
+    let mut picture = renderer
+        .new_picture(AT_THE_SQUARE.size, AT_THE_SQUARE.camera())
+        .unwrap();
+    renderer.finish(&mut scene, &mut picture, SAMPLES).unwrap();
+    assert_eq!(picture.broken_samples(), 0);
+    let colors = picture.read_color().unwrap();
+    assert!(largest_error(&colors, Vec3::splat(0.5)) < 1e-5);
+    let film: Vec<[f32; 4]> = renderer.gpu.read(picture.film()).unwrap();
+    assert!(film.iter().all(|pixel| pixel[3] == SAMPLES as f32));
+    let receipt: Vec<u32> = renderer.gpu.read(picture.receipt()).unwrap();
+    assert!(*receipt.last().unwrap() > 0, "all rays were taken");
 }
 
 /// Nobody wants to see it any more, so it must not end up in what is drawn now.
@@ -254,4 +354,58 @@ fn what_has_no_end_is_left_out() {
         assert_eq!(picture.samples(), 1);
         assert_eq!(picture.read_color().unwrap(), [Vec3::ZERO; 64]);
     }
+}
+
+/// Only the lamp behind such a thing cannot be reached, and the path itself goes on. But without
+/// this lamp the sample would be too dark, so all of it is left out.
+#[test]
+fn a_lamp_behind_something_without_end_spoils_the_sample() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
+    // Far above the camera light falls between two small sails, 65,536 times in the same place.
+    let sail = |x: f32| {
+        [
+            vec3(x, -1.0, 100.0),
+            vec3(x, 1.0, 100.0),
+            vec3(x, 0.0, 101.0),
+        ]
+    };
+    let sails = ([sail(-1.0), sail(1.0)].concat(), vec![[0, 1, 2], [3, 4, 5]]);
+    let one = add(&mut scene, &sails, Material::matte(Vec3::ONE));
+    let one = *scene.object(one).unwrap();
+    for _ in 0..1 << 16 {
+        scene.add_object(one).unwrap();
+    }
+    // What leaves the square meets a ceiling, unless it goes through the opening in its middle.
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let around = |size: f32| corners.map(|(x, y)| vec3(size * x, size * y, 5.0));
+    let ceiling = [around(0.5), around(1000.0)].concat();
+    let sides = (0..4).flat_map(|k| {
+        let next = (k + 1) % 4;
+        [[k, next, 4 + next], [k, 4 + next, 4 + k]]
+    });
+    add(
+        &mut scene,
+        &(ceiling, sides.collect()),
+        Material::matte(Vec3::ONE),
+    );
+    let sun = Light {
+        form: LightForm::Sun {
+            direction: Vec3::NEG_Z,
+            angle: 0.001,
+        },
+        radiance: Vec3::ONE,
+        beam: None,
+        seen_by_camera: false,
+    };
+    scene.add_light(sun).unwrap();
+
+    let shot = Shot {
+        size: uvec2(8, 8),
+        ..AT_THE_SQUARE
+    };
+    let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+    renderer.finish(&mut scene, &mut picture, 1).unwrap();
+    assert_eq!(picture.broken_samples(), 64);
+    assert_eq!(picture.read_color().unwrap(), [Vec3::ZERO; 64]);
 }

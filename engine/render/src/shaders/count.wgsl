@@ -1,18 +1,22 @@
 // The passes between two others. They say how many groups of 64 the next ones need.
 
 struct Workgroups {
-    paths: array<u32, 3>,
-    shadow_rays: array<u32, 3>,
+    // To search for what paths meet, and for what is between them and the lamps.
+    searches: array<array<u32, 3>, 2>,
     kinds: array<array<u32, 3>, KINDS>,
 }
+
+// Threads that search go on with other rays when they are done, so more than the card can run at
+// the same time would find nothing to do.
+const MOST_SEARCHERS = 1u << 16u;
 
 @group(2) @binding(0) var<storage, read_write> workgroups: Workgroups;
 
 // Before anything else. The slice before may have left something behind.
 @compute @workgroup_size(1)
 fn start() {
-    atomicStore(&waiting.next_paths, 0u);
-    atomicStore(&waiting.next_shadow_rays, 0u);
+    atomicStore(&waiting.counts[NEXT_PATHS], 0u);
+    atomicStore(&waiting.counts[NEXT_SHADOW_RAYS], 0u);
     atomicStore(&waiting.work, select(NOT_STARTED, 0u, receipt.given_up == slice.given_up));
     atomicStore(&waiting.longest, 0u);
     waiting.waited = 0u;
@@ -22,22 +26,31 @@ fn start() {
 @compute @workgroup_size(1)
 fn count() {
     let given_up = is_given_up();
-    waiting.paths = select(atomicExchange(&waiting.next_paths, 0u), 0u, given_up);
-    waiting.shadow_rays = select(atomicExchange(&waiting.next_shadow_rays, 0u), 0u, given_up);
+    waiting.paths = select(atomicLoad(&waiting.counts[NEXT_PATHS]), 0u, given_up);
+    waiting.shadow_rays = select(atomicLoad(&waiting.counts[NEXT_SHADOW_RAYS]), 0u, given_up);
     waiting.waited += atomicExchange(&waiting.longest, 0u);
     waiting.half = 1u - waiting.half;
-    workgroups.paths = array(groups_of_64(waiting.paths), 1u, 1u);
-    workgroups.shadow_rays = array(groups_of_64(waiting.shadow_rays), 1u, 1u);
-    for (var kind = 0u; kind < KINDS; kind++) {
-        atomicStore(&waiting.kinds[kind], 0u);
+    let rays = array(waiting.paths, waiting.shadow_rays);
+    for (var i = 0u; i < 2u; i++) {
+        workgroups.searches[i] = array(groups_of_64(min(rays[i], MOST_SEARCHERS)), 1u, 1u);
+    }
+    for (var i = 0u; i < MET + KINDS; i++) {
+        atomicStore(&waiting.counts[i], 0u);
     }
 }
 
-// What the paths of this round have met is known.
+// What the paths of this round have met is known, and before that, what the shadow rays did.
 @compute @workgroup_size(1)
 fn count_kinds() {
+    let paths_taken = atomicLoad(&waiting.counts[TAKEN_PATHS]);
+    let shadow_rays_taken = atomicLoad(&waiting.counts[TAKEN_SHADOW_RAYS]);
+    if paths_taken < waiting.paths || shadow_rays_taken < waiting.shadow_rays {
+        // All threads have done what they may do, and that was not enough for all rays.
+        atomicMax(&waiting.work, slice.most_work);
+    }
     for (var kind = 0u; kind < KINDS; kind++) {
-        workgroups.kinds[kind] = array(groups_of_64(atomicLoad(&waiting.kinds[kind])), 1u, 1u);
+        let met = atomicLoad(&waiting.counts[MET + kind]);
+        workgroups.kinds[kind] = array(groups_of_64(met), 1u, 1u);
     }
 }
 

@@ -5,11 +5,11 @@ use std::time::Duration;
 use glam::DVec2;
 
 use super::holes::sheet;
-use super::lights::{seen, shade_by};
+use super::lights::{change, seen};
 use super::materials::{add, made_of};
 use super::*;
 use crate::openpbr::known::cases;
-use crate::renderer::steps::SHADE;
+use crate::renderer::steps::{SOURCES, Sources};
 use crate::{Error, Guide, Guides, LightForm, ObjectId, OpenPbr, Setting, Step};
 
 /// Eight by eight pixels.
@@ -633,11 +633,12 @@ fn what_was_behind_the_camera_comes_from_far_outside() {
 fn what_is_no_number_does_not_count() {
     let mut renderer = renderer(RaySearch::Software);
     let right = "traits_of(scattering, viewer), hit.distance)";
-    assert_eq!(SHADE.matches(right).count(), 1);
+    assert_eq!(SOURCES.shade.matches(right).count(), 1);
     // The second sample does not know how far away it is.
     let wrong = "traits_of(scattering, viewer), \
         select(hit.distance, bitcast<f32>(0x7fc00000u + index), slice.sample == 1u))";
-    shade_by(&mut renderer, &SHADE.replace(right, wrong));
+    let shade = &SOURCES.shade.replace(right, wrong);
+    change(&mut renderer, Sources { shade, ..SOURCES });
     let mut scene = renderer.new_scene().unwrap();
     add(
         &mut scene,

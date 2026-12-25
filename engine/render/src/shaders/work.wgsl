@@ -31,8 +31,10 @@ const MOST_STEPS = 65536u;
 // Asking the others takes time too, so a thread asks only after this much.
 const WORK_BETWEEN_QUESTIONS = 1024u;
 
-// What this thread has done, and how much of it the others know about.
+// What this thread has done, and how much of it the others know about. As long as there was enough
+// to do for everybody, nobody had to wait for its steps.
 var<private> steps_done: u32;
+var<private> steps_shared: u32;
 var<private> work_done: u32;
 var<private> work_told: u32;
 // Somebody has said no. That is true for all loops, not only for the one that has asked.
@@ -46,16 +48,16 @@ fn may_do(steps: u32, work: u32) -> bool {
     if work_done - work_told >= WORK_BETWEEN_QUESTIONS {
         tell_work();
     }
-    return !has_to_stop;
+    return !has_to_stop && !is_exhausted();
 }
 
 // At the end of every pass, too. The function `share_work` belongs to whoever uses this. It
 // adds up the work of all threads and says whether they may go on. And it remembers the most
-// steps that one of them did.
+// steps of one thread that others had to wait for.
 fn tell_work() {
-    let may_go_on = share_work(work_done - work_told, steps_done);
+    let may_go_on = share_work(work_done - work_told, steps_done - steps_shared);
     work_told = work_done;
-    has_to_stop = has_to_stop || !may_go_on || is_exhausted();
+    has_to_stop = has_to_stop || !may_go_on;
 }
 
 // Whether this thread has done more than any thread should.

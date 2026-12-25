@@ -27,59 +27,22 @@ fn opacity_at(ray: Ray, hit: Hit) -> f32 {
 // what we allow Cycles.
 const MOST_HOLES = 64u;
 
-// The first surface that stops the ray. With one `chance` for all of them, each stops the
-// share of rays that it should: it is as if one long ruler was cut into pieces.
-fn stop_of(ray: Ray, chance: f32) -> Hit {
-    var rest = ray;
-    var share = 1.0;
-    var hit = closest_hit(rest);
-    for (var i = 0u; i < MOST_HOLES && hit.gave_up == 0u && hit.distance >= 0.0; i++) {
-        share *= 1.0 - opacity_at(ray, hit);
-        if chance >= share {
-            break;
-        }
-        rest.t_min = beyond(hit);
-        hit = closest_hit(rest);
+// Every surface on the way to a lamp takes its share, so rays have to meet them one after the
+// other.
+const ANYTHING_STOPS_LIGHT = false;
+
+// Whether a ray goes on behind the surface that it met.
+fn goes_through(passage: ptr<function, Passage>, ray: Ray, hit: Hit) -> bool {
+    (*passage).left *= 1.0 - opacity_at(ray, hit);
+    (*passage).surfaces += 1u;
+    return (*passage).left > (*passage).chance && (*passage).surfaces <= MOST_HOLES;
+}
+
+// Light from a lamp gets through until nothing is left of it.
+fn chance_of(path: u32) -> f32 {
+    if TO_LAMPS {
+        return 0.0;
     }
-    return hit;
-}
-
-// Where to look on after a surface. The same ray always meets a triangle at exactly the same
-// distance, so the next larger number is enough.
-fn beyond(hit: Hit) -> f32 {
-    return max(bitcast<f32>(bitcast<u32>(hit.distance) + 1u), 1e-30);
-}
-
-// What the camera sees along a line of sight: the surface that hides more than half of what
-// is behind it, together with those before it.
-fn seen_along(ray: Ray) -> Hit {
-    return stop_of(ray, 0.5);
-}
-
-// What a path meets next.
-fn next_stop(path: Path) -> Hit {
-    let purpose = ROLLS_PER_SURFACE * surfaces_met(path) + ROLL_WAY_THROUGH;
-    return stop_of(ray_of(path), roll(dice_of(path.pixel), purpose).y);
-}
-
-// Which share of the light gets from one end of a ray to the other. Negative: the search
-// was cut short.
-fn share_through(ray: Ray) -> f32 {
-    var rest = ray;
-    var share = 1.0;
-    for (var i = 0u; i <= MOST_HOLES; i++) {
-        let hit = closest_hit(rest);
-        if hit.gave_up == 1u {
-            return -1.0;
-        }
-        if hit.distance < 0.0 {
-            return share;
-        }
-        share *= 1.0 - opacity_at(ray, hit);
-        if share <= 0.0 {
-            return 0.0;
-        }
-        rest.t_min = beyond(hit);
-    }
-    return 0.0;
+    let purpose = ROLLS_PER_SURFACE * surfaces_met(paths[path]) + ROLL_WAY_THROUGH;
+    return roll(dice_of(paths[path].pixel), purpose).y;
 }

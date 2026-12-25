@@ -1,4 +1,20 @@
-// The passes that ask what rays meet. `solid.wgsl` or `holes.wgsl` says what stops them.
+// The programs that ask what rays meet. `solid.wgsl` or `holes.wgsl` says what rays go through.
+
+// What a ray has gone through so far.
+struct Passage {
+    // It is stopped as soon as no more than this is left of it. With one number for all
+    // surfaces, each stops the share of rays that it should: it is as if one long ruler was cut
+    // into pieces.
+    chance: f32,
+    left: f32,
+    surfaces: u32,
+}
+
+// Where to look on after a surface. The same ray always meets a triangle at exactly the same
+// distance, so the next larger number is enough.
+fn beyond(hit: Hit) -> f32 {
+    return max(bitcast<f32>(bitcast<u32>(hit.distance) + 1u), 1e-30);
+}
 
 // Looks through the middle of each pixel. `note` writes down what is there.
 @compute @workgroup_size(64)
@@ -7,46 +23,161 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count || any(pixel >= view.size) || is_given_up() {
         return;
     }
-    hits[id.x] = seen_along(middle_ray(pixel));
+    // Looks for the surface that hides more than half of what is behind it, together with those
+    // before it.
+    var passage = Passage(0.5, 1.0, 0u);
+    let ray = middle_ray(pixel);
+    var rest = ray;
+    var hit = closest_hit(rest);
+    while hit.distance >= 0.0 && goes_through(&passage, ray, hit) {
+        rest.t_min = beyond(hit);
+        hit = closest_hit(rest);
+    }
+    hits[id.x] = hit;
     tell_work();
 }
 
+// Whether the rays of this program lead to lamps. If not, paths follow them.
+override TO_LAMPS = false;
+
+// Rays take very different times, and threads that run together end together. If each had only one
+// ray, most would wait for the slowest. So they go on with other rays, as soon as one out of so
+// many has nothing to do.
+const ONE_IDLE_OF = 4u;
+
+// Whoever has done this much leaves further rays to others, so that every ray can take many steps.
+const ENOUGH_STEPS = MOST_STEPS / 4u;
+
+// What a thread is doing.
+struct Task {
+    has_ray: bool,
+    // Which ray of this round.
+    ray: u32,
+    // Is done as well when there is no ray.
+    walk: Walk,
+    passage: Passage,
+}
+
+// Searches for all rays of this round.
 @compute @workgroup_size(64)
-fn search(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= waiting.paths || is_given_up() {
+fn search() {
+    if is_given_up() {
         return;
     }
-    let path = path_at(id.x);
-    if paths[path].surfaces == BROKEN {
-        return;
+    var task: Task;
+    task.walk.is_done = true;
+    // Whether there may be rays that nobody has taken.
+    var are_more = true;
+    loop {
+        let is_idle = task.walk.is_done && (task.has_ray || are_more);
+        let idle = threads_with(is_idle);
+        let walking = threads_with(!task.walk.is_done);
+        if idle + walking == 0u {
+            break;
+        }
+        if walking == 0u || ONE_IDLE_OF * idle >= threads_with(true) {
+            if is_idle {
+                if task.has_ray {
+                    end_walk(&task);
+                }
+                if !task.has_ray && are_more {
+                    are_more = take_ray(&task);
+                }
+            }
+            are_more = subgroupAll(are_more && steps_done < ENOUGH_STEPS);
+        }
+        if are_more {
+            // As long as there is something to do for everybody, nobody has to wait.
+            steps_shared = steps_done;
+        }
+        if !walk_on(&task.walk, TO_LAMPS && ANYTHING_STOPS_LIGHT) {
+            if task.has_ray {
+                paths[path_of(task.ray)].surfaces = BROKEN;
+            }
+            break;
+        }
     }
-    let hit = next_stop(paths[path]);
     tell_work();
-    hits[id.x] = hit;
-    if hit.gave_up == 1u || is_exhausted() {
+}
+
+fn threads_with(what: bool) -> u32 {
+    return subgroupAdd(select(0u, 1u, what));
+}
+
+fn path_of(ray: u32) -> u32 {
+    if TO_LAMPS {
+        return shadow_rays[ray].path;
+    }
+    return path_at(ray);
+}
+
+fn ray_number(ray: u32) -> Ray {
+    if TO_LAMPS {
+        let to_light = shadow_rays[ray];
+        return Ray(to_light.origin, 0.0, to_light.direction, to_light.distance);
+    }
+    return ray_of(paths[path_at(ray)]);
+}
+
+// Begins with the next ray of this round. False: there are no more.
+fn take_ray(task: ptr<function, Task>) -> bool {
+    let taken = next_number(select(TAKEN_PATHS, TAKEN_SHADOW_RAYS, TO_LAMPS));
+    if taken >= select(waiting.paths, waiting.shadow_rays, TO_LAMPS) {
+        return false;
+    }
+    let path = path_of(taken);
+    if paths[path].surfaces == BROKEN {
+        return true;
+    }
+    let ray = ray_number(taken);
+    if !is_sound(ray) {
         paths[path].surfaces = BROKEN;
+        return true;
+    }
+    (*task).has_ray = true;
+    (*task).ray = taken;
+    (*task).walk = begin_walk(ray);
+    (*task).passage = Passage(chance_of(path), 1.0, 0u);
+    return true;
+}
+
+// The ray goes on behind what it met, or this was the end, and others will use what it found.
+fn end_walk(task: ptr<function, Task>) {
+    let hit = (*task).walk.best;
+    let ray = ray_number((*task).ray);
+    if hit.distance >= 0.0 && goes_through(&(*task).passage, ray, hit) {
+        (*task).walk = begin_walk(Ray(ray.origin, beyond(hit), ray.direction, ray.t_max));
         return;
     }
+    if is_exhausted() {
+        // Nobody knows whether it goes through. The thread is about to find out that it is over.
+        return;
+    }
+    (*task).has_ray = false;
+    if TO_LAMPS {
+        if hit.distance < 0.0 {
+            let to_light = shadow_rays[(*task).ray];
+            paths[to_light.path].found += (*task).passage.left * to_light.light;
+        }
+        return;
+    }
+    hits[(*task).ray] = hit;
     var kind = surroundings.kind_of_nothing;
     if hit.distance >= 0.0 {
         kind = materials[objects[hit.object].material].kind;
     }
-    let at = atomicAdd(&waiting.kinds[kind], 1u);
-    waiting.list[list_of(kind) + at] = id.x;
-}
-
-// Hands out the light of lamps, where nothing is in its way.
-@compute @workgroup_size(64)
-fn shadow(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= waiting.shadow_rays || is_given_up() {
-        return;
-    }
-    let to_light = shadow_rays[id.x];
-    let share = share_through(Ray(to_light.origin, 0.0, to_light.direction, to_light.distance));
-    tell_work();
-    if share < 0.0 || is_exhausted() {
-        paths[to_light.path].surfaces = BROKEN;
-    } else if share > 0.0 {
-        paths[to_light.path].found += share * to_light.light;
+    // One kind after the other, because threads that ask for a number together must ask for the
+    // same one. All stay until the last kind is done: what a thread does right before it leaves a
+    // loop, the card does only after the loop, for all threads at once.
+    var waits = true;
+    loop {
+        let next = subgroupMin(select(KINDS, kind, waits));
+        if next == KINDS {
+            break;
+        }
+        if waits && kind == next {
+            waiting.list[list_of(kind) + next_number(MET + kind)] = (*task).ray;
+            waits = false;
+        }
     }
 }

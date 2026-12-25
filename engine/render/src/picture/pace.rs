@@ -250,8 +250,8 @@ mod tests {
     };
     /// Two thousand things in one place.
     const HEAP: Sight = Sight {
-        work_per_path: 31_400,
-        waited: 170_000,
+        work_per_path: 8_900,
+        waited: 72_000,
     };
 
     const PASSES: u32 = 73;
@@ -431,7 +431,7 @@ mod tests {
         }
     }
 
-    /// Here a slice takes a tenth of a second even when it has only a few paths. Small ones
+    /// Here a slice takes more than its share even when it has only a few paths. Small ones
     /// would never get anywhere.
     #[test]
     fn long_slices_are_good_for_many_paths() {

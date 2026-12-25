@@ -124,6 +124,64 @@ fn a_veil_dims_a_lamp() {
     }
 }
 
+/// Light on its way from a lamp loses a share at each of them, whichever is found first. But a
+/// wall behind the lamp takes nothing.
+#[test]
+fn every_veil_takes_its_share_of_a_lamp() {
+    const VEILS: u32 = 12;
+    let shot = Shot {
+        size: uvec2(48, 32),
+        ..floor_shot()
+    };
+    let lamp = LightForm::Ball {
+        center: 12.0 * DVec3::Y,
+        radius: 4.0,
+    };
+    // All in one shape.
+    let (points, triangles) = floor();
+    let count = points.len() as u32;
+    let veils = |place: fn(f64) -> DAffine3| -> Mesh {
+        let points = (0..VEILS).flat_map(|i| {
+            let place = place(i.into()).as_affine3();
+            points
+                .iter()
+                .map(move |point| place.transform_point3(*point))
+        });
+        let triangles = (0..VEILS).flat_map(|i| {
+            let corners = |t: &[u32; 3]| t.map(|corner| corner + i * count);
+            triangles.iter().map(corners).collect::<Vec<_>>()
+        });
+        (points.collect(), triangles.collect())
+    };
+    // So close to each other that they are together in the leaves of the tree. Whatever comes
+    // first in a leaf is the nearest from one side, and not from the other.
+    let stack = veils(|i| DAffine3::from_translation(0.01 * i * DVec3::Y));
+    // Like the pages of an open book. On one side light meets them in another order than on the
+    // other, and their boxes are nearly the same.
+    let book = veils(|i| DAffine3::from_rotation_z(0.05 * (i - 5.5)));
+    for search in searches() {
+        for (veils, turn) in [(&stack, 0.0), (&stack, std::f64::consts::PI), (&book, 0.0)] {
+            let mut renderer = renderer_that_finds(Way::Chosen, search);
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+            let behind = DAffine3::from_translation(20.0 * DVec3::Y);
+            add(&mut scene, &floor(), glowing(Vec3::ZERO, 1.0), behind);
+            let (all, _) = shot.draw(&mut renderer, &mut scene, 0, 4);
+            let to_world =
+                DAffine3::from_translation(7.0 * DVec3::Y) * DAffine3::from_rotation_x(turn);
+            add(&mut scene, veils, glowing(Vec3::ZERO, 0.2), to_world);
+            let (dimmed, _) = shot.draw(&mut renderer, &mut scene, 0, 4);
+            for (dimmed, all) in dimmed.into_iter().zip(all) {
+                let right = all * 0.8_f32.powi(VEILS as i32);
+                assert!(
+                    all.x > 0.0 && dimmed.abs_diff_eq(right, 1e-5 * all.x),
+                    "{search:?}, turned by {turn}: {dimmed}, not {right}"
+                );
+            }
+        }
+    }
+}
+
 /// One picture says where a sheet is and how it glows there.
 #[test]
 fn a_picture_cuts_holes() {

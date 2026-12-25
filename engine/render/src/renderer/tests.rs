@@ -28,6 +28,7 @@ mod openpbr;
 mod room;
 mod shadows;
 mod skies;
+mod slices;
 mod surfaces;
 mod textures;
 

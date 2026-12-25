@@ -18,8 +18,10 @@ impl Needs {
     /// [`RaySearch::Hardware`] is experimental in wgpu, so for it the caller also has to
     /// pass [`wgpu::ExperimentalFeatures::enabled`] when opening the device.
     pub fn of(adapter: &wgpu::Adapter, search: RaySearch) -> Self {
-        // The last three are for textures: neighbors in a picture can show different ones.
+        // Threads that run together share work. And the last three are for textures: neighbors in a
+        // picture can show different ones.
         let mut wanted = wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::SUBGROUP
             | wgpu::Features::TEXTURE_BINDING_ARRAY
             | wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY
             | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING;

@@ -8,7 +8,7 @@
 //   begin                      every path starts at the camera
 //   look, note                 only once for each picture: what is in the middle of
 //                              each pixel?
-//   search, shade, shadow      once for every surface a path may meet: what does it
+//   search, shade, search      once for every surface a path may meet: what does it
 //                              meet, what happens there, and is anything between it
 //                              and the lamp it picked?
 //   finish                     what the paths found goes into the picture
@@ -89,21 +89,27 @@ struct ShadowRay {
 // How many kinds of materials there are, each with its own shading program.
 const KINDS = 6u;
 
+// What `next_number` counts in each round: paths and shadow rays for the next passes, those of
+// this round that some thread has taken, and for each kind of material the paths that have met it.
+const NEXT_PATHS = 0u;
+const NEXT_SHADOW_RAYS = 1u;
+const TAKEN_PATHS = 2u;
+const TAKEN_SHADOW_RAYS = 3u;
+const MET = 4u;
+
 // The work that waits for the passes of this round, and for the next round.
 struct Waiting {
     paths: u32,
     shadow_rays: u32,
     // Which of the first two lists names the paths of this round. The other one fills up.
     half: u32,
-    next_paths: atomic<u32>,
-    next_shadow_rays: atomic<u32>,
     // What all threads of the slice have done so far, in the unit of `work.wgsl`.
     work: atomic<u32>,
-    // The most steps that one thread did in this round, and their sum over the rounds before.
+    // The most steps of one thread that others had to wait for in this round, and their sum over
+    // the rounds before.
     longest: atomic<u32>,
     waited: u32,
-    // How many paths of this round have met each kind of material.
-    kinds: array<atomic<u32>, KINDS>,
+    counts: array<atomic<u32>, MET + KINDS>,
     // Several lists, each as long as the slice has paths. The first two name paths. The
     // others, one for each kind of material, say which of this round's paths have met it.
     list: array<u32>,
@@ -141,10 +147,32 @@ const NOT_STARTED = 0xffffffffu;
 @group(0) @binding(8) var<storage, read_write> receipt: Receipt;
 @group(0) @binding(9) var<storage, read_write> waiting: Waiting;
 
+// All threads of the card have to wait in line for a number that they share. So those that run
+// together, in a subgroup, send one of them for all, here and in `next_number`.
+
 // Adds up the work of all threads. False: it is more than the slice may take.
 fn share_work(work: u32, steps: u32) -> bool {
-    atomicMax(&waiting.longest, steps);
-    return atomicAdd(&waiting.work, work) + work < slice.most_work;
+    let work_of_all = subgroupAdd(work);
+    let most_steps = subgroupMax(steps);
+    var sum = 0u;
+    if subgroupExclusiveAdd(1u) == 0u {
+        atomicMax(&waiting.longest, most_steps);
+        sum = atomicAdd(&waiting.work, work_of_all) + work_of_all;
+    }
+    return subgroupBroadcastFirst(sum) < slice.most_work;
+}
+
+// Each thread that asks gets another number, from zero on. Threads that ask together must ask for
+// the same count. And whoever asks right before it leaves a loop asks together with all others that
+// leave it, also earlier or later.
+fn next_number(count: u32) -> u32 {
+    let before = subgroupExclusiveAdd(1u);
+    let all = subgroupAdd(1u);
+    var first = 0u;
+    if before == 0u {
+        first = atomicAdd(&waiting.counts[count], all);
+    }
+    return subgroupBroadcastFirst(first) + before;
 }
 
 // The slice is much more work than anybody expected. From here on all passes return at
@@ -167,8 +195,7 @@ fn list_of(kind: u32) -> u32 {
 }
 
 fn path_goes_on(path: u32) {
-    let at = atomicAdd(&waiting.next_paths, 1u);
-    waiting.list[(1u - waiting.half) * slice.count + at] = path;
+    waiting.list[(1u - waiting.half) * slice.count + next_number(NEXT_PATHS)] = path;
 }
 
 // Tiles of 32 by 32 pixels are spread over the picture. In a tile, blocks of 8 by 8 follow

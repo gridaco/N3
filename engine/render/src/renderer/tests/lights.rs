@@ -2,6 +2,7 @@
 
 use super::floor::{FloorPicture, Off, floor, floor_shot};
 use super::*;
+use crate::renderer::steps::Sources;
 use crate::scene::known::{Spot, covers, distance_to, outline, received, shaped, spots};
 use crate::{Beam, Light, LightForm};
 
@@ -561,30 +562,33 @@ pub(super) fn renderer_that_finds(way: Way, search: RaySearch) -> Renderer {
     let chosen = "ray.light = trust(density, other) *";
     let met = "sum += trust(density, other) *";
     for text in [chosen, met] {
-        assert_eq!(SHADE.matches(text).count(), 1, "{text} is not there");
+        assert_eq!(
+            SOURCES.shade.matches(text).count(),
+            1,
+            "{text} is not there"
+        );
     }
     let (how_chosen, how_met) = match way {
         Way::Both => (chosen, met),
         Way::Chosen => ("ray.light =", "sum += 0.0 *"),
         Way::Met => ("ray.light = 0.0 *", "sum +="),
     };
+    let shade = SOURCES.shade.replace(chosen, how_chosen);
+    let shade = &shade.replace(met, how_met);
     let mut renderer = renderer(search);
-    shade_by(
-        &mut renderer,
-        &SHADE.replace(chosen, how_chosen).replace(met, how_met),
-    );
+    change(&mut renderer, Sources { shade, ..SOURCES });
     renderer
 }
 
-/// Lets it follow light by another shader than its own.
-pub(super) fn shade_by(renderer: &mut Renderer, shader: &str) {
+/// Lets it follow light by other programs than its own.
+pub(super) fn change(renderer: &mut Renderer, sources: Sources) {
     let layouts = Layouts {
         paths: &renderer.path_layout,
         scene: &renderer.scenes.layout,
         count: &renderer.count_layout,
         guides: &renderer.guide_layout,
     };
-    renderer.steps = Steps::new(&renderer.gpu, &renderer.search, &layouts, shader);
+    renderer.steps = Steps::new(&renderer.gpu, &renderer.search, &layouts, sources);
 }
 
 /// Each way to find light alone gives the right picture, with more or less noise, and so do

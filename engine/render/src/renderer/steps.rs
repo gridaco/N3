@@ -14,7 +14,19 @@ const PATHS: &str = include_str!("../shaders/paths.wgsl");
 const DICE: &str = include_str!("../shaders/dice.wgsl");
 const TRAITS: &str = include_str!("../shaders/traits.wgsl");
 const GUIDES: &str = include_str!("../shaders/guides.wgsl");
-pub(super) const SHADE: &str = include_str!("../shaders/shade.wgsl");
+
+/// The two programs that do nearly all of the work.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Sources<'a> {
+    pub search: &'a str,
+    pub shade: &'a str,
+}
+
+/// A test may change them, to see that others notice.
+pub(super) const SOURCES: Sources = Sources {
+    search: include_str!("../shaders/search.wgsl"),
+    shade: include_str!("../shaders/shade.wgsl"),
+};
 
 /// How the steps see things. Each has a bind group, in this order: the paths, the scene,
 /// and what only some of them need.
@@ -51,8 +63,7 @@ pub(super) struct Searches {
 }
 
 impl Steps {
-    /// `shade` is [`SHADE`], or what a test makes of it.
-    pub fn new(gpu: &Gpu, search: &Search, layouts: &Layouts, shade: &str) -> Self {
+    pub fn new(gpu: &Gpu, search: &Search, layouts: &Layouts, sources: Sources) -> Self {
         let Layouts {
             paths,
             scene,
@@ -74,9 +85,10 @@ impl Steps {
         let searching = Searching {
             gpu: gpu.clone(),
             shader: search.shader(),
+            source: sources.search.into(),
             groups: [paths, scene, search.layout()].map(Clone::clone),
         };
-        let shading = Shading::new(gpu, [paths, scene, guides], shade);
+        let shading = Shading::new(gpu, [paths, scene, guides], sources.shade);
         Self {
             start: counting.step(gpu, "start", &[]),
             count: counting.step(gpu, "count", &[]),
@@ -137,7 +149,9 @@ impl Steps {
 #[derive(Debug, Clone)]
 struct Searching {
     gpu: Gpu,
+    /// How to look for what one ray meets, in two parts. The first goes before everything else.
     shader: (&'static str, &'static str),
+    source: Arc<str>,
     groups: [wgpu::BindGroupLayout; 3],
 }
 
@@ -155,7 +169,7 @@ impl Searching {
             search,
             FIRST_HIT_SHADER,
             PATHS,
-            include_str!("../shaders/search.wgsl"),
+            &self.source,
         ];
         if holes {
             parts.insert(0, scene::ENABLE_TEXTURES);
@@ -164,11 +178,11 @@ impl Searching {
             parts.push(include_str!("../shaders/solid.wgsl"));
         }
         let program = Program::new(&self.gpu, "search", &self.groups.each_ref(), &parts);
-        let step = |entry| program.step(&self.gpu, entry, &[]);
+        let step = |entry, constants| program.step(&self.gpu, entry, constants);
         Searches {
-            look: step("look"),
-            search: step("search"),
-            shadow: step("shadow"),
+            look: step("look", &[]),
+            search: step("search", &[]),
+            shadow: step("search", &[("TO_LAMPS", 1.0)]),
         }
     }
 }

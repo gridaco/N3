@@ -62,7 +62,7 @@ fn spread_by_filter(u: f32) -> f32 {
 
 @compute @workgroup_size(64)
 fn shade(@builtin(global_invocation_id) id: vec3u) {
-    if id.x >= atomicLoad(&waiting.kinds[KIND]) || is_given_up() {
+    if id.x >= atomicLoad(&waiting.counts[MET + KIND]) || is_given_up() {
         return;
     }
     let at = waiting.list[list_of(KIND) + id.x];
@@ -82,7 +82,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     paths[index] = path;
     if to_light.distance > 0.0 {
         to_light.path = index;
-        shadow_rays[atomicAdd(&waiting.next_shadow_rays, 1u)] = to_light;
+        shadow_rays[next_number(NEXT_SHADOW_RAYS)] = to_light;
     }
 }
 
