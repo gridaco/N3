@@ -289,6 +289,26 @@ impl Things {
         path_inside(&self.all[path].prim, None)
     }
 
+    /// What a prototype is called in the file, also when nothing is there. `root` is where
+    /// Hydra would keep it for this instancer.
+    pub fn name_of_prototype(&self, instancer: &str, root: &str) -> String {
+        // Hydra puts a name of its own behind the path, one for each instancer.
+        let place = match root.rsplit_once("/ForInstancer") {
+            Some((place, _)) => place,
+            None => root,
+        };
+        // What is copied together with the instancer has Hydra's names in front as well.
+        let around = self.prototype_of(&self.all[instancer].prim);
+        let inside = around.and_then(|around| place.strip_prefix(&around.path)?.strip_prefix('/'));
+        if let Some(inside) = inside
+            && let Some(found) = self.find(instancer, &mut Vec::new())
+            && let Some(copy) = found.first_shown()
+        {
+            return found.copies.name(inside.to_owned()).text(copy);
+        }
+        place.to_owned()
+    }
+
     /// What all copies of a thing are called, shown or not.
     pub fn name(&self, path: &str) -> Option<Name> {
         Some(self.find(path, &mut Vec::new())?.name)

@@ -464,14 +464,11 @@ impl<T: Target> Following<T> {
             return vec!["It has places for copies, but Hydra finds nothing to copy.".to_owned()];
         }
         let lost = instancer.prototypes().filter_map(|root| {
-            // Hydra puts a name of its own behind the path, one for each instancer.
-            let name = root
-                .rsplit_once("/ForInstancer")
-                .map_or(root, |(name, _)| name);
-            let known = self.things.get(root).map(|root| &root.prim.instancers);
-            let why = match known {
-                Some(instancers) if instancers.iter().any(|known| known == path) => return None,
-                Some(instancers) if !instancers.is_empty() => {
+            let name = self.things.name_of_prototype(path, root);
+            let why = match self.things.get(root).map(|root| &root.prim) {
+                Some(prim) if prim.instancers.iter().any(|known| known == path) => return None,
+                // Hydra also says so about places where nothing is, when all around is copied.
+                Some(prim) if !prim.instancers.is_empty() && !prim.source.is_empty() => {
                     format!("Hydra cannot copy {name} into a native instance.")
                 }
                 _ => format!("Hydra has nothing at {name}, and skips what is in a `class`."),

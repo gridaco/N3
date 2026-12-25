@@ -1011,6 +1011,73 @@ fn instancers_say_what_they_lack() {
     );
 }
 
+/// Inside of copies Hydra has names of its own for everything, and one of them is a number that
+/// is not always the same.
+#[test]
+fn prototypes_that_are_not_there_have_the_names_of_the_file() {
+    let scene = read_text(
+        "switched-off",
+        r#"class Xform "Wall"
+        {
+            def PointInstancer "Windows"
+            {
+                rel prototypes = </Wall/Windows/Pane>
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(0, 0, 0), (1, 0, 0)]
+                def Cube "Pane" (
+                    active = false
+                )
+                {
+                }
+            }
+        }
+        def "House" (
+            references = </Wall>
+        )
+        {
+        }
+        def "Left" (
+            instanceable = true
+            references = </Wall>
+        )
+        {
+        }
+        def PointInstancer "Street"
+        {
+            rel prototypes = </Street/House>
+            int[] protoIndices = [0, 0, 0]
+            point3f[] positions = [(0, 0, 0), (0, 0, 5), (0, 0, 9)]
+            int64[] invisibleIds = [0]
+            def "House" (
+                references = </Wall>
+            )
+            {
+                def "Shed" (
+                    instanceable = true
+                    references = </Wall>
+                )
+                {
+                }
+            }
+        }"#,
+    );
+    let gone = |place: &str, name: &str, count: usize| {
+        let what = format!(
+            "Hydra has nothing at {name}/Windows/Pane, and skips what is in a `class`. Copies \
+             left out: {count}."
+        );
+        (format!("{place}/Windows"), what)
+    };
+    let expected = [
+        gone("/House", "/House", 2),
+        gone("/Left", "/Left", 2),
+        // What the first copy of it is called, and where the file has it.
+        gone("/Street[1]/Shed", "/Street[1]/Shed", 4),
+        gone("/Street[1]", "/Street/House", 4),
+    ];
+    assert_eq!(missing(&scene), expected);
+}
+
 /// A mesh can have `normals` and `primvars:normals`. Then the second ones count.
 #[test]
 fn normals_can_be_there_twice() {
