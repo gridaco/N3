@@ -306,7 +306,7 @@ impl<'a> Branches<'a> {
         let boxes: Vec<_> = (0..rows.len() as u32)
             .map(|item| source(item).around)
             .collect();
-        let tree = Tree::over_objects(&boxes, LEVELS);
+        let tree = Tree::with_levels(&boxes, LEVELS);
         let mut light = vec![0.0; tree.nodes.len()];
         for node in (0..light.len()).rev() {
             light[node] = match tree.below(node) {

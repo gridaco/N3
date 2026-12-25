@@ -1,8 +1,10 @@
 //! Ray search: what does a ray meet first, and is anything in its way?
 //!
-//! There are two ways to answer, with the same shader functions `closest_hit` and
-//! `any_hit`: ordinary shader code, and the graphics card's ray hardware.
+//! There are two ways to answer, with the same shader functions: ordinary shader code, and the
+//! graphics card's ray hardware. `closest_hit` and `any_hit` answer for a single ray. Whoever has
+//! many calls `begin_walk` and `walk_on`, and can go on with the next ray as soon as one is done.
 
+mod forks;
 mod hardware;
 mod software;
 mod tree;
@@ -27,7 +29,7 @@ pub enum RaySearch {
     /// The graphics card's ray hardware. Needs a device with
     /// [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`].
     ///
-    /// Not safe yet. It should be several times faster, but in December 2026 it hung an
+    /// Not safe yet. It should be faster, but in December 2026 it hung an
     /// M4 Pro under macOS 26.6, which disturbs every program on the computer, and the
     /// cause is not known.
     Hardware,

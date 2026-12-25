@@ -1,22 +1,25 @@
-// Ray search in ordinary shader code: one box tree over the placed objects, and one
-// inside each shape. `trace/software.rs` builds them.
+// Ray search in ordinary shader code. One box tree is over the placed objects, and one inside
+// each shape. `trace/software.rs` builds them.
 
-struct TreeNode {
-    low: vec3f,
-    // Leaf: how many items it holds. Zero: an inner node.
-    count: u32,
-    high: vec3f,
-    // Leaf: its first item. Inner node: the first of its two children, which are
-    // neighbors.
-    first: u32,
+// Up to four boxes, and what is in them. `trace/forks.rs` says how they are packed.
+struct Fork {
+    corner: vec3f,
+    low_x: u32,
+    step: vec3f,
+    low_y: u32,
+    low_z: u32,
+    high_x: u32,
+    high_y: u32,
+    high_z: u32,
+    branches: vec4u,
 }
 
-// What a leaf of the object tree holds.
+// What a leaf of the tree over the objects holds.
 struct PlacedShape {
     // World to shape, three rows.
     to_shape: array<vec4f, 3>,
     object: u32,
-    // The first node of the shape's tree.
+    // The first fork of the shape's tree.
     root: u32,
     padding: vec2u,
 }
@@ -32,101 +35,156 @@ struct LeafTriangle {
     padding_c: u32,
 }
 
-@group(2) @binding(0) var<storage, read> object_tree: array<TreeNode>;
+@group(2) @binding(0) var<storage, read> forks: array<Fork>;
 @group(2) @binding(1) var<storage, read> placed_shapes: array<PlacedShape>;
-@group(2) @binding(2) var<storage, read> shape_trees: array<TreeNode>;
-@group(2) @binding(3) var<storage, read> leaf_triangles: array<LeafTriangle>;
+@group(2) @binding(2) var<storage, read> leaf_triangles: array<LeafTriangle>;
 
-// As many levels as both trees together may have. The host builds no deeper ones.
-const STACK = 96u;
+// So many branches can wait for a ray. The host builds no trees that need more.
+const STACK = 160u;
 // The most triangles in one leaf.
-const LEAF = 8u;
+const LEAF = 2u;
 
-fn search_scene(ray: Ray, any: bool) -> Hit {
-    var best = NOTHING_MET;
-    var t_max = ray.t_max;
-    var node = object_tree[0];
-    if node.count == 0u && node.first == 0u {
-        return best;
-    }
-    // Nodes to come back to.
-    var stack: array<u32, STACK>;
-    var height = 0u;
+// Leads nowhere. The upper four bits of any other branch say how many things are in the leaf at
+// its end, and zero is for another fork. The lower ones say where that is, or the first thing.
+const NO_BRANCH = 0xffffffffu;
+const COUNT_SHIFT = 28u;
+const PLACE = 0x0fffffffu;
 
-    // Inside a shape, the ray is measured in the shape's own space. Distances stay the
-    // same, because the direction keeps its new length.
-    var inside = false;
-    var entered_at = 0u;
-    var object = 0u;
-    var origin = ray.origin;
-    var inverse = safe_inverse(ray.direction);
-    var shear: Shear;
+// The branches that a ray has to come back to. A thread has only one walk at a time.
+var<private> stack: array<u32, STACK>;
 
-    while may_do(1u, WORK_PER_SEARCH_STEP) {
-        if node.count == 0u {
-            let one = tree_node(inside, node.first);
-            let two = tree_node(inside, node.first + 1u);
-            let to_one = distance_to_box(one.low, one.high, origin, inverse, ray.t_min, t_max);
-            let to_two = distance_to_box(two.low, two.high, origin, inverse, ray.t_min, t_max);
-            if min(to_one, to_two) < MISSED {
-                // The nearer child first: a hit in it may make the other one needless.
-                let two_first = to_two < to_one;
-                if max(to_one, to_two) < MISSED {
-                    stack[height] = node.first + select(1u, 0u, two_first);
-                    height += 1u;
-                }
-                if two_first {
-                    node = two;
-                } else {
-                    node = one;
-                }
-                continue;
-            }
-        } else if !inside {
-            let placed = placed_shapes[node.first];
-            inside = true;
-            entered_at = height;
-            object = placed.object;
-            origin = transform_by_rows(placed.to_shape, vec4f(ray.origin, 1.0));
-            let direction = transform_by_rows(placed.to_shape, vec4f(ray.direction, 0.0));
-            inverse = safe_inverse(direction);
-            shear = shear_to(direction);
-            node = shape_trees[placed.root];
-            continue;
-        } else {
-            for (var i = 0u; i < min(node.count, LEAF); i++) {
-                let triangle = leaf_triangles[node.first + i];
-                let met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, shear);
-                if met.x >= ray.t_min && met.x < t_max {
-                    t_max = met.x;
-                    best = Hit(met.x, object, triangle.index, 0u, met.yz);
-                    if any {
-                        return best;
-                    }
-                }
-            }
-        }
-        // Nothing more down here.
-        if inside && height == entered_at {
-            inside = false;
-            origin = ray.origin;
-            inverse = safe_inverse(ray.direction);
-        }
-        if height == 0u {
-            return best;
-        }
-        height -= 1u;
-        node = tree_node(inside, stack[height]);
-    }
-    best.gave_up = 1u;
-    return best;
+// A search that is under way.
+struct Walk {
+    // It ends at the nearest hit so far.
+    ray: Ray,
+    best: Hit,
+    is_done: bool,
+    // What comes next, and how many branches wait on the stack.
+    branch: u32,
+    height: u32,
+    // Whether that is in the tree of a shape, then of which object, and how many of the waiting
+    // branches are outside of it.
+    is_inside: bool,
+    object: u32,
+    outside: u32,
+    // The ray as the tree sees it that it is in.
+    origin: vec3f,
+    inverse: vec3f,
+    shear: Shear,
 }
 
-fn tree_node(inside: bool, index: u32) -> TreeNode {
-    if inside {
-        return shape_trees[index];
+fn begin_walk(ray: Ray) -> Walk {
+    var walk: Walk;
+    walk.ray = ray;
+    walk.best = NOTHING_MET;
+    walk.origin = ray.origin;
+    walk.inverse = safe_inverse(ray.direction);
+    return walk;
+}
+
+fn is_at_fork(walk: ptr<function, Walk>) -> bool {
+    return ((*walk).branch >> COUNT_SHIFT) == 0u;
+}
+
+fn look_at_fork(walk: ptr<function, Walk>) {
+    let fork = forks[(*walk).branch];
+    let inverse = (*walk).inverse;
+    // How far the ray gets until it crosses a line of the grid: a start, and a step for each.
+    let start = (fork.corner - (*walk).origin) * inverse;
+    let step = fork.step * inverse;
+    let is_back = inverse < vec3f(0.0);
+    let near_x = start.x + step.x * sides(select(fork.low_x, fork.high_x, is_back.x));
+    let near_y = start.y + step.y * sides(select(fork.low_y, fork.high_y, is_back.y));
+    let near_z = start.z + step.z * sides(select(fork.low_z, fork.high_z, is_back.z));
+    let far_x = start.x + step.x * sides(select(fork.high_x, fork.low_x, is_back.x));
+    let far_y = start.y + step.y * sides(select(fork.high_y, fork.low_y, is_back.y));
+    let far_z = start.z + step.z * sides(select(fork.high_z, fork.low_z, is_back.z));
+    let near = max(max(near_x, near_y), max(near_z, vec4f((*walk).ray.t_min)));
+    // A little farther than computed, so rounding never hides a box.
+    let far = min(min(min(far_x, far_y), far_z) * 1.0000005, vec4f((*walk).ray.t_max));
+    let is_met = (near <= far) & (fork.branches != vec4u(NO_BRANCH));
+
+    // Sorts the branches by distance: a hit in a near one may make the others needless. The
+    // distances are never negative, so their bits sort like whole numbers, and the last two are
+    // free for which branch it is.
+    let marked = (bitcast<vec4u>(near) & vec4u(0x7ffffffcu)) | vec4u(0u, 1u, 2u, 3u);
+    let keys = select(vec4u(NO_BRANCH), marked, is_met);
+    let less = min(keys.xz, keys.yw);
+    let more = max(keys.xz, keys.yw);
+    let first = min(less.x, less.y);
+    let one = max(less.x, less.y);
+    let two = min(more.x, more.y);
+    let last = max(more.x, more.y);
+    if first == NO_BRANCH {
+        go_back(walk);
+        return;
     }
-    return object_tree[index];
+    come_back_later(walk, fork.branches, last);
+    come_back_later(walk, fork.branches, max(one, two));
+    come_back_later(walk, fork.branches, min(one, two));
+    (*walk).branch = fork.branches[first & 3u];
+}
+
+fn come_back_later(walk: ptr<function, Walk>, branches: vec4u, key: u32) {
+    if key != NO_BRANCH {
+        stack[(*walk).height] = branches[key & 3u];
+        (*walk).height += 1u;
+    }
+}
+
+// The sides of four boxes, in steps of the grid.
+fn sides(packed: u32) -> vec4f {
+    return vec4f(unpack4xU8(packed));
+}
+
+// Nothing more is on this branch.
+fn go_back(walk: ptr<function, Walk>) {
+    if (*walk).is_inside && (*walk).height == (*walk).outside {
+        (*walk).is_inside = false;
+        (*walk).origin = (*walk).ray.origin;
+        (*walk).inverse = safe_inverse((*walk).ray.direction);
+    }
+    if (*walk).height == 0u {
+        (*walk).is_done = true;
+        return;
+    }
+    (*walk).height -= 1u;
+    (*walk).branch = stack[(*walk).height];
+}
+
+// With `any`, the first thing in the way is enough, not necessarily the closest.
+fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
+    let place = (*walk).branch & PLACE;
+    if !(*walk).is_inside {
+        enter_shape(walk, placed_shapes[place]);
+        return;
+    }
+    let count = min((*walk).branch >> COUNT_SHIFT, LEAF);
+    for (var i = 0u; i < count; i++) {
+        let triangle = leaf_triangles[place + i];
+        let origin = (*walk).origin;
+        let met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, (*walk).shear);
+        if met.x >= (*walk).ray.t_min && met.x < (*walk).ray.t_max {
+            (*walk).ray.t_max = met.x;
+            (*walk).best = Hit(met.x, (*walk).object, triangle.index, 0u, met.yz);
+            if any {
+                (*walk).is_done = true;
+                return;
+            }
+        }
+    }
+    go_back(walk);
+}
+
+fn enter_shape(walk: ptr<function, Walk>, placed: PlacedShape) {
+    let direction = transform_by_rows(placed.to_shape, vec4f((*walk).ray.direction, 0.0));
+    (*walk).origin = transform_by_rows(placed.to_shape, vec4f((*walk).ray.origin, 1.0));
+    (*walk).inverse = safe_inverse(direction);
+    (*walk).shear = shear_to(direction);
+    (*walk).is_inside = true;
+    (*walk).object = placed.object;
+    (*walk).outside = (*walk).height;
+    (*walk).branch = placed.root;
 }
 
 fn transform_by_rows(rows: array<vec4f, 3>, v: vec4f) -> vec3f {

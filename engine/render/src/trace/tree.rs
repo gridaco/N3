@@ -4,7 +4,7 @@
 //! However things lie, building a tree takes a time that grows with their number and hardly
 //! faster: ten thousand copies in one place are nothing special, and neither is a long row.
 
-use bytemuck::{Pod, Zeroable};
+use bytemuck::Zeroable;
 use glam::{Affine3A, Vec3, Vec3A};
 
 /// The smallest upright box around something.
@@ -54,16 +54,15 @@ impl Cuboid {
     }
 }
 
-/// Matches `TreeNode` in `trace_software.wgsl`.
-#[derive(Debug, Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
+/// As small as it can be, because there are millions of them.
+#[derive(Debug, Clone, Copy, Zeroable)]
 pub(crate) struct TreeNode {
     low: Vec3,
     /// Leaf: how many items it holds. Zero: an inner node.
-    count: u32,
+    pub count: u32,
     high: Vec3,
     /// Leaf: its first item. Inner node: the first of its two children, which are neighbors.
-    first: u32,
+    pub first: u32,
 }
 
 impl TreeNode {
@@ -83,21 +82,12 @@ impl TreeNode {
         }
     }
 
-    fn is_leaf(&self) -> bool {
+    pub fn is_leaf(&self) -> bool {
         self.count > 0
     }
 
-    fn children(&self) -> [usize; 2] {
+    pub fn children(&self) -> [usize; 2] {
         [self.first as usize, self.first as usize + 1]
-    }
-
-    /// The same node after items and nodes were moved to another place.
-    pub fn shifted(self, items: usize, nodes: usize) -> Self {
-        let shift = if self.is_leaf() { items } else { nodes };
-        Self {
-            first: self.first + shift as u32,
-            ..self
-        }
     }
 }
 
@@ -117,17 +107,22 @@ pub(crate) struct Tree {
 
 impl Tree {
     /// For the triangles of a shape, with a few of them in each leaf. It is searched far more
-    /// often than it is built, so it is worth some more work. No leaf lies deeper than `levels`.
-    pub fn over_triangles(items: &[Cuboid], per_leaf: u32, levels: u32) -> Self {
+    /// often than it is built, so it is worth some more work.
+    pub fn over_triangles(items: &[Cuboid], per_leaf: u32) -> Self {
         let mut tree = Self::joined(items).packed(per_leaf);
         tree.improve();
-        tree.or_balanced(items, per_leaf, levels)
+        tree
     }
 
-    /// For the objects of a scene, with one in each leaf. This happens after every move.
-    /// Children come after their parents.
-    pub fn over_objects(items: &[Cuboid], levels: u32) -> Self {
-        Self::joined(items).or_balanced(items, 1, levels)
+    /// With one item in each leaf, and no leaf deeper than `levels`. Children come after their
+    /// parents.
+    pub fn with_levels(items: &[Cuboid], levels: u32) -> Self {
+        let tree = Self::joined(items);
+        if tree.fits(0, levels) {
+            tree
+        } else {
+            Self::balanced(items, 1)
+        }
     }
 
     /// What is below a node of a tree with one item in each leaf.
@@ -140,22 +135,17 @@ impl Tree {
         }
     }
 
-    fn or_balanced(self, items: &[Cuboid], per_leaf: u32, levels: u32) -> Self {
-        if self.fits(0, levels) {
-            self
-        } else {
-            Self::balanced(items, per_leaf)
-        }
-    }
-
+    /// For the objects of a scene, which is needed anew after every move, so it has to be quick.
+    /// There is one in each leaf.
+    ///
     /// Joins neighbors again and again until one box holds everything. Trees are best when
     /// only those are joined that prefer each other to all others nearby: "Parallel
     /// Locally-Ordered Clustering" by Meister and Bittner.
-    fn joined(items: &[Cuboid]) -> Self {
+    pub fn joined(items: &[Cuboid]) -> Self {
         /// How many neighbors to look at on both sides. Real scenes gain nothing from more.
         const REACH: usize = 2;
         if items.is_empty() {
-            // An inner node that is its own child. The shader takes it as "nothing here".
+            // An inner node that is its own child. Only the empty order says what it is.
             return Self {
                 nodes: vec![TreeNode::zeroed()],
                 order: Vec::new(),
@@ -373,7 +363,7 @@ impl Tree {
 
     /// Halves the items again and again. Slower to search than a good tree, but it
     /// never gets deep, whatever the items look like.
-    fn balanced(items: &[Cuboid], per_leaf: u32) -> Self {
+    pub fn balanced(items: &[Cuboid], per_leaf: u32) -> Self {
         let mut tree = Self {
             nodes: vec![TreeNode::zeroed()],
             order: (0..items.len() as u32).collect(),
@@ -490,11 +480,8 @@ fn spread(bits: u64) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod testing {
     use super::*;
-
-    const LEVELS: u32 = 40;
-    const PER_LEAF: u32 = 8;
 
     /// Numbers from 0 to 1 that look like chance.
     fn chance(seed: u32) -> f32 {
@@ -502,17 +489,25 @@ mod tests {
         (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d) as f32 / u32::MAX as f32
     }
 
-    fn at(middle: Vec3A, sides: Vec3A) -> Cuboid {
+    pub fn at(middle: Vec3A, sides: Vec3A) -> Cuboid {
         Cuboid::around([middle - 0.5 * sides, middle + 0.5 * sides])
     }
 
     /// Things of very different sizes, crumbs and long planks, in all directions.
-    fn things(count: u32) -> Vec<Cuboid> {
+    pub fn things(count: u32) -> Vec<Cuboid> {
         let random = |i| Vec3A::new(chance(3 * i), chance(3 * i + 1), chance(3 * i + 2));
         (0..count)
             .map(|i| at(30.0 * random(2 * i), 10.0 * random(2 * i + 1).powf(9.0)))
             .collect()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{at, things};
+    use super::*;
+
+    const PER_LEAF: u32 = 8;
 
     /// Every item is in exactly one leaf, and every box is the smallest around all that is
     /// below it.
@@ -561,13 +556,12 @@ mod tests {
     fn trees_hold_every_item() {
         for count in [1, 2, 3, 7, 100, 3000] {
             let items = things(count);
-            check(&Tree::over_objects(&items, LEVELS), &items, 1);
+            check(&Tree::joined(&items), &items, 1);
             check(&Tree::balanced(&items, 1), &items, 1);
-            let tree = Tree::over_triangles(&items, PER_LEAF, LEVELS);
-            check(&tree, &items, PER_LEAF);
+            check(&Tree::over_triangles(&items, PER_LEAF), &items, PER_LEAF);
             check(&Tree::balanced(&items, PER_LEAF), &items, PER_LEAF);
         }
-        let nothing = Tree::over_objects(&[], LEVELS);
+        let nothing = Tree::joined(&[]);
         assert_eq!((nothing.nodes.len(), nothing.nodes[0].count), (1, 0));
         assert!(nothing.order.is_empty());
     }
@@ -599,7 +593,7 @@ mod tests {
             .map(|i| at(Vec3A::splat(1e30 * i as f32), Vec3A::ONE))
             .collect();
         for items in [heap, row, speck, far] {
-            let tree = Tree::over_objects(&items, LEVELS);
+            let tree = Tree::joined(&items);
             check(&tree, &items, 1);
             assert_eq!(levels(&tree), 18);
         }
@@ -610,7 +604,7 @@ mod tests {
     fn things_that_grow_are_joined_as_well() {
         let eased = |i| at(Vec3A::new((i * i) as f32 * 1e-3, 0.0, 0.0), Vec3A::ONE);
         let items: Vec<Cuboid> = (0..30_000).map(eased).collect();
-        let tree = Tree::over_objects(&items, LEVELS);
+        let tree = Tree::joined(&items);
         check(&tree, &items, 1);
         assert!(levels(&tree) < 25, "{}", levels(&tree));
     }
@@ -620,11 +614,11 @@ mod tests {
         // Each lies within the next.
         let shell = |i| at(Vec3A::ZERO, Vec3A::splat(1.0 + 0.01 * i as f32));
         let shells: Vec<Cuboid> = (0..5000).map(shell).collect();
-        let mut deep = Tree::joined(&shells);
-        deep.improve();
-        assert!(!deep.fits(0, LEVELS), "not a hard case");
-        let tree = Tree::over_triangles(&shells, PER_LEAF, LEVELS);
-        assert!(tree.fits(0, 11), "5000 items need 11 levels");
-        check(&tree, &shells, PER_LEAF);
+        // So many levels hold twice as many.
+        let most = 14;
+        assert!(levels(&Tree::joined(&shells)) > most, "not a hard case");
+        let tree = Tree::with_levels(&shells, most);
+        assert!(levels(&tree) <= most);
+        check(&tree, &shells, 1);
     }
 }

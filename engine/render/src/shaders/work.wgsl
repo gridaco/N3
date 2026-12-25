@@ -11,11 +11,12 @@
 //           M4 Pro. Other cards take longer or shorter, but for all kinds of work by about
 //           the same factor.
 //   steps   what it takes of the thread. The card has thousands of them at work at a time,
-//           so each is slow: one step of any loop takes about 0.4 microseconds. A pass
-//           ends with its slowest thread, however few there are.
+//           so each is slow: one step of any loop takes about 0.4 microseconds, and twice
+//           that while the card saves power. A pass ends with its slowest thread, however
+//           few there are.
 
 const WORK_PER_PATH = 8u;
-const WORK_PER_SEARCH_STEP = 4u;
+const WORK_PER_SEARCH_STEP = 2u;
 const WORK_PER_ROW = 1u;
 const WORK_PER_OCTAVE = 1u;
 // In the tree of lights: for looking whether a ray crosses a branch, and for choosing one.
@@ -23,7 +24,8 @@ const WORK_PER_LIGHT = 1u;
 const WORK_PER_FORK = 8u;
 
 // What one thread may do in one pass at most. So every pass ends, after about 30
-// milliseconds. No thread comes near it in a scene that makes sense.
+// milliseconds, or 60 while the card saves power. No thread comes near it in a scene that
+// makes sense.
 const MOST_STEPS = 65536u;
 
 // Asking the others takes time too, so a thread asks only after this much.

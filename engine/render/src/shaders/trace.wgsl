@@ -1,5 +1,5 @@
-// The two questions about a ray. `search_scene` answers them, and there are two of it: one
-// is in `trace_software.wgsl`, the other in `trace_hardware.wgsl`.
+// The two questions about a ray. A walk through the scene answers them. There are two kinds of
+// walks, one in `trace_software.wgsl` and the other in `trace_hardware.wgsl`.
 
 const NO_ANSWER = Hit(-1.0, 0u, 0u, 1u, vec2f(0.0));
 
@@ -13,10 +13,37 @@ fn any_hit(ray: Ray) -> Hit {
 }
 
 fn search_if_sound(ray: Ray, any: bool) -> Hit {
-    if is_sound(ray) {
-        return search_scene(ray, any);
+    if !is_sound(ray) {
+        return NO_ANSWER;
     }
-    return NO_ANSWER;
+    var walk = begin_walk(ray);
+    while !walk.is_done {
+        if !walk_on(&walk, any) {
+            return NO_ANSWER;
+        }
+    }
+    return walk.best;
+}
+
+// Threads that run together do every step together: while some look at a fork, those at a leaf
+// have to wait. Rays meet more forks than leaves, so all take up to so many steps at forks, and
+// then one at a leaf. That takes as long as two steps of other loops.
+const FORKS_PER_LEAF = 3u;
+
+// Takes the next few steps. False: the thread has to stop here, and the walk has no end.
+fn walk_on(walk: ptr<function, Walk>, any: bool) -> bool {
+    var steps = 0u;
+    for (var i = 0u; i < FORKS_PER_LEAF; i++) {
+        if !(*walk).is_done && is_at_fork(walk) {
+            look_at_fork(walk);
+            steps += 1u;
+        }
+    }
+    if !(*walk).is_done && !is_at_fork(walk) {
+        look_at_leaf(walk, any);
+        steps += 1u;
+    }
+    return may_do(2u, steps * WORK_PER_SEARCH_STEP);
 }
 
 // Whether a ray has a start, a direction and an end. A search with anything else would
