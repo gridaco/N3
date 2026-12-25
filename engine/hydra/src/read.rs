@@ -88,7 +88,7 @@ where
         let mut domes: Vec<_> = self.shown.lamps.domes().cloned().collect();
         domes.sort_by(|a, b| a.path.cmp(&b.path));
         for dome in &mut domes {
-            let picture = dome.picture.map(|number| known.id(number));
+            let picture = dome.picture.and_then(|number| known.id(number));
             dome.picture = picture.map(&mut place_of_picture);
         }
         scene.dome_lights = domes;

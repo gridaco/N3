@@ -46,12 +46,19 @@ struct Key {
 }
 
 struct Entry<T: Target> {
-    id: T::Picture,
-    about: Picture,
+    /// Its name in the target and what it is like, or why it cannot be read. Trying again would
+    /// take as long as the first time.
+    shown: Result<(T::Picture, Picture), String>,
     /// What is not shown of it.
     missing: Vec<String>,
     /// Materials and skies.
     users: usize,
+}
+
+impl<T: Target> Entry<T> {
+    fn id(&self) -> Option<T::Picture> {
+        self.shown.as_ref().ok().map(|(id, _)| *id)
+    }
 }
 
 impl<T: Target> Default for Pictures<T> {
@@ -66,13 +73,15 @@ impl<T: Target> Default for Pictures<T> {
 }
 
 impl<T: Target> Pictures<T> {
-    /// Its name in the target.
-    pub fn id(&self, picture: usize) -> T::Picture {
-        self.all[&picture].id
+    /// Its name in the target, if it is there.
+    pub fn id(&self, picture: usize) -> Option<T::Picture> {
+        self.all[&picture].id()
     }
 
     pub fn ids(&self, used: &[usize]) -> Vec<T::Picture> {
-        used.iter().map(|&picture| self.id(picture)).collect()
+        used.iter()
+            .filter_map(|&picture| self.id(picture))
+            .collect()
     }
 
     /// One more material or sky uses these.
@@ -97,9 +106,11 @@ impl<T: Target> Pictures<T> {
 
     /// Takes away what nothing uses any more.
     pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
+        let before = self.all.len();
         let unused = self.all.extract_if(|_, entry| entry.users == 0);
-        self.retired.extend(unused.map(|(_, entry)| entry.id));
-        if !self.retired.is_empty() {
+        self.retired
+            .extend(unused.filter_map(|(_, entry)| entry.id()));
+        if self.all.len() < before {
             self.known
                 .retain(|_, picture| self.all.contains_key(picture));
         }
@@ -108,7 +119,7 @@ impl<T: Target> Pictures<T> {
 
     /// Takes everything away, as far as it is there.
     pub fn clear(&self, target: &mut T) -> Result<(), Error> {
-        let all = self.all.values().map(|entry| entry.id);
+        let all = self.all.values().filter_map(Entry::id);
         for id in all.chain(self.retired.iter().copied()) {
             if_there(target.remove_picture(id))?;
         }
@@ -120,7 +131,7 @@ impl<T: Target> Pictures<T> {
 pub struct Finder<'a, T: Target> {
     pictures: &'a mut Pictures<T>,
     target: &'a mut T,
-    /// Those that it uses, by the numbers it knows them by.
+    /// Those that it asked for, by the numbers that [`Pictures`] knows them by.
     pub used: Vec<usize>,
     /// What is not shown of them.
     pub missing: Vec<String>,
@@ -158,20 +169,22 @@ impl<'a, T: Target> Finder<'a, T> {
             Some(known) => known,
             None => self.load(key)?,
         };
-        let place = self.used.iter().position(|&used| used == picture);
-        let place = place.unwrap_or_else(|| {
+        let all = &self.pictures.all;
+        if !self.used.contains(&picture) {
             self.used.push(picture);
-            self.missing
-                .extend(self.pictures.all[&picture].missing.iter().cloned());
-            self.used.len() - 1
-        });
-        let about = self.pictures.all[&picture].about;
+            self.missing.extend(all[&picture].missing.iter().cloned());
+        }
+        let (_, about) = all[&picture].shown.as_ref().map_err(String::clone)?;
+        // Those that are not there have no place in the material's list.
+        let before = self.used.iter().take_while(|&&used| used != picture);
+        let number = before.filter(|used| all[used].shown.is_ok()).count();
         Ok(Picture {
-            number: place as u32,
-            ..about
+            number: number as u32,
+            ..*about
         })
     }
 
+    /// Reads a picture and remembers what came of it.
     fn load(&mut self, key: Key) -> Result<usize, String> {
         let path = &key.path;
         let read = if path.contains("<UDIM>") {
@@ -179,35 +192,43 @@ impl<'a, T: Target> Finder<'a, T> {
         } else {
             read_one(&key)
         };
-        let read = read.map_err(|why| format!("Its picture {path} cannot be read: {why}."))?;
-        // Somebody else may have asked for it in another way.
-        let same = Key {
-            path: path.clone(),
-            colors: read.colors.clone(),
-            in_color: read.was_gray,
-        };
-        if let Some(&known) = self.pictures.known.get(&same) {
-            self.pictures.known.insert(key, known);
-            return Ok(known);
-        }
-        let id = match refused(self.target.add_picture(read.pixels)) {
-            Ok(id) => id.map_err(|why| format!("Its picture {path} is left out. {why}"))?,
-            Err(error) => {
-                self.failed = Some(error);
-                return Err(String::new());
+        let picture = self.pictures.count;
+        let (shown, missing) = match read {
+            Ok(read) => {
+                // Somebody else may have asked for it in another way.
+                let same = Key {
+                    path: path.clone(),
+                    colors: read.colors,
+                    in_color: read.was_gray,
+                };
+                if let Some(&known) = self.pictures.known.get(&same) {
+                    self.pictures.known.insert(key, known);
+                    return Ok(known);
+                }
+                let id = match refused(self.target.add_picture(read.pixels)) {
+                    // There may be room the next time.
+                    Ok(id) => id.map_err(|why| format!("Its picture {path} is left out. {why}"))?,
+                    Err(error) => {
+                        self.failed = Some(error);
+                        return Err(String::new());
+                    }
+                };
+                self.pictures.known.insert(same, picture);
+                (Ok((id, read.about)), read.missing)
+            }
+            Err(why) => {
+                let what = format!("Its picture {path} cannot be read: {why}.");
+                (Err(what), Vec::new())
             }
         };
-        let picture = self.pictures.count;
-        self.pictures.count += 1;
         let entry = Entry {
-            id,
-            about: read.about,
-            missing: read.missing,
+            shown,
+            missing,
             users: 0,
         };
         self.pictures.all.insert(picture, entry);
-        self.pictures.known.insert(same, picture);
         self.pictures.known.insert(key, picture);
+        self.pictures.count += 1;
         Ok(picture)
     }
 }

@@ -198,6 +198,38 @@ fn a_picture_that_cannot_be_shown_leaves_the_sky_dark() {
     assert_eq!((live.scene().missing.len(), skies(&live).len()), (0, 1));
 }
 
+/// Trying again for each change, or for each thing that shows it, takes as long as the first
+/// time.
+#[test]
+fn a_damaged_picture_is_remembered() {
+    let mut live = sky();
+    let name = format!("n3-hydra-{}-damaged.png", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let show = |live: &mut Live, number: &str| {
+        let file = path.display();
+        live.stage.overlay(&format!(
+            "over \"Sky\"\n{{\nasset inputs:texture:file = @{file}@\nfloat inputs:intensity = {number}\n}}\n\
+             over \"Paper\"\n{{\nover \"Picture\"\n{{\nasset inputs:file = @{file}@\nfloat4 inputs:fallback = ({number}, 0, 0, 1)\n}}\n}}\n"
+        ));
+        let work = live.follow().unwrap();
+        assert_eq!(work.materials_read, 1);
+        let missing = live.scene().missing;
+        missing
+            .into_iter()
+            .filter(|missing| missing.what.contains("damaged.png"))
+            .count()
+    };
+    std::fs::write(&path, "no picture").unwrap();
+    assert_eq!(show(&mut live, "0.25"), 2);
+    // It is one now, but nobody looks.
+    std::fs::copy(picture("tiles.png"), &path).unwrap();
+    assert_eq!(show(&mut live, "0.5"), 2);
+    live.stage.overlay("");
+    live.follow().unwrap();
+    assert_eq!(show(&mut live, "0.5"), 0, "nothing used it in between");
+    std::fs::remove_file(&path).unwrap();
+}
+
 #[test]
 fn a_sky_knows_what_its_picture_means() {
     let mut live = sky();

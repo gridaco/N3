@@ -48,9 +48,9 @@ struct Dome<T: Target> {
 #[derive(Clone, Copy)]
 enum Shine {
     OneColor,
-    /// By its number among all pictures.
+    /// By its number among all pictures. It may be one that cannot be shown.
     Picture(usize),
-    /// A picture that cannot be shown.
+    /// Its picture was not even looked at.
     Nothing,
 }
 
@@ -307,9 +307,7 @@ impl<T: Target> Dome<T> {
         let mut lights = Vec::new();
         match self.shine {
             Shine::OneColor => {}
-            Shine::Nothing => self.copies.clear(),
-            Shine::Picture(number) => {
-                let picture = pictures.id(number);
+            Shine::Picture(number) if let Some(picture) = pictures.id(number) => {
                 let mut is_whole = true;
                 for (copy, dome) in &mut self.copies {
                     dome.picture = Some(number);
@@ -328,6 +326,7 @@ impl<T: Target> Dome<T> {
                     missing.push(what.to_owned());
                 }
             }
+            Shine::Picture(_) | Shine::Nothing => self.copies.clear(),
         }
         self.sent.send(lights, missing, target)
     }
@@ -368,13 +367,10 @@ impl<T: Target> Dome<T> {
                 return Err(error);
             }
             self.missing = finder.missing;
-            shine = match found {
-                Ok(_) => Shine::Picture(finder.used[0]),
-                Err(why) => {
-                    self.missing.push(format!("{why} It gives no light."));
-                    Shine::Nothing
-                }
-            };
+            let nothing = |why| format!("{why} It gives no light.");
+            self.missing.extend(found.err().map(nothing));
+            let picture = finder.used.first().copied();
+            shine = picture.map_or(Shine::Nothing, Shine::Picture);
         }
         // First the new one and then the old one, so that nothing is read twice.
         pictures.take(shine.picture().as_slice());
