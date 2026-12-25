@@ -51,8 +51,9 @@ pub struct App {
     /// The exposure of the file's camera, also in stops. It stays when somebody looks
     /// elsewhere, or the first touch would change how bright everything is.
     camera_exposure: f32,
-    /// The next picture that shows this view will tell which exposure fits.
-    needs_exposure: bool,
+    /// The one of the camera that the view has just gone to. It counts from the next picture
+    /// that shows this view, or the one before would flash.
+    next_exposure: Option<f32>,
     pub(crate) selected: Option<Selected>,
     hands: Hands,
     /// What is selected, while a hand has it.
@@ -143,7 +144,7 @@ impl App {
             needs_distance: false,
             exposure: 0.0,
             camera_exposure: 0.0,
-            needs_exposure: false,
+            next_exposure: None,
             selected: None,
             hands: Hands::default(),
             grab: None,
@@ -171,18 +172,16 @@ impl App {
                 self.selected = None;
                 self.grab = None;
                 self.moves = Moves::default();
-                self.exposure = 0.0;
-                self.camera_exposure = 0.0;
                 self.canvas = None;
                 self.camera = None;
                 let camera = world.first_camera();
                 self.world = Some(world);
-                match camera {
-                    Some(camera) => self.look_through(camera),
-                    None => self.show_everything(),
+                if let Some(camera) = camera {
+                    self.look_through(camera);
+                } else {
+                    self.show_everything();
+                    self.next_exposure = Some(0.0);
                 }
-                // Who sets the exposure of a camera knows how bright the picture should be.
-                self.needs_exposure = self.camera_exposure == 0.0;
             }
             Err(error) => self.problem = Some(Problem::Opening(error.to_string())),
         }
@@ -192,7 +191,7 @@ impl App {
     pub(crate) fn look_through(&mut self, index: usize) {
         let Some(world) = &self.world else { return };
         let camera = &world.cameras()[index];
-        self.camera_exposure = camera.exposure.max(0.0).log2();
+        self.next_exposure = Some(camera.exposure.max(0.0).log2());
         let camera = camera.for_renderer();
         let to_world = camera.to_world;
         // Until somebody looks at something, the middle of the scene has to do.
@@ -368,11 +367,17 @@ impl App {
         if !canvas.shows(&asked.0) {
             return Ok(());
         }
-        if self.needs_exposure {
-            if let Some(exposure) = canvas.fitting_exposure()? {
-                self.exposure = exposure - self.camera_exposure;
-            }
-            self.needs_exposure = false;
+        if let Some(exposure) = self.next_exposure {
+            // Who sets the exposure of a camera knows how bright the picture should be.
+            let is_set = exposure != 0.0;
+            let fitting = if is_set {
+                None
+            } else {
+                canvas.fitting_exposure()?
+            };
+            self.camera_exposure = exposure;
+            self.exposure = fitting.unwrap_or(0.0);
+            self.next_exposure = None;
         }
         if self.needs_distance {
             if let Some(depth) = canvas.depth_at(dvec2(0.5, 0.5))? {
