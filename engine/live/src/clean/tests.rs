@@ -306,7 +306,8 @@ fn pictures_at_rest_get_clean() {
     window.frames_until(|clean| samples_of(clean) >= FIRST);
     let shown = window.colors();
     let samples = samples_of(&window.clean);
-    let right = window.right(camera());
+    // Clean pictures get better than what is enough for the other tests.
+    let right = window.noisy(camera(), 4096);
     let noise = difference(&window.noisy(camera(), samples), &right);
     let left = difference(&shown, &right);
     assert!(left < noise / 3.0, "{left} of {noise} at {samples} samples");
@@ -321,7 +322,7 @@ fn pictures_at_rest_get_clean() {
     }
     assert!(last >= 128);
     let left_at_the_end = difference(&window.colors(), &right);
-    assert!(left_at_the_end < 0.7 * left, "{left_at_the_end} of {left}");
+    assert!(left_at_the_end < 0.55 * left, "{left_at_the_end} of {left}");
 }
 
 #[test]
