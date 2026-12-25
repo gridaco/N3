@@ -241,6 +241,8 @@ pub(crate) struct Bound {
     /// The boxes around everything that changes light on its way through it. If there is anything,
     /// paths remember what they are in.
     pub insides: Arc<[Bounds]>,
+    /// Light goes below the skin of some things.
+    pub skin: bool,
 }
 
 impl Bound {
@@ -716,6 +718,10 @@ impl Scene {
                     if material.is_cloudy() {
                         demands.kinds.insert(Kind::Cloud);
                     }
+                    if material.has_skin() {
+                        demands.skin = true;
+                        demands.kinds.insert(Kind::Exit);
+                    }
                 }
             }
             demands
@@ -871,6 +877,7 @@ impl Scene {
             } else {
                 Arc::default()
             },
+            skin: demands.and(ready).skin,
         };
         self.bound = Some(bound.clone());
         Ok(bound)

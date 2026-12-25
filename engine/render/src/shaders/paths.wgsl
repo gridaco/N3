@@ -12,6 +12,8 @@
 //                              meet, what happens there, and is anything between it
 //                              and the lamp it picked?
 //   glow                       if it picked something that glows instead: how bright is that?
+//   walk                       beside the search, for paths that have gone below the skin of
+//                              something: where do they come out?
 //   sort                       only for some pictures: in which layer is what the paths
 //                              found, and which thing did they see first?
 //   finish                     what the paths found goes into the picture
@@ -53,6 +55,8 @@ struct View {
     is_in_something: u32,
     // How often a path may turn in clouds. Zero: there are no clouds.
     max_turns: u32,
+    // How often it may turn when it goes below the skin of something, see `walk_below.wgsl`.
+    max_turns_below: u32,
 }
 
 // The part of the picture these passes work on.
@@ -127,6 +131,22 @@ struct Insides {
     turns: u32,
 }
 
+// A path that goes below the skin of something. `walk_below.wgsl` finds out where it comes out
+// again.
+struct WayBelow {
+    // As in `Skin`.
+    extinction: vec3f,
+    // Where it goes in, as in `Hit`.
+    object: u32,
+    albedo: vec3f,
+    triangle: u32,
+    // Upright on the surface there.
+    upright: vec3f,
+    // It starts so far below the surface, to be clear of it.
+    clear: f32,
+    weights: vec2f,
+}
+
 const NOBODY = 0xffffffffu;
 
 fn is_among(objects: vec4u, object: u32) -> bool {
@@ -134,22 +154,27 @@ fn is_among(objects: vec4u, object: u32) -> bool {
 }
 
 // How many kinds of things there are that a path can meet, each with its own shading program:
-// those of materials, and a cloud.
-const KINDS = 7u;
+// those of materials, a cloud, and a place where it comes out of the skin of something.
+const KINDS = 8u;
 const CLOUD = 6u;
+const EXIT = 7u;
 
-// What `next_number` counts in each round: paths and shadow rays for the next passes, those of
-// this round that some thread has taken, and for each kind of material the paths that have met it.
+// What `next_number` counts in each round: paths, shadow rays and paths below the skin for the next
+// passes, those of this round that some thread has taken, and for each kind of material the paths
+// that have met it.
 const NEXT_PATHS = 0u;
 const NEXT_SHADOW_RAYS = 1u;
-const TAKEN_PATHS = 2u;
-const TAKEN_SHADOW_RAYS = 3u;
-const MET = 4u;
+const NEXT_BELOW = 2u;
+const TAKEN_PATHS = 3u;
+const TAKEN_SHADOW_RAYS = 4u;
+const TAKEN_BELOW = 5u;
+const MET = 6u;
 
 // The work that waits for the passes of this round, and for the next round.
 struct Waiting {
     paths: u32,
     shadow_rays: u32,
+    below: u32,
     // Which of the first two lists names the paths of this round. The other one fills up.
     half: u32,
     // What all threads of the slice have done so far, in the unit of `work.wgsl`.
@@ -161,9 +186,10 @@ struct Waiting {
     // Fewer paths than this are not worth another round.
     fewest: u32,
     counts: array<atomic<u32>, MET + KINDS>,
-    // Several lists, each as long as the slice has paths. The first two name paths. The
-    // others, one for each kind of material, say which of this round's paths have met it. The
-    // last one, for clouds, is only there if there are any.
+    // Several lists, each as long as the slice has paths. The first two name paths, and those that
+    // are below the skin of something from the end on. The others, one for each kind of material,
+    // say which of this round's paths have met it. The last ones, for clouds and for skin, are only
+    // there if there is any.
     list: array<u32>,
 }
 
@@ -201,6 +227,7 @@ const NOT_STARTED = 0xffffffffu;
 // then one for each light.
 @group(0) @binding(10) var<storage, read> left_out: array<u32>;
 @group(0) @binding(11) var<storage, read_write> insides: array<Insides>;
+@group(0) @binding(12) var<storage, read_write> ways_below: array<WayBelow>;
 
 // All threads of the card have to wait in line for a number that they share. So those that run
 // together, in a subgroup, send one of them for all, here and in `next_number`.
@@ -230,6 +257,10 @@ fn next_number(count: u32) -> u32 {
     return subgroupBroadcastFirst(first) + before;
 }
 
+fn threads_with(what: bool) -> u32 {
+    return subgroupAdd(select(0u, 1u, what));
+}
+
 // The slice is much more work than anybody expected. From here on all passes return at
 // once, and nothing of it gets into the picture. The host sees it on the receipt and comes
 // back with smaller slices.
@@ -251,6 +282,16 @@ fn list_of(kind: u32) -> u32 {
 
 fn path_goes_on(path: u32) {
     waiting.list[(1u - waiting.half) * slice.count + next_number(NEXT_PATHS)] = path;
+}
+
+// The same for a path that is below the skin of something.
+fn path_goes_below(path: u32) {
+    waiting.list[(1u - waiting.half) * slice.count + below_number(next_number(NEXT_BELOW))] = path;
+}
+
+// Where such a path is in the list. No path is there twice, so both ends of it never meet.
+fn below_number(number: u32) -> u32 {
+    return slice.count - 1u - number;
 }
 
 // Tiles of 32 by 32 pixels are spread over the picture. In a tile, blocks of 8 by 8 follow

@@ -26,6 +26,12 @@ struct Hit {
 
 const NOTHING_MET = Hit(-1.0, 0u, 0u, 0u, vec2f(0.0));
 
+// Where to look on after a surface. The same ray always meets a triangle at exactly the same
+// distance, so the next larger number is enough.
+fn beyond(distance: f32) -> f32 {
+    return max(bitcast<f32>(bitcast<u32>(distance) + 1u), 1e-30);
+}
+
 // Lamps often lie in the surface of a ceiling. Rounding must not put them behind it, so a ray
 // that gets this far has reached its lamp. The same share as in pbrt.
 const ALMOST_THERE = 0.9999;

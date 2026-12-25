@@ -111,10 +111,6 @@ fn has_goal(task: ptr<function, Task>) -> bool {
     return TO_GLOW && (*task).goal != 0u;
 }
 
-fn threads_with(what: bool) -> u32 {
-    return subgroupAdd(select(0u, 1u, what));
-}
-
 fn path_of(ray: u32) -> u32 {
     if TO_LAMPS {
         return shadow_rays[ray].path;

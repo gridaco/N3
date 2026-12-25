@@ -1,8 +1,10 @@
 //! What pictures leave out that are only looked at for a moment.
 
+use super::lights::unseen;
+use super::materials::{add, made_of};
 use super::*;
-use crate::LivePicture;
 use crate::picture::Exposed;
+use crate::{LightForm, LivePicture, OpenPbr};
 
 /// The size of a picture for while things move.
 const QUICK: UVec2 = uvec2(256, 256);
@@ -83,7 +85,7 @@ fn the_last_paths_of_a_quick_picture_end_early() {
         let mut renderer = renderer(search);
         let mut scene = open_white_box(&renderer);
         // From far away, only a few paths meet the box, and none of them goes on.
-        for (away, on_box) in [(2.0, 10_000..50_000), (50.0, 20..60)] {
+        for (away, on_box) in [(2.0, 10_000..50_000), (100.0, 5..20)] {
             let mut live = moving_picture(&mut renderer, &mut scene, away, 100);
             let quick = live.quick().unwrap();
             let hits = quick.read_first_hits().unwrap();
@@ -106,6 +108,71 @@ fn the_last_paths_of_a_quick_picture_end_early() {
             let colors = live.full().unwrap().read_color().unwrap();
             assert!(largest_error(&colors, right) < 1e-6);
         }
+    }
+}
+
+/// Paths below the skin of something take part in the same rounds as all others. So there have to
+/// be few of both together, and then all of them end.
+#[test]
+fn paths_below_the_skin_count_as_well() {
+    // Most light comes out where it went in, also if this is thin.
+    let wax = made_of(OpenPbr {
+        subsurface_weight: 1.0,
+        subsurface_color: Vec3::ONE,
+        subsurface_radius: 0.0001,
+        specular_weight: 0.0,
+        ..Default::default()
+    });
+    let size = |x, y, z| DAffine3::from_scale(dvec3(x, y, z));
+    let small = size(0.04, 0.001, 0.04);
+    let sun = LightForm::Sun {
+        direction: Vec3::NEG_Y,
+        angle: 1.0,
+    };
+    // The colors of the pixels that show the first thing.
+    let on_first = |live: &LivePicture| {
+        let quick = live.quick().unwrap();
+        assert!(!quick.is_provisional());
+        let hits = quick.read_first_hits().unwrap();
+        let first = hits[hits.len() / 2 + QUICK.x as usize / 2].seen;
+        assert!(first.is_some());
+        let colors = quick.read_color().unwrap().into_iter().zip(hits);
+        let on_first = colors.filter(|(_, hit)| hit.seen == first);
+        on_first.map(|(color, _)| color).collect::<Vec<_>>()
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        // A few paths meet something matte. The many others are below the wax behind it, and then
+        // all of them go on.
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::splat(0.5))).unwrap();
+        add(&mut scene, &cube(), Material::matte(Vec3::ONE), small);
+        let below = DAffine3::from_translation(-DVec3::Y) * size(20.0, 1.0, 20.0);
+        add(&mut scene, &cube(), wax.clone(), below);
+        // Until its programs are ready, wax is only matte.
+        let small_picture = renderer.new_picture(uvec2(8, 8), into_the_box(2.0, 0));
+        let mut small_picture = small_picture.unwrap();
+        renderer.finish(&mut scene, &mut small_picture, 1).unwrap();
+        let live = moving_picture(&mut renderer, &mut scene, 2.0, 100);
+        let colors = on_first(&live);
+        assert!((20..60).contains(&colors.len()), "{}", colors.len());
+        let dark = colors.iter().filter(|color| color.x < 0.1).count();
+        assert!(dark < colors.len() / 4, "{search:?}: {dark}");
+
+        // Only those few are there, and below the skin. Nobody waits for them.
+        let mut scene = renderer.new_scene().unwrap();
+        scene.add_light(unseen(sun, Vec3::ONE)).unwrap();
+        add(&mut scene, &cube(), wax.clone(), small);
+        let mut live = moving_picture(&mut renderer, &mut scene, 5.0, 100);
+        let colors = on_first(&live);
+        assert!((2..10).contains(&colors.len()), "{}", colors.len());
+        assert!(colors.iter().all(|color| *color == Vec3::ZERO));
+        while live.full().is_none() {
+            let budget = Duration::from_millis(10);
+            advance(&mut renderer, &mut scene, &mut live, budget);
+        }
+        let colors = live.full().unwrap().read_color().unwrap();
+        assert!(colors.iter().any(|color| *color != Vec3::ZERO));
     }
 }
 

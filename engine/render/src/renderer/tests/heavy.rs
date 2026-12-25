@@ -191,24 +191,44 @@ fn nobody_waits_as_long_as_there_are_rays_for_all() {
 #[test]
 fn rays_that_nobody_takes_come_back() {
     const SAMPLES: u32 = 4;
-    let enough = "const ENOUGH_STEPS = MOST_STEPS / 4u;";
-    assert_eq!(SOURCES.search.matches(enough).count(), 1);
-    // One ray each. That is not enough for large slices.
-    let search = &SOURCES.search.replace(enough, "const ENOUGH_STEPS = 1u;");
-    let mut renderer = renderer(RaySearch::Software);
-    change(&mut renderer, Sources { search, ..SOURCES });
-    let mut scene = square_of(&renderer, Material::matte(Vec3::splat(0.5)));
-    let mut picture = renderer
-        .new_picture(AT_THE_SQUARE.size, AT_THE_SQUARE.camera())
-        .unwrap();
-    renderer.finish(&mut scene, &mut picture, SAMPLES).unwrap();
-    assert_eq!(picture.broken_samples(), 0);
-    let colors = picture.read_color().unwrap();
+    let lazy = |source: &str| {
+        let enough = "const ENOUGH_STEPS = MOST_STEPS / 4u;";
+        assert_eq!(source.matches(enough).count(), 1);
+        source.replace(enough, "const ENOUGH_STEPS = 1u;")
+    };
+    let draw = |sources, material| {
+        let mut renderer = renderer(RaySearch::Software);
+        change(&mut renderer, sources);
+        let mut scene = square_of(&renderer, material);
+        let mut picture = renderer
+            .new_picture(AT_THE_SQUARE.size, AT_THE_SQUARE.camera())
+            .unwrap();
+        renderer.finish(&mut scene, &mut picture, SAMPLES).unwrap();
+        assert_eq!(picture.broken_samples(), 0);
+        let film: Vec<Exposed> = renderer.gpu.read(picture.film()).unwrap();
+        assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
+        let receipt: Vec<u32> = renderer.gpu.read(picture.receipt()).unwrap();
+        assert!(*receipt.last().unwrap() > 0, "nothing was left");
+        picture.read_color().unwrap()
+    };
+    // One ray for each thread, or one path that goes below. That is not enough for large slices.
+    let search = &lazy(SOURCES.search);
+    let matte = Material::matte(Vec3::splat(0.5));
+    let colors = draw(Sources { search, ..SOURCES }, matte);
     assert!(largest_error(&colors, Vec3::splat(0.5)) < 1e-5);
-    let film: Vec<Exposed> = renderer.gpu.read(picture.film()).unwrap();
-    assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
-    let receipt: Vec<u32> = renderer.gpu.read(picture.receipt()).unwrap();
-    assert!(*receipt.last().unwrap() > 0, "all rays were taken");
+
+    let walk_below = &lazy(SOURCES.walk_below);
+    // All light that goes below this comes out again.
+    let mut skin = Material::matte(Vec3::ONE);
+    skin.settings.subsurface_weight = 1.0;
+    skin.settings.subsurface_color = Vec3::ONE;
+    let sources = Sources {
+        walk_below,
+        ..SOURCES
+    };
+    let colors = draw(sources, skin);
+    let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+    assert!(mean.abs_diff_eq(Vec3::ONE, 0.002), "{mean}");
 }
 
 /// Nobody wants to see it any more, so it must not end up in what is drawn now.

@@ -12,6 +12,8 @@ pub(super) struct Waiting {
     pub notes: wgpu::Buffer,
     /// What each path is in, and what the camera is in.
     pub insides: wgpu::Buffer,
+    /// Where paths go below the skin of something.
+    pub ways_below: wgpu::Buffer,
     /// Which paths take part in this round and in the next.
     pub round: wgpu::Buffer,
     /// How many workgroups that takes: `Workgroups` in `count.wgsl`.
@@ -30,6 +32,8 @@ pub(super) struct Room {
     pub rows: u32,
     /// Whether paths can remember what they are in.
     pub insides: bool,
+    /// Whether they can go below the skin of things.
+    pub skin: bool,
 }
 
 impl Room {
@@ -39,16 +43,19 @@ impl Room {
             paths: self.paths.max(other.paths),
             rows: self.rows.max(other.rows),
             insides: self.insides || other.insides,
+            skin: self.skin || other.skin,
         }
     }
 }
 
-/// The sizes of `Path`, `Hit`, `ShadowRay`, `Insides` and the start of `Waiting` in the shaders.
+/// The sizes of `Path`, `Hit`, `ShadowRay`, `Insides`, `WayBelow` and the start of `Waiting` in the
+/// shaders.
 const PATH: u64 = 64;
 const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
 const INSIDES: u64 = 176;
-const ROUND: u64 = 28 + 4 * (4 + KINDS);
+const WAY_BELOW: u64 = 64;
+const ROUND: u64 = 32 + 4 * (6 + KINDS);
 
 const KINDS: u64 = Kind::ALL.len() as u64;
 
@@ -67,10 +74,14 @@ impl Waiting {
         };
         let paths = u64::from(room.paths);
         let none = wgpu::BufferUsages::empty();
-        // They name paths: for this round, for the next, and for each kind. The last kind is a
-        // cloud, and there are none where paths do not know what they are in.
-        let lists = 2 + KINDS - u64::from(!room.insides);
-        let size = (3 + KINDS) * THREE;
+        // They name paths: for this round, for the next, and for each kind. The last kind is for skin,
+        // and the one before it is a cloud, which is nowhere if paths do not know what they are in.
+        let kinds = match (room.skin, room.insides) {
+            (true, _) => KINDS,
+            (false, true) => KINDS - 1,
+            (false, false) => KINDS - 2,
+        };
+        let size = (4 + KINDS) * THREE;
         let workgroups = buffer("workgroups", size, wgpu::BufferUsages::INDIRECT);
         Self {
             paths: buffer("waiting paths", PATH * paths, none),
@@ -86,7 +97,12 @@ impl Waiting {
                 INSIDES * if room.insides { paths + 1 } else { 1 },
                 none,
             ),
-            round: buffer("round", ROUND + lists * 4 * paths, none),
+            ways_below: buffer(
+                "waiting ways below",
+                WAY_BELOW * if room.skin { paths } else { 1 },
+                none,
+            ),
+            round: buffer("round", ROUND + (2 + kinds) * 4 * paths, none),
             count: gpu.bind_group("count", count_layout, &[&workgroups]),
             workgroups,
             room,
@@ -104,7 +120,9 @@ pub(super) enum Visits {
     Rays,
     /// Those from there to the lamps, in the same way.
     ShadowRays,
-    /// The same, but each has a thread of its own.
+    /// The paths below the skin of something, once more in the same way.
+    Below,
+    /// Every one of the shadow rays, with a thread of its own.
     EachShadowRay,
     /// The paths of this round that have met a kind of material.
     Kind(Kind),
@@ -118,8 +136,9 @@ impl Visits {
             Self::Slice => return pass.dispatch_workgroups(slice.div_ceil(64), 1, 1),
             Self::Rays => 0,
             Self::ShadowRays => 1,
-            Self::EachShadowRay => 2,
-            Self::Kind(kind) => 3 + kind as u64,
+            Self::Below => 2,
+            Self::EachShadowRay => 3,
+            Self::Kind(kind) => 4 + kind as u64,
         };
         pass.dispatch_workgroups_indirect(&waiting.workgroups, place * THREE);
     }
@@ -163,7 +182,7 @@ pub(super) fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     entries.extend(storage_entries(2..3, true));
     entries.extend(storage_entries(3..10, false));
     entries.extend(storage_entries(10..11, true));
-    entries.extend(storage_entries(11..12, false));
+    entries.extend(storage_entries(11..13, false));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("paths"),

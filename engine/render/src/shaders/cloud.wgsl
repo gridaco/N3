@@ -3,6 +3,7 @@
 // `stop_at_surface.wgsl`, only that there is no surface.
 
 const IN_CLOUD = true;
+const COMES_OUT = false;
 
 struct Scattering {
     // Nothing in a cloud gives off light by itself.
@@ -128,5 +129,5 @@ fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
     let local = vec3f(across * cos(around), across * sin(around), cosine);
     let direction = normalize(basis_around(scattering.along) * local);
     let density = scatter_density(scattering, direction);
-    return Scattered(direction, share_from(scattering, direction) / density, density, scattering.rays);
+    return Scattered(direction, share_from(scattering, direction) / density, density, scattering.rays, false);
 }

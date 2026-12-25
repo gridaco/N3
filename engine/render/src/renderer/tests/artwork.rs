@@ -334,6 +334,15 @@ fn mixture(renderer: &Renderer) -> Scene {
     draw_on(&mut scene, vec3(1.0, 0.3, 0.7), 0.35, place(-0.7, 0.4, 0.9));
     draw_on(&mut scene, vec3(0.2, 0.9, 0.4), 1.0, place(0.5, 0.4, -0.9));
     draw_on(&mut scene, vec3(0.3, 0.1, 5.0), 0.8, place(-0.2, -0.9, 0.0));
+    // Its own light is that of a drawing, but what comes out from below its skin belongs to the scene.
+    let wax = made_of(OpenPbr {
+        subsurface_weight: 1.0,
+        emission_luminance: 1.0,
+        emission_color: vec3(0.2, 0.1, 0.0),
+        ..Default::default()
+    });
+    let wax = add(&mut scene, &ball(24), wax, place(-1.3, -0.4, 0.0));
+    scene.set_role(wax, DRAWING).unwrap();
     let lamp = LightForm::Rectangle {
         center: dvec3(1.4, -1.4, 0.2),
         right: Vec3::NEG_X,

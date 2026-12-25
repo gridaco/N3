@@ -70,6 +70,7 @@ impl Renderer {
                 paths: 1,
                 rows: 1,
                 insides: false,
+                skin: false,
             };
             Ok(Self {
                 steps: Steps::new(&gpu, &search, &layouts, SOURCES),
@@ -295,6 +296,7 @@ impl Renderer {
             paths: picture.most_paths(),
             rows: picture.rows_of_notes(),
             insides: !bound.insides.is_empty(),
+            skin: bound.skin,
         });
         if room != self.waiting.room {
             self.waiting = self.gpu.checked("the waiting paths", || {
@@ -330,6 +332,7 @@ impl Renderer {
             shadow_rays,
             round,
             insides,
+            ways_below,
             ..
         } = &self.waiting;
         let buffers = [
@@ -345,6 +348,7 @@ impl Renderer {
             round,
             left_out,
             insides,
+            ways_below,
         ];
         self.gpu.bind_group("picture", &self.path_layout, &buffers)
     }
@@ -409,6 +413,7 @@ impl Renderer {
         let needed = Skills {
             glow: can_choose,
             insides: usable.insides,
+            skin: usable.skin,
         };
         let shades = scene.kinds.iter().map(|kind| {
             let shade = steps.shade(kind, needed);
@@ -421,6 +426,10 @@ impl Renderer {
         let from_glow = can_choose.then(|| {
             let steps = steps.seek(usable).zip(steps.glow(usable.glow));
             steps.expect("surfaces only choose what glows when that is ready")
+        });
+        let walk_below = scene.skin.then(|| {
+            let step = steps.walk_below();
+            step.expect("light only goes below the skin when that is ready")
         });
 
         run(&steps.start, count, Visits::Once);
@@ -436,10 +445,15 @@ impl Renderer {
         }
         run(&steps.count, count, Visits::Once);
         // The camera sees one surface, and every bounce leads to one more. The last stretch
-        // only picks up light. In between, a path can turn in clouds.
-        let last = slice.bounces + 1 + slice.turns_in(scene);
+        // only picks up light. In between, a path can turn in clouds, and from every surface go
+        // below the skin of something.
+        let surfaces = slice.bounces + 1;
+        let last = surfaces + slice.turns_in(scene) + if scene.skin { surfaces } else { 0 };
         for round in 0..=last {
             run(&searches.search, search, Visits::Rays);
+            if let Some(walk_below) = walk_below {
+                run(walk_below, search, Visits::Below);
+            }
             run(&steps.count_kinds, count, Visits::Once);
             for (shade, visits) in &shades {
                 run(shade, guides, *visits);

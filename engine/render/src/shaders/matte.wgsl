@@ -58,5 +58,5 @@ fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
     let direction = on_matte_hemisphere(u.xy, scattering.normal);
     let is_black = all(scattering.color == vec3f(0.0));
     let density = select(matte_density(scattering, direction), 0.0, is_black);
-    return Scattered(direction, scattering.color, density, RAYS_FROM_MATTE);
+    return Scattered(direction, scattering.color, density, RAYS_FROM_MATTE, false);
 }

@@ -123,18 +123,38 @@ fn pour(scene: &mut Scene, scatter: f32) {
     );
 }
 
+/// Puts something of wax in front of the balls.
+fn light_a_candle(scene: &mut Scene) {
+    let wax = Material {
+        settings: OpenPbr {
+            subsurface_weight: 0.9,
+            subsurface_color: vec3(0.9, 0.8, 0.5),
+            subsurface_radius: 0.2,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let small = DAffine3::from_scale(dvec3(0.3, 1.2, 0.3));
+    let place = DAffine3::from_translation(dvec3(-0.4, -0.4, 1.0)) * small;
+    add(scene, &cube(), wax, place);
+}
+
 /// Threads that search take one ray after the other. No ray gets lost, and none counts twice,
 /// whether each has a thread of its own or many share one.
 #[test]
 fn slices_of_all_sizes_draw_the_same() {
     type Change = fn(&mut Scene);
-    let changes: [(&str, &[Change]); 6] = [
+    let changes: [(&str, &[Change]); 7] = [
         ("solid", &[]),
         ("a net", &[hang_up_a_net]),
         ("a bulb", &[light_a_bulb]),
         ("a drink", &[pour_a_drink]),
         ("milk", &[pour_milk]),
-        ("everything", &[hang_up_a_net, light_a_bulb, pour_milk]),
+        ("a candle", &[light_a_candle]),
+        (
+            "everything",
+            &[hang_up_a_net, light_a_bulb, pour_milk, light_a_candle],
+        ),
     ];
     for search in searches() {
         let mut renderer = renderer(search);

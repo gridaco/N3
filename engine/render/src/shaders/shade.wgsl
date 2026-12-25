@@ -98,15 +98,18 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     var path = paths[index];
     var to_light: ShadowRay;
     var goal = NOTHING_MET;
-    let goes_on = follow(&path, index, hits[at], &to_light, &goal);
+    let next = follow(&path, index, hits[at], &to_light, &goal);
     tell_work();
     if is_exhausted() {
         // Nobody knows what happens here.
         paths[index].stops = BROKEN;
         return;
     }
-    if goes_on {
+    if next == GOES_ON {
         path_goes_on(index);
+    }
+    if HAS_SKIN && next == GOES_BELOW {
+        path_goes_below(index);
     }
     paths[index] = path;
     if to_light.distance > 0.0 {
@@ -120,16 +123,21 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
+// What becomes of a path.
+const ENDS = 0u;
+const GOES_ON = 1u;
+const GOES_BELOW = 2u;
+
 // Collects the light on the way to what the path met, and sends it on from there. `to_light`
 // becomes the ray that has to reach a light, and `goal` where that is, if it is a point on
-// something that glows. False: the path ends here.
+// something that glows.
 fn follow(
     path: ptr<function, Path>,
     index: u32,
     hit: Hit,
     to_light: ptr<function, ShadowRay>,
     goal: ptr<function, Hit>,
-) -> bool {
+) -> u32 {
     let ray = ray_of(index, *path);
     let stops = stops_of(*path);
     let from_camera = stops == 0u;
@@ -137,6 +145,12 @@ fn follow(
     let has_guides = ((*path).guides & 0xffffffu) != 0u;
     var around = around_path(index);
     let turns = turns_of(index);
+    if COMES_OUT {
+        // Whatever was on the way here, the path has collected before it went below the skin.
+        may_do(WORK / 2u, WORK);
+        let stop = stop_at(ray, rays, hit, around, (*path).carries);
+        return send_on(path, index, stop, around, false, to_light, goal);
+    }
     let medium = medium_of(around, turns);
     let chances = chances_of_colors(medium, (*path).carries);
     // The camera sees nothing before its rays begin, and their directions are longer than others.
@@ -153,7 +167,7 @@ fn follow(
                 let place = ray.origin + in_sight.distance * ray.direction;
                 note_end(path, index, light, in_sight.distance, vec4f(place, 1.0));
             }
-            return false;
+            return ENDS;
         }
         if hit.distance < 0.0 {
             var light = sky_in_sight(ray);
@@ -166,7 +180,7 @@ fn follow(
             if has_guides {
                 note_end(path, index, light, SKY_DEPTH, vec4f(ray.direction, 0.0));
             }
-            return false;
+            return ENDS;
         }
     } else {
         let reach = reach_of_light(hit);
@@ -185,7 +199,7 @@ fn follow(
             note_light(*path, index, light);
         }
         if hit.distance < 0.0 || (!IN_CLOUD && is_black(hit, rays)) {
-            return false;
+            return ENDS;
         }
     }
     may_do(WORK / 2u, WORK);
@@ -197,10 +211,8 @@ fn follow(
     }
     let stop = stop_at(ray, rays, hit, around, (*path).carries);
     let surface = stop.surface;
-    let look = stop.look;
-    let viewer = stop.viewer;
     let scattering = stop.scattering;
-    let inside = inside_of(look, scattering);
+    let inside = inside_of(stop.look, scattering);
     (*path).carries *= left_unnoticed(surface, inside, around.objects, way);
     let is_news = HAS_INSIDES && is_unnoticed(surface, around.objects);
     if is_news {
@@ -220,15 +232,33 @@ fn follow(
     (*path).found += glow;
     if has_guides {
         note_light(*path, index, scattering.glow);
-        note_surface(path, index, surface, traits_of(scattering, viewer), hit.distance);
+        note_surface(path, index, surface, traits_of(scattering, stop.viewer), hit.distance);
     }
     // The last stretch only picks up light.
     if !IN_CLOUD && stops - turns > view.max_bounces {
-        return false;
+        return ENDS;
     }
+    return send_on(path, index, stop, around, is_news, to_light, goal);
+}
 
+// The second half: asks a light, and chooses where the path goes on. `is_news` is whether nobody
+// has written down yet what is around the path.
+fn send_on(
+    path: ptr<function, Path>,
+    index: u32,
+    stop: Stop,
+    around: Around,
+    is_news: bool,
+    to_light: ptr<function, ShadowRay>,
+    goal: ptr<function, Hit>,
+) -> u32 {
+    let surface = stop.surface;
+    let look = stop.look;
+    let scattering = stop.scattering;
+    let stops = stops_of(*path);
+    let turns = turns_of(index);
     let dice = dice_of((*path).pixel);
-    let first_roll = ROLLS_PER_STOP * stops;
+    let first_roll = ROLLS_PER_STOP * stops + select(0u, ROLLS_OUT_OF_SKIN, COMES_OUT);
     let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
     let place_on_light = roll(dice, first_roll + ROLL_PLACE_ON_LIGHT);
     // From where the next ray starts if it does not go through, and with a direction as rough as
@@ -248,7 +278,7 @@ fn follow(
     let turned = turns + select(0u, 1u, IN_CLOUD);
     if HAS_INSIDES {
         if is_open(look) {
-            go_through(&behind, surface, inside);
+            go_through(&behind, surface, inside_of(look, scattering));
         }
         let is_behind = dot((*to_light).direction, surface.facing) < 0.0;
         let kinds = select((*to_light).goal >> 24u, RAYS_SHADOW, (*to_light).goal == 0u);
@@ -259,22 +289,32 @@ fn follow(
 
     let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
     let next = scatter(scattering, vec3f(roll(dice, first_roll + ROLL_DIRECTION), way_through));
-    if next.density <= 0.0 || !can_go(surface, look, next.direction) {
-        return false;
+    if next.density <= 0.0 || !(next.is_below || can_go(surface, look, next.direction)) {
+        return ENDS;
     }
     (*path).carries *= next.share;
-    if !from_camera {
+    if stops > 0u || COMES_OUT {
         // Paths that carry little end early, and the ones that survive carry more. The
         // square root matches how strongly the eye sees dark places.
         let most = max((*path).carries.x, max((*path).carries.y, (*path).carries.z));
         let survives = min(1.0, sqrt(max(most, 0.0)));
         if choice.y >= survives {
-            return false;
+            return ENDS;
         }
         (*path).carries /= survives;
     }
     (*path).origin = leave(surface, next.direction);
     (*path).direction = next.direction;
+    if HAS_SKIN && next.is_below {
+        if is_news {
+            insides[index].objects = around.objects;
+            insides[index].things = around.things;
+        }
+        let skin = skin_of(surface, look.settings);
+        ways_below[index] = WayBelow(
+            skin.extinction, surface.object, skin.albedo, surface.triangle, surface.facing, clearance(surface), surface.weights.yz);
+        return GOES_BELOW;
+    }
     (*path).density = next.density;
     (*path).stops = (asks << 8u) | (stops + 1u);
     (*path).guides = ((*path).guides & 0xffffffu) | (next.rays << 24u);
@@ -292,7 +332,7 @@ fn follow(
             insides[index].turns = turned;
         }
     }
-    return true;
+    return GOES_ON;
 }
 
 // Whether the ray met something only because that throws shadows.

@@ -187,7 +187,8 @@ struct ViewRow {
     has_insides: u32,
     is_in_something: u32,
     max_turns: u32,
-    padding: [u32; 3],
+    max_turns_below: u32,
+    padding: [u32; 2],
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -235,6 +236,13 @@ impl Slice {
     /// How often its paths may turn in the clouds of a scene.
     pub fn turns_in(&self, scene: &Bound) -> u32 {
         if scene.has_clouds() { self.turns } else { 0 }
+    }
+
+    /// How often they may turn when they go below the skin of something that the camera sees. There,
+    /// turns are quick, and nothing is lost after the last one: 16 of them put 1 % of the light in a
+    /// wrong place, and after 64 it hardly shows.
+    fn turns_below(&self) -> u32 {
+        (4 * self.turns).min(256)
     }
 }
 
@@ -691,7 +699,8 @@ impl Picture {
             has_insides: (!scene.insides.is_empty()).into(),
             is_in_something: self.may_be_in_something(scene).into(),
             max_turns: slice.turns_in(scene),
-            padding: [0; 3],
+            max_turns_below: slice.turns_below(),
+            padding: [0; 2],
         };
         let part = slice.ticket.part;
         let row = SliceRow {

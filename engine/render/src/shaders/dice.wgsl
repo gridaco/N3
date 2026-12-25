@@ -16,6 +16,9 @@ const ROLL_WAY_THROUGH = 4u;
 // The second number is for the kind of the ray that asks whether the triangle can be seen.
 const ROLL_TRIANGLE = 5u;
 const ROLLS_PER_STOP = 5u;
+// Light that comes out of the skin of something has not stopped a second time, but needs numbers of
+// its own. These are added, behind the last of any stop.
+const ROLLS_OUT_OF_SKIN = 0x8000u;
 
 // Mixing the pixel first makes seeds that follow each other as different as any others.
 fn dice_of(pixel: u32) -> Dice {

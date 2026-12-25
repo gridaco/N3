@@ -9,6 +9,8 @@ struct Scattered {
     density: f32,
     // Which rays it goes on with, as in `roles.wgsl`.
     rays: u32,
+    // It goes below the skin of the surface.
+    is_below: bool,
 }
 
 // How it looks without any light.

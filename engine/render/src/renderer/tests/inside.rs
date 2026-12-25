@@ -627,7 +627,13 @@ fn every_program_that_searches_finds_the_same_inside() {
             let at = |x: f64, size: f64| {
                 DAffine3::from_translation(x * DVec3::X) * DAffine3::from_scale(DVec3::splat(size))
             };
+            let skin = OpenPbr {
+                subsurface_weight: 1.0,
+                subsurface_radius: 0.2,
+                ..Default::default()
+            };
             add(&mut scene, &cube(), made_of(cloudy), at(0.0, 8.0));
+            add(&mut scene, &ball(24), made_of(skin), at(-1.0, 0.3));
             add(&mut scene, &ball(24), made_of(glass), at(0.3, 1.0));
             add(
                 &mut scene,

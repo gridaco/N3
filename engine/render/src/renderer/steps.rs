@@ -17,19 +17,22 @@ const NOTES: &str = include_str!("../shaders/notes.wgsl");
 const GUIDES: &str = include_str!("../shaders/guides.wgsl");
 const VOLUME: &str = include_str!("../shaders/volume.wgsl");
 const INSIDES: &str = include_str!("../shaders/insides.wgsl");
+const SKIN: &str = include_str!("../shaders/skin.wgsl");
 const STOP_AT_SURFACE: &str = include_str!("../shaders/stop_at_surface.wgsl");
 
-/// The two programs that do nearly all of the work.
+/// The programs that do nearly all of the work.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sources<'a> {
     pub search: &'a str,
     pub shade: &'a str,
+    pub walk_below: &'a str,
 }
 
 /// A test may change them, to see that others notice.
 pub(super) const SOURCES: Sources = Sources {
     search: include_str!("../shaders/search.wgsl"),
     shade: include_str!("../shaders/shade.wgsl"),
+    walk_below: include_str!("../shaders/walk_below.wgsl"),
 };
 
 /// How the steps see things. Each has a bind group, in this order: the paths, the scene,
@@ -64,6 +67,8 @@ pub(super) struct Steps {
     glows: [Later<wgpu::ComputePipeline>; 2],
     /// Finds out what the camera is in. Only for scenes in which light changes in things.
     look_around: Later<wgpu::ComputePipeline>,
+    /// Follows light below the skin of things. Only for scenes with skin.
+    walk_below: Later<wgpu::ComputePipeline>,
 }
 
 /// The steps that ask what rays meet.
@@ -127,28 +132,58 @@ pub(super) struct Skills {
     pub glow: bool,
     /// Light changes on its way through things.
     pub insides: bool,
+    /// Light goes below the skin of things.
+    pub skin: bool,
 }
 
 impl Skills {
     /// Those with fewer come first.
-    const ALL: [Self; 4] = [
-        Self::new(false, false),
-        Self::new(true, false),
-        Self::new(false, true),
-        Self::new(true, true),
-    ];
+    const ALL: [Self; 8] = {
+        let mut all = [Self::from_index(0); 8];
+        let mut index = 0;
+        while index < all.len() {
+            all[index] = Self::from_index(index);
+            index += 1;
+        }
+        all
+    };
 
-    const fn new(glow: bool, insides: bool) -> Self {
-        Self { glow, insides }
+    const fn from_index(index: usize) -> Self {
+        Self {
+            glow: index & 1 != 0,
+            insides: index & 2 != 0,
+            skin: index & 4 != 0,
+        }
     }
 
     /// Where it is in the list of all.
     fn index(self) -> usize {
-        usize::from(self.glow) + 2 * usize::from(self.insides)
+        usize::from(self.glow) + 2 * usize::from(self.insides) + 4 * usize::from(self.skin)
     }
 
     fn are_enough_for(self, needed: Self) -> bool {
-        (self.glow || !needed.glow) && (self.insides || !needed.insides)
+        let has = |own: bool, needed: bool| own || !needed;
+        has(self.glow, needed.glow)
+            && has(self.insides, needed.insides)
+            && has(self.skin, needed.skin)
+    }
+
+    /// Those of them that make a difference to things of this kind.
+    fn about(self, kind: Kind) -> Self {
+        let may_have_skin = !matches!(kind, Kind::Matte | Kind::Cloud | Kind::Exit);
+        Self {
+            skin: self.skin && may_have_skin,
+            ..self
+        }
+    }
+
+    /// Whether paths can meet such things where no more than these are needed.
+    fn meet(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Cloud => self.insides,
+            Kind::Exit => self.skin,
+            _ => true,
+        }
     }
 }
 
@@ -198,6 +233,7 @@ impl Steps {
             gpu: gpu.clone(),
             shader: search.shader(),
             source: sources.search.into(),
+            walk_below: sources.walk_below.into(),
             groups: [paths, scene, search.layout()].map(Clone::clone),
         };
         let shading = Shading::new(gpu, [paths, scene, guides], sources.shade);
@@ -223,6 +259,7 @@ impl Steps {
             seeks: Knowledge::ALL.map(|_| Later::Missing),
             glows: [Later::Missing, Later::Missing],
             look_around: Later::Missing,
+            walk_below: Later::Missing,
             shading,
         }
     }
@@ -235,15 +272,19 @@ impl Steps {
         let searching = self.searching.clone();
         self.searches[knowledge as usize].start(gpu, move || searching.searches(knowledge));
         let glow = !demands.glow.is_empty();
-        let needed = Skills::new(glow, demands.insides);
+        let needed = Skills {
+            glow,
+            insides: demands.insides,
+            skin: demands.skin,
+        };
         // Whoever waits does not need those without any in the meantime.
         let none = Skills::default();
         let first = (!wait && needed != none).then_some(none);
         for skills in first.into_iter().chain([needed]) {
             let kinds = demands.kinds.iter();
-            // Whoever does not know what light is in finds no clouds either.
-            for kind in kinds.filter(|kind| *kind != Kind::Cloud || skills.insides) {
+            for kind in kinds.filter(|kind| skills.meet(*kind)) {
                 let shading = self.shading.clone();
+                let skills = skills.about(kind);
                 self.shades[kind as usize][skills.index()]
                     .start(gpu, move || shading.shade(kind, skills));
             }
@@ -261,21 +302,34 @@ impl Steps {
             self.look_around
                 .start(gpu, move || shading.look_around(shader, &search));
         }
+        if demands.skin {
+            let searching = self.searching.clone();
+            self.walk_below.start(gpu, move || searching.walk_below());
+        }
         for searches in &mut self.searches {
             searches.receive(wait)?;
         }
         let shades = self.shades.iter_mut().flatten();
         let others = self.seeks.iter_mut().chain(&mut self.glows);
-        for step in shades.chain(others).chain([&mut self.look_around]) {
+        let last = [&mut self.look_around, &mut self.walk_below];
+        for step in shades.chain(others).chain(last) {
             step.receive(wait)?;
         }
-        let can = |needed| {
-            let mut kinds = demands.kinds.iter();
+        let can = |needed: Skills| {
+            let mut kinds = demands.kinds.iter().filter(|kind| needed.meet(*kind));
             kinds.all(|kind| self.shade(kind, needed).is_some())
         };
-        let can_choose = can(Skills::new(true, false))
-            && self.seek(demands).is_some()
-            && self.searches(demands).is_some();
+        let mut known = none;
+        known.glow = true;
+        let can_choose =
+            can(known) && self.seek(demands).is_some() && self.searches(demands).is_some();
+        // Each of the others only counts together with those before it.
+        known.glow = glow && can_choose;
+        known.insides = true;
+        let insides = can(known) && self.look_around().is_some();
+        known.insides = demands.insides && insides;
+        known.skin = true;
+        let skin = can(known) && self.walk_below().is_some();
         let all = Kind::ALL.into_iter();
         let bright = all.clone().filter(|kind| {
             let only_this = std::iter::once(*kind).collect();
@@ -290,14 +344,15 @@ impl Steps {
             roles: know(Knowledge::Roles),
             orders: know(Knowledge::Orders),
             glow: bright.collect(),
-            // Both at once.
-            insides: can(Skills::new(glow && can_choose, true)) && self.look_around().is_some(),
+            insides,
+            skin,
         })
     }
 
     /// `None` until [`Self::prepare`] has said that it is ready, like the other steps below. It does
     /// not hurt if the program can do more than it has to.
     pub fn shade(&self, kind: Kind, needed: Skills) -> Option<&wgpu::ComputePipeline> {
+        let needed = needed.about(kind);
         let steps = self.shades[kind as usize].iter().zip(Skills::ALL);
         steps
             .filter(|(_, skills)| skills.are_enough_for(needed))
@@ -323,6 +378,10 @@ impl Steps {
         self.look_around.get()
     }
 
+    pub fn walk_below(&self) -> Option<&wgpu::ComputePipeline> {
+        self.walk_below.get()
+    }
+
     /// The steps that search. More knowledge than necessary does not hurt.
     pub fn searches(&self, demands: Demands) -> Option<&Searches> {
         first_with(&self.searches, Knowledge::enough_for(demands))
@@ -336,6 +395,7 @@ struct Searching {
     /// How to look for what one ray meets, in two parts. The first goes before everything else.
     shader: (&'static str, &'static str),
     source: Arc<str>,
+    walk_below: Arc<str>,
     groups: [wgpu::BindGroupLayout; 3],
 }
 
@@ -358,6 +418,27 @@ impl Searching {
         constants.extend([("TO_LAMPS", 1.0), ("TO_GLOW", 1.0)]);
         let program = self.program(knowledge);
         program.step(&self.gpu, "search", &constants)
+    }
+
+    /// This one has a search of its own.
+    fn walk_below(&self) -> wgpu::ComputePipeline {
+        let (enables, search) = self.shader;
+        let parts = [
+            enables,
+            RAY_SHADER,
+            WORK_SHADER,
+            sampling::SHADER,
+            scene::TABLES_SHADER,
+            search,
+            FIRST_HIT_SHADER,
+            FILM_SHADER,
+            VOLUME,
+            PATHS,
+            DICE,
+            &self.walk_below,
+        ];
+        let program = Program::new(&self.gpu, "walk below", &self.groups.each_ref(), &parts);
+        program.step(&self.gpu, "walk", &[])
     }
 
     fn program(&self, knowledge: Knowledge) -> Program {
@@ -394,8 +475,9 @@ struct Shading {
     matte: Program,
     /// For all other kinds of surfaces, made when the first of them is needed.
     layers: Arc<OnceLock<Program>>,
-    /// Also only made when there are clouds.
+    /// Also only made when there are clouds, or skin.
     clouds: Arc<OnceLock<Program>>,
+    exits: Arc<OnceLock<Program>>,
     groups: [wgpu::BindGroupLayout; 3],
 }
 
@@ -407,6 +489,7 @@ impl Shading {
             matte: shading_program(gpu, &groups, &[MATTE, STOP_AT_SURFACE], shade),
             layers: Arc::default(),
             clouds: Arc::default(),
+            exits: Arc::default(),
             groups: groups.map(Clone::clone),
         }
     }
@@ -423,7 +506,11 @@ impl Shading {
         } else {
             Kind::Matte
         };
-        self.step("glow", kind, Skills::new(true, false))
+        let skills = Skills {
+            glow: true,
+            ..Default::default()
+        };
+        self.step("glow", kind, skills)
     }
 
     /// Has to search as well, so it takes the two parts of the shader for that and their bind
@@ -450,6 +537,7 @@ impl Shading {
             PATHS,
             TRAITS,
             INSIDES,
+            SKIN,
         ];
         let last = include_str!("../shaders/around_eye.wgsl");
         let parts = [&before[..], &LAYERS, &[last]].concat();
@@ -464,6 +552,7 @@ impl Shading {
             ("CHOOSES_GLOW", f64::from(u8::from(skills.glow))),
             ("HAS_INSIDES", f64::from(u8::from(skills.insides))),
             ("HAS_CLOUDS", f64::from(u8::from(skills.insides))),
+            ("HAS_SKIN", f64::from(u8::from(skills.skin))),
         ];
         let make = |scatter: &[&str]| {
             shading_program(&self.gpu, &self.groups.each_ref(), scatter, &self.shade)
@@ -473,6 +562,11 @@ impl Shading {
             Kind::Cloud => {
                 let program = self.clouds.get_or_init(|| make(&[CLOUD]));
                 program.step(&self.gpu, entry, &all)
+            }
+            Kind::Exit => {
+                let program = self.exits.get_or_init(|| make(&OUT_OF_SKIN));
+                let constants: Vec<_> = switches(kind).into_iter().chain(all).collect();
+                program.step(&self.gpu, entry, &constants)
             }
             _ => {
                 let program = self
@@ -489,6 +583,7 @@ impl Shading {
 fn switches(kind: Kind) -> [(&'static str, f64); 6] {
     let (metal, layers, glass) = match kind {
         Kind::Matte | Kind::Cloud => (false, false, false),
+        Kind::Exit => (false, true, false),
         Kind::Plain => (true, false, false),
         Kind::Layered => (true, true, false),
         Kind::Glass => (true, false, true),
@@ -524,16 +619,24 @@ fn work_of(kind: Kind) -> f64 {
         Kind::LayeredGlass => 90.0,
         Kind::Everything => 500.0,
         Kind::Cloud => 8.0,
+        Kind::Exit => 60.0,
     }
 }
 
 const MATTE: &str = include_str!("../shaders/matte.wgsl");
-const LAYERS: [&str; 3] = [
+const LAYERS: [&str; 4] = [
     openpbr::SHADER,
     openpbr::INPUTS_SHADER,
+    include_str!("../shaders/axes.wgsl"),
     include_str!("../shaders/layers.wgsl"),
 ];
 const CLOUD: &str = include_str!("../shaders/cloud.wgsl");
+const OUT_OF_SKIN: [&str; 4] = [
+    openpbr::SHADER,
+    openpbr::INPUTS_SHADER,
+    include_str!("../shaders/axes.wgsl"),
+    include_str!("../shaders/out_of_skin.wgsl"),
+];
 
 /// `scatter` says what light does where a path stops.
 fn shading_program(
@@ -560,6 +663,7 @@ fn shading_program(
         NOTES,
         GUIDES,
         INSIDES,
+        SKIN,
     ];
     let parts: Vec<&str> = before
         .into_iter()

@@ -37,6 +37,7 @@ mod roles;
 mod room;
 mod shadows;
 mod skies;
+mod skin;
 mod slices;
 mod surfaces;
 mod textures;

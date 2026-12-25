@@ -172,12 +172,17 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
         scene::LOOK_SHADER,
         include_str!("../../shaders/volume.wgsl"),
         include_str!("../../shaders/traits.wgsl"),
+        include_str!("../../shaders/skin.wgsl"),
     ];
     shader.extend(if is_matte {
         vec![include_str!("../../shaders/matte.wgsl")]
     } else {
-        let layers = include_str!("../../shaders/layers.wgsl");
-        vec![openpbr::SHADER, openpbr::INPUTS_SHADER, layers]
+        vec![
+            openpbr::SHADER,
+            openpbr::INPUTS_SHADER,
+            include_str!("../../shaders/axes.wgsl"),
+            include_str!("../../shaders/layers.wgsl"),
+        ]
     });
     shader.push(QUESTION);
     let groups = [None, Some((&renderer.scenes.layout, &bound.tables)), None];
@@ -765,13 +770,19 @@ fn a_window_does_not_wait_for_programs() {
         transmission_scatter: Vec3::splat(0.9),
         ..hardly_colored
     };
+    let skin = OpenPbr {
+        base_color: Vec3::X,
+        subsurface_weight: 1.0,
+        subsurface_color: Vec3::ONE,
+        ..Default::default()
+    };
     let not_there = OpenPbr {
         base_color: Vec3::X,
         specular_weight: 0.0,
         geometry_opacity: 0.0,
         ..Default::default()
     };
-    for settings in [glass, hardly_colored, cloudy, not_there] {
+    for settings in [glass, hardly_colored, cloudy, skin, not_there] {
         programs_come_later(settings, Role::default(), false);
     }
     // It takes other programs not to see what is there.
@@ -832,8 +843,8 @@ fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
     let is_red = |(color, _): &&(Vec3, bool)| color.abs_diff_eq(Vec3::X, 0.01);
     let mut others = provisional.iter().skip_while(is_red);
     // The program that knows how glass colors light may come later than the one for glass. Until
-    // then, it is clear.
-    let takes_two = settings.transmission_depth > 0.0;
+    // then, it is clear. And skin has its color before light can get below it.
+    let takes_two = settings.transmission_depth > 0.0 || settings.subsurface_weight > 0.0;
     assert!(
         others.all(|(color, _)| takes_two && color.y > 0.9),
         "{provisional:?}"

@@ -41,7 +41,7 @@ struct PlacedShape {
     object: u32,
     root: u32,
     role: u32,
-    padding: u32,
+    place: u32,
 }
 
 /// Matches `LeafTriangle` in `trace_software.wgsl`.
@@ -181,7 +181,7 @@ impl Software {
             .map(|(object, shape)| shape.bounds.placed(&object.to_world))
             .collect();
         let tree = Forks::over_objects(&bounds, STACK - taken.unwrap_or(0));
-        let in_leaf_order: Vec<PlacedShape> = tree
+        let mut in_leaf_order: Vec<PlacedShape> = tree
             .order
             .iter()
             .map(|&index| {
@@ -191,10 +191,17 @@ impl Software {
                     object: object.object,
                     root: self.shape(object.shape).forks.start as u32,
                     role: object.role,
-                    padding: 0,
+                    place: 0,
                 }
             })
             .collect();
+        let numbers = in_leaf_order.iter().map(|row| row.object as usize);
+        let numbers: Vec<usize> = numbers.collect();
+        let rows = numbers.iter().max().map_or(0, |largest| largest + 1);
+        in_leaf_order.resize(rows, bytemuck::Zeroable::zeroed());
+        for (place, number) in numbers.into_iter().enumerate() {
+            in_leaf_order[number].place = place as u32;
+        }
         self.forks.remove(std::mem::take(&mut self.object_tree));
         self.object_tree = self.add_tree(gpu, &tree, 0)?;
         let root = &tree.placed(self.object_tree.start, 0)[..1];

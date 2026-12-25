@@ -130,6 +130,19 @@ impl Material {
         self.has_inside() && scatters
     }
 
+    /// Whether light may go below its skin and come out again at another place.
+    pub(super) fn has_skin(&self) -> bool {
+        let settings = &self.settings;
+        let is_more = |most: f32, setting| most > 0.0 || self.network.sets(setting);
+        is_more(settings.subsurface_weight, Setting::SubsurfaceWeight)
+            && is_more(settings.subsurface_radius, Setting::SubsurfaceRadius)
+            && is_more(
+                settings.subsurface_radius_scale.max_element(),
+                Setting::SubsurfaceRadiusScale,
+            )
+            && !settings.geometry_thin_walled
+    }
+
     /// Its kind, if some of its surface may give off light by itself.
     pub(super) fn glow_kind(&self) -> Option<Kind> {
         let OpenPbr {
@@ -379,10 +392,12 @@ pub(crate) enum Kind {
     Everything,
     /// Not a surface, but what light turns at inside of cloudy things.
     Cloud,
+    /// Where light comes out from below the skin of things.
+    Exit,
 }
 
 impl Kind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Matte,
         Self::Plain,
         Self::Layered,
@@ -390,12 +405,13 @@ impl Kind {
         Self::LayeredGlass,
         Self::Everything,
         Self::Cloud,
+        Self::Exit,
     ];
 
     /// Those of surfaces.
     #[cfg(test)]
     pub const SURFACES: [Self; 6] = {
-        let [surfaces @ .., _] = Self::ALL;
+        let [surfaces @ .., _, _] = Self::ALL;
         surfaces
     };
 
@@ -411,8 +427,8 @@ impl Kind {
         );
         let has_layers = uses(settings.coat_weight, Setting::CoatWeight)
             || uses(settings.fuzz_weight, Setting::FuzzWeight);
+        let has_skin = uses(settings.subsurface_weight, Setting::SubsurfaceWeight);
         let lets_light_in = uses(settings.transmission_weight, Setting::TransmissionWeight)
-            || uses(settings.subsurface_weight, Setting::SubsurfaceWeight)
             || settings.geometry_thin_walled;
         let has_film = uses(settings.thin_film_weight, Setting::ThinFilmWeight);
         let scale = Setting::TransmissionDispersionScale;
@@ -422,7 +438,7 @@ impl Kind {
             (true, true) => Self::LayeredGlass,
             (true, false) => Self::Glass,
             (false, true) => Self::Layered,
-            (false, false) if shines || is_metal || is_rough => Self::Plain,
+            (false, false) if shines || is_metal || is_rough || has_skin => Self::Plain,
             (false, false) => Self::Matte,
         }
     }
@@ -480,6 +496,8 @@ pub(crate) struct Demands {
     pub glow: Kinds,
     /// Light changes on its way through some of them, and paths remember what they are in.
     pub insides: bool,
+    /// Light goes below the skin of some of them.
+    pub skin: bool,
 }
 
 impl Demands {
@@ -492,6 +510,7 @@ impl Demands {
             orders: self.orders && other.orders,
             glow: self.glow.and(other.glow),
             insides: self.insides && other.insides,
+            skin: self.skin && other.skin,
         }
     }
 }
@@ -520,6 +539,7 @@ mod tests {
         assert_eq!(changed(|m| m.emission_luminance = 5.0), Kind::Matte);
         assert_eq!(changed(|m| m.base_metalness = 0.1), Kind::Plain);
         assert_eq!(changed(|m| m.base_diffuse_roughness = 0.1), Kind::Plain);
+        assert_eq!(changed(|m| m.subsurface_weight = 0.1), Kind::Plain);
         assert_eq!(changed(|m| m.fuzz_weight = 0.1), Kind::Layered);
         assert_eq!(changed(|m| m.transmission_weight = 0.1), Kind::Glass);
         assert_eq!(changed(|m| m.geometry_thin_walled = true), Kind::Glass);

@@ -23,7 +23,9 @@ struct PlacedShape {
     root: u32,
     // See `roles.wgsl`.
     role: u32,
-    padding: u32,
+    // Where in this list the object is that has the number of this row. So the list is as long as
+    // the largest number, and the last rows may have nothing else to say.
+    place: u32,
 }
 
 // What the leaves of the shapes' trees hold.
@@ -94,6 +96,13 @@ fn begin_walk(ray: Ray, rays: u32, last: Place) -> Walk {
     }
     walk.origin = ray.origin;
     walk.inverse = safe_inverse(ray.direction);
+    return walk;
+}
+
+// This one only meets the triangles of one object.
+fn begin_walk_in(ray: Ray, object: u32) -> Walk {
+    var walk = begin_walk(ray, 0u, NO_PLACE);
+    enter_shape(&walk, placed_shapes[placed_shapes[object].place]);
     return walk;
 }
 

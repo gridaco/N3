@@ -151,11 +151,11 @@ fn light_does_not_get_below_a_floor_through_its_coat() {
     }
 }
 
-/// Light that gets under a skin comes out again in the color of the skin. No light gets under
-/// that of metal.
+/// Skin has the color of skin, also if no light gets into it. Metal has no skin.
 #[test]
 fn skin_has_a_color_of_its_own() {
     let skin = OpenPbr {
+        subsurface_radius: 0.0,
         base_weight: 0.5,
         base_color: vec3(0.2, 0.4, 1.0),
         subsurface_weight: 1.0,

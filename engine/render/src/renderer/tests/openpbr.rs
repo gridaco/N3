@@ -43,8 +43,8 @@ fn a_pixel_shows_what_adobes_code_says() {
     let mut drawn = [0; Kind::SURFACES.len()];
     for (i, (name, Case { question, answer })) in cases().enumerate() {
         let settings = question.settings();
-        // Light does not travel under the skin yet. And normals turn towards a viewer who
-        // would hardly see them.
+        // Light that goes below a skin comes out somewhere else, and Adobe's code does not say
+        // where. And normals turn towards a viewer who would hardly see them.
         let has_skin = settings.subsurface_weight > 0.0 && !settings.geometry_thin_walled;
         if has_skin || question.view.z.abs() < 1e-3 {
             continue;

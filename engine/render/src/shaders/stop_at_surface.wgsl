@@ -2,6 +2,7 @@
 // cloud.
 
 const IN_CLOUD = false;
+const COMES_OUT = false;
 
 // What a ray meets, and what light does there.
 struct Stop {

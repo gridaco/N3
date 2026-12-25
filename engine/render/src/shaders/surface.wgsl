@@ -92,5 +92,9 @@ fn leave(surface: Surface, direction: vec3f) -> vec3f {
     let away = select(-surface.facing, surface.facing, dot(direction, surface.facing) > 0.0);
     // The search rounds about as often as `surface_at`, and also turns the ray into the
     // shape's own space. A micrometer is enough where all numbers are small.
-    return surface.position + max(16.0 * surface.rounding, 1e-6) * away;
+    return surface.position + clearance(surface) * away;
+}
+
+fn clearance(surface: Surface) -> f32 {
+    return max(16.0 * surface.rounding, 1e-6);
 }
