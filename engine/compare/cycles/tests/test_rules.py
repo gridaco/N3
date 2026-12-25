@@ -136,6 +136,13 @@ class Plane(Close):
             self.close(normal, front)
 
 
+class Smoothing(unittest.TestCase):
+    def test_small_cages_get_smooth_and_large_ones_at_least_one_round(self):
+        # A box, the king and a bishop of the chess set, and what a gigabyte can hold.
+        rounds = {24: 5, 391: 4, 81_056: 1, 150_112: 1, 1_000_000: 1, 1_000_001: 0}
+        self.assertEqual({corners: rules.rounds_of_smoothing(corners) for corners in rounds}, rounds)
+
+
 class Shine(Close):
     def test_window_glass_reflects_four_percent(self):
         self.close(rules.refraction_for_shine(0.04), 1.5)

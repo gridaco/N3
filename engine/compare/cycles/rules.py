@@ -7,6 +7,9 @@ radians. Light is radiance in nits, lengths are meters unless a name says otherw
 
 import math
 
+# USD's names for numbers that are linear Rec. 709 already, or that stand for no color at all.
+PLAIN_NUMBERS = ("", "raw", "Raw", "data", "identity", "unknown", "lin_rec709_scene", "lin_rec709")
+
 
 # ---------------------------------------------------------------------- lights
 
@@ -117,6 +120,18 @@ def plane(axis, width, length):
         "Y": ((-w, 0, -h), (-w, 0, h), (w, 0, h), (w, 0, -h)),
         "Z": ((-w, -h, 0), (w, -h, 0), (w, h, 0), (-w, h, 0)),
     }[axis]
+
+
+def rounds_of_smoothing(corners):
+    """How often to cut every face of a cage into four, which makes four times as many corners.
+
+    Up to 400,000 it only gets smoother. A denser cage still needs one round, because the surface lies beside the cage.
+    But four million corners take about a gigabyte of memory, and that has to be enough for one shape.
+    """
+    rounds = 0
+    while rounds < 5 and corners * 4 ** (rounds + 1) <= (400_000 if rounds else 4_000_000):
+        rounds += 1
+    return rounds
 
 
 # ------------------------------------------------------------------- materials

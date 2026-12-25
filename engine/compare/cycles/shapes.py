@@ -1,4 +1,4 @@
-"""USD shapes as Blender meshes: points, faces, normals, values on the surface, smoothing."""
+"""USD shapes as Blender meshes: points, faces, normals, values on the surface."""
 
 import math
 from typing import NamedTuple
@@ -7,22 +7,12 @@ import bpy
 import numpy as np
 from pxr import Sdf, UsdGeom, UsdShade
 
-from . import rules
+from . import rules, smoothing
 
 AROUND = 128  # pieces a round shape is cut into, all the way around
 PLACES = Sdf.ValueTypeNames
 PICTURE_PLACES = (PLACES.TexCoord2fArray, PLACES.TexCoord2hArray, PLACES.TexCoord2dArray, PLACES.Float2Array)
 COLORS = (PLACES.Color3fArray, PLACES.Float3Array, PLACES.Color3f, PLACES.Float3)
-
-# How smoothing treats the places of a picture on a surface: USD's words, and Blender's.
-PICTURE_SMOOTHING = {
-    "none": "SMOOTH_ALL",
-    "cornersOnly": "PRESERVE_CORNERS",
-    "cornersPlus1": "PRESERVE_CORNERS_AND_JUNCTIONS",
-    "cornersPlus2": "PRESERVE_CORNERS_JUNCTIONS_AND_CONCAVE",
-    "boundaries": "PRESERVE_BOUNDARIES",
-    "all": "NONE",
-}
 
 
 class Form(NamedTuple):
@@ -40,31 +30,23 @@ class Mesh(NamedTuple):
     """A finished Blender mesh. Shapes that look the same share one."""
 
     data: bpy.types.Mesh
-    scheme: str
-    rounds: int  # how often smoothing cuts every face into four
     kind: str  # matte, shiny or glass
 
 
 def add(scene, prim, place, group):
     surfaces, subsets = surfaces_of(scene, prim)
-    key = (original(prim).GetPath(), tuple(s.material.name for s in surfaces), inherited_values(prim))
+    key = (original(prim).GetPath(), tuple(s.material.name for s in surfaces), inherited_values(prim), group.color)
     solid = UsdGeom.PrimvarsAPI(prim).FindPrimvarWithInheritance("displayOpacity").Get(scene.time)
     if solid and min(solid) < 1 and surfaces[0] is scene.materials.get(None):
         scene.note("See-through shapes without a material are solid.", prim)
     if key not in scene.meshes:
         form = form_of(scene, prim)
-        scene.meshes[key] = build(scene, prim, form, surfaces, subsets) if form else None
+        scene.meshes[key] = build(scene, prim, form, surfaces, subsets, group.color) if form else None
     mesh = scene.meshes[key]
     if not mesh:
         return
     made = scene.objects.add(prim.GetName(), mesh.data, place, group)
     scene.objects.number(made, prim, place, mesh.kind, group)
-    if mesh.rounds:
-        smooth = made.modifiers.new("smoothing", "SUBSURF")
-        smooth.levels = smooth.render_levels = mesh.rounds
-        smooth.subdivision_type = "SIMPLE" if mesh.scheme == "bilinear" else "CATMULL_CLARK"
-        smooth.boundary_smooth = "ALL" if scene.value(prim, "interpolateBoundary") == "edgeOnly" else "PRESERVE_CORNERS"
-        smooth.uv_smooth = PICTURE_SMOOTHING[scene.value(prim, "faceVaryingLinearInterpolation", "cornersPlus1")]
 
 
 def original(prim):
@@ -116,10 +98,9 @@ def form_of(scene, prim):
 
 
 def mesh_form(scene, prim):
-    points, counts, corners = (
-        np.array(scene.value(prim, name, []), kind)
-        for name, kind in (("points", "f4"), ("faceVertexCounts", "i4"), ("faceVertexIndices", "i4"))
-    )
+    # Points that say how fast they move are not on a straight line between two samples.
+    points = np.array(UsdGeom.PointBased(prim).ComputePointsAtTime(scene.time, scene.time), "f4")
+    counts, corners = (np.array(scene.value(prim, name, []), "i4") for name in ("faceVertexCounts", "faceVertexIndices"))
     if len(points) == 0 or not (counts >= 3).any():
         return None
     if counts.min() < 0 or counts.sum() != len(corners) or corners.min() < 0 or corners.max() >= len(points):
@@ -133,6 +114,8 @@ def mesh_form(scene, prim):
     scheme = scene.value(prim, "subdivisionScheme", "catmullClark")
     if scheme == "loop":
         scene.note("Shapes smoothed by the rule for triangles (Loop) are smoothed by the rule for four-sided faces.", prim)
+    if scheme == "catmullClark" and scene.value(prim, "triangleSubdivisionRule") == "smooth" and 3 in counts:
+        scene.note("Triangles that ask for more smoothing than other faces do not get it.", prim)
     left_handed = scene.value(prim, "orientation") == "leftHanded"
     return Form(points, counts, corners, normals if normals[0] else None, scheme, left_handed)
 
@@ -215,15 +198,19 @@ class Spread:
         self.faces = np.flatnonzero(form.counts >= 3)
         counts = form.counts[self.faces]
         self.starts = (np.cumsum(counts) - counts).astype("i4")
-        self.order = order[form.counts[face] >= 3]
-        self.points = form.corners[self.order]
+        order = order[form.counts[face] >= 3]
+        self.points = form.corners[order]
         self.pick = {
-            "constant": (1, np.zeros(len(self.order), "i4")),
-            "uniform": (len(form.counts), face[self.order]),
+            "constant": (1, np.zeros(len(order), "i4")),
+            "uniform": (len(form.counts), face[order]),
             "varying": (len(form.points), self.points),
             "vertex": (len(form.points), self.points),
-            "faceVarying": (len(form.corners), self.order),
+            "faceVarying": (len(form.corners), order),
         }
+
+    def keep(self, corners):
+        """Go on with these corners only."""
+        self.pick = {word: (wanted, pick[corners]) for word, (wanted, pick) in self.pick.items()}
 
     def __call__(self, values, interpolation):
         """One value per corner, or nothing when the number of values does not fit."""
@@ -234,9 +221,10 @@ class Spread:
         return values.reshape(len(values), -1)[pick]
 
 
-def build(scene, prim, form, surfaces, subsets):
+def build(scene, prim, form, surfaces, subsets, color):
+    """`color` is for a shape that brings none of its own."""
     spread = Spread(form)
-    corners, faces = len(spread.order), len(spread.faces)
+    corners, faces = len(spread.points), len(spread.faces)
     data = bpy.data.meshes.new(prim.GetName())
     data.vertices.add(len(form.points))
     data.vertices.foreach_set("co", form.points.ravel())
@@ -248,6 +236,10 @@ def build(scene, prim, form, surfaces, subsets):
     data.polygons.foreach_set("use_smooth", np.full(faces, smooth))
     data.update(calc_edges=True)
     holes = scene.value(prim, "holeIndices", ())
+    if form.scheme in ("catmullClark", "loop"):
+        smoothing.crease(scene, prim, data)
+        if scene.value(prim, "interpolateBoundary") == "none":
+            holes = [*holes, *spread.faces[smoothing.faces_at_open_edges(data)]]
     if len(holes):  # a hole still shapes how its neighbors are smoothed, so the face stays and is made invisible
         surfaces, subsets = [*surfaces, scene.materials.hole()], [*subsets, holes]
     which = np.zeros(len(form.counts), "i4")
@@ -256,20 +248,29 @@ def build(scene, prim, form, surfaces, subsets):
     for surface in surfaces:
         data.materials.append(surface.material)
     data.polygons.foreach_set("material_index", which[spread.faces])
-    paint(scene, prim, data, spread, {name: value for s in surfaces for name, value in s.fallbacks.items()})
-    crease(scene, prim, data)
-    if data.validate():
+    smoothing.mark(data, "CORNER", np.arange(corners, dtype="i4"))
+    broken = data.validate()
+    left = smoothing.take_marks(data)
+    if broken:
         scene.note("A shape with broken faces is drawn without them, and without its own normals.", prim)
-    elif form.scheme == "none" and form.normals:
+        spread.keep(left)
+    if form.scheme != "none":
+        rounds = rules.rounds_of_smoothing(corners)
+        if rounds:
+            spread = smoothing.Smooth(scene, prim, data, spread, form.scheme, rounds)
+            data = spread.mesh
+        else:
+            scene.note("Shapes with more than a million corners are not smoothed.", prim)
+    elif form.normals and not broken:
         normals = spread(*form.normals)
         if normals is None:
             scene.note("Normals whose number does not fit the shape are left out.", prim)
         else:
             data.normals_split_custom_set(normals)
-    # Smoothing gets close enough to its goal with this many faces, and shapes that are already dense need little more.
-    rounds = 0 if form.scheme == "none" else max(0, min(5, int(math.log(400_000 / corners, 4))))
+    fallbacks = {name: value for s in surfaces for name, value in s.fallbacks.items()}
+    paint(scene, prim, data, spread, fallbacks | ({"displayColor": color} if color else {}))
     kinds = [s.kind for s in surfaces]
-    return Mesh(data, form.scheme, rounds, next(k for k in ("glass", "shiny", "matte") if k in kinds))
+    return Mesh(data, next(k for k in ("glass", "shiny", "matte") if k in kinds))
 
 
 def paint(scene, prim, data, spread, fallbacks):
@@ -281,7 +282,10 @@ def paint(scene, prim, data, spread, fallbacks):
             continue
         values = own.ComputeFlattened(scene.time)
         if values is not None:
-            values = spread(values if kind.isArray else [values], own.GetInterpolation())
+            values = values if kind.isArray else [values]
+            if kind.role == Sdf.ValueRoleNames.Color:
+                values = scene.linear(own.GetAttr(), values)
+            values = spread(values, own.GetInterpolation())
         if values is None:
             scene.note("Colors or picture places whose number does not fit the shape are left out.", prim)
             continue
@@ -296,38 +300,9 @@ def paint(scene, prim, data, spread, fallbacks):
             color(data, name, values)
     for name, value in fallbacks.items():  # what a material falls back to when the shape brings nothing
         if name not in found:
-            color(data, name, np.tile(np.array(value, "f4"), (len(spread.order), 1)))
+            color(data, name, spread([value], "constant"))
 
 
 def color(data, name, values):
     layer = data.color_attributes.new(name, "FLOAT_COLOR", "CORNER")
     layer.data.foreach_set("color", np.concatenate([values, np.ones((len(values), 1), "f4")], 1).ravel())
-
-
-def crease(scene, prim, data):
-    """Edges and points that smoothing leaves sharper. USD goes from 0 to 10; Blender squares its own 0 to 1 to get there."""
-
-    def strength(sharpness):
-        return np.sqrt(np.clip(np.array(sharpness, "f4") / 10, 0, 1))
-
-    lengths = np.array(scene.value(prim, "creaseLengths", ()), "i4")
-    if len(lengths):
-        chain = np.array(scene.value(prim, "creaseIndices"), "i4")
-        inside = np.ones(len(chain) - 1, bool)
-        inside[np.cumsum(lengths)[:-1] - 1] = False  # from the end of one crease to the start of the next is no edge
-        pairs = np.sort(np.stack([chain[:-1], chain[1:]], 1)[inside], 1)
-        sharp = np.array(scene.value(prim, "creaseSharpnesses"), "f4")
-        sharp = np.repeat(sharp, lengths - 1) if len(sharp) == len(lengths) else sharp  # one per crease, or one per edge
-        ends = np.zeros(len(data.edges) * 2, "i4")
-        data.edges.foreach_get("vertices", ends)
-        edge_of = {tuple(pair): edge for edge, pair in enumerate(np.sort(ends.reshape(-1, 2), 1).tolist())}
-        values = np.zeros(len(data.edges), "f4")
-        for pair, value in zip(pairs.tolist(), strength(sharp)):
-            if tuple(pair) in edge_of:
-                values[edge_of[tuple(pair)]] = value
-        data.attributes.new("crease_edge", "FLOAT", "EDGE").data.foreach_set("value", values)
-    points = np.array(scene.value(prim, "cornerIndices", ()), "i4")
-    if len(points):
-        values = np.zeros(len(data.vertices), "f4")
-        values[points] = strength(scene.value(prim, "cornerSharpnesses"))
-        data.attributes.new("crease_vert", "FLOAT", "POINT").data.foreach_set("value", values)

@@ -6,6 +6,7 @@ down the number of its object and where that object stands. The place tells the 
 apart, also copies inside copies.
 """
 
+from functools import cached_property
 from typing import NamedTuple
 
 import bpy
@@ -15,6 +16,7 @@ from mathutils.kdtree import KDTree
 from .nodes import Nodes, is_socket
 
 MOST = 32_767  # numbers that Blender can hold on an object. Copies need none of their own.
+DEEPEST = 7  # copies inside copies that Blender draws; those further in are missing without a word
 
 
 class Shape(NamedTuple):
@@ -38,14 +40,20 @@ class Copies(NamedTuple):
 class Group:
     """Shapes that are placed together: the whole scene, or one prototype that copies point at."""
 
-    def __init__(self, collection, origin, root):
+    def __init__(self, collection, origin, root, color=None):
         self.collection = collection
         self.origin = origin  # where a transform that ignores its parents starts from
         self.root = root
+        self.color = color  # what an instancer gives to all its copies, for shapes that have no color
         self.used_by = []  # the copies that show this group; none for the scene itself
 
     def path(self, prim):
         return prim.GetPath().pathString.removeprefix(self.root)
+
+    @cached_property
+    def depth(self):
+        """How many instancers are around this group, where they are the most. Only right when everything was read."""
+        return max((1 + copies.group.depth for copies in self.used_by), default=0)
 
 
 class Objects:

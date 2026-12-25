@@ -1,0 +1,156 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """Eight squares, each for a rule of USD that is easy to get wrong. The sky is white, so every square shows its own
+color. For by_hand.rs, at frame 3."""
+    endTimeCode = 11
+    metersPerUnit = 1
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # It shows 16 by 2 meters.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 160
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+    }
+
+    # Half of what sRGB can show is 0.214 of the light.
+    def Xform "ItsOwnColorSpace" (
+        references = </Square>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (
+            colorSpace = "srgb_rec709_scene"
+        )
+        double3 xformOp:translate = (-7, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "ColorSpaceOfTheGroup" (
+        prepend apiSchemas = ["ColorSpaceAPI"]
+    )
+    {
+        uniform token colorSpace:name = "srgb_rec709_scene"
+
+        def Xform "Square" (
+            references = </Square>
+        )
+        {
+            color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+            double3 xformOp:translate = (-5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "ColorOfAnInstance" (
+        instanceable = true
+        references = </Square>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (
+            colorSpace = "srgb_rec709_scene"
+        )
+        double3 xformOp:translate = (-3, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # What the two instancers copy. In a `class` Hydra would not find it.
+    def Xform "OutOfSight"
+    {
+        double3 xformOp:translate = (0, 100, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Square" (
+            references = </Square>
+        )
+        {
+        }
+    }
+
+    # Its one color is for all copies, wherever the prototype comes from.
+    def PointInstancer "ColorOfAnInstancer"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(-1, 0, 0)]
+        color3f[] primvars:displayColor = [(0, 0.5, 0)]
+        rel prototypes = </Scene/OutOfSight/Square>
+    }
+
+    # Turned to the camera.
+    def RectLight "ColorOfALamp"
+    {
+        color3f inputs:color = (0.5, 0.5, 0.5) (
+            colorSpace = "srgb_rec709_scene"
+        )
+        float inputs:width = 1
+        float inputs:height = 1
+        double3 xformOp:translate = (1, 0, 0)
+        float xformOp:rotateY = 180
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+
+    # These two are only in the picture when their speed counts and not the next sample.
+    def Mesh "MovesByItsSpeed"
+    {
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points.timeSamples = {
+            1: [(2.5, -2.5, 0), (3.5, -2.5, 0), (3.5, -1.5, 0), (2.5, -1.5, 0)],
+            11: [(2.5, -2.5, 0), (3.5, -2.5, 0), (3.5, -1.5, 0), (2.5, -1.5, 0)],
+        }
+        vector3f[] velocities.timeSamples = {
+            1: [(0, 24, 0), (0, 24, 0), (0, 24, 0), (0, 24, 0)],
+            11: [(0, 24, 0), (0, 24, 0), (0, 24, 0), (0, 24, 0)],
+        }
+    }
+
+    def PointInstancer "CopiesMoveByTheirSpeed"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions.timeSamples = {
+            1: [(5, -2, 0)],
+            11: [(5, -2, 0)],
+        }
+        vector3f[] velocities.timeSamples = {
+            1: [(0, 24, 0)],
+            11: [(0, 24, 0)],
+        }
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+        rel prototypes = </Scene/OutOfSight/Square>
+    }
+
+    def Xform "NothingSpecial" (
+        references = </Square>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+        double3 xformOp:translate = (7, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+class Xform "Square"
+{
+    def Mesh "Mesh"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+    }
+}

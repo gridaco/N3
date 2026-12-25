@@ -8,11 +8,11 @@ transforms that ignore their parents differently, so it cannot serve as a refere
 import bpy
 import numpy as np
 from mathutils import Matrix
-from pxr import Sdf, Usd, UsdGeom, UsdLux
+from pxr import Gf, Kind, Sdf, Usd, UsdGeom, UsdLux, Vt
 
-from . import lights, shapes
+from . import lights, rules, shapes
 from .materials import Materials
-from .objects import Copies, Group, Objects
+from .objects import DEEPEST, Copies, Group, Objects
 
 # Blender's up is Z. USD's (x, y, z) with Y up is Blender's (x, -z, y).
 Y_UP = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
@@ -20,6 +20,7 @@ Y_UP = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 IN_SCENE = Usd.TraverseInstanceProxies(Usd.PrimDefaultPredicate)
 # USD recommends a class or a mere override around prototypes, so that they are not part of the scene by themselves.
 IN_PROTOTYPE = Usd.TraverseInstanceProxies(Usd.PrimIsActive & Usd.PrimIsLoaded)
+LINEAR = Gf.ColorSpace(Gf.ColorSpaceNames.LinearRec709)
 
 
 def matrix(gf):
@@ -49,6 +50,23 @@ class Scene:
         value = attribute.Get(self.time) if attribute else None
         return default if value is None else value
 
+    def linear(self, attribute, colors):
+        """Colors as linear Rec. 709, which is also what USD takes them for when nobody says anything."""
+        name = Usd.ColorSpaceAPI.ComputeColorSpaceName(attribute, None)
+        if name in rules.PLAIN_NUMBERS:
+            return colors
+        space = Usd.ColorSpaceAPI.ComputeColorSpace(attribute, None)
+        if not space.GetName():
+            self.note("Colors in a color space that nobody knows are used as linear Rec. 709.", attribute.GetPrim())
+            return colors
+        numbers = Vt.FloatArray.FromNumpy(np.array(colors, "f4").ravel())
+        space.ConvertRGBSpan(LINEAR, numbers)
+        return np.array(numbers).reshape(-1, 3).tolist()
+
+    def color(self, prim, name, default):
+        found = self.value(prim, name)
+        return default if found is None else tuple(self.linear(prim.GetAttribute(name), [found])[0])
+
     def note(self, sentence, prim):
         """Remember something that is not drawn as the scene asks. Whoever compares pictures must see it."""
         paths = self.notes.setdefault(sentence, [])
@@ -59,6 +77,9 @@ class Scene:
         whole = Group(bpy.context.scene.collection, self.base, "")
         for child in self.stage.GetPseudoRoot().GetFilteredChildren(IN_SCENE):
             show(self, child, self.base, "default", whole)
+        for (path, *_), prototype in self.prototypes.items():
+            if prototype.depth > DEEPEST:
+                self.note(f"Copies that are more than {DEEPEST} instancers deep are missing.", self.stage.GetPrimAtPath(path))
 
 
 def show(scene, prim, place, purpose, group):
@@ -68,6 +89,8 @@ def show(scene, prim, place, purpose, group):
             return
         if prim.GetAttribute("purpose").HasAuthoredValue():
             purpose = prim.GetAttribute("purpose").Get()  # what is below inherits it
+    if has_stand_in(prim):
+        scene.note("A model that is meant to be shown as cards, a box or its origin is drawn whole.", prim)
     moved = UsdGeom.Xformable(prim)
     if moved:
         start = group.origin if moved.GetResetXformStack() else place
@@ -84,6 +107,19 @@ def show(scene, prim, place, purpose, group):
             show(scene, child, place, purpose, group)
 
 
+def has_stand_in(prim):
+    """Whether USD wants something simpler to be shown in place of this model."""
+    model = UsdGeom.ModelAPI(prim)
+    asked = model.GetModelApplyDrawModeAttr().Get() or Usd.ModelAPI(prim).IsKind(Kind.Tokens.component)
+    if not (asked and prim.HasAPI(UsdGeom.ModelAPI)):
+        return False
+    mode = None
+    while prim and mode in (None, UsdGeom.Tokens.inherited):
+        mode = UsdGeom.ModelAPI(prim).GetModelDrawModeAttr().Get()
+        prim = prim.GetParent()
+    return mode not in (None, UsdGeom.Tokens.inherited, UsdGeom.Tokens.default_)
+
+
 def purpose_above(prim):
     """The purpose that a prim inherits. It goes by where the prim is in the file, also for a prototype: the copies that
     show it have no say."""
@@ -93,6 +129,18 @@ def purpose_above(prim):
     return "default"
 
 
+def color_of_copies(scene, prim, group):
+    """The one color that an instancer gives to all its copies. The closest one wins, as with everything that USD passes
+    down, so a shape uses it only when neither it nor anything around it has a color."""
+    own = UsdGeom.PrimvarsAPI(prim).FindPrimvarWithInheritance("displayColor")
+    if not own.HasValue():
+        return group.color
+    colors = own.ComputeFlattened(scene.time)
+    if own.GetInterpolation() != UsdGeom.Tokens.constant or not colors:
+        return None
+    return tuple(scene.linear(own.GetAttr(), colors)[0])
+
+
 def show_copies(scene, prim, place, group):
     instancer = UsdGeom.PointInstancer(prim)
     transforms = instancer.ComputeInstanceTransformsAtTime(
@@ -100,6 +148,7 @@ def show_copies(scene, prim, place, group):
     )
     shown = instancer.ComputeMaskAtTime(scene.time)
     which = scene.value(prim, "protoIndices", ())
+    color = color_of_copies(scene, prim, group)
     for own in UsdGeom.PrimvarsAPI(prim).GetPrimvarsWithAuthoredValues():
         if own.GetInterpolation() != UsdGeom.Tokens.constant:
             scene.note("Copies that each bring their own color or other values all look like the original.", prim)
@@ -112,13 +161,13 @@ def show_copies(scene, prim, place, group):
         shared = original.GetPrimInPrototype() if original.IsInstanceProxy() else original
         copies = Copies(group, group.path(prim), indices, np.array(places))
         purpose = purpose_above(original)
-        key = (shared.GetPath(), purpose)
+        key = (shared.GetPath(), purpose, color)
         prototype = scene.prototypes.get(key)
         if prototype:
             prototype.used_by.append(copies)
         else:
             collection = bpy.data.collections.new(original.GetName())
-            prototype = scene.prototypes[key] = Group(collection, Matrix.Identity(4), str(path))
+            prototype = scene.prototypes[key] = Group(collection, Matrix.Identity(4), str(path), color)
             prototype.used_by.append(copies)
             show(scene, original, Matrix.Identity(4), purpose, prototype)
         for copy in places:

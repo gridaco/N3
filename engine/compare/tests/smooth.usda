@@ -1,0 +1,159 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """Smooth surfaces in a row, each for a rule of USD that is easy to get wrong. The light comes from the camera and
+is as strong as it takes to show the color of what faces it. For by_hand.rs."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # It shows 12 by 2 meters.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 120
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:angle = 0
+        float inputs:intensity = 3.14159265
+    }
+
+    # One point of many is white. Smoothing leaves two thirds of it in each direction.
+    def Mesh "ByPoint" (
+        references = </Cage>
+    )
+    {
+        color3f[] primvars:displayColor = [
+            (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+            (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+            (0, 0, 0), (0, 0, 0), (1, 1, 1), (0, 0, 0), (0, 0, 0),
+            (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+            (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+        ] (
+            interpolation = "vertex"
+        )
+        double3 xformOp:translate = (-5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # These are blended straight from point to point, so the face in the middle has one color all over.
+    def Mesh "StraightByPoint"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [
+            0, 1, 5, 4,  1, 2, 6, 5,  2, 3, 7, 6,
+            4, 5, 9, 8,  5, 6, 10, 9,  6, 7, 11, 10,
+            8, 9, 13, 12,  9, 10, 14, 13,  10, 11, 15, 14,
+        ]
+        point3f[] points = [
+            (-1, -1, 0), (-0.25, -1, 0), (0.25, -1, 0), (1, -1, 0),
+            (-1, -0.25, 0), (-0.25, -0.25, 0), (0.25, -0.25, 0), (1, -0.25, 0),
+            (-1, 0.25, 0), (-0.25, 0.25, 0), (0.25, 0.25, 0), (1, 0.25, 0),
+            (-1, 1, 0), (-0.25, 1, 0), (0.25, 1, 0), (1, 1, 0),
+        ]
+        color3f[] primvars:displayColor = [
+            (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+            (0, 0, 0), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0, 0, 0),
+            (0, 0, 0), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0, 0, 0),
+            (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+        ] (
+            interpolation = "varying"
+        )
+        double3 xformOp:translate = (-3, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # The same white point, but said for each corner. Inside of a mesh that makes no difference.
+    def Mesh "ByCorner" (
+        references = </Cage>
+    )
+    {
+        color3f[] primvars:displayColor = [(0, 0, 0), (1, 1, 1)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:displayColor:indices = [
+            0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,
+            0, 0, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1,  0, 0, 0, 0,
+            0, 0, 0, 0,  0, 1, 0, 0,  1, 0, 0, 0,  0, 0, 0, 0,
+            0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0,
+        ]
+        double3 xformOp:translate = (-1, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # Each face has one color. The surface of a triangle that is meant to be smooth keeps it.
+    def Mesh "ByFace"
+    {
+        int[] faceVertexCounts = [4, 3, 4, 4]
+        int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 4, 3, 4, 7, 6, 4, 2, 5, 7]
+        point3f[] points = [(-1, -1, 0), (0, -1, 0), (1, -1, 0), (-1, 0.5, 0), (0, 0.5, 0), (1, 0.5, 0), (-1, 1, 0), (0, 1, 0)]
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5), (0, 1, 0), (0, 0, 0), (0, 0, 0)] (
+            interpolation = "uniform"
+        )
+        double3 xformOp:translate = (1.25, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # Where nothing says how the surface ends, it ends one face earlier. So nothing is left of the black faces, and what
+    # is behind them shows.
+    def Mesh "WithoutAnEnd"
+    {
+        token interpolateBoundary = "none"
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+        point3f[] points = [(-1, -1, 0), (0, -1, 0), (1, -1, 0), (-1, 1, 0), (0, 1, 0), (1, 1, 0)]
+        color3f[] primvars:displayColor = [(0, 0, 0)]
+        double3 xformOp:translate = (3, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "BehindIt"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+        double3 xformOp:translate = (3, 0, -0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # A white roof, as steep as it is wide. The light must not get rounder toward its ridge.
+    def Mesh "Fold"
+    {
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+        point3f[] points = [(-1, -1, -1), (0, -1, 0), (1, -1, -1), (-1, 1, -1), (0, 1, 0), (1, 1, -1)]
+        int[] creaseIndices = [1, 4]
+        int[] creaseLengths = [2]
+        float[] creaseSharpnesses = [10]
+        color3f[] primvars:displayColor = [(1, 1, 1)]
+        double3 xformOp:translate = (5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+class Mesh "Cage"
+{
+    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+    int[] faceVertexIndices = [
+        0, 1, 6, 5,  1, 2, 7, 6,  2, 3, 8, 7,  3, 4, 9, 8,
+        5, 6, 11, 10,  6, 7, 12, 11,  7, 8, 13, 12,  8, 9, 14, 13,
+        10, 11, 16, 15,  11, 12, 17, 16,  12, 13, 18, 17,  13, 14, 19, 18,
+        15, 16, 21, 20,  16, 17, 22, 21,  17, 18, 23, 22,  18, 19, 24, 23,
+    ]
+    point3f[] points = [
+        (-1, -1, 0), (-0.5, -1, 0), (0, -1, 0), (0.5, -1, 0), (1, -1, 0),
+        (-1, -0.5, 0), (-0.5, -0.5, 0), (0, -0.5, 0), (0.5, -0.5, 0), (1, -0.5, 0),
+        (-1, 0, 0), (-0.5, 0, 0), (0, 0, 0), (0.5, 0, 0), (1, 0, 0),
+        (-1, 0.5, 0), (-0.5, 0.5, 0), (0, 0.5, 0), (0.5, 0.5, 0), (1, 0.5, 0),
+        (-1, 1, 0), (-0.5, 1, 0), (0, 1, 0), (0.5, 1, 0), (1, 1, 0),
+    ]
+}

@@ -1,0 +1,236 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """One of everything that Cycles cannot draw as USD means it, for drawing.rs. All of it must be told. The names say
+what is wrong."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    def Camera "Stretched"
+    {
+        float4[] clippingPlanes = [(0, 0, 1, 5)]
+        float3 xformOp:scale = (1, 2, 1)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+
+    def Scope "Lights"
+    {
+        # The camera looks right at it.
+        def DistantLight "SunInView"
+        {
+            float xformOp:rotateY = 180
+            uniform token[] xformOpOrder = ["xformOp:rotateY"]
+        }
+
+        def DistantLight "WiderThanHalfTheSky"
+        {
+            float inputs:angle = 200
+        }
+
+        def DiskLight "Oval"
+        {
+            float3 xformOp:scale = (1, 2, 1)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+
+        def RectLight "Slanted"
+        {
+            matrix4d xformOp:transform = ((1, 0, 0, 0), (1, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+
+        def RectLight "ShowsAPicture"
+        {
+            asset inputs:texture:file = @nobody-looks-for-it.png@
+        }
+
+        def RectLight "ForSome"
+        {
+            float inputs:diffuse = 0.5
+            uniform bool collection:lightLink:includeRoot = 0
+        }
+
+        def PortalLight "Portal"
+        {
+        }
+
+        def DomeLight "SkyInACube"
+        {
+            asset inputs:texture:file = @nobody-looks-for-it.png@
+            token inputs:texture:format = "angular"
+        }
+    }
+
+    def Scope "Shapes"
+    {
+        def Cube "SeeThrough"
+        {
+            float[] primvars:displayOpacity = [0.5]
+        }
+
+        def Cube "Crayons"
+        {
+            color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)] (
+                colorSpace = "crayons"
+            )
+        }
+
+        def BasisCurves "Hair"
+        {
+            uniform token type = "linear"
+            int[] curveVertexCounts = [2]
+            point3f[] points = [(0, 0, 0), (0, 1, 0)]
+            float[] widths = [0.01]
+        }
+
+        def Points "Dust"
+        {
+            point3f[] points = [(0, 0, 0)]
+            float[] widths = [0.01]
+        }
+
+        def Mesh "TooFewCorners"
+        {
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+
+        def Mesh "CornerTwice"
+        {
+            uniform token subdivisionScheme = "none"
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            int[] faceVertexCounts = [3, 4]
+            int[] faceVertexIndices = [0, 1, 2, 0, 1, 1, 2]
+        }
+
+        def Mesh "RoundedLikeTriangles"
+        {
+            uniform token subdivisionScheme = "loop"
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+
+        def Mesh "RounderTriangles"
+        {
+            uniform token triangleSubdivisionRule = "smooth"
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+        }
+
+        def Mesh "WrongNumbers"
+        {
+            uniform token subdivisionScheme = "none"
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1)] (
+                interpolation = "vertex"
+            )
+            color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+                interpolation = "vertex"
+            )
+        }
+
+        def Cube "NinePictures"
+        {
+            texCoord2f[] primvars:st1 = [(0, 0)]
+            texCoord2f[] primvars:st2 = [(0, 0)]
+            texCoord2f[] primvars:st3 = [(0, 0)]
+            texCoord2f[] primvars:st4 = [(0, 0)]
+            texCoord2f[] primvars:st5 = [(0, 0)]
+            texCoord2f[] primvars:st6 = [(0, 0)]
+            texCoord2f[] primvars:st7 = [(0, 0)]
+            texCoord2f[] primvars:st8 = [(0, 0)]
+            texCoord2f[] primvars:st9 = [(0, 0)]
+        }
+    }
+
+    def Xform "Model" (
+        prepend apiSchemas = ["GeomModelAPI"]
+    )
+    {
+        uniform bool model:applyDrawMode = 1
+        uniform token model:drawMode = "bounds"
+    }
+
+    def PointInstancer "EachItsColor"
+    {
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(0, 0, 0), (1, 0, 0)]
+        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        rel prototypes = </Scene/EachItsColor/Lamp>
+
+        def SphereLight "Lamp"
+        {
+        }
+    }
+
+    # Each repeats the next one.
+    def PointInstancer "Deep1"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep2>
+    }
+
+    def PointInstancer "Deep2"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep3>
+    }
+
+    def PointInstancer "Deep3"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep4>
+    }
+
+    def PointInstancer "Deep4"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep5>
+    }
+
+    def PointInstancer "Deep5"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep6>
+    }
+
+    def PointInstancer "Deep6"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep7>
+    }
+
+    def PointInstancer "Deep7"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Deep8>
+    }
+
+    def PointInstancer "Deep8"
+    {
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = </Scene/Bottom>
+    }
+
+    def Cube "Bottom"
+    {
+    }
+}

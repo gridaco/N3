@@ -35,7 +35,8 @@ def add(scene, prim, place, group):
     kind = prim.GetTypeName()
     setting = lambda name, default: scene.value(prim, f"inputs:{name}", default)
     warm = UsdLux.BlackbodyTemperatureAsRgb(setting("colorTemperature", 6500.0)) if setting("enableColorTemperature", False) else (1, 1, 1)
-    light = rules.radiance(setting("color", (1, 1, 1)), setting("intensity", 1.0), setting("exposure", 0.0), warm)
+    color = scene.color(prim, "inputs:color", (1, 1, 1))
+    light = rules.radiance(color, setting("intensity", 1.0), setting("exposure", 0.0), warm)
     report(scene, prim)
     if kind in ("DomeLight", "DomeLight_1"):
         return sky.add(scene, prim, light, place)
@@ -109,7 +110,8 @@ def cone_of(scene, prim, setting):
     if not shaped:
         return None
     softness = min(max(setting(names[1], 0.0), 0.0), 1.0)
-    return Cone(setting(names[0], 90.0), softness, max(setting(names[2], 0.0), 0.0), setting("shaping:focusTint", (0, 0, 0)))
+    tint = scene.color(prim, "inputs:shaping:focusTint", (0, 0, 0))
+    return Cone(setting(names[0], 90.0), softness, max(setting(names[2], 0.0), 0.0), tint)
 
 
 def add_sun(scene, prim, light, place, angle, normalize, group):

@@ -12,7 +12,7 @@ from typing import NamedTuple
 import bpy
 import numpy as np
 import OpenImageIO
-from pxr import Ar, Gf, Sdf, Sdr, Usd, UsdShade
+from pxr import Ar, Gf, Sdf, Sdr, UsdShade
 
 from . import rules
 from .nodes import Nodes, is_socket
@@ -43,7 +43,6 @@ EDGES = {  # what a picture shows beyond its edge: USD's and MaterialX's words, 
     "repeat": "REPEAT", "periodic": "REPEAT", "clamp": "EXTEND", "mirror": "MIRROR",
     "black": "CLIP", "constant": "CLIP", "useMetadata": "CLIP",
 }  # fmt: skip
-PLAIN_NUMBERS = ("raw", "Raw", "data", "lin_rec709_scene", "lin_rec709", "")  # numbers that need no conversion
 SCREEN_COLORS = ("sRGB", "srgb_texture", "srgb_rec709_scene")
 
 
@@ -263,9 +262,8 @@ class Network(Nodes):
             found = self.node(UsdShade.Shader(made[0].GetPrim()), made[0].GetBaseName())
             return default if found is None else found
         found = made[0].Get(self.scene.time)
-        space = Usd.ColorSpaceAPI.ComputeColorSpaceName(made[0], None)
-        if isinstance(found, Gf.Vec3f) and space and "color" in str(made[0].GetTypeName()):
-            found = Gf.ColorSpace(Gf.ColorSpaceNames.LinearRec709).Convert(Gf.ColorSpace(space), found).GetRGB()
+        if isinstance(found, Gf.Vec3f) and "color" in str(made[0].GetTypeName()):
+            found = Gf.Vec3f(*self.scene.linear(made[0], [found])[0])
         return default if found is None else found
 
     def scaled(self, color, weight):
@@ -406,7 +404,7 @@ def load_picture(scene, prim, asset, space):
     image.alpha_mode = "CHANNEL_PACKED"  # color and see-through are read as they are, not multiplied
     if space == "auto":
         space = "sRGB" if made_for_screens(first) else "raw"
-    if space not in SCREEN_COLORS + PLAIN_NUMBERS:
+    if space not in SCREEN_COLORS + rules.PLAIN_NUMBERS:
         scene.note(f"A picture in the color space “{space}” is read as plain numbers.", prim)
     image.colorspace_settings.name = "sRGB" if space in SCREEN_COLORS else "Non-Color"
     return image

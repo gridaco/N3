@@ -183,6 +183,59 @@ fn planes_faces_prototypes_and_the_space_of_the_camera() {
     );
 }
 
+/// Whoever compares pictures must know where Cycles does not draw what the scene says. There is
+/// one thing in the scene for each sentence.
+#[test]
+#[ignore = "draws with Blender, a few seconds"]
+fn what_cycles_cannot_draw_is_told() {
+    let cycles = Cycles::pinned().unwrap();
+    let scene = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/not-drawn.usda");
+    let view = cycles.open(&Request {
+        size: Some([8, 8]),
+        samples: 1,
+        ..Request::new(scene)
+    });
+    let drawing = cycles
+        .draw(&view.unwrap(), How::new(Look::Fair, 0))
+        .unwrap();
+    let expected = [
+        ("SunInView", "The sun shines but its disc is not drawn"),
+        ("WiderThanHalfTheSky", "A distant light wider than half"),
+        ("Oval", "A round light that is stretched to an oval"),
+        ("Slanted", "A light that is stretched out of its shape"),
+        ("ShowsAPicture", "A light that shows a picture shines"),
+        ("ForSome", "The light setting “diffuse” is left out"),
+        ("ForSome", "A light that is meant for some objects only"),
+        ("Portal", "Lights of the kind PortalLight give no light"),
+        ("SkyInACube", "A sky picture that is not a latitude and"),
+        ("EachItsColor/Lamp", "A light that comes in copies"),
+        ("SeeThrough", "See-through shapes without a material"),
+        ("Crayons", "Colors in a color space that nobody knows"),
+        ("Hair", "Curves are not drawn"),
+        ("Dust", "Points are not drawn"),
+        ("TooFewCorners", "A shape whose faces and points do not fit"),
+        ("CornerTwice", "A shape with broken faces"),
+        ("RoundedLikeTriangles", "Shapes smoothed by the rule for"),
+        ("RounderTriangles", "Triangles that ask for more smoothing"),
+        ("WrongNumbers", "Normals whose number does not fit"),
+        ("WrongNumbers", "Colors or picture places whose number"),
+        ("NinePictures", "Blender holds at most eight sets"),
+        ("Model", "A model that is meant to be shown as cards"),
+        ("EachItsColor", "Copies that each bring their own color"),
+        ("Bottom", "Copies that are more than 7 instancers deep"),
+        ("Stretched", "What the camera cuts away with extra planes"),
+        ("Stretched", "A camera that is mirrored or stretched"),
+    ];
+    for (thing, sentence) in expected {
+        let mut notes = drawing.notes.iter();
+        let note = notes.find(|note| note.text.starts_with(sentence));
+        let paths = &note.unwrap_or_else(|| panic!("{sentence} ...")).paths;
+        assert_eq!(paths.len(), 1, "{sentence}: {paths:?}");
+        assert!(paths[0].ends_with(thing), "{sentence}: {paths:?}");
+    }
+    assert_eq!(drawing.notes.len(), expected.len(), "{:#?}", drawing.notes);
+}
+
 /// A folder that lasts as long as the test.
 struct Scratch(PathBuf);
 

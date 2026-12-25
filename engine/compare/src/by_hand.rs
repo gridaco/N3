@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::{Note, Ours, Picture, Request, View};
+use crate::{Cycles, How, Look, Note, Ours, Picture, Request, View};
 
 /// What a renderer makes of a request: the picture and what is not in it.
 type Draw<'a> = &'a mut dyn FnMut(&Request) -> (Picture, Vec<Note>);
@@ -51,6 +51,52 @@ fn check_lamp(draw: Draw) {
     let light = mean(&picture, 16, 30..34);
     assert!((light - 0.5).abs() < 0.01, "{light}");
     assert_eq!(left_out, []);
+}
+
+/// Squares in a row, each for a rule of USD that shows in the color of its middle.
+fn check_squares<const COUNT: usize>(draw: Draw, scene: &str, expected: [[f32; 3]; COUNT]) {
+    // The pixels are small, because right beside the middle some colors are already darker.
+    const SIDE: usize = 161;
+    let mut request = request(scene, [SIDE * COUNT, SIDE].map(|side| side as u32));
+    request.frame = Some(3.0);
+    request.samples = 16;
+    request.bounces = 0;
+    let (picture, left_out) = draw(&request);
+    let row = &picture.pixels()[SIDE / 2 * SIDE * COUNT..];
+    let found: Vec<_> = (0..COUNT).map(|n| row[n * SIDE + SIDE / 2]).collect();
+    let off = |(a, b): (&f32, &f32)| (a - b).abs() > 0.003;
+    let wrong = found.iter().flatten().zip(expected.iter().flatten());
+    assert!(!wrong.into_iter().any(off), "{scene}: {found:?}");
+    assert_eq!(left_out, []);
+}
+
+/// Colors that are easy to get wrong, and things that move by their speed.
+fn check_colors(draw: Draw) {
+    let (gray, dark, green) = ([0.5; 3], [0.214; 3], [0.0, 0.5, 0.0]);
+    let expected = [dark, dark, dark, green, dark, gray, gray, gray];
+    check_squares(draw, "squares.usda", expected);
+}
+
+/// Smooth surfaces. In both directions two thirds are left of what only one point has.
+fn check_smooth(draw: Draw) {
+    let (one_point, gray, roof) = ([4.0 / 9.0; 3], [0.5; 3], [0.5_f32.sqrt(); 3]);
+    let expected = [one_point, gray, one_point, gray, gray, roof];
+    check_squares(draw, "smooth.usda", expected);
+}
+
+#[test]
+#[ignore = "draws with Blender, a few seconds"]
+fn cycles_gives_as_much_light_as_there_is() {
+    let cycles = Cycles::pinned().unwrap();
+    let mut draw = |request: &Request| {
+        let view = cycles.open(request).unwrap();
+        let drawing = cycles.draw(&view, How::new(Look::Fair, 0)).unwrap();
+        (drawing.picture, drawing.notes)
+    };
+    check_corner(&mut draw);
+    check_lamp(&mut draw);
+    check_colors(&mut draw);
+    check_smooth(&mut draw);
 }
 
 #[test]
