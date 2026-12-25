@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::lights::unseen;
 use super::*;
-use crate::{Error, LightForm, SceneError};
+use crate::{Error, Lens, LightForm, SceneError};
 
 /// A white square under a white sky. Anything that looks at it is all white.
 fn white_scene(renderer: &Renderer) -> Scene {
@@ -78,6 +78,10 @@ fn cameras_need_numbers_but_no_ends() {
             window_low: vec2(edge, 0.0),
             ..sound
         };
+        let behind = |radius, focus| Camera {
+            lens: Some(Lens { radius, focus }),
+            ..sound
+        };
         for broken in [
             Camera {
                 to_world: nowhere,
@@ -97,6 +101,12 @@ fn cameras_need_numbers_but_no_ends() {
                 far: f32::NAN,
                 ..sound
             },
+            behind(f32::NAN, 1.0),
+            behind(-0.1, 1.0),
+            behind(f32::INFINITY, 1.0),
+            behind(0.1, 0.0),
+            behind(0.1, -1.0),
+            behind(0.1, f32::NAN),
         ] {
             picture.set_camera(broken);
             let refused = renderer.finish(&mut scene, &mut picture, 1);

@@ -1,6 +1,7 @@
 //! Scenes whose light can be worked out by hand. A comparison cannot find a mistake that both
 //! renderers make, but this can.
 
+use std::f32::consts::PI;
 use std::path::Path;
 
 use crate::{Cycles, How, Look, Note, Ours, Picture, Request, View};
@@ -51,6 +52,67 @@ fn check_lamp(draw: Draw) {
     let light = mean(&picture, 16, 30..34);
     assert!((light - 0.5).abs() < 0.01, "{light}");
     assert_eq!(left_out, []);
+}
+
+/// Small balls that glow at different distances, and a lens that is sharp at two meters. Those
+/// closer or farther away become round spots, and all of a spot is equally bright.
+fn check_lens(draw: Draw) {
+    const SIZE: [u32; 2] = [480, 270];
+    let mut request = request("../../../fixtures/usd/n3/lens-blur.usda", SIZE);
+    request.camera = Some("/Lens/Camera".into());
+    request.samples = 256;
+    request.bounces = 0;
+    let (picture, left_out) = draw(&request);
+    assert_eq!(left_out, []);
+    let pixels = SIZE[0] as f32 * 0.85 / 0.36;
+    let lens = 0.085 / 1.4 / 2.0;
+    // All balls look equally large.
+    let ball = 0.002 * pixels;
+    for (away, aside) in [
+        (1.0, -0.16),
+        (1.5, -0.08),
+        (2.0, 0.0),
+        (4.0, 0.08),
+        (8.0, 0.16),
+    ] {
+        let spot = lens * (1.0_f32 / away - 1.0 / 2.0).abs() * pixels;
+        let middle = [SIZE[0] as f32 / 2.0 + aside * pixels, SIZE[1] as f32 / 2.0];
+        let light = picture.pixels().iter().enumerate().map(|(i, [red, ..])| {
+            let (x, y) = (i as u32 % SIZE[0], i as u32 / SIZE[0]);
+            let far = [x as f32 + 0.5 - middle[0], y as f32 + 0.5 - middle[1]];
+            (far[0].hypot(far[1]), *red)
+        });
+        // The next spot is twice as far away.
+        let light: Vec<_> = light.filter(|&(far, _)| far < 0.04 * pixels).collect();
+        let within = |radius: f32| {
+            let light = light.iter().filter(|&&(far, _)| far < radius);
+            light.map(|(_, light)| light).sum::<f32>()
+        };
+        let all = within(f32::INFINITY);
+        let right = 50.0 * PI * ball * ball;
+        assert!(
+            (all / right - 1.0).abs() < 0.03,
+            "{away} m: {all}, not {right}"
+        );
+        // The average of the squared distance from the middle is half of the squared radius.
+        let spread = light
+            .iter()
+            .map(|(far, light)| far * far * light)
+            .sum::<f32>()
+            / all;
+        let (found, right) = ((2.0 * spread).sqrt(), spot.hypot(ball));
+        assert!(
+            (found - right).abs() < 0.25,
+            "{away} m: {found} pixels, not {right}"
+        );
+        if spot > 4.0 * ball {
+            let inside = within(0.5 * spot) / all;
+            assert!(
+                (inside - 0.25).abs() < 0.03,
+                "{away} m: {inside} in its inner quarter"
+            );
+        }
+    }
 }
 
 /// Squares in a row, each for a rule of USD that shows in the color of its middle.
@@ -109,6 +171,7 @@ fn cycles_gives_as_much_light_as_there_is() {
     };
     check_corner(&mut draw);
     check_lamp(&mut draw);
+    check_lens(&mut draw);
     check_colors(&mut draw);
     check_smooth(&mut draw);
     check_materials(&mut draw);
@@ -120,7 +183,7 @@ fn ours_gives_as_much_light_as_there_is() {
     let mut draw = |request: &Request| {
         let mut view = View::made_up(request.size.unwrap());
         view.scene = request.scene.clone();
-        view.camera = "/Scene/Camera".into();
+        view.camera = request.camera.clone().unwrap_or("/Scene/Camera".into());
         view.frame = request.frame.unwrap_or_default();
         view.samples = request.samples;
         view.bounces = request.bounces;
@@ -129,6 +192,7 @@ fn ours_gives_as_much_light_as_there_is() {
     };
     check_corner(&mut draw);
     check_lamp(&mut draw);
+    check_lens(&mut draw);
     check_colors(&mut draw);
     check_smooth(&mut draw);
     check_materials(&mut draw);

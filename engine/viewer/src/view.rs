@@ -39,13 +39,12 @@ impl View {
 
     /// Steps back, or closer, until all of a box is in the picture and in its middle.
     pub fn show(&mut self, bounds: Bounds, size: UVec2) {
+        self.see_everything();
         let radius = bounds.radius().max(CLOSEST);
         let camera = &mut self.camera;
         let half = (camera.window_high - camera.window_low).abs() / 2.0;
         camera.window_low = -half;
         camera.window_high = half;
-        camera.near = 0.0;
-        camera.far = f32::MAX;
         let window = camera.for_picture(size).window_high;
         let narrow = f64::from(window.min_element());
         match camera.projection {
@@ -80,11 +79,12 @@ impl View {
         self.distance = distance.max(CLOSEST);
     }
 
-    /// Cameras of a file may leave out what is too close or too far away. Who walks
-    /// around wants to see everything.
+    /// Cameras of a file may leave out what is too close or too far away, or blur it. Who
+    /// walks around wants to see everything.
     pub fn see_everything(&mut self) {
         self.camera.near = 0.0;
         self.camera.far = f32::MAX;
+        self.camera.lens = None;
     }
 
     /// Turns around the center, in radians: `by.x` along the horizon, counterclockwise
@@ -179,6 +179,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use glam::{uvec2, vec2};
+    use n3_render::Lens;
 
     use super::*;
 
@@ -300,6 +301,24 @@ mod tests {
         view.turn(dvec2(0.3, -10.0));
         view.turn(dvec2(0.3, 1.0));
         assert!(view.camera.to_world.matrix3.x_axis.y.abs() < 1e-9);
+    }
+
+    #[test]
+    fn who_walks_around_sees_everything() {
+        for view in views() {
+            let narrow = Camera {
+                near: 1.0,
+                far: 2.0,
+                lens: Some(Lens {
+                    radius: 0.1,
+                    focus: 1.5,
+                }),
+                ..view.camera
+            };
+            let mut walking = View::new(narrow, view.distance);
+            walking.see_everything();
+            assert_eq!(walking, view);
+        }
     }
 
     #[test]

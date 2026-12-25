@@ -17,6 +17,18 @@ pub struct Camera {
     pub near: f32,
     /// Nothing farther away than this is seen, measured straight ahead. It may be infinite.
     pub far: f32,
+    /// Without one, everything is sharp, however near or far it is.
+    pub lens: Option<Lens>,
+}
+
+/// Light comes in through all of a lens and not only through its middle, so only what is at one
+/// distance is sharp. A point elsewhere turns into a round spot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lens {
+    /// Half the width of its opening, in meters. The larger it is, the larger are the spots.
+    pub radius: f32,
+    /// How far away things are sharp, measured straight ahead in meters. It may be infinite.
+    pub focus: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +42,14 @@ pub enum Projection {
 impl Camera {
     pub(crate) fn check(&self) -> Result<(), Error> {
         let window = [self.window_low, self.window_high].map(|corner| corner.as_dvec2());
+        let is_a_lens = |Lens { radius, focus }: Lens| {
+            radius >= 0.0 && focus > 0.0 && all_fit([radius.into(), (1.0 / focus).into()])
+        };
         let is_sound = is_usable(&self.to_world)
             && all_fit(window.into_iter().flat_map(|corner| corner.to_array()))
             && self.near < f32::INFINITY
-            && !self.far.is_nan();
+            && !self.far.is_nan()
+            && self.lens.is_none_or(is_a_lens);
         if is_sound {
             Ok(())
         } else {
@@ -57,6 +73,7 @@ impl Camera {
             window_high: high,
             near: 0.0,
             far: f32::MAX,
+            lens: None,
         }
     }
 

@@ -1,6 +1,8 @@
 // What each roll of the dice decides. Goes behind `paths.wgsl` and `sampling.wgsl`.
 
 const ROLL_PLACE_IN_PIXEL = 0u;
+// Far behind the last number that any surface uses.
+const ROLL_SPOT_ON_LENS = 0x10000u;
 
 // The others start again at every surface that a path meets.
 const ROLL_DIRECTION = 1u;

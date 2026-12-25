@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use glam::{DAffine3, dvec2};
 
 use crate::bridge;
-use crate::scene::{Camera, Projection};
+use crate::scene::{Camera, Lens, Projection};
 use crate::things::{Things, Visit};
 use crate::units::Frame;
 
@@ -116,13 +116,22 @@ pub fn camera(
     };
     let window_low = ((center - half) * stretch).as_vec2();
     let window_high = ((center + half) * stretch).as_vec2();
-    let near = (f64::from(camera.near) * frame.stretch.z) as f32;
-    let far = (f64::from(camera.far) * frame.stretch.z) as f32;
+    let ahead = |length: f32| (f64::from(length) * frame.stretch.z) as f32;
+    let (near, far) = (ahead(camera.near), ahead(camera.far));
+    let lens = Lens {
+        // Its opening is round, also when the camera is stretched to one side.
+        radius: ((frame.stretch.x * frame.stretch.y).sqrt() * f64::from(camera.focal_length)
+            / f64::from(2.0 * camera.f_stop)) as f32,
+        focus: ahead(camera.focus_distance),
+    };
+    // Both are zero for a camera that does not say how it blurs.
+    let is_lens = !camera.orthographic && camera.f_stop > 0.0 && camera.focus_distance > 0.0;
     if !(window_low.is_finite()
         && window_high.is_finite()
         && near.is_finite()
         && !far.is_nan()
-        && camera.exposure.is_finite())
+        && camera.exposure.is_finite()
+        && !(is_lens && lens.radius.is_infinite()))
     {
         return Err("Something about it is not a number.");
     }
@@ -136,6 +145,7 @@ pub fn camera(
         // Files may say that there is no end.
         far: far.min(f32::MAX),
         exposure: camera.exposure,
+        lens: is_lens.then_some(lens),
     })
 }
 
@@ -147,8 +157,8 @@ pub fn missing(camera: &bridge::Camera, to_world: DAffine3) -> Vec<&'static str>
             "It is skewed, which is not shown.",
         ),
         (
-            camera.f_stop > 0.0,
-            "It blurs what is out of focus. Everything is sharp instead.",
+            camera.orthographic && camera.f_stop > 0.0 && camera.focus_distance > 0.0,
+            "It blurs what is out of focus, which a flat view does not do.",
         ),
         (
             camera.shutter > 0.0,
@@ -211,7 +221,7 @@ mod tests {
 
     use super::*;
 
-    /// A common lens on a full frame, in a file whose unit is a meter.
+    /// A common lens on a full frame that is sharp everywhere, in a file whose unit is a meter.
     fn lens() -> bridge::Camera {
         bridge::Camera {
             horizontal_aperture: 0.036,
@@ -251,6 +261,13 @@ mod tests {
             focal_length: 5.0,
             near: 10.0,
             far: 10000.0,
+            f_stop: 2.0,
+            focus_distance: 300.0,
+            ..lens()
+        };
+        let meters = bridge::Camera {
+            f_stop: 2.0,
+            focus_distance: 3.0,
             ..lens()
         };
         let seen = camera(
@@ -259,10 +276,37 @@ mod tests {
             DAffine3::from_scale(DVec3::splat(0.01)),
         )
         .unwrap();
-        let same = camera("/Camera".into(), &lens(), DAffine3::IDENTITY).unwrap();
+        let same = camera("/Camera".into(), &meters, DAffine3::IDENTITY).unwrap();
         assert_eq!(seen.to_world, same.to_world);
         assert!(seen.window_high.abs_diff_eq(same.window_high, 1e-6));
         assert!((seen.near - same.near).abs() < 1e-7 && (seen.far - same.far).abs() < 1e-4);
+        let [seen, same] = [seen, same].map(|camera| camera.lens.unwrap());
+        assert!((seen.radius - same.radius).abs() < 1e-8 && (seen.focus - same.focus).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_f_number_says_how_wide_the_lens_opens() {
+        let with = |f_stop, focus_distance, orthographic| {
+            let lens = bridge::Camera {
+                f_stop,
+                focus_distance,
+                orthographic,
+                ..lens()
+            };
+            let missing = missing(&lens, DAffine3::IDENTITY);
+            let camera = camera("/Camera".into(), &lens, DAffine3::IDENTITY).unwrap();
+            (camera.lens, missing.len())
+        };
+        // Half of 50 millimeters divided by 2.
+        let lens = Lens {
+            radius: 0.0125,
+            focus: 3.0,
+        };
+        assert_eq!(with(2.0, 3.0, false), (Some(lens), 0));
+        // This is how a file says that everything is sharp.
+        assert_eq!(with(0.0, 3.0, false), (None, 0));
+        assert_eq!(with(2.0, 0.0, false), (None, 0));
+        assert_eq!(with(2.0, 3.0, true), (None, 1));
     }
 
     #[test]

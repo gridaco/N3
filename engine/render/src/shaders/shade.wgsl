@@ -40,10 +40,15 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     path.pixel = pixel.y * view.size.x + pixel.x;
-    let u = roll(dice_of(path.pixel), ROLL_PLACE_IN_PIXEL);
+    let dice = dice_of(path.pixel);
+    let u = roll(dice, ROLL_PLACE_IN_PIXEL);
     let spread = view.spread * vec2f(spread_by_filter(u.x), spread_by_filter(u.y));
     let place = vec2f(pixel) + 0.5 + view.place_in_pixel + spread;
-    let sight = sight_through(place);
+    var spot = vec2f(0.0);
+    if view.lens_radius > 0.0 {
+        spot = view.lens_radius * on_disk(roll(dice, ROLL_SPOT_ON_LENS));
+    }
+    let sight = sight_through(place, spot);
     path.origin = sight.origin;
     path.direction = sight.direction;
     path.carries = vec3f(1.0);

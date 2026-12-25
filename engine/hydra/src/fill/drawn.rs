@@ -170,6 +170,7 @@ fn every_node_does_the_same_on_the_card() {
         window_high: vec2(TRIES as f32, NODES as f32),
         near: 0.0,
         far: 10.0,
+        lens: None,
     };
     let mut wrong = Vec::new();
     for looks in looks.chunks(NODES) {

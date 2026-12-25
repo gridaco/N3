@@ -131,7 +131,9 @@ struct ViewRow {
     tile_step: u32,
     place_in_pixel: [f32; 2],
     spread: f32,
-    padding: u32,
+    lens_radius: f32,
+    one_by_focus: f32,
+    padding: [u32; 3],
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -476,7 +478,9 @@ impl Picture {
             tile_step: self.tiles.step,
             place_in_pixel: place_in_pixel.into(),
             spread: f32::from(self.place_in_pixel.is_none()),
-            padding: 0,
+            lens_radius: self.camera.lens.map_or(0.0, |lens| lens.radius),
+            one_by_focus: self.camera.lens.map_or(0.0, |lens| 1.0 / lens.focus),
+            padding: [0; 3],
         };
         let part = slice.ticket.part;
         let row = SliceRow {

@@ -38,7 +38,10 @@ struct View {
     // pixel filter spreads them around that place, or 0.
     place_in_pixel: vec2f,
     spread: f32,
-    padding: u32,
+    // Half the width of the opening in the lens. Zero: all lines of sight go through its middle.
+    lens_radius: f32,
+    // One divided by how far straight ahead things are sharp.
+    one_by_focus: f32,
 }
 
 // The part of the picture these passes work on.
@@ -224,18 +227,24 @@ struct Sight {
     direction: vec3f,
 }
 
-fn sight_through(place: vec2f) -> Sight {
+// `spot` is where the line goes through the lens, seen from its middle. All lines for the same
+// place meet again where things are sharp.
+fn sight_through(place: vec2f, spot: vec2f) -> Sight {
     let share = place / vec2f(view.size);
     let window = mix(view.window_low, view.window_high, vec2f(share.x, 1.0 - share.y));
+    var start = spot;
+    var slope = window;
     if view.parallel == 1u {
-        return Sight(camera_to_world(vec4f(window, 0.0, 1.0)), camera_to_world(vec4f(0.0, 0.0, -1.0, 0.0)));
+        start += window;
+        slope = vec2f(0.0);
     }
-    return Sight(camera_to_world(vec4f(0.0, 0.0, 0.0, 1.0)), camera_to_world(vec4f(window, -1.0, 0.0)));
+    slope -= spot * view.one_by_focus;
+    return Sight(camera_to_world(vec4f(start, 0.0, 1.0)), camera_to_world(vec4f(slope, -1.0, 0.0)));
 }
 
-// What the middle of a pixel looks along.
+// What the middle of a pixel looks along, through the middle of the lens.
 fn middle_ray(pixel: vec2u) -> Ray {
-    let sight = sight_through(vec2f(pixel) + 0.5);
+    let sight = sight_through(vec2f(pixel) + 0.5, vec2f(0.0));
     return Ray(sight.origin, view.near, sight.direction, view.far);
 }
 

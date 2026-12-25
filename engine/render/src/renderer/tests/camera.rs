@@ -4,7 +4,10 @@
 //! does not see. Samples that land on the card find one, and all others find nothing. So a
 //! pixel is as bright as the share of its samples that land on the card.
 
+use std::f32::consts::TAU;
+
 use super::*;
+use crate::Lens;
 
 const SIZE: UVec2 = uvec2(16, 12);
 
@@ -65,30 +68,100 @@ fn draw(
     (colors, picture.read_first_hits().unwrap())
 }
 
+/// Where samples land, seen from the middle of their pixel. One place is as likely as the other.
+struct Spread(Vec<f32>);
+
+impl Spread {
+    fn of_the_filter() -> Self {
+        Self(filter::table())
+    }
+
+    /// How many of a pixel's samples land between two edges, across or down.
+    fn share_between(&self, low: f32, high: f32, middle: f32) -> f32 {
+        let before = |edge: f32| self.0.partition_point(|step| middle + step < edge);
+        (before(high) - before(low)) as f32 / self.0.len() as f32
+    }
+}
+
 #[test]
 fn edges_are_in_their_place_and_as_soft_as_the_filter() {
-    // How far samples land from the middle of their pixel. One is as likely as the other.
-    let steps = filter::table();
-    let share_between = |low: f32, high: f32, middle: f32| {
-        let places = steps.iter().map(|step| middle + step);
-        let inside = places.filter(|place| (low..high).contains(place)).count();
-        inside as f32 / steps.len() as f32
-    };
+    let spread = Spread::of_the_filter();
     let mut renderer = renderer(RaySearch::Software);
     for projection in PROJECTIONS {
         let (camera, mut scene) = camera_and_card(&renderer, projection);
-        let (colors, hits) = draw(&mut renderer, &mut scene, camera, 256);
-        for (i, (color, hit)) in colors.iter().zip(&hits).enumerate() {
-            let pixel = uvec2(i as u32 % SIZE.x, i as u32 / SIZE.x);
-            let middle = pixel.as_vec2() + 0.5;
-            let on_card = middle.cmpgt(LOW).all() && middle.cmplt(HIGH).all();
-            assert_eq!(hit.seen.is_some(), on_card, "{projection:?}, {pixel}");
-            let right =
-                share_between(LOW.x, HIGH.x, middle.x) * share_between(LOW.y, HIGH.y, middle.y);
-            // That is five of 256 samples. They are spread so evenly that about one is on the
-            // wrong side of an edge, and two or three are at a corner.
-            let off = (color.x - right).abs();
-            assert!(off < 0.02, "{projection:?}, {pixel}: {color}, not {right}");
+        // What a lens is focused on is as sharp as without one.
+        let focused = Lens {
+            radius: 1.0,
+            focus: AWAY,
+        };
+        for lens in [None, Some(focused)] {
+            let camera = Camera { lens, ..camera };
+            let (colors, hits) = draw(&mut renderer, &mut scene, camera, 256);
+            for (i, (color, hit)) in colors.iter().zip(&hits).enumerate() {
+                let pixel = uvec2(i as u32 % SIZE.x, i as u32 / SIZE.x);
+                let middle = pixel.as_vec2() + 0.5;
+                let on_card = middle.cmpgt(LOW).all() && middle.cmplt(HIGH).all();
+                assert_eq!(hit.seen.is_some(), on_card, "{camera:?}, {pixel}");
+                let right = spread.share_between(LOW.x, HIGH.x, middle.x)
+                    * spread.share_between(LOW.y, HIGH.y, middle.y);
+                // That is five of 256 samples. They are spread so evenly that about one is on the
+                // wrong side of an edge, and two or three are at a corner.
+                let off = (color.x - right).abs();
+                assert!(off < 0.02, "{camera:?}, {pixel}: {color}, not {right}");
+            }
+        }
+    }
+}
+
+/// Through every spot of the lens the card looks the same, only in another place. So the picture
+/// is the average of many cards, spread evenly over a disk.
+#[test]
+fn what_is_out_of_focus_turns_into_round_spots() {
+    const RADIUS: f32 = 0.6;
+    const RINGS: usize = 24;
+    const SPOKES: usize = 32;
+    let spots: Vec<Vec2> = (0..RINGS * SPOKES)
+        .map(|i| {
+            // Rings that are as wide as this have the same area.
+            let away = ((i / SPOKES) as f32 + 0.5) / RINGS as f32;
+            away.sqrt() * Vec2::from_angle((i % SPOKES) as f32 / SPOKES as f32 * TAU)
+        })
+        .collect();
+    let spread = Spread::of_the_filter();
+    let mut renderer = renderer(RaySearch::Software);
+    for projection in PROJECTIONS {
+        let (camera, mut scene) = camera_and_card(&renderer, projection);
+        let pixels = SIZE.as_vec2() / (camera.window_high - camera.window_low);
+        let focuses = match projection {
+            Projection::Perspective => vec![1.5, f32::INFINITY],
+            Projection::Parallel => vec![20.0],
+        };
+        for focus in focuses {
+            // Of a spot at the edge of the lens, measured in the window.
+            let moves = match projection {
+                Projection::Perspective => RADIUS * (1.0 / AWAY - 1.0 / focus),
+                Projection::Parallel => RADIUS * (1.0 - AWAY / focus),
+            };
+            let lens = Some(Lens {
+                radius: RADIUS,
+                focus,
+            });
+            let camera = Camera { lens, ..camera };
+            let (colors, hits) = draw(&mut renderer, &mut scene, camera, 1024);
+            for (i, (color, hit)) in colors.iter().zip(&hits).enumerate() {
+                let pixel = uvec2(i as u32 % SIZE.x, i as u32 / SIZE.x);
+                let middle = pixel.as_vec2() + 0.5;
+                let on_card = middle.cmpgt(LOW).all() && middle.cmplt(HIGH).all();
+                assert_eq!(hit.seen.is_some(), on_card, "{camera:?}, {pixel}");
+                let shares = spots.iter().map(|spot| {
+                    let (low, high) = (LOW + moves * spot * pixels, HIGH + moves * spot * pixels);
+                    spread.share_between(low.x, high.x, middle.x)
+                        * spread.share_between(low.y, high.y, middle.y)
+                });
+                let right = shares.sum::<f32>() / spots.len() as f32;
+                let off = (color.x - right).abs();
+                assert!(off < 0.03, "{camera:?}, {pixel}: {color}, not {right}");
+            }
         }
     }
 }

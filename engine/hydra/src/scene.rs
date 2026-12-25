@@ -192,6 +192,17 @@ pub struct Camera {
     pub far: f32,
     /// The camera's exposure settings multiply the picture by this.
     pub exposure: f32,
+    /// Without one, everything is sharp.
+    pub lens: Option<Lens>,
+}
+
+/// What is not at the distance `focus` gets blurred.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lens {
+    /// Half the width of its opening, in meters.
+    pub radius: f32,
+    /// How far away things are sharp, along the view and in meters.
+    pub focus: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -298,8 +298,10 @@ mod ffi {
         far: f32,
         /// What the exposure settings multiply the picture by.
         exposure: f32,
-        /// The rest is only read to say what is not shown.
+        /// How often the opening of the lens fits into the focal length.
         f_stop: f32,
+        focus_distance: f32,
+        /// The rest is only read to say what is not shown.
         /// How long the shutter stays open, in frames.
         shutter: f64,
         clipping_planes: usize,

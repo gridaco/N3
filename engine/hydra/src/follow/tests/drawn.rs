@@ -180,6 +180,7 @@ fn a_picture_goes_on_when_nothing_changes_that_can_be_seen() {
         window_high: glam::Vec2::splat(0.5),
         near: 0.1,
         far: 100.0,
+        lens: None,
     };
     let mut picture = renderer.new_picture(uvec2(16, 16), camera).unwrap();
     // A picture that starts over would only get two samples the second time.

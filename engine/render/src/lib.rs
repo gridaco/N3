@@ -15,7 +15,7 @@ mod renderer;
 mod scene;
 mod trace;
 
-pub use camera::{Camera, Projection};
+pub use camera::{Camera, Lens, Projection};
 pub use error::{Error, SceneError};
 pub use gpu::Needs;
 pub use live::LivePicture;

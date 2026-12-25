@@ -139,6 +139,10 @@ impl Camera {
             window_high: self.window_high,
             near: self.near,
             far: self.far,
+            lens: self.lens.map(|lens| render::Lens {
+                radius: lens.radius,
+                focus: lens.focus,
+            }),
         }
     }
 }
