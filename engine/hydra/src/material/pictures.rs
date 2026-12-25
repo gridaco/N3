@@ -7,8 +7,9 @@ use glam::UVec2;
 use super::value::File;
 
 pub trait Pictures {
-    /// Finds a picture and keeps it for the material. The error is a sentence for people.
-    fn find(&mut self, file: &File, colors: Colors) -> Result<Picture, String>;
+    /// Finds a picture and keeps it for the material. A gray one becomes a color when its
+    /// pixels have no room for so many numbers. The error is a sentence for people.
+    fn find(&mut self, file: &File, colors: Colors, room: usize) -> Result<Picture, String>;
 }
 
 /// What the numbers in a picture mean.

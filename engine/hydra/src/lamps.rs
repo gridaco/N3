@@ -7,7 +7,7 @@ use n3_render::Error;
 
 use crate::bridge::{self, Topics};
 use crate::lights::Kind;
-use crate::material::{Colors, File};
+use crate::material::{Colors, File, Pictures as _};
 use crate::pictures::{Finder, Pictures};
 use crate::scene::DomeLight;
 use crate::target::{self, Target, if_there, refused};
@@ -354,7 +354,7 @@ impl<T: Target> Dome<T> {
                         "" => Colors::Auto,
                         space => Colors::named(space),
                     };
-                    finder.find_in_color(&file, colors)
+                    finder.find(&file, colors, 3)
                 }
                 known @ ("mirroredBall" | "angular" | "cubeMapVerticalCross") => Err(format!(
                     "Its picture is laid out as `{known}`, which cannot be shown yet."

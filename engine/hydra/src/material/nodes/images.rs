@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use glam::{UVec2, Vec4, vec4};
+use glam::{UVec2, Vec4, Vec4Swizzles, vec4};
 use n3_render::{Beyond, Unary};
 
 use crate::material::pictures::{Colors, Picture};
@@ -73,15 +73,25 @@ fn image(call: &mut Call, place: Numbers, count: usize) -> Numbers {
         }
     }
     let is_blended = &*call.text("filtertype") != "closest";
-    let outside = otherwise.as_known().unwrap_or(Vec4::ZERO);
-    let Some((picture, whole)) = read(call, &file, colors, place, beyond, outside, is_blended)
-    else {
+    let known = otherwise.as_known();
+    let outside = known.unwrap_or(Vec4::ZERO);
+    // A gray picture has no room for a color beyond its edges.
+    let is_gray = (1..count.min(3)).all(|number| outside[number] == outside.x);
+    let room = if is_gray { 1 } else { count.min(3) };
+    let Some(picture) = find(call, &file, colors, room) else {
         return otherwise;
     };
+    if known.is_none() && beyond.contains(&Beyond::Nothing) {
+        call.walk.misses(call.complaint(
+            "has something beyond the edges of its picture that changes from place to place. It is black there.",
+        ));
+    }
     if count == 2 && picture.channels == 2 {
         // Not gray and alpha, but two numbers.
+        let whole = read(call, picture, place, beyond, outside.xxxy(), is_blended);
         return call.wiring().pick(whole, &[0, 3]);
     }
+    let whole = read(call, picture, place, beyond, outside, is_blended);
     let first: Vec<usize> = (0..count).collect();
     call.wiring().pick(whole, &first)
 }
@@ -134,14 +144,15 @@ fn uv_texture(call: &mut Call, output: &str) -> Numbers {
             Colors::named(&space)
         }
     });
-    let read = file
+    let picture = file
         .zip(colors)
-        .and_then(|(file, colors)| read(call, &file, colors, place, beyond, Vec4::ZERO, true));
-    let w = call.wiring();
-    let Some((picture, whole)) = read else {
+        .and_then(|(file, colors)| find(call, &file, colors, 1));
+    let Some(picture) = picture else {
         // As it is, without scale and bias.
-        return w.pick(fallback, places);
+        return call.wiring().pick(fallback, places);
     };
+    let whole = read(call, picture, place, beyond, Vec4::ZERO, true);
+    let w = call.wiring();
     let is_solid = matches!(picture.channels, 1 | 3) && !beyond.contains(&Beyond::Nothing);
     let value = if places == [3] && is_solid {
         Numbers::one(1.0)
@@ -156,26 +167,22 @@ fn uv_texture(call: &mut Call, output: &str) -> Numbers {
     w.add(scaled, bias)
 }
 
-/// The color and alpha of a picture at a place. Nothing when there is no such picture, which
-/// is listed.
+/// Lists why when there is no such picture.
+fn find(call: &mut Call, file: &File, colors: Colors, room: usize) -> Option<Picture> {
+    let found = call.walk.pictures.find(file, colors, room);
+    found.map_err(|what| call.walk.misses(what)).ok()
+}
+
+/// The color and alpha of a picture at a place.
 fn read(
     call: &mut Call,
-    file: &File,
-    colors: Colors,
-    place: Numbers,
+    picture: Picture,
+    mut place: Numbers,
     mut beyond: [Beyond; 2],
     outside: Vec4,
     is_blended: bool,
-) -> Option<(Picture, Numbers)> {
-    let picture = match call.walk.pictures.find(file, colors) {
-        Ok(picture) => picture,
-        Err(what) => {
-            call.walk.misses(what);
-            return None;
-        }
-    };
+) -> Numbers {
     let w = call.wiring();
-    let mut place = place;
     if let Some(tiles) = picture.tiles {
         let share = tiles.count.as_vec2().recip();
         let first = -tiles.first.as_vec2() * share;
@@ -201,7 +208,7 @@ fn read(
         otherwise: outside,
     };
     let pixel = w.read(act, &[place], 4);
-    Some((picture, w.pick(pixel, &places)))
+    w.pick(pixel, &places)
 }
 
 /// Where only one pixel counts and nothing is blended.

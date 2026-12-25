@@ -3,7 +3,7 @@ use n3_render::Beyond;
 use super::*;
 use crate::material::network::{Given, Network};
 use crate::material::steps::Step;
-use crate::material::testing::{Album, Found, World, file, follow, node, numbers, text};
+use crate::material::testing::{Album, Found, World, file, follow, link, node, numbers, text};
 
 const PIXEL: Vec4 = vec4(0.2, 0.4, 0.6, 0.8);
 
@@ -130,6 +130,69 @@ fn edges_are_named_differently_in_usd_and_materialx() {
     let both = |words| of("ND_UsdUVTexture_23", ["wrapS", "wrapT"], words);
     assert_eq!(both(["black", "clamp"]).0, [Beyond::Nothing, Beyond::Clamp]);
     assert_eq!(both(["", ""]).0, [Beyond::Repeat; 2]);
+}
+
+#[test]
+fn beyond_its_edges_a_picture_shows_the_default() {
+    let default = [0.1, 0.2, 0.3, 0.4];
+    for (identifier, count) in [
+        ("ND_image_float", 1),
+        ("ND_image_vector2", 2),
+        ("ND_image_color3", 3),
+        ("ND_image_vector4", 4),
+    ] {
+        let default = &default[..count];
+        for name in ["gray", "gray alpha", "color", "color alpha"] {
+            let network = Network {
+                nodes: vec![node(
+                    identifier,
+                    &[
+                        ("file", file(name, "")),
+                        ("default", numbers(default)),
+                        ("texcoord", numbers(&[1.5, 0.5])),
+                        ("uaddressmode", text("constant")),
+                    ],
+                )],
+                ..Default::default()
+            };
+            let seen = |pixel| {
+                let world = World {
+                    pixel,
+                    ..Default::default()
+                };
+                follow(&network, 0, "", &world)
+            };
+            let (_, outside) = picture(&seen(PIXEL).steps);
+            let found = seen(outside).numbers;
+            assert_eq!(found.as_deref(), Some(default), "{identifier} of {name}");
+        }
+    }
+    // It can also come from somewhere else, but only change along the surface when there is no
+    // picture at all.
+    for (picture, what) in [
+        (
+            "color",
+            "Its node `ND_image_color3` has something beyond the edges of its picture that changes from place to place. It is black there.",
+        ),
+        ("nowhere.png", "Its picture nowhere.png is missing."),
+    ] {
+        let changes = Network {
+            nodes: vec![
+                node(
+                    "ND_image_color3",
+                    &[
+                        ("file", file(picture, "")),
+                        ("default", link(1, "")),
+                        ("uaddressmode", text("constant")),
+                    ],
+                ),
+                node("ND_normal_vector3", &[]),
+            ],
+            ..Default::default()
+        };
+        let missing = follow(&changes, 0, "", &World::default()).missing;
+        assert_eq!(missing, [what]);
+    }
 }
 
 #[test]

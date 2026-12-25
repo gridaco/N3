@@ -40,9 +40,10 @@ struct Key {
     path: Arc<str>,
     /// What the numbers in it mean.
     colors: Colors,
-    /// Gray becomes a color. The network of a material can do that by itself, and gray takes a
-    /// quarter of the room, but a sky shows three numbers of each pixel.
-    in_color: bool,
+    /// Gray becomes a color when its pixels have no room for so many numbers. The network of a
+    /// material can do that by itself, and gray takes a quarter of the memory. But a sky shows
+    /// three numbers of each pixel, and beyond the edges of a gray picture there is no color.
+    room: usize,
 }
 
 struct Entry<T: Target> {
@@ -150,45 +151,11 @@ impl<'a, T: Target> Finder<'a, T> {
         }
     }
 
-    /// A picture that has a color in each pixel.
-    pub fn find_in_color(&mut self, file: &File, colors: Colors) -> Result<Picture, String> {
-        self.find_as(file, colors, true)
-    }
-
-    fn find_as(&mut self, file: &File, colors: Colors, in_color: bool) -> Result<Picture, String> {
-        if !file.is_found {
-            return Err(format!("Its picture {} was not found.", file.path));
-        }
-        let key = Key {
-            path: file.path.clone(),
-            colors,
-            in_color,
-        };
-        let known = self.pictures.known.get(&key).copied();
-        let picture = match known {
-            Some(known) => known,
-            None => self.load(key)?,
-        };
-        let all = &self.pictures.all;
-        if !self.used.contains(&picture) {
-            self.used.push(picture);
-            self.missing.extend(all[&picture].missing.iter().cloned());
-        }
-        let (_, about) = all[&picture].shown.as_ref().map_err(String::clone)?;
-        // Those that are not there have no place in the material's list.
-        let before = self.used.iter().take_while(|&&used| used != picture);
-        let number = before.filter(|used| all[used].shown.is_ok()).count();
-        Ok(Picture {
-            number: number as u32,
-            ..*about
-        })
-    }
-
     /// Reads a picture and remembers what came of it.
     fn load(&mut self, key: Key) -> Result<usize, String> {
         let path = &key.path;
         let read = if path.contains("<UDIM>") {
-            read_tiles(path, &key.colors)
+            read_tiles(&key)
         } else {
             read_one(&key)
         };
@@ -199,7 +166,7 @@ impl<'a, T: Target> Finder<'a, T> {
                 let same = Key {
                     path: path.clone(),
                     colors: read.colors,
-                    in_color: read.was_gray,
+                    room: if read.was_gray { 3 } else { 1 },
                 };
                 if let Some(&known) = self.pictures.known.get(&same) {
                     self.pictures.known.insert(key, known);
@@ -234,8 +201,33 @@ impl<'a, T: Target> Finder<'a, T> {
 }
 
 impl<T: Target> crate::material::Pictures for Finder<'_, T> {
-    fn find(&mut self, file: &File, colors: Colors) -> Result<Picture, String> {
-        self.find_as(file, colors, false)
+    fn find(&mut self, file: &File, colors: Colors, room: usize) -> Result<Picture, String> {
+        if !file.is_found {
+            return Err(format!("Its picture {} was not found.", file.path));
+        }
+        let key = Key {
+            path: file.path.clone(),
+            colors,
+            room,
+        };
+        let known = self.pictures.known.get(&key).copied();
+        let picture = match known {
+            Some(known) => known,
+            None => self.load(key)?,
+        };
+        let all = &self.pictures.all;
+        if !self.used.contains(&picture) {
+            self.used.push(picture);
+            self.missing.extend(all[&picture].missing.iter().cloned());
+        }
+        let (_, about) = all[&picture].shown.as_ref().map_err(String::clone)?;
+        // Those that are not there have no place in the material's list.
+        let before = self.used.iter().take_while(|&&used| used != picture);
+        let number = before.filter(|used| all[used].shown.is_ok()).count();
+        Ok(Picture {
+            number: number as u32,
+            ..*about
+        })
     }
 }
 
@@ -284,16 +276,11 @@ fn meaning(colors: &Colors) -> Meaning<'_> {
 
 fn read_one(key: &Key) -> Result<Read, String> {
     let path = &key.path;
-    let mut raw = open(path)?;
+    let raw = open(path)?;
     let colors = known_colors(&key.colors, &raw);
-    let was_gray = key.in_color && raw.channels < 3;
-    if was_gray {
-        raw = raw.in_color();
-    }
     let size = raw.size;
     let raw = raw.resized(fitting(size), meaning(&colors));
-    let mut read = finish(path, raw, colors);
-    read.was_gray = was_gray;
+    let mut read = finish(key, raw, colors);
     if read.about.size != size {
         read.missing.push(format!(
             "Its picture {path} is {} x {} pixels large. The graphics card gets it with {} x {}.",
@@ -313,7 +300,8 @@ fn fitting(size: UVec2) -> UVec2 {
     (size.as_dvec2() * share).round().as_uvec2().max(UVec2::ONE)
 }
 
-fn read_tiles(path: &str, colors: &Colors) -> Result<Read, String> {
+fn read_tiles(key: &Key) -> Result<Read, String> {
+    let path = &key.path;
     let tiles = bridge::tiles(path).map_err(|error| error.to_string())?;
     let tiles: Vec<_> = tiles
         .into_iter()
@@ -326,7 +314,7 @@ fn read_tiles(path: &str, colors: &Colors) -> Result<Read, String> {
     let joined = tiles::join(&places, MOST_PIXELS, |tile| {
         let raw = open(&tiles[tile].1).map_err(|why| format!("{why} ({})", tiles[tile].1))?;
         largest = largest.max(raw.size);
-        let colors = known.get_or_insert_with(|| known_colors(colors, &raw));
+        let colors = known.get_or_insert_with(|| known_colors(&key.colors, &raw));
         let is_srgb = *colors == Colors::Srgb;
         Ok((
             raw,
@@ -337,7 +325,7 @@ fn read_tiles(path: &str, colors: &Colors) -> Result<Read, String> {
             },
         ))
     })?;
-    let mut read = finish(path, joined.raw, known.unwrap_or(Colors::Plain));
+    let mut read = finish(key, joined.raw, known.unwrap_or(Colors::Plain));
     read.about.tiles = Some(Tiles {
         first: joined.first,
         count: joined.count,
@@ -352,13 +340,18 @@ fn read_tiles(path: &str, colors: &Colors) -> Result<Read, String> {
     Ok(read)
 }
 
-fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
+fn finish(key: &Key, mut raw: Raw, colors: Colors) -> Read {
+    let path = &key.path;
     let mut missing = Vec::new();
     if !raw.unused.is_empty() {
         let unused = raw.unused.join(", ");
         missing.push(format!(
             "Its picture {path} has channels that are not shown: {unused}."
         ));
+    }
+    let was_gray = raw.channels < key.room;
+    if was_gray {
+        raw = raw.in_color();
     }
     let raw = raw.without_idle_alpha();
     let about = Picture {
@@ -375,7 +368,7 @@ fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
         about,
         missing,
         colors,
-        was_gray: false,
+        was_gray,
     }
 }
 

@@ -91,15 +91,17 @@ pub struct Album {
 }
 
 impl Pictures for Album {
-    fn find(&mut self, file: &File, colors: Colors) -> Result<Picture, String> {
+    fn find(&mut self, file: &File, colors: Colors, room: usize) -> Result<Picture, String> {
         let names = ["gray", "gray alpha", "color", "color alpha", "tiles"];
         let place = names.iter().position(|name| **name == *file.path);
         let place = place.ok_or_else(|| format!("Its picture {} is missing.", file.path))?;
         self.asked.push(colors);
+        let channels = (place + 1).min(4);
+        let more = if channels < room { 2 } else { 0 };
         Ok(Picture {
             number: place as u32,
             size: UVec2::new(8, 4),
-            channels: (place + 1).min(4),
+            channels: channels + more,
             tiles: (place == 4).then_some(Tiles {
                 first: UVec2::new(1, 2),
                 count: UVec2::new(3, 2),
