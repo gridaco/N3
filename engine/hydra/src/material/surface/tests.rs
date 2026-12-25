@@ -177,6 +177,24 @@ fn a_varnished_metal_in_usd() {
     check(&one("ND_UsdPreviewSurface_surfaceshader", &given), expected);
 }
 
+/// What bends light like air has no shine, but metal needs no index of refraction for its own.
+#[test]
+fn metal_shines_whatever_its_refraction() {
+    let with = |metallic: f32| {
+        let given = [("metallic", numbers(&[metallic])), ("ior", numbers(&[1.0]))];
+        one(PREVIEW, &given)
+    };
+    let expected = |metallic: f32, weight: f32| OpenPbr {
+        base_metalness: metallic,
+        specular_weight: weight,
+        specular_ior: 1.0,
+        ..plastic()
+    };
+    check(&with(0.0), expected(0.0, 0.0));
+    check(&with(0.5), expected(0.5, 1.0));
+    check(&with(1.0), expected(1.0, 1.0));
+}
+
 #[test]
 fn a_shine_of_its_own_color() {
     let with = |color: &[f32]| {

@@ -187,6 +187,10 @@ fn color_spaces_come_from_the_file_or_the_node() {
     let materialx = |node: &str, space: &str| asked(node, &[("file", file("color", space))]);
     assert_eq!(materialx("ND_image_color3", "srgb_texture"), Colors::Srgb);
     assert_eq!(materialx("ND_image_color3", ""), Colors::Plain);
+    // Unlike USD's node of this name.
+    let its_own = |space| materialx("ND_UsdUVTexture_23", space);
+    assert_eq!(its_own(""), Colors::Plain);
+    assert_eq!(its_own("srgb_texture"), Colors::Srgb);
     // A roughness is a number, however the file was made.
     assert_eq!(materialx("ND_image_float", "srgb_texture"), Colors::Plain);
 }

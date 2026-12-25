@@ -443,6 +443,13 @@ fn ranges() {
         &[("in", &[1.9]), ("low", &[2.0]), ("high", &[2.0])],
         &[0.0],
     );
+    for (number, expected) in [(1.0, 0.0), (1.9, 0.0), (2.0, 1.0), (4.0, 1.0), (7.0, 1.0)] {
+        check(
+            "ND_smoothstep_float",
+            &[("in", &[number]), ("low", &[6.0]), ("high", &[2.0])],
+            &[expected],
+        );
+    }
 }
 
 #[test]

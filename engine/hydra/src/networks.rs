@@ -44,14 +44,12 @@ pub fn read(network: bridge::Network) -> (Network, Vec<String>) {
         .map(|node| {
             let inputs = node.inputs.into_iter().filter_map(|input| {
                 let name = input.name.clone();
-                match given(input, &names) {
-                    Ok(given) => Some((name, given)),
-                    Err(what) => {
-                        let node = &node.identifier;
-                        missing.push(format!("In its node `{node}`, `{name}` {what}"));
-                        None
-                    }
+                let (given, what) = given(input, &names);
+                if let Some(what) = what {
+                    let node = &node.identifier;
+                    missing.push(format!("In its node `{node}`, `{name}` {what}"));
                 }
+                Some((name, given?))
             });
             Node {
                 inputs: inputs.collect(),
@@ -72,36 +70,41 @@ fn link(input: &bridge::Input, names: &HashMap<String, usize>) -> Option<Link> {
     })
 }
 
-/// The error completes a sentence that begins with the name of the input.
-fn given(input: bridge::Input, names: &HashMap<String, usize>) -> Result<Given, String> {
+/// What an input says, if that can be read. The second part tells what is wrong with it, and
+/// completes a sentence that begins with its name.
+fn given(input: bridge::Input, names: &HashMap<String, usize>) -> (Option<Given>, Option<String>) {
     if !input.node.is_empty() {
-        let link = link(&input, names);
-        return link
-            .map(Given::Link)
-            .ok_or_else(|| format!("is connected to `{}`, which is not there.", input.node));
+        let link = link(&input, names).map(Given::Link);
+        let is_lost = link.is_none();
+        let lost = || format!("is connected to `{}`, which is not there.", input.node);
+        return (link, is_lost.then(lost));
     }
     if !input.unknown.is_empty() {
-        return Err(format!(
-            "is of the type `{}`, which has no meaning there.",
-            input.unknown
-        ));
+        let kind = input.unknown;
+        let what = format!("is of the type `{kind}`, which has no meaning there.");
+        return (None, Some(what));
     }
     if !input.file.is_empty() {
-        return Ok(Given::File(File {
+        let file = File {
             path: input.file.into(),
             is_found: input.is_found,
             color_space: input.color_space.into(),
-        }));
+        };
+        return (Some(Given::File(file)), None);
     }
     if input.numbers.is_empty() {
-        return Ok(Given::Text(input.word.into()));
+        return (Some(Given::Text(input.word.into())), None);
     }
     let mut numbers = input.numbers;
-    if let (3 | 4, false) = (numbers.len(), input.color_space.is_empty()) {
-        color::make_linear(&mut numbers[..3], &input.color_space)
-            .map_err(|_| format!("is in the unknown color space `{}`.", input.color_space))?;
+    let mut what = None;
+    if let (3 | 4, space) = (numbers.len(), &input.color_space)
+        && color::make_linear(&mut numbers[..3], space).is_err()
+    {
+        what = Some(format!(
+            "is in the unknown color space `{space}`. It is used as linear Rec. 709."
+        ));
     }
-    Ok(Given::Numbers(numbers))
+    (Some(Given::Numbers(numbers)), what)
 }
 
 #[cfg(test)]
@@ -114,6 +117,57 @@ mod tests {
             ..Default::default()
         };
         renderers.iter().map(network).collect()
+    }
+
+    fn one_node(input: bridge::Input) -> (Vec<(String, Given)>, Vec<String>) {
+        let input = bridge::Input {
+            name: "color".into(),
+            ..input
+        };
+        let node = bridge::Node {
+            name: "A".into(),
+            identifier: "Paint".into(),
+            inputs: vec![input],
+        };
+        let network = bridge::Network {
+            nodes: vec![node],
+            ..Default::default()
+        };
+        let (network, missing) = read(network);
+        (network.nodes[0].inputs.clone(), missing)
+    }
+
+    /// The same as with the colors of shapes and lamps.
+    #[test]
+    fn colors_in_an_unknown_space_are_used_as_they_are() {
+        let red = |space: &str| bridge::Input {
+            numbers: vec![0.8, 0.2, 0.1],
+            color_space: space.into(),
+            ..Default::default()
+        };
+        let color = |numbers: &[f32]| vec![("color".to_owned(), Given::Numbers(numbers.into()))];
+        let as_it_is = color(&[0.8, 0.2, 0.1]);
+        assert_eq!(one_node(red("")), (as_it_is.clone(), vec![]));
+        let what = "In its node `Paint`, `color` is in the unknown color space `crayons`. It is \
+                    used as linear Rec. 709.";
+        assert_eq!(one_node(red("crayons")), (as_it_is, vec![what.into()]));
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_left_out() {
+        let lost = bridge::Input {
+            node: "B".into(),
+            ..Default::default()
+        };
+        let what = "In its node `Paint`, `color` is connected to `B`, which is not there.";
+        assert_eq!(one_node(lost), (vec![], vec![what.into()]));
+        let strange = bridge::Input {
+            unknown: "GfQuatf".into(),
+            ..Default::default()
+        };
+        let what = "In its node `Paint`, `color` is of the type `GfQuatf`, which has no meaning \
+                    there.";
+        assert_eq!(one_node(strange), (vec![], vec![what.into()]));
     }
 
     #[test]

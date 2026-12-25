@@ -60,8 +60,8 @@ pub fn read(surface: &mut Surface) {
         let weight = w.scale(most, Vec4::splat(1.0 / USUAL_SHINE), Vec4::ZERO);
         surface.set(SpecularColor, tint);
         surface.set(SpecularWeight, weight);
-    } else if refraction.is(1.0) {
-        // Nothing shines that bends light like air.
+    } else if refraction.is(1.0) && metallic.is(0.0) {
+        // Nothing shines that bends light like air, except metal.
         surface.set(SpecularWeight, none);
     }
 

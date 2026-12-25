@@ -125,9 +125,10 @@ fn uv_texture(call: &mut Call, output: &str) -> Numbers {
         _ => None,
     };
     let colors = file.as_ref().map(|file| {
-        // Next to the file, or the way MaterialX writes it.
+        // Next to the file, or the way MaterialX writes it. When nobody says anything, USD looks
+        // into the file, and MaterialX takes the numbers as they are.
         let space = call.text_or("sourceColorSpace", &file.color_space);
-        if space.is_empty() {
+        if is_usd && space.is_empty() {
             Colors::Auto
         } else {
             Colors::named(&space)

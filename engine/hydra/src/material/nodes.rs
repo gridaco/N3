@@ -261,8 +261,9 @@ fn smoothstep(w: &mut Wiring, a: Numbers, low: Numbers, high: Numbers) -> Number
     if range.as_number().is_some_and(|range| range > 0.0) {
         return smooth;
     }
-    // Without a range in between it is a step.
-    w.choose(high, a, smooth, one)
+    // Without a range in between it is a step, also when the two are the wrong way round.
+    let below = w.choose(a, low, smooth, zero);
+    w.choose(high, a, below, one)
 }
 
 /// Takes one of two values, depending on how two numbers compare.
