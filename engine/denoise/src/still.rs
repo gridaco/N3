@@ -136,7 +136,7 @@ impl Still {
         })
     }
 
-    /// Whether [`Self::start`] would have to wait.
+    /// Whether [`Self::start`] would fail, because the picture before is not finished.
     pub fn is_busy(&mut self) -> bool {
         if matches!(self.state, State::Working)
             && let Some(answer) = self.worker.ask()
