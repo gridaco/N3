@@ -1,3 +1,5 @@
+mod rows;
+
 use std::sync::Arc;
 
 use glam::{Vec3, Vec4};
@@ -236,11 +238,6 @@ pub enum Setting {
     Tangent,
 }
 
-/// As many results are kept at a time, and it fits into the card's rows.
-const PLACES: u32 = 32;
-
-/// More rows would keep the card busy for too long at once.
-const MOST_ROWS: usize = 512;
 const MOST_OCTAVES: u32 = 16;
 
 impl Step {
@@ -323,15 +320,6 @@ impl Step {
     }
 }
 
-/// The rows that `network.wgsl` runs.
-#[derive(Debug)]
-pub(super) struct Rows {
-    /// For all settings but the opacity.
-    pub look: Vec<[u32; 4]>,
-    /// For the opacity alone. Whoever asks whether something is in the way needs no more.
-    pub holes: Vec<[u32; 4]>,
-}
-
 impl Network {
     /// Adds a step that uses what earlier ones made, and returns what it makes.
     pub fn add(&mut self, step: Step) -> Wire {
@@ -384,87 +372,4 @@ impl Network {
         }
         self.rows(|_| 0).map(drop)
     }
-
-    /// For a network without mistakes. `number_of` knows the numbers of names.
-    pub(super) fn rows(&self, mut number_of: impl FnMut(&str) -> u32) -> Result<Rows, SceneError> {
-        let is_opacity = |(setting, _): &&(Setting, Wire)| *setting == Setting::GeometryOpacity;
-        let (holes, look): (Vec<_>, Vec<_>) = self.settings.iter().partition(is_opacity);
-        Ok(Rows {
-            look: self.rows_for(&look, &mut number_of)?,
-            holes: self.rows_for(&holes, &mut number_of)?,
-        })
-    }
-
-    /// The rows for some of the settings, without the steps that these do not need.
-    fn rows_for(
-        &self,
-        settings: &[(Setting, Wire)],
-        number_of: &mut impl FnMut(&str) -> u32,
-    ) -> Result<Vec<[u32; 4]>, SceneError> {
-        // The last step that needs what each one makes. None: nobody does.
-        let mut last_use: Vec<Option<usize>> = vec![None; self.steps.len()];
-        for (_, wire) in settings {
-            let i = wire.0 as usize;
-            last_use[i] = Some(i);
-        }
-        for i in (0..self.steps.len()).rev() {
-            if last_use[i].is_some() {
-                for wire in self.steps[i].inputs() {
-                    let use_so_far = &mut last_use[wire.0 as usize];
-                    *use_so_far = Some(use_so_far.map_or(i, |known| known.max(i)));
-                }
-            }
-        }
-
-        let mut rows = Vec::new();
-        let mut free = u32::MAX;
-        let mut place_of = vec![0; self.steps.len()];
-        for (i, step) in self.steps.iter().enumerate() {
-            let Some(last) = last_use[i] else { continue };
-            let inputs = step.inputs();
-            let mut places = [0; 4];
-            for (place, wire) in places.iter_mut().zip(&inputs) {
-                *place = place_of[wire.0 as usize];
-            }
-            // The card reads all inputs before it writes the result, which can go to the
-            // place of an input that nobody needs any more.
-            for wire in inputs {
-                if last_use[wire.0 as usize] == Some(i) {
-                    free |= 1 << place_of[wire.0 as usize];
-                }
-            }
-            if free == 0 {
-                return Err(SceneError::NetworkTooLarge);
-            }
-            let place = free.trailing_zeros();
-            free &= !(1 << place);
-            place_of[i] = place;
-
-            let [order, small, large] = step.order(&mut *number_of);
-            let [a, b, c, d] = places;
-            rows.push([
-                order | place << 8 | a << 16 | b << 24,
-                c | d << 8 | small << 16,
-                large,
-                0,
-            ]);
-            rows.extend(
-                step.numbers()
-                    .iter()
-                    .map(|v| v.to_array().map(f32::to_bits)),
-            );
-            for (setting, _) in settings.iter().filter(|(_, wire)| wire.0 as usize == i) {
-                rows.push([place << 16, 0, *setting as u32, 0]);
-            }
-            if last == i {
-                free |= 1 << place;
-            }
-        }
-        if rows.len() > MOST_ROWS {
-            return Err(SceneError::NetworkTooLarge);
-        }
-        Ok(rows)
-    }
 }
-
-const _: () = assert!(PLACES == u32::BITS, "`free` has a bit for each place");

@@ -1,5 +1,5 @@
 // Runs a material's network: a list of small steps that work out what the settings of the
-// material are at one place. It matches `scene/network.rs`.
+// material are at one place. It matches `scene/network.rs` and what is in `scene/network`.
 //
 // Nothing has to be translated for the graphics card when a network changes, so changes
 // show at once.

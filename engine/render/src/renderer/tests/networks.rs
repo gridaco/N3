@@ -111,6 +111,41 @@ fn check(cases: &[Case]) {
     }
 }
 
+/// The card has no room for all of these numbers, and needs each of them twice.
+#[test]
+fn many_numbers() {
+    fn numbers() -> impl Iterator<Item = f32> {
+        (1..=40).map(|i| i as f32 / 40.0)
+    }
+    check(&[(
+        "many numbers",
+        |network, [a, b, ..]| {
+            let numbers: Vec<Wire> = numbers().map(|n| network.add(Step::value(n))).collect();
+            let mut result = a;
+            for other in [a, b] {
+                for &number in &numbers {
+                    result = network.add(Step::Mix {
+                        from: result,
+                        to: other,
+                        share: number,
+                    });
+                    result = network.add(Step::Binary(Binary::Subtract, result, number));
+                }
+            }
+            result
+        },
+        |[a, b, ..]| {
+            let mut result = a;
+            for other in [a, b] {
+                for number in numbers().map(f64::from) {
+                    result = result.lerp(other, number) - number;
+                }
+            }
+            result
+        },
+    )]);
+}
+
 /// A case for a step with one input, which works on each number.
 macro_rules! each {
     ($step:ident, $right:expr) => {
@@ -359,10 +394,10 @@ fn long_networks_do_not_mix_up_their_results() {
             for step in 0..150 {
                 let pick = |u: &mut dyn FnMut() -> f32, results: &[(Wire, Vec4)]| {
                     // Not from farther back than there are places.
-                    let back = (u() * results.len().min(26) as f32) as usize;
+                    let back = (u() * results.len().min(12) as f32) as usize;
                     results[results.len() - 1 - back]
                 };
-                results.push(if step < 26 || u() < 0.1 {
+                results.push(if step < 12 || u() < 0.1 {
                     let value = values[step % TILES];
                     (network.add(Step::Value(value)), value)
                 } else {
@@ -455,17 +490,36 @@ fn networks_with_mistakes_are_refused() {
     };
     assert!(out_of_range(refusal(&endless)));
 
-    // Adds up numbers that all have to be there at the same time.
-    let sum_of = |count: usize| {
+    fn sum(network: &mut Network, wires: &[Wire]) -> Wire {
+        let wires = wires.iter().copied();
+        let sum = wires.reduce(|a, b| network.add(Step::Binary(Binary::Add, a, b)));
+        sum.unwrap()
+    }
+    let sines = |network: &mut Network, count: usize| -> Vec<Wire> {
+        let one = network.add(Step::value(1.0));
+        let sine = Step::Unary(Unary::Sine, one);
+        (0..count).map(|_| network.add(sine.clone())).collect()
+    };
+    // Each is only needed once. So the others do not wait, although all of them come first.
+    let once = |network: &mut Network| {
+        let sines = sines(network, 100);
+        let sum = sum(network, &sines);
+        network.set(Setting::BaseColor, sum);
+    };
+    assert_eq!(refusal(&once), None);
+    // Here all of them have to wait for their sum.
+    let shares = |count: usize| {
         move |network: &mut Network| {
-            let values: Vec<Wire> = (0..count).map(|_| network.add(Step::value(1.0))).collect();
-            let sums = values.into_iter().rev();
-            let sum = sums.reduce(|a, b| network.add(Step::Binary(Binary::Add, a, b)));
-            network.set(Setting::BaseColor, sum.unwrap());
+            let sines = sines(network, count);
+            let whole = sum(network, &sines);
+            let share = |&sine| network.add(Step::Binary(Binary::Divide, sine, whole));
+            let shares: Vec<Wire> = sines.iter().map(share).collect();
+            let sum = sum(network, &shares);
+            network.set(Setting::BaseColor, sum);
         }
     };
-    assert_eq!(refusal(&sum_of(32)), None);
-    assert_eq!(refusal(&sum_of(33)), Some(SceneError::NetworkTooLarge));
+    assert_eq!(refusal(&shares(31)), None);
+    assert_eq!(refusal(&shares(32)), Some(SceneError::NetworkTooLarge));
     // Nobody asks for these numbers, so they take no room.
     let unused = |network: &mut Network| {
         (0..1000).for_each(|_| _ = network.add(Step::value(1.0)));
