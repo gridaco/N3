@@ -28,7 +28,7 @@ const LEAST_TURNS = 16u;
 const LEAST_ALBEDO = 0.1;
 
 // About how much one turn takes, in the unit of `work.wgsl`, without the search.
-const WORK_PER_TURN = 6u;
+const WORK_PER_TURN = 16u;
 
 // As in `search.wgsl`.
 const ONE_IDLE_OF = 4u;

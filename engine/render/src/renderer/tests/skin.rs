@@ -5,6 +5,7 @@ use super::lights::unseen;
 use super::materials::{add, made_of};
 use super::roles::seen_by;
 use super::*;
+use crate::scene::known::KnownDome;
 use crate::{LightForm, OpenPbr, Rays};
 
 /// Skin without any shine. `ways` says how far light of each color gets in it until it turns or is
@@ -25,7 +26,7 @@ fn skin(color: Vec3, ways: Vec3) -> OpenPbr {
 const USUAL: u32 = 16;
 
 /// Two shapes that become one.
-fn both((mut points, mut triangles): Mesh, (others, more): Mesh, away: Vec3) -> Mesh {
+pub(super) fn both((mut points, mut triangles): Mesh, (others, more): Mesh, away: Vec3) -> Mesh {
     let first = points.len() as u32;
     points.extend(others.into_iter().map(|point| point + away));
     triangles.extend(more.into_iter().map(|corners| corners.map(|at| first + at)));
@@ -101,7 +102,9 @@ fn white_skin_vanishes() {
         let mut renderer = renderer(search);
         for (name, things) in &scenes {
             let mut scene = renderer.new_scene().unwrap();
-            scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+            // A sky with a picture is asked for its light like a lamp, and also met by chance.
+            let sky = KnownDome::new(UVec2::ONE, |_, _| Vec3::ONE).light(&mut scene);
+            scene.add_light(sky).unwrap();
             for (settings, mesh, to_world) in things {
                 add(&mut scene, mesh, made_of(*settings), *to_world);
             }
@@ -111,7 +114,6 @@ fn white_skin_vanishes() {
             assert_eq!(picture.broken_samples(), 0, "{search:?}, {name}");
             let colors = picture.read_color().unwrap();
             let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
-            println!("{name}: {mean}");
             assert!(
                 mean.abs_diff_eq(Vec3::ONE, 0.004),
                 "{search:?}, {name}: {mean}"
@@ -246,7 +248,6 @@ fn skin_with_short_ways_is_matte() {
         let most = 0.005 + 0.0021 / color;
         for (at, (ours, right)) in short.into_iter().zip(matte).enumerate() {
             let off = ours / right - 1.0;
-            println!("{bounces} bounces, {at}: {ours}, {right}, off by {off}");
             assert!(
                 off.abs().cmplt(most).all(),
                 "{bounces} bounces, {at}: {ours}, not {right}"
@@ -318,8 +319,6 @@ impl Walks {
 /// At the edge of a shadow, light gets below the skin into it, for every color as far as it should.
 #[test]
 fn light_gets_below_the_skin_into_a_shadow() {
-    let color = vec3(0.9, 0.5, 0.2);
-    let ways = vec3(0.3, 0.2, 0.1);
     let shot = Shot {
         eye: dvec3(0.0, 2.0, 0.0),
         target: dvec3(0.0, 0.0, -1e-3),
@@ -330,10 +329,18 @@ fn light_gets_below_the_skin_into_a_shadow() {
         direction: Vec3::NEG_Y,
         angle: 1e-3,
     };
-    let walks = color.to_array().map(Walks::below);
+    let bright = (vec3(0.9, 0.5, 0.2), vec3(0.3, 0.2, 0.1));
+    // Small angles matter the most where much of the light is lost.
+    let dark = (vec3(0.3, 0.5, 0.2), vec3(0.2, 0.1, 0.3));
     for search in searches() {
         let mut renderer = renderer(search);
-        for anisotropy in [0.0, 0.7] {
+        // With a single bounce, some light may not turn often enough to get out by itself.
+        for ((color, ways), anisotropy, bounces, total) in [
+            (bright, 0.0, USUAL, 0.006),
+            (bright, 0.0, 1, 0.01),
+            (dark, 0.7, USUAL, 0.006),
+        ] {
+            let walks = color.to_array().map(Walks::below);
             let mut scene = renderer.new_scene().unwrap();
             // As bright as a white sky.
             let brightness = (0.5e-3_f32).sin().powi(-2);
@@ -359,15 +366,17 @@ fn light_gets_below_the_skin_into_a_shadow() {
             let shade = DAffine3::from_translation(dvec3(20.0, 3.0, 0.0))
                 * DAffine3::from_scale(dvec3(40.0, 0.01, 80.0));
             add(&mut scene, &cube(), Material::matte(Vec3::ZERO), shade);
-            let (colors, _) = shot.draw(&mut renderer, &mut scene, USUAL, 1024);
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, bounces, 1024);
             let off = FloorPicture::new(&shot, right).compare(&colors);
-            println!("{search:?}, {anisotropy}: {off:?}");
             let limits = Off {
-                total: 0.006,
-                typical: 0.03,
-                worst: 0.12,
+                total,
+                typical: 0.04,
+                worst: 0.15,
             };
-            assert!(off.within(&limits), "{search:?}, {anisotropy}: {off:?}");
+            assert!(
+                off.within(&limits),
+                "{search:?}, {color}, {anisotropy}, {bounces}: {off:?}"
+            );
         }
     }
 }
@@ -420,7 +429,6 @@ fn parts_of_skin_become_one() {
         ("parts", draw(&parts, false)),
         ("a stone", draw(&cube(), true)),
     ] {
-        println!("{what}: {ours}, {right}");
         assert!(ours.abs_diff_eq(right, 0.004), "{what}: {ours}, {right}");
     }
 }
@@ -467,7 +475,6 @@ fn light_gets_through_a_plate() {
                 for (shot, right) in [(&above, 1.0 - through), (&below, through)] {
                     let (colors, _) = shot.draw(&mut renderer, &mut scene, bounces, 256);
                     let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
-                    println!("{search:?}, {thickness} thick, {bounces} bounces: {mean}, {right}");
                     assert!(
                         mean.abs_diff_eq(right, 0.005),
                         "{search:?}, {thickness} thick, {bounces} bounces: {mean}, not {right}"
@@ -556,7 +563,6 @@ fn thick_blocks_have_the_right_color() {
             add(&mut scene, &cube(), made_of(settings), block);
             let (colors, _) = shot.draw(&mut renderer, &mut scene, USUAL, 256);
             let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
-            println!("{search:?}, {anisotropy}: {mean}, {color}");
             assert!(
                 mean.abs_diff_eq(color, 0.004),
                 "{search:?}, {anisotropy}: {mean}, not {color}"

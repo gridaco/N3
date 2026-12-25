@@ -144,7 +144,6 @@ fn mirrored_copies_are_what_a_mirror_shows() {
                 let count = copy.iter().zip(&right).filter(differs).count();
                 let mean = |colors: &[Vec3]| colors.iter().sum::<Vec3>() / colors.len() as f32;
                 let (copy, right) = (mean(&copy), mean(&right));
-                println!("{name} from {from}: {count} pixels differ, {copy}, {right}");
                 assert!(
                     count < shot.size.element_product() as usize / 50
                         && copy.abs_diff_eq(right, 0.003 * right.max_element()),

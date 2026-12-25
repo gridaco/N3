@@ -89,9 +89,12 @@ fn inside_of(look: Look, scattering: Scattering) -> Inside {
         return Inside();
     }
     let volume = scattering.prepared.volume;
-    // What rounding has taken away from white would add up on the way to the sun.
-    let share = select(volume.albedo, vec3f(1.0), volume.albedo > vec3f(1.0 - 1e-6));
-    return Inside(volume.extinction_coefficient, volume.anisotropy, share * volume.extinction_coefficient);
+    let turning = volume.albedo * volume.extinction_coefficient;
+    // Cards round so much that white fog would lose a little, and on the way to the sun this would add
+    // up to everything. So it is nothing if it is as little as that on the way that has the color.
+    let lost = (volume.extinction_coefficient - turning) * look.settings.transmission_depth;
+    let extinction = select(volume.extinction_coefficient, turning, lost < vec3f(1e-5));
+    return Inside(extinction, volume.anisotropy, turning);
 }
 
 // How the surface looks without any light. Every layer counts as much as the viewer sees of

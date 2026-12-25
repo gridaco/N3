@@ -1,6 +1,6 @@
 //! Light that turns inside of things: in cloudy glass, in milk, in fog.
 
-use super::floor::{FloorPicture, Off};
+use super::floor::{FloorPicture, Off, floor};
 use super::inside::{Block, towards_a_ball};
 use super::lights::{Way, renderer_that_finds, unseen};
 use super::materials::{add, made_of};
@@ -95,7 +95,7 @@ fn draw(
 }
 
 /// Nobody can see white milk under an even sky, however deep it is, and however little the picture
-/// lets light turn. The same goes for white things in it, and for milk in glass.
+/// lets light turn and bounce. The same goes for white things in it, and for milk in glass.
 #[test]
 fn white_clouds_vanish() {
     let shot = Shot {
@@ -120,12 +120,6 @@ fn white_clouds_vanish() {
         ..Default::default()
     };
     let clear = cloudy(Vec3::ZERO, 0.0, 0.0);
-    // From inside, the surface of glass is a mirror to some directions. Light that goes on straight
-    // never leaves a ball in those.
-    let fog = OpenPbr {
-        specular_weight: 0.0,
-        ..cloudy(vec3(2.0, 6.0, 0.5), -0.3, 0.0)
-    };
     // Colors that turn differently often are still all there.
     let thin = vec3(0.2, 0.5, 1.0);
     let deep = vec3(2.0, 6.0, 0.5);
@@ -136,44 +130,147 @@ fn white_clouds_vanish() {
     let small = |size: f64| DAffine3::from_scale(DVec3::splat(size));
     let shell = DAffine3::from_scale(DVec3::splat(1.2));
     type Things = Vec<(OpenPbr, DAffine3)>;
-    let scenes: [(&str, u32, Things); 8] = [
-        ("thin", 64, vec![(cloudy(thin, 0.0, 0.0), small(1.0))]),
-        ("full of holes", 64, vec![(half_there, small(1.0))]),
-        ("deep", 120, vec![(cloudy(deep, 0.6, 0.0), small(1.0))]),
-        ("in a hurry", 2, vec![(fog, small(1.0))]),
-        ("rough", 64, vec![(cloudy(thin, 0.3, 0.6), small(1.0))]),
-        (
-            "a stone",
-            64,
-            vec![(cloudy(deep, 0.2, 0.0), small(1.0)), (white, small(0.5))],
-        ),
-        (
-            "milk in glass",
-            120,
-            vec![(clear, shell), (cloudy(thin, 0.0, 0.0), small(1.0))],
-        ),
-        (
-            "two in each other",
-            120,
-            vec![
-                (cloudy(thin, 0.5, 0.0), small(1.1)),
-                (cloudy(deep, -0.2, 0.0), small(0.7)),
-            ],
-        ),
+    let stone = vec![(cloudy(deep, 0.2, 0.0), small(1.0)), (white, small(0.5))];
+    let milk = vec![(clear, shell), (cloudy(thin, 0.0, 0.0), small(1.0))];
+    let two = vec![
+        (cloudy(thin, 0.5, 0.0), small(1.1)),
+        (cloudy(deep, -0.2, 0.0), small(0.7)),
+    ];
+    // How often light may bounce and turn: as often as it wants to, as pictures usually have it, or
+    // as they have it while something moves.
+    let (many, usual, few) = ([120, 120], [16, 16], [2, 2]);
+    let scenes: [(&str, [u32; 2], Things); 12] = [
+        ("thin", many, vec![(cloudy(thin, 0.0, 0.0), small(1.0))]),
+        ("thin", usual, vec![(cloudy(thin, 0.0, 0.0), small(1.0))]),
+        ("full of holes", many, vec![(half_there, small(1.0))]),
+        ("deep", many, vec![(cloudy(deep, 0.6, 0.0), small(1.0))]),
+        ("deep", few, vec![(cloudy(deep, -0.3, 0.0), small(1.0))]),
+        ("rough", usual, vec![(cloudy(thin, 0.3, 0.6), small(1.0))]),
+        ("a stone", many, stone.clone()),
+        ("a stone", usual, stone),
+        ("milk in glass", many, milk.clone()),
+        ("milk in glass", usual, milk),
+        ("two in each other", many, two.clone()),
+        ("two in each other", usual, two),
     ];
     for search in searches() {
         let mut renderer = renderer(search);
-        for (name, turns, things) in &scenes {
+        for (name, limits, things) in &scenes {
             let mut scene = renderer.new_scene().unwrap();
             scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
             for (settings, to_world) in things {
                 add(&mut scene, &ball(96), made_of(*settings), *to_world);
             }
-            let colors = draw(&mut renderer, &mut scene, &shot, [120, *turns], 256);
+            let colors = draw(&mut renderer, &mut scene, &shot, *limits, 256);
             let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
             let off = (mean - 1.0).abs().max_element();
-            assert!(off < 0.005, "{search:?}, {name}: {mean}");
+            assert!(off < 0.005, "{search:?}, {name}, {limits:?}: {mean}");
         }
+    }
+}
+
+/// Nor is there anything to see from inside of white fog, wherever the camera begins to see, and
+/// however long its lines of sight are.
+#[test]
+fn white_fog_vanishes_from_inside() {
+    // Some colors turn much sooner than others.
+    let fog = Block {
+        scattering: vec3(0.3, 1.0, 3.0),
+        ..Block::around(DVec3::ZERO, DVec3::ONE, Vec3::ZERO)
+    };
+    let block = DAffine3::from_scale(DVec3::splat(4.0));
+    // The surface leans, or the box around it would be flat, and the camera not in it.
+    let surface = DAffine3::from_rotation_x(0.8) * DAffine3::from_translation(DVec3::Y);
+    let shot = Shot {
+        eye: DVec3::ZERO,
+        target: DVec3::NEG_Z,
+        half_width: 1.5,
+        size: uvec2(48, 48),
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        // Under the surface of a lake, light comes from endlessly far below, and nothing may be lost
+        // on that way either.
+        for (name, mesh, to_world) in [("a block", cube(), block), ("a lake", floor(), surface)] {
+            let mut scene = renderer.new_scene().unwrap();
+            scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+            add(&mut scene, &mesh, made_of(fog.settings()), to_world);
+            for near in [0.0, 1.0] {
+                let camera = Camera {
+                    near,
+                    ..shot.camera()
+                };
+                let mut picture = renderer.new_picture(shot.size, camera).unwrap();
+                picture.set_bounces(64);
+                renderer.finish(&mut scene, &mut picture, 256).unwrap();
+                let colors = picture.read_color().unwrap();
+                let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+                let off = (mean - 1.0).abs().max_element();
+                assert!(off < 0.005, "{search:?}, {name}, from {near} on: {mean}");
+            }
+        }
+    }
+}
+
+/// Light that has turned as often as it may goes on straight, and no glass keeps it in. In the middle
+/// of a ball, all of it can be added up.
+#[test]
+fn light_gets_out_after_its_last_turn() {
+    let absorption = vec3(0.5, 0.2, 1.0);
+    let scattering = vec3(1.0, 2.0, 0.5);
+    let glass = OpenPbr {
+        transmission_weight: 1.0,
+        transmission_color: (-0.1 * (absorption + scattering)).exp(),
+        transmission_depth: 0.1,
+        transmission_scatter: 0.1 * scattering,
+        specular_roughness: 0.0,
+        ..Default::default()
+    };
+    // Which part of the light glass mirrors where it comes straight on.
+    const MIRRORED: f64 = 0.04;
+    let color = |absorption: f64, scattering: f64| {
+        let extinction = absorption + scattering;
+        let mean = |low: f64, high: f64, of: &dyn Fn(f64) -> f64| {
+            const STEPS: u32 = 400;
+            let place = |i| low + (high - low) * (f64::from(i) + 0.5) / f64::from(STEPS);
+            (0..STEPS).map(|i| of(place(i))).sum::<f64>() / f64::from(STEPS)
+        };
+        // From where it turns to the other side of the ball, in all directions.
+        let left = |height: f64| {
+            mean(-1.0, 1.0, &|cosine| {
+                let across = height * height * (1.0 - cosine * cosine);
+                (-absorption * ((1.0 - across).sqrt() - height * cosine)).exp()
+            })
+        };
+        let turned = 2.0
+            * mean(0.0, 2.0, &|way| {
+                scattering * (-extinction * way).exp() * left(1.0 - way)
+            });
+        let straight = (-2.0 * extinction).exp();
+        // What the other side mirrors begins again, as long as it has not turned.
+        let inside = (turned + (1.0 - MIRRORED) * straight) / (1.0 - MIRRORED * straight);
+        (MIRRORED + (1.0 - MIRRORED) * inside) as f32
+    };
+    let right = Vec3::from_array(std::array::from_fn(|i| {
+        color(absorption[i].into(), scattering[i].into())
+    }));
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 20.0),
+        target: DVec3::ZERO,
+        half_width: 0.004,
+        size: uvec2(32, 32),
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        add(&mut scene, &ball(96), made_of(glass), DAffine3::IDENTITY);
+        let colors = draw(&mut renderer, &mut scene, &shot, [16, 1], 256);
+        let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+        assert!(
+            mean.abs_diff_eq(right, 0.004),
+            "{search:?}: {mean}, not {right}"
+        );
     }
 }
 
@@ -247,10 +344,10 @@ fn a_deep_cloud_has_the_right_color() {
     }
 }
 
-/// Light from a lamp in fog that turns once on its way to the camera. Where, how much, by which
-/// angle and in which color is all known.
+/// Light from lamps in fog that turns once on its way to the camera. Where, how much, by which angle
+/// and in which color is all known.
 #[test]
-fn a_lamp_in_fog() {
+fn lamps_in_fog() {
     let fog = |center: DVec3, size: DVec3, absorption, scattering, anisotropy| Block {
         scattering,
         anisotropy,
@@ -270,11 +367,11 @@ fn a_lamp_in_fog() {
         vec3(0.6, 0.1, 0.4),
         -0.4,
     );
-    let (center, radius) = (dvec3(-1.0, 0.65, -0.1), 0.15);
-    let lamp = LightForm::Ball {
-        center,
-        radius: radius as f32,
-    };
+    // On different sides of what the camera sees, so that it matters which one a place would choose.
+    let lamps = [
+        (dvec3(-1.0, 0.65, -0.1), 0.15),
+        (dvec3(0.9, -0.75, -0.3), 0.12),
+    ];
     let outside = Shot {
         eye: dvec3(0.3, -0.2, 4.0),
         target: dvec3(-0.1, -0.35, 0.0),
@@ -316,7 +413,9 @@ fn a_lamp_in_fog() {
             let right = FloorPicture::of_sight(shot, |ahead| {
                 let ahead = ahead.normalize();
                 light_that_turns_once(blocks, &blocks[..*shadows], shot.eye, ahead, |point| {
-                    towards_a_ball(point, center, radius, 4)
+                    lamps
+                        .map(|(center, radius)| towards_a_ball(point, center, radius, 4))
+                        .concat()
                 })
             });
             let mut renderer = renderer_that_finds(*way, search);
@@ -327,7 +426,11 @@ fn a_lamp_in_fog() {
                     scene.set_role(fog, seen_by(!Rays::SHADOW)).unwrap();
                 }
             }
-            scene.add_light(unseen(lamp, Vec3::splat(100.0))).unwrap();
+            for (center, radius) in lamps {
+                let radius = radius as f32;
+                let lamp = LightForm::Ball { center, radius };
+                scene.add_light(unseen(lamp, Vec3::splat(100.0))).unwrap();
+            }
             // One turn, and enough bounces to get out of all blocks.
             let colors = draw(&mut renderer, &mut scene, shot, [4, 1], 4096);
             let colors: Vec<Vec3> = colors.iter().map(|color| 0.01 * color).collect();

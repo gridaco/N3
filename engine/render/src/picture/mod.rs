@@ -342,8 +342,8 @@ impl Picture {
     }
 
     /// How often light may turn inside of cloudy things, besides its bounces. After that, it
-    /// goes on straight there, and only loses what it would lose anyway. Without a number, this
-    /// is as often as it may bounce. More than 120 count as 120.
+    /// goes on straight until it is out, and only loses what it would lose anyway. Without a
+    /// number, this is as often as it may bounce. More than 120 count as 120.
     pub fn set_turns(&mut self, turns: Option<u32>) {
         if turns != self.turns {
             self.turns = turns;

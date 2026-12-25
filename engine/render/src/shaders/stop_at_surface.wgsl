@@ -19,6 +19,10 @@ fn stop_at(ray: Ray, rays: u32, hit: Hit, around: Around, carries: vec3f) -> Sto
     let back = -normalize(ray.direction);
     let viewer = normalize(back + max(1e-3 - dot(back, surface.facing), 0.0) * surface.facing);
     var look = look_at(surface);
+    // See `is_time_to_leave`.
+    if around.is_leaving && surface.side < 0.0 && is_open(look) {
+        look.settings.specular_ior = 1.0;
+    }
     let matte_normal = look.normal;
     // Matte things, the first kind, mirror nothing.
     if KIND != 0u {

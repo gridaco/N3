@@ -18,11 +18,13 @@ struct Around {
     // has written it down yet.
     place: u32,
     thing: Inside,
+    // The path has turned in a cloud, and will soon have to end. See `is_time_to_leave`.
+    is_leaving: bool,
 }
 
 // What some row of `insides` says.
 fn around_row(row: u32) -> Around {
-    var around = Around(vec4u(NOBODY), row, NOBODY, Inside());
+    var around = Around(vec4u(NOBODY), row, NOBODY, Inside(), false);
     if HAS_INSIDES {
         around.objects = insides[row].objects;
     }
@@ -75,6 +77,16 @@ fn turns_of(path: u32) -> u32 {
     }
     return 0u;
 }
+
+// From inside, glass is a mirror to most directions. Light that turns in a cloud comes from all of
+// them, and goes around in there for a long time. If the path ended before it is out, its light
+// would be lost. So the last walls let it out straight, as if they had the index of air.
+fn is_time_to_leave(stops: u32, turns: u32) -> bool {
+    return turns > 0u && (turns >= view.max_turns || stops - turns + WALLS_AROUND > view.max_bounces);
+}
+
+// So many walls are usually enough to get out, also where things are in other things.
+const WALLS_AROUND = 4u;
 
 // Everything that is around, for light that has turned so often. After the last turn that it may
 // take, it goes on straight and only loses what it would lose anyway. So a cloud that is too deep

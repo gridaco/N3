@@ -5,6 +5,8 @@
 // goes through these passes:
 //
 //   start                      forgets what other slices left behind
+//   look_around                only if light changes in something close to the camera: is the
+//                              camera in there?
 //   begin                      every path starts at the camera
 //   look, note                 only once for each picture: what is in the middle of
 //                              each pixel?

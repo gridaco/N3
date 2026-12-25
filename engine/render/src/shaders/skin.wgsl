@@ -32,7 +32,7 @@ fn is_deep(surface: Surface, settings: OpenPbr) -> bool {
 
 // Such that a thick block has the color of the settings. The formula is by van de Hulst, turned
 // around by Kulla and Conty in "Revisiting Physically Based Shading at Imageworks" (2017). For
-// light that goes in like here, it is never off by more than 0.002.
+// light that goes in like here, the block is up to 0.002 too bright, and that only in dark colors.
 //
 // Where light mostly goes on nearly straight, it turns less often here instead, but then evenly in
 // all directions. That looks the same from a few turns on, and takes a fraction of the steps.

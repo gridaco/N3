@@ -20,7 +20,7 @@ struct Medium {
     scattering: vec3f,
 }
 
-// Without this, a scene should look as if light went on straight wherever it turns.
+// The same if light went on straight wherever it turns.
 fn without_turns(medium: Medium) -> Medium {
     return Medium(max(medium.extinction - medium.scattering, vec3f(0.0)), vec3f(0.0));
 }

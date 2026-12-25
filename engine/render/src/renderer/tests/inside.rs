@@ -3,9 +3,10 @@
 use glam::DQuat;
 
 use super::floor::{FloorPicture, Off, floor};
-use super::lights::{Way, renderer_that_finds, unseen};
+use super::lights::{Way, renderer_that_finds, seen, unseen};
 use super::materials::{add, made_of};
 use super::roles::seen_by;
+use super::skin::both;
 use super::*;
 use crate::{LightForm, ObjectId, OpenPbr, Rays, Role, Setting, Step};
 
@@ -151,6 +152,35 @@ fn everything_around_light_takes_its_share() {
                 assert!(wrong.is_empty(), "{search:?}, {name}: {wrong:?}");
             }
         }
+    }
+}
+
+/// Things can have parts that stick in each other. Light that is in several of them is in the thing
+/// only once.
+#[test]
+fn parts_of_one_thing_count_once() {
+    let absorption = vec3(0.1, 0.0, 0.3);
+    let settings = Block::around(DVec3::ZERO, DVec3::ONE, absorption).settings();
+    let part = |size: f32| {
+        let (points, triangles) = cube();
+        (points.into_iter().map(|p| size * p).collect(), triangles)
+    };
+    // From -2 to 3.
+    let parts = both(part(4.0), part(3.0), 1.5 * Vec3::Z);
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 8.0),
+        target: DVec3::ZERO,
+        half_width: 0.1,
+        size: uvec2(32, 32),
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        add(&mut scene, &parts, made_of(settings), DAffine3::IDENTITY);
+        let (colors, _) = shot.draw(&mut renderer, &mut scene, 8, 64);
+        let off = largest_error(&colors, (-5.0 * absorption).exp());
+        assert!(off < 0.01, "{search:?}: off by {off}");
     }
 }
 
@@ -348,6 +378,48 @@ fn a_floor_in_colored_glass() {
     }
 }
 
+/// Rough glass finds lamps on both sides of its surface, and what is between them takes its share
+/// of the light. It has to be the same if paths only meet the lamps by chance.
+#[test]
+fn rough_glass_finds_lamps_on_both_sides() {
+    let block = Block::around(DVec3::ZERO, DVec3::splat(2.0), vec3(0.2, 0.6, 1.2));
+    let rough = OpenPbr {
+        specular_weight: 1.0,
+        specular_roughness: 0.6,
+        ..block.settings()
+    };
+    // Light has just been in something else when it gets there, and must not take one for the other.
+    let pane = Block::around(3.0 * DVec3::Z, dvec3(3.0, 3.0, 0.5), vec3(1.2, 0.1, 0.4));
+    // One of them is in the block, and the other one behind it.
+    let lamps = [DVec3::ZERO, dvec3(0.3, 0.0, -2.0)].map(|center| LightForm::Ball {
+        center,
+        radius: 0.4,
+    });
+    let shot = Shot {
+        eye: dvec3(1.0, 1.5, 5.0),
+        target: DVec3::ZERO,
+        half_width: 0.2,
+        size: uvec2(64, 64),
+    };
+    for search in searches() {
+        let [met, chosen, both] = [Way::Met, Way::Chosen, Way::Both].map(|way| {
+            let mut renderer = renderer_that_finds(way, search);
+            let mut scene = renderer.new_scene().unwrap();
+            block.add_to(&mut scene, rough);
+            pane.add_to(&mut scene, pane.settings());
+            for lamp in lamps {
+                scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+            }
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 16, 1024);
+            colors.iter().sum::<Vec3>() / colors.len() as f32
+        });
+        for ours in [chosen, both] {
+            let off = (ours / met - 1.0).abs().max_element();
+            assert!(off < 0.01, "{search:?}: {ours}, not {met}");
+        }
+    }
+}
+
 /// Water needs no walls. Once below its surface, light is in it, down to the floor and back, or
 /// forever.
 #[test]
@@ -389,6 +461,85 @@ fn a_lake_without_walls() {
             worst: 0.08,
         };
         assert!(off.within(&limits), "{search:?}: {off:?}");
+    }
+}
+
+/// The camera can be below the surface of such water. Where it looks into the depth, light would have
+/// come from endlessly far, and nothing is left of it.
+#[test]
+fn a_camera_in_water_without_walls() {
+    let absorption = vec3(0.2, 0.0, 1.5);
+    let water = Block::around(DVec3::ZERO, DVec3::ONE, absorption);
+    // The surface leans, or the box around it would be flat, and the camera not in it.
+    let surface = DAffine3::from_rotation_x(0.8);
+    let up = surface.transform_vector3(DVec3::Y);
+    let depth = 0.6;
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        add(&mut scene, &floor(), made_of(water.settings()), surface);
+        for looks_up in [true, false] {
+            let eye = -depth * up;
+            let shot = Shot {
+                eye,
+                target: if looks_up { eye + up } else { eye - up },
+                half_width: 0.5,
+                size: uvec2(32, 32),
+            };
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 4, 64);
+            for (i, ours) in colors.into_iter().enumerate() {
+                let way = depth * shot.ahead(shot.middle_of(i)).length();
+                let left = (-absorption * way as f32).exp();
+                let right = if looks_up { left } else { Vec3::Y };
+                assert!(
+                    ours.abs_diff_eq(right, 0.01),
+                    "{search:?}, up: {looks_up}, pixel {i}: {ours}, not {right}"
+                );
+            }
+        }
+    }
+}
+
+/// Around a level surface is no box that a camera could be in, so nobody tells it that it is in the
+/// water. Light learns that where it comes to the surface. From below, that is a perfect mirror at
+/// flat angles, and light from a wall in the water stays in it all the way to the camera.
+#[test]
+fn a_lake_mirrors_what_is_in_it() {
+    let absorption = vec3(0.1, 0.0, 0.2);
+    let water = OpenPbr {
+        specular_weight: 1.0,
+        ..Block::around(DVec3::ZERO, DVec3::ONE, absorption).settings()
+    };
+    let glowing = OpenPbr {
+        base_weight: 0.0,
+        specular_weight: 0.0,
+        emission_luminance: 1.0,
+        ..Default::default()
+    };
+    // Every line of sight meets the surface long before the wall.
+    let wall = Block::around(dvec3(7.0, -5.0, 0.0), dvec3(2.0, 9.9, 9.0), Vec3::ZERO);
+    let shot = Shot {
+        eye: -DVec3::Y,
+        target: dvec3(2.0, 0.0, 0.0),
+        half_width: 0.15,
+        size: uvec2(32, 32),
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        add(&mut scene, &floor(), made_of(water), DAffine3::IDENTITY);
+        wall.add_to(&mut scene, glowing);
+        let (colors, _) = shot.draw(&mut renderer, &mut scene, 4, 64);
+        for (i, ours) in colors.into_iter().enumerate() {
+            // The mirror only turns the way upside down.
+            let way = 6.0 / shot.ahead(shot.middle_of(i)).normalize().x;
+            let right = (-absorption * way as f32).exp();
+            assert!(
+                ours.abs_diff_eq(right, 0.01),
+                "{search:?}, pixel {i}: {ours}, not {right}"
+            );
+        }
     }
 }
 
@@ -789,8 +940,51 @@ fn a_white_sky_from_inside_of_colored_glass() {
     }
 }
 
-/// Lines of sight that run side by side start in different places, but all in the same things. And
-/// a camera close to a ball of glass is not in it, although it is in the box around it.
+/// So does the light of a lamp that the camera sees in the same glass. It hides everything else.
+#[test]
+fn a_lamp_in_sight_from_inside_of_colored_glass() {
+    let absorption = vec3(0.3, 0.8, 0.0);
+    let block = Block::around(DVec3::ZERO, DVec3::splat(4.0), absorption);
+    let lamp = LightForm::Rectangle {
+        center: dvec3(0.0, 0.0, -1.5),
+        right: -3.6 * Vec3::X,
+        up: 3.6 * Vec3::Y,
+    };
+    let shot = Shot {
+        eye: DVec3::ZERO,
+        target: DVec3::NEG_Z,
+        half_width: 0.95,
+        size: uvec2(64, 64),
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        block.add_to(&mut scene, block.settings());
+        scene.add_light(seen(lamp, Vec3::ONE)).unwrap();
+        for near in [0.0, 0.7] {
+            let camera = Camera {
+                near,
+                ..shot.camera()
+            };
+            let mut picture = renderer.new_picture(shot.size, camera).unwrap();
+            renderer.finish(&mut scene, &mut picture, 64).unwrap();
+            let colors = picture.read_color().unwrap();
+            for (i, ours) in colors.into_iter().enumerate() {
+                let way = shot.ahead(shot.middle_of(i)).length() as f32 * (1.5 - near);
+                let right = (-absorption * way).exp();
+                assert!(
+                    ours.abs_diff_eq(right, 0.01),
+                    "{search:?}, from {near} on, pixel {i}: {ours}, not {right}"
+                );
+            }
+        }
+    }
+}
+
+/// Lines of sight that run side by side start in different places, but all in the same things. A
+/// camera is not in what is above it. And if it is close to a ball of glass, it is not in that,
+/// although it is in the box around it.
 #[test]
 fn cameras_know_what_they_are_in() {
     let absorption = vec3(0.3, 0.8, 0.0);
@@ -807,18 +1001,28 @@ fn cameras_know_what_they_are_in() {
         scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         // A clear pane in the way, so that the last stretch is not all of it.
         let pane = Block::around(-DVec3::Z, dvec3(3.0, 3.0, 0.5), Vec3::ZERO);
-        block.add_to(&mut scene, block.settings());
-        pane.add_to(&mut scene, pane.settings());
-        for near in [0.0, 0.7] {
-            let mut camera = shot.camera();
+        let above = Block::around(
+            shot.eye + 1.4 * DVec3::Y,
+            dvec3(1.0, 0.2, 1.0),
+            2.0 * Vec3::ONE,
+        );
+        for block in [block, pane, above] {
+            block.add_to(&mut scene, block.settings());
+        }
+        // Where the camera begins to see counts, not where it is: the last one is outside.
+        for (back, near) in [(0.0, 0.0), (0.0, 0.7), (2.0, 1.2)] {
+            let eye = shot.eye + f64::from(back) * DVec3::Z;
+            let mut camera = Shot { eye, ..shot }.camera();
             camera.projection = Projection::Parallel;
             camera.near = near;
             let mut picture = renderer.new_picture(shot.size, camera).unwrap();
             renderer.finish(&mut scene, &mut picture, 64).unwrap();
-            // Nothing in front of the first plane that the camera sees takes any light.
-            let right = (-absorption * (2.5 - near)).exp();
+            let right = (-absorption * (2.5 + back - near)).exp();
             let off = largest_error(&picture.read_color().unwrap(), right);
-            assert!(off < 0.012, "{search:?}, from {near} on: off by {off}");
+            assert!(
+                off < 0.012,
+                "{search:?}, {back} back, from {near} on: off by {off}"
+            );
         }
 
         let mut scene = renderer.new_scene().unwrap();

@@ -145,6 +145,7 @@ fn follow(
     let has_guides = ((*path).guides & 0xffffffu) != 0u;
     var around = around_row(index);
     let turns = turns_of(index);
+    around.is_leaving = is_time_to_leave(stops, turns);
     if COMES_OUT {
         // Whatever was on the way here, the path has collected before it went below the skin.
         may_do(WORK / 2u, WORK);
@@ -470,21 +471,17 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
     }
     may_do(WORK / 2u, WORK);
     let hit = hits[(to_light.goal & GOAL) - 1u];
-    var around: Around;
-    around.objects = vec4u(NOBODY);
-    if view.has_insides == 1u {
-        around.objects = insides[to_light.path].of_shadow_ray;
-    }
+    // What is around the ray has taken its share already. Only a wall that is met from inside could
+    // still tell of something that nobody knew of, but glass does not glow to that side.
+    let around = around_row(to_light.path);
     let ray = Ray(to_light.origin, 0.0, to_light.direction, FARTHEST);
     let stop = stop_at(ray, to_light.goal >> 24u, hit, around, vec3f(1.0));
-    let inside = inside_of(stop.look, stop.scattering);
-    let left = left_unnoticed(stop.surface, inside, around.objects, hit.distance);
     tell_work();
     if is_exhausted() {
         paths[to_light.path].stops = BROKEN;
         return;
     }
-    paths[to_light.path].found += to_light.light * left * stop.scattering.glow;
+    paths[to_light.path].found += to_light.light * stop.scattering.glow;
 }
 
 @compute @workgroup_size(64)

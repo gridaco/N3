@@ -8,11 +8,12 @@ use super::materials::add;
 use super::*;
 use crate::{Binary, LightForm, OpenPbr, Setting, Space, Step, Unary};
 
-/// Has as many pixels as a slice may have paths.
+/// Has as many pixels as a slice may have paths. A good part of them only shows the sky. So one
+/// slice has time for all of them, even while other programs keep the card busy.
 const SHOT: Shot = Shot {
     eye: dvec3(0.0, 1.0, 5.0),
     target: DVec3::ZERO,
-    half_width: 0.6,
+    half_width: 0.9,
     size: uvec2(1024, 512),
 };
 
