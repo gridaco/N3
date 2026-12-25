@@ -1,0 +1,111 @@
+#usda 1.0
+(
+    doc = """A wall and a few things in front of it, for the tests of the window. The sky is far too bright
+for a screen. The file asks for its second camera, holds something that cannot move, and has two
+kinds of things that are not shown."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Corner"
+{
+    # Its middle shows the wall from 9 meters away. It cuts off the pole.
+    def Camera "Far"
+    {
+        float2 clippingRange = (3, 100)
+        float focalLength = 0.35
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 1, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # From 3 meters away.
+    def Camera "Near"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.35
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 1, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # At the same place, but it says how bright its picture is.
+    def Camera "Dim"
+    {
+        float2 clippingRange = (0.01, 100)
+        float exposure = -3
+        float focalLength = 0.35
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 1, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 100
+    }
+
+    def Plane "Wall"
+    {
+        double length = 10
+        double width = 20
+        double3 xformOp:translate = (0, 1, -1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cube "Pole"
+    {
+        double size = 1
+        double3 xformOp:translate = (0.5, 1, 6)
+        float3 xformOp:scale = (0.2, 1, 0.2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    # An instance only moves as a whole, and a scope has no place of its own.
+    def Scope "Shelf" (
+        instanceable = true
+        references = </Shared/Shelf>
+    )
+    {
+    }
+
+    def Points "Dust"
+    {
+        point3f[] points = [(0, 1, 0)]
+        float[] widths = [0.1]
+    }
+
+    def BasisCurves "Hair"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(0, 1, 0), (0, 2, 0)]
+    }
+}
+
+class Scope "Shared"
+{
+    def Scope "Shelf"
+    {
+        def Cube "Board"
+        {
+            double size = 1
+            double3 xformOp:translate = (-0.8, 1, 0)
+            float3 xformOp:scale = (0.8, 0.3, 0.3)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Corner/Near>
+        uniform int2 resolution = (520, 400)
+    }
+}

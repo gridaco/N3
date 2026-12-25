@@ -1,14 +1,17 @@
 use egui::{Event, pos2, vec2};
-use glam::{DVec3, uvec2};
+use glam::{DVec3, dvec3, uvec2};
 
 use super::*;
 use crate::canvas::ENOUGH;
-use crate::testing::{SIZE, TestWindow, fixture};
+use crate::testing::{SIZE, Target, TestWindow, fixture};
 use crate::theme::BACKGROUND;
 
+mod cameras;
+mod moving;
 mod typing;
 
 const ROOM: &str = "n3/room.usda";
+const CORNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/app/tests/corner.usda");
 
 /// The middle of the picture, which is left of the panel.
 const MIDDLE: UVec2 = uvec2(260, 200);
@@ -45,10 +48,45 @@ fn a_picture_that_stands_still_gets_sharp_and_then_rests() {
             break;
         }
     }
-    assert!(samples(&window) >= ENOUGH);
     let done = samples(&window);
-    window.frames(3);
+    assert!((ENOUGH..2 * ENOUGH).contains(&done), "{done}");
+    window.frames(60);
     assert_eq!(samples(&window), done);
+}
+
+/// A change throws away what is half drawn. When that happens at every frame, as while a
+/// hand moves something, there would never be a new picture.
+#[test]
+fn a_change_waits_until_a_picture_is_whole() {
+    let mut window = TestWindow::open(ROOM);
+    let version = |window: &TestWindow| window.app.world.as_ref().unwrap().scene.version();
+    window.frame([]);
+    let canvas = window.app.canvas.as_ref().unwrap();
+    assert!(!canvas.is_ready_for_changes(), "it takes several frames");
+    let before = version(&window);
+    let from = window.app.place_of(BOX).unwrap();
+    let to = DAffine3::from_translation(DVec3::X) * from;
+    window.app.moves.begin(BOX, from);
+    window.app.moves.put(to);
+    window.app.moves.finish();
+    window.frame([]);
+    assert_eq!(version(&window), before);
+    // The panel already says where the box goes.
+    assert_eq!(window.app.place_of(BOX), Ok(to));
+    window.settle(1);
+    assert_ne!(version(&window), before);
+    assert_eq!(place_of(&mut window, BOX), to.translation);
+}
+
+#[test]
+fn a_window_of_another_size_gets_a_picture_that_fits() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    window.target = Target::new(uvec2(600, 300));
+    window.frames(2);
+    window.settle(1);
+    let canvas = window.app.canvas.as_ref().unwrap();
+    assert_eq!(canvas.size(), uvec2(320, 300));
 }
 
 #[test]
@@ -203,6 +241,31 @@ fn a_copy_without_a_place_of_its_own_says_so() {
     let view = window.app.view;
     window.drag(on_a_copy, vec2(30.0, 0.0));
     assert_ne!(window.app.view, view);
+}
+
+#[test]
+fn a_dropped_file_leaves_nothing_of_the_last_one() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(1);
+    let at = window.middle_of(BOX);
+    window.click(at);
+    window.drag(at, vec2(-40.0, 0.0));
+    assert!(window.app.moves.can_undo());
+    window.dropped = Some(fixture(CORNER));
+    window.settle(1);
+    assert_eq!(window.app.world.as_ref().unwrap().name(), "corner.usda");
+    assert_eq!(selected(&window), None);
+    assert!(!window.app.moves.can_undo());
+    // Everything that is not shown is told, each kind with its places.
+    for text in [
+        "Not shown (2)",
+        "It is a `basisCurves`, which is not shown yet.",
+        "/Corner/Hair",
+        "It is a `points`, which is not shown yet.",
+        "/Corner/Dust",
+    ] {
+        window.text(text);
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! A window that only exists in memory.
 
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use egui::epaint::ClippedShape;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, pos2, vec2};
@@ -130,11 +130,27 @@ pub fn texts(shapes: &[ClippedShape]) -> Vec<(String, Rect)> {
 /// The app in a window of 800 by 400 points, which are pixels here.
 pub struct TestWindow {
     pub app: App,
+    /// The window has its size.
     pub target: Target,
     /// Keys that somebody holds down.
     pub held: Modifiers,
+    /// A file that falls into the window before the next frame.
+    pub dropped: Option<PathBuf>,
     /// In seconds.
     pub time: f64,
+}
+
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("only its path counts".to_owned())
+    }
 }
 
 pub const SIZE: UVec2 = uvec2(800, 400);
@@ -150,6 +166,7 @@ impl TestWindow {
             app,
             target: Target::new(SIZE),
             held: Modifiers::NONE,
+            dropped: None,
             time: 0.0,
         }
     }
@@ -157,15 +174,18 @@ impl TestWindow {
     /// One frame, sixty of which make a second.
     pub fn frame(&mut self, events: impl Into<Vec<Event>>) -> Frame {
         self.time += 1.0 / 60.0;
-        let points = vec2(SIZE.x as f32, SIZE.y as f32);
+        let size = self.target.size;
+        let points = vec2(size.x as f32, size.y as f32);
+        let dropped = self.dropped.take().map(|path| Arc::new(Dropped(path)) as _);
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
             time: Some(self.time),
             focused: true,
             events: [vec![Event::ModifiersChanged(self.held)], events.into()].concat(),
+            dropped_files: dropped.into_iter().collect(),
             ..Default::default()
         };
-        let frame = self.app.update(input, SIZE);
+        let frame = self.app.update(input, size);
         self.app.paint(&self.target.view);
         wait();
         assert_eq!(self.app.problem, None);
@@ -243,13 +263,19 @@ impl TestWindow {
 
     /// The middle of the first text that begins like this.
     pub fn text(&self, start: &str) -> Pos2 {
-        let mut texts = self.app.texts.iter();
-        let found = texts.find(|(text, _)| text.starts_with(start));
         let texts = &self.app.texts;
-        found
-            .unwrap_or_else(|| panic!("{start} is not among {texts:?}"))
-            .1
-            .center()
+        let place = self.find_text(start);
+        place.unwrap_or_else(|| panic!("{start} is not among {texts:?}"))
+    }
+
+    pub fn has_text(&self, start: &str) -> bool {
+        self.find_text(start).is_some()
+    }
+
+    fn find_text(&self, start: &str) -> Option<Pos2> {
+        let mut texts = self.app.texts.iter();
+        let (_, place) = texts.find(|(text, _)| text.starts_with(start))?;
+        Some(place.center())
     }
 
     /// What the picture shows at a place of the window, by its name in the file.
@@ -267,13 +293,22 @@ impl TestWindow {
 
     /// The middle of all places that show something with such a path.
     pub fn middle_where(&mut self, is_wanted: impl Fn(&str) -> bool) -> Pos2 {
+        let mut on_it = self.places_of(is_wanted);
+        assert!(!on_it.is_empty(), "it is not in the picture");
+        on_it.swap_remove(on_it.len() / 2)
+    }
+
+    /// Whether something with such a path is in the picture.
+    pub fn shows(&mut self, is_wanted: impl Fn(&str) -> bool) -> bool {
+        !self.places_of(is_wanted).is_empty()
+    }
+
+    fn places_of(&mut self, is_wanted: impl Fn(&str) -> bool) -> Vec<Pos2> {
         let places = (5..PICTURE.y).step_by(10);
         let places = places.flat_map(|y| (5..PICTURE.x).step_by(10).map(move |x| (x, y)));
         let places = places.map(|(x, y)| pos2(x as f32, y as f32));
-        let mut on_it: Vec<Pos2> = places
+        places
             .filter(|&at| self.thing_at(at).is_some_and(|path| is_wanted(&path)))
-            .collect();
-        assert!(!on_it.is_empty(), "it is not in the picture");
-        on_it.swap_remove(on_it.len() / 2)
+            .collect()
     }
 }
