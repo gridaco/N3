@@ -23,13 +23,14 @@ struct Problem;
 
 // A material stands for all that the file has below it, so Hydra has nothing there. But OpenUSD can
 // put something there when things change, or leave it there when something turns into a material.
-// This notices it.
+// Copies can also be made of something that is kept there. That is there, but OpenUSD does not say
+// that it is new when everything around it is. This notices all of it.
 class BelowMaterials : public pxr::HdSceneIndexObserver {
   public:
     explicit BelowMaterials(const pxr::HdSceneIndexBaseRefPtr &scene);
     ~BelowMaterials() override;
 
-    // Whether something came there since the last time.
+    // Whether something could have come there since the last time.
     bool is_something_new();
 
     void PrimsAdded(const pxr::HdSceneIndexBase &sender, const AddedPrimEntries &entries) override;
@@ -41,6 +42,8 @@ class BelowMaterials : public pxr::HdSceneIndexObserver {
     pxr::HdSceneIndexBaseRefPtr scene_;
     // All that is above anything that came.
     std::unordered_set<pxr::SdfPath, pxr::SdfPath::Hash> above_;
+    // The materials that came.
+    pxr::SdfPathVector materials_;
 };
 
 class Stage : public pxr::TfWeakBase {

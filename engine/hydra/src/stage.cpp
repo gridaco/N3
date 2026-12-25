@@ -30,13 +30,20 @@ BelowMaterials::~BelowMaterials() { scene_->RemoveObserver(HdSceneIndexObserverP
 
 bool BelowMaterials::is_something_new() {
     const auto above = std::exchange(above_, {});
-    return std::any_of(above.begin(), above.end(), [&](const SdfPath &path) {
-        return scene_->GetPrim(path).primType == HdPrimTypeTokens->material;
-    });
+    const auto materials = std::exchange(materials_, {});
+    return std::any_of(above.begin(), above.end(),
+                       [&](const SdfPath &path) {
+                           return scene_->GetPrim(path).primType == HdPrimTypeTokens->material;
+                       }) ||
+           std::any_of(materials.begin(), materials.end(),
+                       [&](const SdfPath &path) { return !scene_->GetChildPrimPaths(path).empty(); });
 }
 
 void BelowMaterials::PrimsAdded(const HdSceneIndexBase &, const AddedPrimEntries &entries) {
     for (const AddedPrimEntry &entry : entries) {
+        if (entry.primType == HdPrimTypeTokens->material) {
+            materials_.push_back(entry.primPath);
+        }
         SdfPath path = entry.primPath.GetParentPath();
         while (!path.IsEmpty() && above_.insert(path).second) {
             path = path.GetParentPath();

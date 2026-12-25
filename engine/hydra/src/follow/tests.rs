@@ -690,6 +690,45 @@ class Xform "Ball"
     }
 }
 
+/// OpenUSD tells that all of the garden is new, but not what is below a material.
+#[test]
+fn copies_can_be_made_of_what_is_below_a_material() {
+    let mut live = follow_text(
+        "material-with-prototypes",
+        r#"
+def Xform "Garden"
+{
+    def PointInstancer "Trees"
+    {
+        rel prototypes = </Garden/Trees/Bark/Tree>
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        def Material "Bark"
+        {
+            def Cube "Tree"
+            {
+            }
+        }
+    }
+}
+"#,
+    );
+    let tree = |size: &str| {
+        let tree = format!("over \"Tree\"\n{{\ndouble size = {size}\n}}");
+        format!("over \"Trees\"\n{{\nover \"Bark\"\n{{\n{tree}\n}}\n}}")
+    };
+    for (kind, size, objects) in [
+        ("over", "3", 1),
+        ("def Scope", "4", 1),
+        ("def Xform", "0", 0),
+    ] {
+        live.stage
+            .overlay(&format!("{kind} \"Garden\"\n{{\n{}\n}}\n", tree(size)));
+        live.update();
+        assert_eq!(live.scene().objects.len(), objects, "{kind}");
+    }
+}
+
 /// Below a material they are not a thing any more, but they still count.
 #[test]
 fn render_settings_go_with_what_is_above_them() {
