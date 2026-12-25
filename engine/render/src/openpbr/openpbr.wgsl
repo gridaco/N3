@@ -3,7 +3,8 @@
 // From https://github.com/adobe/openpbr-bsdf, commit 38f6f0dbb012.
 // Copyright 2026 Adobe. Licensed under the Apache License, Version 2.0; the license is in
 // the file LICENSE beside this one. Changed: preprocessed, translated from GLSL by naga
-// 31.0.1, and without the functions that the renderer does not call.
+// 31.0.1, without the functions that the renderer does not call, and with the changes in
+// engine/openpbr/make.py.
 
 struct OpenPBR_Basis {
     t: vec3<f32>,
@@ -5946,6 +5947,8 @@ fn openpbr_prepare_lobes(resolved_inputs_2: OpenPBR_ResolvedInputs, volume_deriv
     var thin_wall_subsurface_albedo: vec3<f32>;
     var thin_film_thickness_nm_2: f32;
     var refl_trans_coeff_16: OpenPBR_ComprehensiveReflectionTransmissionCoefficient;
+    var leaving: f32;
+    var after_all_bounces: vec3<f32>;
     var scale_for_metal_reflection: vec3<f32>;
     var diffuse_albedo_2: vec3<f32>;
     var thin_wall_aware_diffuse_albedo: vec3<f32>;
@@ -6435,50 +6438,58 @@ fn openpbr_prepare_lobes(resolved_inputs_2: OpenPBR_ResolvedInputs, volume_deriv
     }
     if EnableMetallic {
         {
-            let _e608 = metal_average_fresnel;
-            let _e609 = openpbr_square_1(_e608);
-            let _e610 = darkened_metal;
-            scale_for_metal_reflection = (_e609 * _e610);
-            let _e613 = normal_ff_12;
-            let _e614 = specular_alpha_2;
-            let _e615 = scale_for_metal_reflection;
-            openpbr_initialize_lobe_3((&(*prepared_1).fuzz_lobe.coating_lobe.base_lobe.metal_mms_lobe), _e613, view_direction_54, _e614, _e615);
+            let _e609 = specular_alpha_2;
+            let _e610 = openpbr_look_up_ideal_metal_average_energy_complement(_e609);
+            leaving = (1f - _e610);
+            let _e613 = leaving;
+            let _e616 = metal_average_fresnel;
+            let _e618 = leaving;
+            after_all_bounces = (vec3(_e613) / (vec3(1f) - (_e616 * (1f - _e618))));
+            let _e625 = metal_average_fresnel;
+            let _e626 = openpbr_square_1(_e625);
+            let _e627 = after_all_bounces;
+            let _e629 = darkened_metal;
+            scale_for_metal_reflection = ((_e626 * _e627) * _e629);
+            let _e632 = normal_ff_12;
+            let _e633 = specular_alpha_2;
+            let _e634 = scale_for_metal_reflection;
+            openpbr_initialize_lobe_3((&(*prepared_1).fuzz_lobe.coating_lobe.base_lobe.metal_mms_lobe), _e632, view_direction_54, _e633, _e634);
         }
     }
-    let _e620 = weighted_base_color;
-    let _e621 = opaque_dielectric;
-    diffuse_albedo_2 = (_e620 * _e621);
-    let _e624 = diffuse_albedo_2;
-    let _e625 = thin_wall_subsurface_reflection_albedo;
-    thin_wall_aware_diffuse_albedo = (_e624 + _e625);
-    let _e628 = normal_ff_12;
-    let _e629 = thin_wall_aware_diffuse_albedo;
-    let _e631 = specular_alpha_2;
-    let _e632 = relative_ior_for_opaque_reflection;
-    openpbr_initialize_lobe_1((&(*prepared_1).fuzz_lobe.coating_lobe.base_lobe.diffuse_lobe), _e628, view_direction_54, _e629, resolved_inputs_2.base_diffuse_roughness, _e631, _e632);
+    let _e639 = weighted_base_color;
+    let _e640 = opaque_dielectric;
+    diffuse_albedo_2 = (_e639 * _e640);
+    let _e643 = diffuse_albedo_2;
+    let _e644 = thin_wall_subsurface_reflection_albedo;
+    thin_wall_aware_diffuse_albedo = (_e643 + _e644);
+    let _e647 = normal_ff_12;
+    let _e648 = thin_wall_aware_diffuse_albedo;
+    let _e650 = specular_alpha_2;
+    let _e651 = relative_ior_for_opaque_reflection;
+    openpbr_initialize_lobe_1((&(*prepared_1).fuzz_lobe.coating_lobe.base_lobe.diffuse_lobe), _e647, view_direction_54, _e648, resolved_inputs_2.base_diffuse_roughness, _e650, _e651);
     openpbr_initialize_lobe_7((&(*prepared_1).fuzz_lobe.coating_lobe.base_lobe), view_direction_54, path_throughput_19);
     if EnableSheenAndCoat {
         {
-            let _e640 = relative_coat_ior;
-            coat_refl_trans_coeff = OpenPBR_IorReflectionCoefficient(_e640);
-            let _e643 = anisotropic_coat_alpha;
-            let _e644 = coat_anisotropy_basis_ff;
-            let _e645 = coat_alpha;
-            coat_microfacet_distr = OpenPBR_AnisotropicGGXSmithVNDFMicrofacetDistribution(_e643, _e644, _e645);
-            let _e648 = coat_normal_ff;
-            let _e649 = coat_microfacet_distr;
-            let _e650 = coat_refl_trans_coeff;
-            openpbr_initialize_lobe_8((&(*prepared_1).fuzz_lobe.coating_lobe.coat_reflection_lobe), _e648, _e649, _e650);
-            let _e654 = coat_normal_ff;
-            let _e657 = modulated_coat_darkening;
-            let _e658 = inside_1;
-            openpbr_initialize_lobe_9((&(*prepared_1).fuzz_lobe.coating_lobe), _e654, view_direction_54, resolved_inputs_2.coat_color, resolved_inputs_2.coat_weight, _e657, _e658);
-            let _e661 = normal_ff_12;
-            let _e662 = coat_normal_ff;
-            unnormalized_fuzz_normal_ff = mix(_e661, _e662, vec3(resolved_inputs_2.coat_weight));
-            let _e667 = unnormalized_fuzz_normal_ff;
-            let _e668 = openpbr_fast_normalize_1(_e667);
-            fuzz_normal_ff = _e668;
+            let _e659 = relative_coat_ior;
+            coat_refl_trans_coeff = OpenPBR_IorReflectionCoefficient(_e659);
+            let _e662 = anisotropic_coat_alpha;
+            let _e663 = coat_anisotropy_basis_ff;
+            let _e664 = coat_alpha;
+            coat_microfacet_distr = OpenPBR_AnisotropicGGXSmithVNDFMicrofacetDistribution(_e662, _e663, _e664);
+            let _e667 = coat_normal_ff;
+            let _e668 = coat_microfacet_distr;
+            let _e669 = coat_refl_trans_coeff;
+            openpbr_initialize_lobe_8((&(*prepared_1).fuzz_lobe.coating_lobe.coat_reflection_lobe), _e667, _e668, _e669);
+            let _e673 = coat_normal_ff;
+            let _e676 = modulated_coat_darkening;
+            let _e677 = inside_1;
+            openpbr_initialize_lobe_9((&(*prepared_1).fuzz_lobe.coating_lobe), _e673, view_direction_54, resolved_inputs_2.coat_color, resolved_inputs_2.coat_weight, _e676, _e677);
+            let _e680 = normal_ff_12;
+            let _e681 = coat_normal_ff;
+            unnormalized_fuzz_normal_ff = mix(_e680, _e681, vec3(resolved_inputs_2.coat_weight));
+            let _e686 = unnormalized_fuzz_normal_ff;
+            let _e687 = openpbr_fast_normalize_1(_e686);
+            fuzz_normal_ff = _e687;
             loop {
                 {
                 }
@@ -6486,15 +6497,15 @@ fn openpbr_prepare_lobes(resolved_inputs_2: OpenPBR_ResolvedInputs, volume_deriv
                     break;
                 }
             }
-            let _e671 = fuzz_normal_ff;
-            let _e674 = inside_1;
-            if _e674 {
+            let _e690 = fuzz_normal_ff;
+            let _e693 = inside_1;
+            if _e693 {
                 local_29 = 0f;
             } else {
                 local_29 = resolved_inputs_2.fuzz_weight;
             }
-            let _e678 = local_29;
-            openpbr_initialize_lobe_10((&(*prepared_1).fuzz_lobe), _e671, view_direction_54, resolved_inputs_2.fuzz_roughness, resolved_inputs_2.fuzz_color, _e678);
+            let _e697 = local_29;
+            openpbr_initialize_lobe_10((&(*prepared_1).fuzz_lobe), _e690, view_direction_54, resolved_inputs_2.fuzz_roughness, resolved_inputs_2.fuzz_color, _e697);
             return;
         }
     } else {

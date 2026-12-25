@@ -21,6 +21,15 @@ again after a change here, or for a newer version of Adobe's code.
   graphics card finds the same.
 - `make.py` fetches Adobe's code at a fixed commit, checks it, and does the rest.
 
+## What is different from Adobe's code
+
+Light meets the bumps of rough metal several times before it leaves, and takes on its color
+each time. Adobe counts two bounces, whatever happens after that, which makes dark metal up to a
+quarter too bright. Here all bounces count, with the formula by Kulla and Conty that Cycles uses as
+well ("Revisiting Physically Based Shading at Imageworks", 2017). A test compares it with light that
+was followed between the bumps: a few percent are missing, and at most 15 at full roughness.
+`make.py` has the change.
+
 ## What it cannot do
 
 - Panes without an inside (`geometry_thin_walled`) lose light when they are rough, up to

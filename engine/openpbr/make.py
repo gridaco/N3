@@ -18,6 +18,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,13 +44,29 @@ GLM = (
 NAGA_VERSION = "31.0.1"
 NAGA = CACHE / f"tools/naga-{NAGA_VERSION}"
 
+# What N3 does differently: the file, what it says, and what it says here. README.md tells why.
+CHANGES = [
+    (
+        "impl/openpbr_bsdf.h",
+        """\
+        const vec3 scale_for_metal_reflection = openpbr_square(metal_average_fresnel) * darkened_metal;
+""",
+        """\
+        const float leaving = 1.0f - openpbr_look_up_ideal_metal_average_energy_complement(specular_alpha);
+        const vec3 after_all_bounces = leaving / (vec3(1.0f) - metal_average_fresnel * (1.0f - leaving));
+        const vec3 scale_for_metal_reflection = openpbr_square(metal_average_fresnel) * after_all_bounces * darkened_metal;
+""",
+    ),
+]
+
 NOTICE = f"""\
 // Adobe's OpenPBR BSDF as WGSL. Written by engine/openpbr/make.py; do not edit.
 //
 // From https://github.com/adobe/openpbr-bsdf, commit {COMMIT[:12]}.
 // Copyright 2026 Adobe. Licensed under the Apache License, Version 2.0; the license is in
 // the file LICENSE beside this one. Changed: preprocessed, translated from GLSL by naga
-// {NAGA_VERSION}, and without the functions that the renderer does not call.
+// {NAGA_VERSION}, without the functions that the renderer does not call, and with the changes in
+// engine/openpbr/make.py.
 
 """
 
@@ -83,11 +100,23 @@ def install_naga():
         run(*command, cwd=HERE, env=environment)
 
 
-def translate(scratch):
+def change(scratch):
+    """Adobe's code with what N3 does differently."""
+    folder = scratch / "adobe"
+    shutil.copytree(ADOBE[2], folder)
+    for name, theirs, ours in CHANGES:
+        text = (folder / name).read_text()
+        if text.count(theirs) != 1:
+            raise ValueError(f"{name} does not say this once any more:\n{theirs}")
+        (folder / name).write_text(text.replace(theirs, ours))
+    return folder
+
+
+def translate(scratch, adobe):
     """The functions of surface.glsl in WGSL."""
     # `#version` has to be the first line, and would mean something to the preprocessor.
     glsl = run(
-        *("clang", "-E", "-P", "-x", "c", "-undef", "-Wno-everything", "-I", ADOBE[2], HERE / "surface.glsl"),
+        *("clang", "-E", "-P", "-x", "c", "-undef", "-Wno-everything", "-I", adobe, HERE / "surface.glsl"),
         capture_output=True,
         text=True,
     ).stdout
@@ -105,10 +134,10 @@ def translate(scratch):
     return (NOTICE + text.rstrip() + "\n").encode()
 
 
-def calculate(scratch):
+def calculate(scratch, adobe):
     """The lookup tables and the cases."""
     program, tables, cases = scratch / "truth", scratch / "tables.bin", scratch / "cases.bin"
-    includes = ("-isystem", GLM[2], "-isystem", ADOBE[2])
+    includes = ("-isystem", GLM[2], "-isystem", adobe)
     run("clang++", "-std=c++20", "-O2", "-Wall", "-Wextra", *includes, HERE / "truth.cpp", "-o", program)
     run(program, tables, cases)
     return tables.read_bytes(), cases.read_bytes()
@@ -123,9 +152,10 @@ def main():
     install_naga()
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
-        tables, cases = calculate(scratch)
+        adobe = change(scratch)
+        tables, cases = calculate(scratch, adobe)
         files = {
-            "openpbr.wgsl": translate(scratch),
+            "openpbr.wgsl": translate(scratch, adobe),
             "tables.bin": tables,
             "cases.bin": cases,
             "LICENSE": (ADOBE[2] / "LICENSE").read_bytes(),

@@ -334,6 +334,44 @@ fn white_materials_keep_all_light() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Light meets the bumps of rough metal several times before it leaves, and takes on its color
+/// each time. The right numbers come from following it between such bumps, as in
+/// "Multiple-Scattering Microfacet BSDFs with the Smith Model" by Heitz and others, 2016.
+#[test]
+fn rough_metal_colors_light_with_every_bounce() {
+    // How rough it is, the angle of the view, which part of the light comes back from metal that
+    // mirrors 29 or 71 percent straight ahead, and how far off this may be.
+    let known = [
+        (0.5, 0.0, [0.2746, 0.6938], 0.03),
+        (0.5, 60.0, [0.2850, 0.6938], 0.03),
+        (0.75, 0.0, [0.2130, 0.6237], 0.03),
+        (0.75, 60.0, [0.2327, 0.6431], 0.06),
+        (1.0, 0.0, [0.1307, 0.5078], 0.08),
+        // Where bumps hide each other from both sides, too much counts as hidden.
+        (1.0, 60.0, [0.1737, 0.5704], 0.15),
+    ];
+    let questions = known.map(|(roughness, angle, ..)| Question {
+        settings: OpenPbr {
+            base_metalness: 1.0,
+            base_color: vec3(0.29, 0.71, 1.0),
+            specular_roughness: roughness,
+            ..Default::default()
+        }
+        .numbers(),
+        view: view(angle),
+        seed: 7,
+        ..Zeroable::zeroed()
+    });
+    let answers = light_from_everywhere(false, &questions);
+    for ((roughness, angle, [dark, bright], allowed), answer) in known.into_iter().zip(answers) {
+        let off = answer.chosen / vec3(dark, bright, 1.0) - 1.0;
+        assert!(
+            off.abs().max_element() < allowed,
+            "{roughness} rough, at {angle}: off by {off}"
+        );
+    }
+}
+
 /// A floor made of all kinds of materials, with a lamp above it and one below it that only
 /// shines through glass. The lamps have different colors, so that light which goes through
 /// cannot make up for light which is mirrored. Returns how bright each tile is on average.
