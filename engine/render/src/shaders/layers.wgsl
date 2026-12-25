@@ -62,6 +62,60 @@ fn axes_around(normal: vec3f, tangent: vec3f) -> OpenPBR_Basis {
     return OpenPBR_Basis(cross(b, normal), b, normal);
 }
 
+// How the surface looks without any light. Every layer counts as much as the viewer sees of
+// it, as far as Adobe's code has worked that out already.
+fn traits_of(scattering: Scattering, viewer: vec3f) -> Traits {
+    let fuzz = scattering.prepared.fuzz_lobe;
+    let coat = fuzz.coating_lobe;
+    let base = coat.base_lobe;
+    var traits: Traits;
+    // What the layers above let through.
+    var left = vec3f(1.0);
+    if EnableSheenAndCoat {
+        add_layer(&traits, fuzz.view_reflected * fuzz.tint, 1.0, fuzz.basis.n);
+        left *= 1.0 - fuzz.view_reflected;
+        if !coat.inside {
+            let alpha = openpbr_get_isotropic_alpha(coat.coat_reflection_lobe.microfacet_distr);
+            add_layer(&traits, left * coat.in_reflected, alpha, coat.normal_ff);
+            left *= coat.in_base_layer_scale;
+        }
+        // Light goes through the coat a second time.
+        left *= openpbr_coat_passage_color_multiplier(coat, abs(dot(viewer, coat.normal_ff)));
+    }
+
+    // Microfacets send some light on only after more than one bounce. It has a layer of its
+    // own in Adobe's code, but these colors have it already.
+    let glossy = base.specular_lobe;
+    let cosine = dot(viewer, glossy.normal_ff);
+    let colors = openpbr_all_coefficients(glossy.refl_trans_coeff, cosine);
+    let alpha = openpbr_get_isotropic_alpha(glossy.microfacet_distr);
+    var sharp = colors.reflection_coefficient + colors.transmission_coefficient;
+    if EnableMetallic {
+        // Only metal keeps something with every bounce.
+        let metal = glossy.refl_trans_coeff;
+        let once = metal.metal_amount
+            * openpbr_metal_schlick_with_f82_tint(metal.f0_for_metal, metal.f82_tint_for_metal, cosine);
+        let later = base.metal_mms_lobe;
+        sharp += later.energy_complement_idotn * (later.scale - once);
+    }
+    var even = color_of_matte(base.diffuse_lobe, viewer);
+    if EnableThinWall {
+        even += color_of_matte(base.thin_wall_diffuse_trans_lobe.flipped_lobe, viewer);
+        sharp += base.thin_wall_specular_trans_lobe.flipped_lobe.refl_trans_coeff.color;
+    }
+    add_layer(&traits, left * sharp, alpha, glossy.normal_ff);
+    add_layer(&traits, left * even, 1.0, scattering.matte_normal);
+    return mean_of_layers(traits, glossy.normal_ff);
+}
+
+// The matte part of a layer below microfacets, which leave the less for it the flatter
+// somebody looks at them.
+fn color_of_matte(matte: OpenPBR_EnergyConservingRoughDiffuseLobe, viewer: vec3f) -> vec3f {
+    let cosine = abs(dot(viewer, matte.normal_ff));
+    return matte.diffuse_albedo * openpbr_look_up_opaque_dielectric_energy_complement(
+        matte.specular_eta_t_over_eta_i, matte.specular_alpha, cosine);
+}
+
 // Which part of the light from a direction goes on to the viewer. The cosine is in it.
 fn share_from(scattering: Scattering, direction: vec3f) -> vec3f {
     return sum_of(openpbr_eval(scattering.prepared, direction), scattering, direction);

@@ -25,7 +25,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   it stands still, it becomes sharp.
 - **The viewer.** Look around, select things, move them and undo it. The file is never changed.
 - **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
-  gives color, depth, and which object is where, and paints into your textures.
+  gives color, depth, and which object is where, also the normals, surface colors and motion that
+  noise removers ask for, and paints all of it into your textures.
 
 ## What is missing
 

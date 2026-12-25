@@ -1,5 +1,6 @@
 //! A picture that gets better the longer it is drawn.
 
+mod guides;
 mod pace;
 mod receipts;
 mod tiles;
@@ -9,13 +10,16 @@ use std::ops::Range;
 use std::time::Duration;
 
 use bytemuck::AnyBitPattern;
-use glam::{Affine3A, DVec3, UVec2, Vec3};
+use glam::{Affine3A, DVec3, UVec2, Vec2, Vec3, Vec4, Vec4Swizzles};
 
 use crate::gpu::Gpu;
-use crate::scene::Key;
+use crate::scene::{Bound, Key};
 use crate::trace::rows;
 use crate::{Camera, Error, LightId, ObjectId, Projection};
 
+use guides::Kept;
+pub use guides::{Guide, Guides};
+pub(crate) use guides::{Place, ROW_BYTES};
 pub(crate) use pace::FULL_LOAD;
 use pace::{MOST_PATHS, Pace};
 use receipts::{Outcome, Receipts, Ticket};
@@ -32,12 +36,15 @@ pub struct Picture {
     camera: Camera,
     bounces: u32,
     seed: u32,
+    /// Where all samples are in their pixels, seen from the middle, unless they are spread.
+    place_in_pixel: Option<Vec2>,
 
     view: wgpu::Buffer,
     slice: wgpu::Buffer,
     film: wgpu::Buffer,
     first_hits: wgpu::Buffer,
     size_on_card: wgpu::Buffer,
+    guides: Kept,
 
     /// The scene's version the samples so far belong to.
     scene: Option<u64>,
@@ -114,6 +121,9 @@ struct ViewRow {
     seed: u32,
     parallel: u32,
     tile_step: u32,
+    place_in_pixel: [f32; 2],
+    spread: f32,
+    padding: u32,
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -164,6 +174,7 @@ impl Picture {
         if pixels > gpu.largest_buffer() / FILM_BYTES.max(FirstHit::BYTES) {
             return Err(Error::OutOfMemory { what });
         }
+        let guides = Kept::new(gpu, Guides::None, pixels)?;
         gpu.checked(what, || {
             let uniform = |label, size| {
                 gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -192,11 +203,13 @@ impl Picture {
                 camera,
                 bounces: 16,
                 seed: 0,
+                place_in_pixel: None,
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
                 film: storage("film", FILM_BYTES * pixels),
                 first_hits: storage("first hits", FirstHit::BYTES * pixels),
                 size_on_card,
+                guides,
                 scene: None,
                 handed_in: 0,
                 next_cell: 0,
@@ -239,6 +252,40 @@ impl Picture {
             self.seed = seed;
             self.start_over();
         }
+    }
+
+    /// What to keep besides the light, for [`Renderer::paint_guide`]. When there is no room for
+    /// it, the picture stays as it was.
+    ///
+    /// [`Renderer::paint_guide`]: crate::Renderer::paint_guide
+    pub fn set_guides(&mut self, guides: Guides) -> Result<(), Error> {
+        if guides != self.guides.guides {
+            let pixels = u64::from(self.size.x) * u64::from(self.size.y);
+            self.guides = Kept::new(&self.gpu, guides, pixels)?;
+            self.start_over();
+        }
+        Ok(())
+    }
+
+    pub fn guides(&self) -> Guides {
+        self.guides.guides
+    }
+
+    /// Lets all lines of sight go through the same place in their pixels: so many pixels to the
+    /// right of the middle, and below it. Without one, every sample has a place of its own,
+    /// and the edges of things get smooth.
+    ///
+    /// For noise removers that join pictures which follow each other, and want to know where
+    /// each of them has looked.
+    pub fn set_place_in_pixel(&mut self, place: Option<Vec2>) {
+        if place != self.place_in_pixel {
+            self.place_in_pixel = place;
+            self.start_over();
+        }
+    }
+
+    pub fn place_in_pixel(&self) -> Option<Vec2> {
+        self.place_in_pixel
     }
 
     /// How many samples every pixel has, 65,536 at most, as soon as the card is done with what
@@ -307,6 +354,7 @@ impl Picture {
     }
 
     pub(crate) fn start_over(&mut self) {
+        self.guides.start_over(self.samples());
         self.scene = None;
         self.handed_in = 0;
         self.next_cell = 0;
@@ -317,6 +365,7 @@ impl Picture {
     /// Starts over, whatever the card still does with it.
     pub(crate) fn forget(&mut self) {
         self.start_over();
+        self.guides.forget();
         self.receipts.forget();
     }
 
@@ -387,10 +436,16 @@ impl Picture {
         part
     }
 
-    /// Prepares the buffers for a slice. `origin` is where the scene's coordinates start.
-    pub(crate) fn begin(&self, slice: &Slice, origin: DVec3, encoder: &mut wgpu::CommandEncoder) {
+    /// Prepares the buffers for a slice.
+    pub(crate) fn begin(
+        &mut self,
+        slice: &Slice,
+        scene: &Bound,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), Error> {
         let mut to_world = self.camera.to_world;
-        to_world.translation -= origin;
+        to_world.translation -= scene.origin;
+        let place_in_pixel = self.place_in_pixel.unwrap_or_default();
         let view = ViewRow {
             to_world: rows(&Affine3A::from(to_world.as_affine3())),
             window_low: self.camera.window_low.into(),
@@ -402,6 +457,9 @@ impl Picture {
             seed: self.seed,
             parallel: (self.camera.projection == Projection::Parallel).into(),
             tile_step: self.tiles.step,
+            place_in_pixel: place_in_pixel.into(),
+            spread: f32::from(self.place_in_pixel.is_none()),
+            padding: 0,
         };
         let part = slice.ticket.part;
         let row = SliceRow {
@@ -418,7 +476,16 @@ impl Picture {
         if slice.starts_over {
             encoder.clear_buffer(&self.film, 0, None);
             self.receipts.start_over(encoder);
+            let view = (&self.camera, self.size);
+            self.guides.begin(gpu, view, scene, encoder)?;
         }
+        self.guides.write_settings(gpu, encoder);
+        Ok(())
+    }
+
+    /// See [`Kept::buffers`].
+    pub(crate) fn guide_buffers(&self) -> [&wgpu::Buffer; 3] {
+        self.guides.buffers()
     }
 
     pub(crate) fn film(&self) -> &wgpu::Buffer {
@@ -481,6 +548,40 @@ impl Picture {
             .iter()
             .map(|&[r, g, b, samples]| Vec3::new(r, g, b) / samples.max(1.0))
             .collect())
+    }
+
+    /// One of the guides, for every pixel. Where that is a single number, x, y and z have it.
+    /// Waits for the card.
+    ///
+    /// # Panics
+    ///
+    /// If the picture does not [keep](Self::set_guides) this one.
+    pub fn read_guide(&self, guide: Guide) -> Result<Vec<Vec3>, Error> {
+        let place = self.place_of(guide);
+        let film: Vec<[f32; 4]> = self.read(&self.film, 0..self.film.size())?;
+        let [_, sums, _] = self.guide_buffers();
+        let rows: Vec<Vec4> = self.read(sums, 0..sums.size())?;
+        let rows = rows.chunks(place.rows as usize).zip(&film);
+        Ok(rows
+            .map(|(rows, &[.., samples])| {
+                let row = rows[place.row as usize] / samples.max(1.0);
+                if place.is_last {
+                    Vec3::splat(row.w)
+                } else {
+                    row.xyz()
+                }
+            })
+            .collect())
+    }
+
+    /// Where a guide is.
+    ///
+    /// # Panics
+    ///
+    /// If the picture does not keep this one.
+    pub(crate) fn place_of(&self, guide: Guide) -> Place {
+        let place = self.guides().place_of(guide);
+        place.expect("the picture does not keep this guide")
     }
 
     /// What each pixel shows. Waits for the card.

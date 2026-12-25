@@ -12,6 +12,8 @@ use crate::{Error, openpbr};
 
 const PATHS: &str = include_str!("../shaders/paths.wgsl");
 const DICE: &str = include_str!("../shaders/dice.wgsl");
+const TRAITS: &str = include_str!("../shaders/traits.wgsl");
+const GUIDES: &str = include_str!("../shaders/guides.wgsl");
 pub(super) const SHADE: &str = include_str!("../shaders/shade.wgsl");
 
 /// How the steps see things. Each has a bind group, in this order: the paths, the scene,
@@ -21,6 +23,7 @@ pub(super) struct Layouts<'a> {
     pub paths: &'a wgpu::BindGroupLayout,
     pub scene: &'a wgpu::BindGroupLayout,
     pub count: &'a wgpu::BindGroupLayout,
+    pub guides: &'a wgpu::BindGroupLayout,
 }
 
 #[derive(Debug)]
@@ -54,6 +57,7 @@ impl Steps {
             paths,
             scene,
             count,
+            guides,
         } = layouts;
         let counting = Program::new(
             gpu,
@@ -72,7 +76,7 @@ impl Steps {
             shader: search.shader(),
             groups: [paths, scene, search.layout()].map(Clone::clone),
         };
-        let shading = Shading::new(gpu, paths, scene, shade);
+        let shading = Shading::new(gpu, [paths, scene, guides], shade);
         Self {
             start: counting.step(gpu, "start", &[]),
             count: counting.step(gpu, "count", &[]),
@@ -177,22 +181,17 @@ struct Shading {
     matte: Program,
     /// For all other kinds, made when the first of them is needed.
     layers: Arc<OnceLock<Program>>,
-    groups: [wgpu::BindGroupLayout; 2],
+    groups: [wgpu::BindGroupLayout; 3],
 }
 
 impl Shading {
-    fn new(
-        gpu: &Gpu,
-        paths: &wgpu::BindGroupLayout,
-        scene: &wgpu::BindGroupLayout,
-        shade: &str,
-    ) -> Self {
+    fn new(gpu: &Gpu, groups: [&wgpu::BindGroupLayout; 3], shade: &str) -> Self {
         Self {
             gpu: gpu.clone(),
             shade: shade.into(),
-            matte: shading_program(gpu, [paths, scene], MATTE, shade),
+            matte: shading_program(gpu, &groups, MATTE, shade),
             layers: Arc::default(),
-            groups: [paths.clone(), scene.clone()],
+            groups: groups.map(Clone::clone),
         }
     }
 
@@ -208,8 +207,7 @@ impl Shading {
         };
         let rare = kind == Kind::Everything;
         let program = self.layers.get_or_init(|| {
-            let [paths, scene] = &self.groups;
-            shading_program(&self.gpu, [paths, scene], LAYERS, &self.shade)
+            shading_program(&self.gpu, &self.groups.each_ref(), LAYERS, &self.shade)
         });
         // The names are those of Adobe's code.
         let switches = [
@@ -249,7 +247,7 @@ const LAYERS: &[&str] = &[
 /// `scatter` says what light does on surfaces.
 fn shading_program(
     gpu: &Gpu,
-    groups: [&wgpu::BindGroupLayout; 2],
+    groups: &[&wgpu::BindGroupLayout],
     scatter: &[&str],
     shade: &str,
 ) -> Program {
@@ -265,13 +263,15 @@ fn shading_program(
         FIRST_HIT_SHADER,
         PATHS,
         DICE,
+        TRAITS,
+        GUIDES,
     ];
     let parts: Vec<&str> = before
         .into_iter()
         .chain(scatter.iter().copied())
         .chain([shade])
         .collect();
-    Program::new(gpu, "shade", &groups, &parts)
+    Program::new(gpu, "shade", groups, &parts)
 }
 
 /// A shader module whose steps all use the same bind groups.

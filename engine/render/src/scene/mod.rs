@@ -195,6 +195,8 @@ pub(crate) struct Bound {
     pub origin: DVec3,
     pub search: wgpu::BindGroup,
     pub tables: wgpu::BindGroup,
+    /// One of the tables: where everything is.
+    pub objects: wgpu::Buffer,
     /// The kinds of materials that paths can meet.
     pub kinds: Kinds,
     /// Rays have to look for holes in what they meet.
@@ -665,6 +667,7 @@ impl Scene {
             origin,
             search: self.tracer.bind_group(gpu),
             tables: self.common.bind(gpu, buffers, textures),
+            objects: self.objects.rows.buffer().clone(),
             kinds,
             holes: demands.and(ready).holes,
         };

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
-use crate::picture::FIRST_HIT_SHADER;
+use crate::picture::{FIRST_HIT_SHADER, Place};
 use crate::{LightId, ObjectId, Picture, Seen};
 
 /// Paints what a picture shows over textures of the caller.
@@ -9,6 +9,7 @@ use crate::{LightId, ObjectId, Picture, Seen};
 pub(super) struct Painter {
     paint: Brush,
     mask: Brush,
+    guide: Brush,
 }
 
 impl Painter {
@@ -20,33 +21,27 @@ impl Painter {
             FIRST_HIT_SHADER,
             include_str!("../shaders/mask.wgsl"),
         ];
+        let guide = &[cover, include_str!("../shaders/guide.wgsl")];
         Self {
             paint: Brush::new(gpu, "paint", paint, 1),
             mask: Brush::new(gpu, "mask", mask, 2),
+            guide: Brush::new(gpu, "guide", guide, 2),
         }
     }
 
-    pub fn paint(
-        &mut self,
-        gpu: &Gpu,
-        picture: &Picture,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-    ) {
+    pub fn paint(&mut self, gpu: &Gpu, picture: &Picture, target: Target) {
         self.paint
-            .cover(gpu, picture, &[picture.film()], encoder, target, format);
+            .cover(gpu, picture, &[picture.film()], None, target);
     }
 
-    pub fn mask(
-        &mut self,
-        gpu: &Gpu,
-        picture: &Picture,
-        things: &[Seen],
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-    ) {
+    pub fn guide(&mut self, gpu: &Gpu, picture: &Picture, place: Place, target: Target) {
+        let [_, sums, _] = picture.guide_buffers();
+        let content = [picture.film(), sums];
+        self.guide
+            .cover(gpu, picture, &content, Some(place), target);
+    }
+
+    pub fn mask(&mut self, gpu: &Gpu, picture: &Picture, things: &[Seen], target: Target) {
         let wanted = wanted(things);
         let bytes: &[u8] = bytemuck::cast_slice(&wanted);
         let wanted = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -55,11 +50,17 @@ impl Painter {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        gpu.write_within(encoder, &wanted, bytes);
+        gpu.write_within(target.encoder, &wanted, bytes);
         let content = [picture.first_hits(), &wanted];
-        self.mask
-            .cover(gpu, picture, &content, encoder, target, format);
+        self.mask.cover(gpu, picture, &content, None, target);
     }
+}
+
+/// A texture of the caller, and the list of commands in which it is painted.
+pub(super) struct Target<'a> {
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub view: &'a wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
 }
 
 /// Matches `Wanted` in `mask.wgsl`.
@@ -96,8 +97,8 @@ struct Brush {
     label: &'static str,
     shader: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
-    /// One for each format that was asked for so far.
-    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// One for each format and guide that was asked for so far.
+    pipelines: HashMap<(wgpu::TextureFormat, Option<Place>), wgpu::RenderPipeline>,
 }
 
 impl Brush {
@@ -120,15 +121,20 @@ impl Brush {
         }
     }
 
+    /// `place` says which guide it is, if it is one.
     fn cover(
         &mut self,
         gpu: &Gpu,
         picture: &Picture,
         content: &[&wgpu::Buffer],
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
+        place: Option<Place>,
+        target: Target,
     ) {
+        let Target {
+            encoder,
+            view,
+            format,
+        } = target;
         // The caller will submit `encoder`, without knowing what else has to be there. When the
         // device is gone, nothing is painted anyway.
         let _ = gpu.hand_in();
@@ -137,7 +143,7 @@ impl Brush {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(self.label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -147,19 +153,32 @@ impl Brush {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(self.pipeline(gpu, format));
+        pass.set_pipeline(self.pipeline(gpu, format, place));
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
     }
 
-    fn pipeline(&mut self, gpu: &Gpu, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
+    fn pipeline(
+        &mut self,
+        gpu: &Gpu,
+        format: wgpu::TextureFormat,
+        place: Option<Place>,
+    ) -> &wgpu::RenderPipeline {
         let Self {
             label,
             shader,
             layout,
             pipelines,
         } = self;
-        pipelines.entry(format).or_insert_with(|| {
+        pipelines.entry((format, place)).or_insert_with(|| {
+            let constants = place.map(|place| {
+                [
+                    ("ROWS", f64::from(place.rows)),
+                    ("ROW", f64::from(place.row)),
+                    ("IS_LAST", f64::from(u8::from(place.is_last))),
+                ]
+            });
+            let constants = constants.as_ref().map_or(&[][..], |constants| constants);
             let layout = gpu
                 .device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -180,7 +199,10 @@ impl Brush {
                     fragment: Some(wgpu::FragmentState {
                         module: shader,
                         entry_point: Some(label),
-                        compilation_options: Default::default(),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants,
+                            ..Default::default()
+                        },
                         targets: &[Some(format.into())],
                     }),
                     primitive: Default::default(),
@@ -197,12 +219,13 @@ impl Brush {
 mod tests {
     use std::time::Duration;
 
-    use glam::{DAffine3, UVec2, Vec3, dvec3, uvec2, vec3};
+    use glam::{DAffine3, UVec2, Vec3, Vec4, dvec3, uvec2, vec3};
 
     use super::super::{Camera, Renderer};
     use crate::gpu::testing::test_gpu;
     use crate::{
-        Light, LightForm, Material, Object, Picture, Projection, RaySearch, Scene, Seen, Shape, Sky,
+        Guide, Guides, Light, LightForm, Material, Object, Picture, Projection, RaySearch, Scene,
+        Seen, Shape, Sky,
     };
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -319,6 +342,87 @@ mod tests {
                 .unwrap();
             let everything = wgpu::PollType::wait_indefinitely();
             renderer.gpu.device.poll(everything).unwrap();
+        }
+    }
+
+    /// A texture gets the same numbers that can be read back.
+    #[test]
+    fn every_guide_can_be_painted() {
+        let (mut renderer, mut scene) = open();
+        scene.set_sky(Sky::even(SKY)).unwrap();
+        // It covers the right half of the picture, and reflects a part of the light.
+        let points = [
+            vec3(0.0, -1.0, -1.0),
+            vec3(1.0, -1.0, -1.0),
+            vec3(1.0, 1.0, -1.0),
+            vec3(0.0, 1.0, -1.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(Material::default()).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        scene.add_object(object).unwrap();
+        let mut picture = picture(&mut renderer, &mut scene, 1);
+        let guides = [
+            (Guide::SurfaceColor, 1.0),
+            (Guide::Normal, 1.0),
+            (Guide::MirrorColor, 1.0),
+            (Guide::Motion, 1.0),
+            // Single numbers are in all four channels.
+            (Guide::Roughness, 0.0),
+            (Guide::Depth, 0.0),
+        ];
+        for (kept, count) in [(Guides::Still, 2), (Guides::Moving, 6)] {
+            picture.set_guides(kept).unwrap();
+            let mut camera = *picture.camera();
+            // Two of them, so that there is motion.
+            for x in [0.0, 0.25] {
+                camera.to_world.translation.x = x;
+                picture.set_camera(camera);
+                renderer.finish(&mut scene, &mut picture, 3).unwrap();
+            }
+            for (guide, alpha) in &guides[..count] {
+                let read = picture.read_guide(*guide).unwrap();
+                assert!(read.iter().any(|value| *value != read[0]), "{guide:?}");
+                let painted = covered(picture.size(), |encoder, target| {
+                    renderer.paint_guide(&picture, *guide, encoder, target, FORMAT)
+                });
+                for (painted, read) in painted.into_iter().zip(read) {
+                    let right = read.extend(if *alpha == 0.0 { read.x } else { *alpha });
+                    let off = (Vec4::from(painted) - right).abs();
+                    let allowed = 1e-6 * right.abs().max(Vec4::splat(1e-3));
+                    assert!(
+                        off.cmple(allowed).all(),
+                        "{guide:?}: {painted:?}, not {right}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A pixel is empty when all its samples went wrong.
+    #[test]
+    fn guides_without_samples_are_empty() {
+        let (mut renderer, mut scene) = open();
+        // Brighter than a picture can hold.
+        scene.set_sky(Sky::even(Vec3::splat(3e38))).unwrap();
+        let mut picture = picture(&mut renderer, &mut scene, 1);
+        picture.set_guides(Guides::Moving).unwrap();
+        renderer.finish(&mut scene, &mut picture, 1).unwrap();
+        // Of this picture and the one before.
+        assert_eq!(picture.broken_samples(), 2 * 32);
+        for guide in [Guide::SurfaceColor, Guide::Depth] {
+            let painted = covered(picture.size(), |encoder, target| {
+                renderer.paint_guide(&picture, guide, encoder, target, FORMAT)
+            });
+            assert_eq!(painted, [[0.0; 4]; 32]);
         }
     }
 

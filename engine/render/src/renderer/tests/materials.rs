@@ -174,6 +174,7 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
         scene::LOOK_SHADER,
+        include_str!("../../shaders/traits.wgsl"),
     ];
     shader.extend(if is_matte {
         vec![include_str!("../../shaders/matte.wgsl")]

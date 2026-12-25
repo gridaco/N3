@@ -6,7 +6,7 @@ use crate::gpu::Gpu;
 use crate::picture::{FULL_LOAD, Slice};
 use crate::scene::{Bound, Common};
 use crate::trace::Search;
-use crate::{Camera, Error, LivePicture, Picture, RaySearch, Scene, Seen, filter};
+use crate::{Camera, Error, Guide, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
 mod later;
 mod painter;
@@ -14,9 +14,9 @@ mod sampling;
 mod steps;
 mod waiting;
 
-use painter::Painter;
+use painter::{Painter, Target};
 use steps::{Layouts, SHADE, Steps};
-use waiting::{Visits, Waiting, count_layout, path_layout};
+use waiting::{Visits, Waiting, count_layout, guide_layout, path_layout};
 
 /// Draws scenes with the graphics device its caller opened. One for each device is enough
 /// for any number of scenes and pictures.
@@ -29,6 +29,7 @@ pub struct Renderer {
     scenes: Common,
     path_layout: wgpu::BindGroupLayout,
     count_layout: wgpu::BindGroupLayout,
+    guide_layout: wgpu::BindGroupLayout,
     steps: Steps,
     filter: wgpu::Buffer,
     waiting: Waiting,
@@ -47,10 +48,12 @@ impl Renderer {
             let scenes = Common::new(&gpu)?;
             let path_layout = path_layout(&gpu);
             let count_layout = count_layout(&gpu);
+            let guide_layout = guide_layout(&gpu);
             let layouts = Layouts {
                 paths: &path_layout,
                 scene: &scenes.layout,
                 count: &count_layout,
+                guides: &guide_layout,
             };
             let table = filter::table();
             let filter = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -62,13 +65,14 @@ impl Renderer {
             gpu.write(&filter, 0, bytemuck::cast_slice(&table));
             Ok(Self {
                 steps: Steps::new(&gpu, &search, &layouts, SHADE),
-                waiting: Waiting::new(&gpu, &count_layout, 1),
+                waiting: Waiting::new(&gpu, &count_layout, (1, 1)),
                 painter: Painter::new(&gpu),
                 gpu: gpu.clone(),
                 search,
                 scenes,
                 path_layout,
                 count_layout,
+                guide_layout,
                 filter,
             })
         })?
@@ -138,8 +142,12 @@ impl Renderer {
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
-        self.painter
-            .paint(&self.gpu, picture, encoder, target, format);
+        let target = Target {
+            encoder,
+            view: target,
+            format,
+        };
+        self.painter.paint(&self.gpu, picture, target);
     }
 
     /// Like [`Self::paint`], but paints ones where one of `things` is the first that the
@@ -152,8 +160,36 @@ impl Renderer {
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
-        self.painter
-            .mask(&self.gpu, picture, things, encoder, target, format);
+        let target = Target {
+            encoder,
+            view: target,
+            format,
+        };
+        self.painter.mask(&self.gpu, picture, things, target);
+    }
+
+    /// Like [`Self::paint`], but paints one of the picture's guides. Where that is a single
+    /// number, all channels have it. Pixels are not blended, so `target` should have the size
+    /// of the picture.
+    ///
+    /// # Panics
+    ///
+    /// If the picture does not [keep](Picture::set_guides) this one.
+    pub fn paint_guide(
+        &mut self,
+        picture: &Picture,
+        guide: Guide,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        let place = picture.place_of(guide);
+        let target = Target {
+            encoder,
+            view: target,
+            format,
+        };
+        self.painter.guide(&self.gpu, picture, place, target);
     }
 
     /// Finds out what the card has done for the picture since the last time.
@@ -203,9 +239,12 @@ impl Renderer {
     ) -> Result<(), Error> {
         picture.collect()?;
         picture.camera().check()?;
-        if self.waiting.room() < picture.most_paths() {
+        let (paths, rows) = self.waiting.room();
+        let asked = (picture.most_paths(), picture.guides().rows());
+        if paths < asked.0 || rows < asked.1 {
+            let room = (paths.max(asked.0), rows.max(asked.1));
             self.waiting = self.gpu.checked("the waiting paths", || {
-                Waiting::new(&self.gpu, &self.count_layout, picture.most_paths())
+                Waiting::new(&self.gpu, &self.count_layout, room)
             })?;
         }
         let demands = scene.demands();
@@ -217,9 +256,10 @@ impl Renderer {
         let picture_bound = self.bind_picture(picture);
         while let Some(slice) = picture.next_slice(version, budget, samples) {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-            picture.begin(&slice, bound.origin, &mut encoder);
+            picture.begin(&slice, &bound, &mut encoder)?;
             scene.record_changes(&mut encoder);
-            let passes = self.record(&mut encoder, &slice, &bound, &picture_bound);
+            let groups = [&picture_bound, &self.bind_guides(picture)];
+            let passes = self.record(&mut encoder, &slice, &bound, groups);
             picture.submit(slice, encoder, passes)?;
         }
         Ok(())
@@ -250,8 +290,15 @@ impl Renderer {
         self.gpu.bind_group("picture", &self.path_layout, &buffers)
     }
 
+    /// In the order of the bind group in `guides.wgsl`.
+    fn bind_guides(&self, picture: &Picture) -> wgpu::BindGroup {
+        let [settings, sums, before] = picture.guide_buffers();
+        let buffers = [settings, &self.waiting.notes, sums, before];
+        self.gpu.bind_group("guides", &self.guide_layout, &buffers)
+    }
+
     /// Follows the slice's paths from the camera to their ends. Returns how many programs
-    /// that starts.
+    /// that starts. The bind groups are those of the picture and of its guides.
     ///
     /// For wgpu it is a single pass: its dispatches run one after the other, and each sees
     /// what the ones before it wrote.
@@ -260,7 +307,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         slice: &Slice,
         scene: &Bound,
-        picture: &wgpu::BindGroup,
+        [picture, guides]: [&wgpu::BindGroup; 2],
     ) -> u32 {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("slice"),
@@ -270,18 +317,15 @@ impl Renderer {
         pass.set_bind_group(1, &scene.tables, &[]);
         let waiting = &self.waiting;
         let mut started = 0;
-        // `group` is what only some steps need. The others do not mind.
         let mut run = |step: &wgpu::ComputePipeline, group, visits: Visits| {
             started += 1;
             pass.set_pipeline(step);
-            if let Some(group) = group {
-                pass.set_bind_group(2, group, &[]);
-            }
+            pass.set_bind_group(2, group, &[]);
             visits.dispatch(&mut pass, waiting, slice.ticket.part.cells);
         };
         let steps = &self.steps;
-        let count = Some(&waiting.count);
-        let search = Some(&scene.search);
+        let count = &waiting.count;
+        let search = &scene.search;
         // With only one kind of material, all paths need the same step and nobody counts.
         let many = scene.kinds.iter().count() > 1;
         let shades = scene.kinds.iter().map(|kind| {
@@ -301,10 +345,10 @@ impl Renderer {
         let searches = searches.expect("a scene only has holes when that is ready");
 
         run(&steps.start, count, Visits::Once);
-        run(&steps.begin, None, Visits::Slice);
+        run(&steps.begin, guides, Visits::Slice);
         if slice.looks() {
             run(&searches.look, search, Visits::Slice);
-            run(&steps.note, None, Visits::Slice);
+            run(&steps.note, guides, Visits::Slice);
         }
         run(&steps.count, count, Visits::Once);
         // The camera sees one surface, and every bounce leads to one more. The last stretch
@@ -316,14 +360,14 @@ impl Renderer {
                 run(&steps.count_kinds, count, Visits::Once);
             }
             for (shade, visits) in &shades {
-                run(shade, None, *visits);
+                run(shade, guides, *visits);
             }
             if round < last {
                 run(&steps.count, count, Visits::Once);
                 run(&searches.shadow, search, Visits::ShadowRays);
             }
         }
-        run(&steps.finish, None, Visits::Slice);
+        run(&steps.finish, guides, Visits::Slice);
         started
     }
 }

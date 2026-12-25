@@ -19,7 +19,7 @@ pub use camera::{Camera, Projection};
 pub use error::{Error, SceneError};
 pub use gpu::Needs;
 pub use live::LivePicture;
-pub use picture::{FirstHit, Picture, Seen};
+pub use picture::{FirstHit, Guide, Guides, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
     Beam, Beyond, Binary, Bounds, Light, LightForm, LightId, Material, MaterialId, NamedValues,

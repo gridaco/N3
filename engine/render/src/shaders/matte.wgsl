@@ -22,6 +22,11 @@ fn left_after(surface: Surface, look: Look, scattering: Scattering, distance: f3
     return vec3f(1.0);
 }
 
+// How the surface looks without any light.
+fn traits_of(scattering: Scattering, viewer: vec3f) -> Traits {
+    return Traits(scattering.color, vec3f(0.0), scattering.normal, 1.0);
+}
+
 // Which part of the light from a direction goes on to the viewer. The cosine is in it.
 fn share_from(scattering: Scattering, direction: vec3f) -> vec3f {
     return scattering.color * matte_density(scattering, direction);

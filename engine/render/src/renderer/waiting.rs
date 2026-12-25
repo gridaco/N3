@@ -1,4 +1,5 @@
 use crate::gpu::{Gpu, storage_entries, uniform_entry};
+use crate::picture::ROW_BYTES;
 use crate::scene::Kind;
 
 /// What the steps of a slice leave for each other. All pictures take turns with it.
@@ -7,6 +8,8 @@ pub(super) struct Waiting {
     pub paths: wgpu::Buffer,
     pub hits: wgpu::Buffer,
     pub shadow_rays: wgpu::Buffer,
+    /// What the paths find out for the guides of the picture.
+    pub notes: wgpu::Buffer,
     /// Which paths take part in this round and in the next.
     pub round: wgpu::Buffer,
     /// How many workgroups that takes: `Workgroups` in `count.wgsl`.
@@ -28,7 +31,8 @@ const KINDS: u64 = Kind::ALL.len() as u64;
 const THREE: u64 = 12;
 
 impl Waiting {
-    pub fn new(gpu: &Gpu, count_layout: &wgpu::BindGroupLayout, paths: u32) -> Self {
+    /// `rows` is how many rows of guides each path can have.
+    pub fn new(gpu: &Gpu, count_layout: &wgpu::BindGroupLayout, (paths, rows): (u32, u32)) -> Self {
         let buffer = |label, size, usage| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -45,6 +49,11 @@ impl Waiting {
             paths: buffer("waiting paths", PATH * paths, none),
             hits: buffer("waiting hits", HIT * paths, none),
             shadow_rays: buffer("waiting shadow rays", SHADOW_RAY * paths, none),
+            notes: buffer(
+                "waiting notes",
+                ROW_BYTES * (u64::from(rows) * paths).max(1),
+                none,
+            ),
             // Lists that name paths: for this round, for the next, and for each kind.
             round: buffer("round", ROUND + (2 + KINDS) * 4 * paths, none),
             count: gpu.bind_group("count", count_layout, &[&workgroups]),
@@ -52,9 +61,10 @@ impl Waiting {
         }
     }
 
-    /// For how many paths there is room.
-    pub fn room(&self) -> u32 {
-        (self.paths.size() / PATH) as u32
+    /// For how many paths there is room, and for how many rows of guides.
+    pub fn room(&self) -> (u32, u32) {
+        let paths = self.paths.size() / PATH;
+        (paths as u32, (self.notes.size() / ROW_BYTES / paths) as u32)
     }
 }
 
@@ -92,6 +102,18 @@ pub(super) fn count_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("count"),
             entries: &storage_entries(0..1, false),
+        })
+}
+
+/// Matches bind group 2 in `guides.wgsl`.
+pub(super) fn guide_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    let mut entries = vec![uniform_entry(0)];
+    entries.extend(storage_entries(1..3, false));
+    entries.extend(storage_entries(3..4, true));
+    gpu.device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("guides"),
+            entries: &entries,
         })
 }
 

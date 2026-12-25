@@ -41,11 +41,13 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     }
     path.pixel = pixel.y * view.size.x + pixel.x;
     let u = roll(dice_of(path.pixel), ROLL_PLACE_IN_PIXEL);
-    let place = vec2f(pixel) + 0.5 + vec2f(spread_by_filter(u.x), spread_by_filter(u.y));
+    let spread = view.spread * vec2f(spread_by_filter(u.x), spread_by_filter(u.y));
+    let place = vec2f(pixel) + 0.5 + view.place_in_pixel + spread;
     let sight = sight_through(place);
     path.origin = sight.origin;
     path.direction = sight.direction;
     path.carries = vec3f(1.0);
+    start_notes(&path, id.x);
     paths[id.x] = path;
     path_goes_on(id.x);
     share_work(WORK_PER_PATH, 0u);
@@ -67,7 +69,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     let index = path_at(at);
     var path = paths[index];
     var to_light: ShadowRay;
-    let goes_on = follow(&path, hits[at], &to_light);
+    let goes_on = follow(&path, index, hits[at], &to_light);
     tell_work();
     if is_exhausted() {
         // Nobody knows what happens here.
@@ -86,23 +88,39 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
 
 // Collects the light on the way to what the path met, and sends it on from there.
 // `to_light` becomes the ray that has to reach a lamp. False: the path ends here.
-fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay>) -> bool {
+fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<function, ShadowRay>) -> bool {
     let ray = ray_of(*path);
     let from_camera = (*path).surfaces == 0u;
+    let has_guides = (*path).guides != 0u;
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.distance < FARTHEST {
-            (*path).found += radiance_against(lights[in_sight.light], ray.direction);
+            let light = radiance_against(lights[in_sight.light], ray.direction);
+            (*path).found += light;
+            if has_guides {
+                let place = ray.origin + in_sight.distance * ray.direction;
+                note_end(path, index, light, in_sight.distance, vec4f(place, 1.0));
+            }
             return false;
         }
         if hit.distance < 0.0 {
-            (*path).found += sky_in_sight(ray);
+            let light = sky_in_sight(ray);
+            (*path).found += light;
+            if has_guides {
+                note_end(path, index, light, SKY_DEPTH, vec4f(ray.direction, 0.0));
+            }
             return false;
         }
     } else {
-        (*path).found += (*path).carries * light_on_the_way(ray, reach_of(hit), (*path).density);
+        var light = light_on_the_way(ray, reach_of(hit), (*path).density);
         if hit.distance < 0.0 {
-            (*path).found += (*path).carries * surroundings.sky;
+            light += surroundings.sky;
+        }
+        (*path).found += (*path).carries * light;
+        if has_guides {
+            note_light(*path, index, light);
+        }
+        if hit.distance < 0.0 {
             return false;
         }
     }
@@ -121,6 +139,10 @@ fn follow(path: ptr<function, Path>, hit: Hit, to_light: ptr<function, ShadowRay
     let scattering = scattering_at(surface, look, matte_normal, viewer, (*path).carries);
     (*path).carries *= left_after(surface, look, scattering, hit.distance * length(ray.direction));
     (*path).found += (*path).carries * scattering.glow;
+    if has_guides {
+        note_light(*path, index, scattering.glow);
+        note_surface(path, index, surface, traits_of(scattering, viewer), hit.distance);
+    }
     // The last stretch only picks up light.
     if (*path).surfaces > view.max_bounces {
         return false;
@@ -314,7 +336,7 @@ fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, choic
 
 // The bits of 2 to the power of 111. As many samples as a picture may have, all just below
 // it, are together still a number.
-const TOO_BRIGHT = 0x77000000u;
+const TOO_LARGE = 0x77000000u;
 
 @compute @workgroup_size(64)
 fn finish(@builtin(global_invocation_id) id: vec3u) {
@@ -333,13 +355,17 @@ fn finish(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= slice.count || given_up || paths[id.x].surfaces == OUTSIDE {
         return;
     }
-    let found = paths[id.x].found;
-    // The bits of larger numbers are larger, and those of anything that is not a number
-    // even more so. That would stay in the picture forever.
-    let is_usable = all((bitcast<vec3u>(found) & vec3u(0x7fffffffu)) < vec3u(TOO_BRIGHT));
-    if paths[id.x].surfaces == BROKEN || !is_usable {
+    let sample = vec4f(paths[id.x].found, 1.0);
+    if paths[id.x].surfaces == BROKEN || !is_usable(sample) {
         atomicAdd(&receipt.broken, 1u);
         return;
     }
-    film[paths[id.x].pixel] += vec4f(found, 1.0);
+    film[paths[id.x].pixel] += sample;
+    add_notes(id.x, paths[id.x].pixel);
+}
+
+// The bits of larger numbers are larger, and those of anything that is not a number even more
+// so. That would stay in the picture forever.
+fn is_usable(numbers: vec4f) -> bool {
+    return all((bitcast<vec4u>(numbers) & vec4u(0x7fffffffu)) < vec4u(TOO_LARGE));
 }

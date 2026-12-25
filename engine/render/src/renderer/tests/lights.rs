@@ -569,14 +569,22 @@ pub(super) fn renderer_that_finds(way: Way, search: RaySearch) -> Renderer {
         Way::Met => ("ray.light = 0.0 *", "sum +="),
     };
     let mut renderer = renderer(search);
-    let shade = SHADE.replace(chosen, how_chosen).replace(met, how_met);
+    shade_by(
+        &mut renderer,
+        &SHADE.replace(chosen, how_chosen).replace(met, how_met),
+    );
+    renderer
+}
+
+/// Lets it follow light by another shader than its own.
+pub(super) fn shade_by(renderer: &mut Renderer, shader: &str) {
     let layouts = Layouts {
         paths: &renderer.path_layout,
         scene: &renderer.scenes.layout,
         count: &renderer.count_layout,
+        guides: &renderer.guide_layout,
     };
-    renderer.steps = Steps::new(&renderer.gpu, &renderer.search, &layouts, &shade);
-    renderer
+    renderer.steps = Steps::new(&renderer.gpu, &renderer.search, &layouts, shader);
 }
 
 /// Each way to find light alone gives the right picture, with more or less noise, and so do

@@ -34,6 +34,11 @@ struct View {
     parallel: u32,
     // How far apart in the picture tiles are that follow each other.
     tile_step: u32,
+    // Where in their pixels all lines of sight are, seen from the middle. `spread` is 1 when the
+    // pixel filter spreads them around that place, or 0.
+    place_in_pixel: vec2f,
+    spread: f32,
+    padding: u32,
 }
 
 // The part of the picture these passes work on.
@@ -59,7 +64,9 @@ struct Path {
     carries: vec3f,
     pixel: u32,
     found: vec3f,
-    padding: u32,
+    // How much of the pixel's guides it has still to find, as a color in one word. Zero: they
+    // are complete, or nobody wants them.
+    guides: u32,
 }
 
 // Its cell lies beyond the edge of the picture.
