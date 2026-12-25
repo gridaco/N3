@@ -10,15 +10,15 @@ use crate::openpbr::known::{Case, cases};
 use crate::scene::Kind;
 use crate::{Light, LightForm, OpenPbr, Setting, Step};
 
-/// A sun so small that all its light comes from one direction. Where a surface faces it, what
-/// arrives adds up to one.
-fn parallel_light(from: Vec3) -> Light {
-    let angle = 1e-5_f32;
-    let form = LightForm::Sun {
-        direction: -from,
-        angle,
+/// A lamp so small that all its light comes from one direction. At the origin, what arrives where
+/// a surface faces it adds up to one.
+fn small_lamp(center: Vec3) -> Light {
+    let share = 1e-4_f32;
+    let form = LightForm::Ball {
+        center: center.as_dvec3(),
+        radius: share * center.length(),
     };
-    let radiance = 1.0 / (std::f32::consts::PI * (angle / 2.0).sin().powi(2));
+    let radiance = 1.0 / (std::f32::consts::PI * share.powi(2));
     unseen(form, Vec3::splat(radiance))
 }
 
@@ -37,10 +37,10 @@ fn a_pixel_shows_what_adobes_code_says() {
         DAffine3::IDENTITY,
     );
     let material_id = scene.object(id).unwrap().material;
-    let light = scene.add_light(parallel_light(Vec3::Z)).unwrap();
+    let light = scene.add_light(small_lamp(Vec3::Z)).unwrap();
     // It is brushed at an angle. Without a tangent, X would do as well as any other direction.
     let turn = Mat3::from_rotation_z(0.7);
-    let mut drawn = [0; Kind::ALL.len()];
+    let mut drawn = [0; Kind::SURFACES.len()];
     for (i, (name, Case { question, answer })) in cases().enumerate() {
         let settings = question.settings();
         // Light does not travel under the skin yet. And normals turn towards a viewer who
@@ -51,11 +51,14 @@ fn a_pixel_shows_what_adobes_code_says() {
         }
         let has_inside = settings.transmission_weight > 0.0 && !settings.geometry_thin_walled;
         let from_behind = question.view.z < 0.0;
-        // What light has lost on its way through the inside to the camera.
+        // The camera and the lamp are so far away.
         let absorbs = answer.extinction * (1.0 - answer.albedo);
         let distance = 1.0 / absorbs.max_element().max(1.0);
-        let left = if has_inside && from_behind {
-            (-distance * absorbs).exp()
+        // What light has lost on the ways that lead through the inside.
+        let ways = [question.view, question.elsewhere].map(|way| u8::from(way.z < 0.0));
+        let inside = distance * f32::from(ways[0] + ways[1]);
+        let left = if has_inside {
+            (-inside * absorbs).exp()
         } else {
             Vec3::ONE
         };
@@ -81,7 +84,7 @@ fn a_pixel_shows_what_adobes_code_says() {
         for side in sides {
             let in_world = |direction| turn * (vec3(1.0, 1.0, *side) * direction);
             let from = in_world(question.elsewhere);
-            scene.set_light(light, parallel_light(from)).unwrap();
+            scene.set_light(light, small_lamp(distance * from)).unwrap();
             let eye = f64::from(distance) * in_world(question.view).as_dvec3();
             let to_camera = glam::dcamera::rh::view::look_at_affine3(eye, DVec3::ZERO, DVec3::Y);
             // So small that a pixel meets the sheet at one place, even at a flat angle.
@@ -89,6 +92,8 @@ fn a_pixel_shows_what_adobes_code_says() {
             let camera =
                 Camera::centered(to_camera.inverse(), Projection::Parallel, half_width, 1.0);
             let mut picture = renderer.new_picture(UVec2::ONE, camera).unwrap();
+            // And none of it turns on its way.
+            picture.set_turns(Some(0));
             renderer.finish(&mut scene, &mut picture, 1).unwrap();
             let ours = picture.read_color().unwrap()[0];
             let size = right.max_element().max(1e-3);

@@ -15,7 +15,9 @@ const DICE: &str = include_str!("../shaders/dice.wgsl");
 const TRAITS: &str = include_str!("../shaders/traits.wgsl");
 const NOTES: &str = include_str!("../shaders/notes.wgsl");
 const GUIDES: &str = include_str!("../shaders/guides.wgsl");
+const VOLUME: &str = include_str!("../shaders/volume.wgsl");
 const INSIDES: &str = include_str!("../shaders/insides.wgsl");
+const STOP_AT_SURFACE: &str = include_str!("../shaders/stop_at_surface.wgsl");
 
 /// The two programs that do nearly all of the work.
 #[derive(Debug, Clone, Copy)]
@@ -168,6 +170,8 @@ impl Steps {
                 FIRST_HIT_SHADER,
                 FILM_SHADER,
                 WORK_SHADER,
+                sampling::SHADER,
+                VOLUME,
                 PATHS,
                 include_str!("../shaders/count.wgsl"),
             ],
@@ -181,8 +185,9 @@ impl Steps {
                 FIRST_HIT_SHADER,
                 FILM_SHADER,
                 WORK_SHADER,
-                PATHS,
                 sampling::SHADER,
+                VOLUME,
+                PATHS,
                 DICE,
                 NOTES,
                 SHARES_SHADER,
@@ -200,7 +205,7 @@ impl Steps {
             start: counting.step(gpu, "start", &[]),
             count: counting.step(gpu, "count", &[]),
             count_kinds: counting.step(gpu, "count_kinds", &[]),
-            begin: shading.matte.step(gpu, "begin", &[]),
+            begin: shading.matte.step(gpu, "begin", &[("HAS_INSIDES", 1.0)]),
             note: shading.matte.step(gpu, "note", &[]),
             sort: sorting.step(gpu, "sort", &[]),
             finish: shading.matte.step(gpu, "finish", &[]),
@@ -235,7 +240,9 @@ impl Steps {
         let none = Skills::default();
         let first = (!wait && needed != none).then_some(none);
         for skills in first.into_iter().chain([needed]) {
-            for kind in demands.kinds.iter() {
+            let kinds = demands.kinds.iter();
+            // Whoever does not know what light is in finds no clouds either.
+            for kind in kinds.filter(|kind| *kind != Kind::Cloud || skills.insides) {
                 let shading = self.shading.clone();
                 self.shades[kind as usize][skills.index()]
                     .start(gpu, move || shading.shade(kind, skills));
@@ -364,6 +371,7 @@ impl Searching {
             search,
             FIRST_HIT_SHADER,
             FILM_SHADER,
+            VOLUME,
             PATHS,
             include_str!("../shaders/glowing_triangles.wgsl"),
             &self.source,
@@ -384,8 +392,10 @@ struct Shading {
     gpu: Gpu,
     shade: Arc<str>,
     matte: Program,
-    /// For all other kinds, made when the first of them is needed.
+    /// For all other kinds of surfaces, made when the first of them is needed.
     layers: Arc<OnceLock<Program>>,
+    /// Also only made when there are clouds.
+    clouds: Arc<OnceLock<Program>>,
     groups: [wgpu::BindGroupLayout; 3],
 }
 
@@ -394,8 +404,9 @@ impl Shading {
         Self {
             gpu: gpu.clone(),
             shade: shade.into(),
-            matte: shading_program(gpu, &groups, MATTE, shade),
+            matte: shading_program(gpu, &groups, &[MATTE, STOP_AT_SURFACE], shade),
             layers: Arc::default(),
+            clouds: Arc::default(),
             groups: groups.map(Clone::clone),
         }
     }
@@ -435,12 +446,13 @@ impl Shading {
             search,
             FIRST_HIT_SHADER,
             FILM_SHADER,
+            VOLUME,
             PATHS,
             TRAITS,
             INSIDES,
         ];
         let last = include_str!("../shaders/around_eye.wgsl");
-        let parts = [&before, LAYERS, &[last]].concat();
+        let parts = [&before[..], &LAYERS, &[last]].concat();
         let program = Program::new(&self.gpu, "look around", &[paths, scene, group], &parts);
         program.step(&self.gpu, "look_around", &switches(Kind::Glass))
     }
@@ -451,22 +463,32 @@ impl Shading {
             ("WORK", work_of(kind)),
             ("CHOOSES_GLOW", f64::from(u8::from(skills.glow))),
             ("HAS_INSIDES", f64::from(u8::from(skills.insides))),
+            ("HAS_CLOUDS", f64::from(u8::from(skills.insides))),
         ];
-        if kind == Kind::Matte {
-            return self.matte.step(&self.gpu, entry, &all);
+        let make = |scatter: &[&str]| {
+            shading_program(&self.gpu, &self.groups.each_ref(), scatter, &self.shade)
+        };
+        match kind {
+            Kind::Matte => self.matte.step(&self.gpu, entry, &all),
+            Kind::Cloud => {
+                let program = self.clouds.get_or_init(|| make(&[CLOUD]));
+                program.step(&self.gpu, entry, &all)
+            }
+            _ => {
+                let program = self
+                    .layers
+                    .get_or_init(|| make(&[&LAYERS[..], &[STOP_AT_SURFACE]].concat()));
+                let constants: Vec<_> = switches(kind).into_iter().chain(all).collect();
+                program.step(&self.gpu, entry, &constants)
+            }
         }
-        let program = self.layers.get_or_init(|| {
-            shading_program(&self.gpu, &self.groups.each_ref(), LAYERS, &self.shade)
-        });
-        let constants: Vec<_> = switches(kind).into_iter().chain(all).collect();
-        program.step(&self.gpu, entry, &constants)
     }
 }
 
 /// What Adobe's code has to do for materials of this kind. The names are its own.
 fn switches(kind: Kind) -> [(&'static str, f64); 6] {
     let (metal, layers, glass) = match kind {
-        Kind::Matte => (false, false, false),
+        Kind::Matte | Kind::Cloud => (false, false, false),
         Kind::Plain => (true, false, false),
         Kind::Layered => (true, true, false),
         Kind::Glass => (true, false, true),
@@ -501,17 +523,19 @@ fn work_of(kind: Kind) -> f64 {
         Kind::Glass => 30.0,
         Kind::LayeredGlass => 90.0,
         Kind::Everything => 500.0,
+        Kind::Cloud => 8.0,
     }
 }
 
-const MATTE: &[&str] = &[include_str!("../shaders/matte.wgsl")];
-const LAYERS: &[&str] = &[
+const MATTE: &str = include_str!("../shaders/matte.wgsl");
+const LAYERS: [&str; 3] = [
     openpbr::SHADER,
     openpbr::INPUTS_SHADER,
     include_str!("../shaders/layers.wgsl"),
 ];
+const CLOUD: &str = include_str!("../shaders/cloud.wgsl");
 
-/// `scatter` says what light does on surfaces.
+/// `scatter` says what light does where a path stops.
 fn shading_program(
     gpu: &Gpu,
     groups: &[&wgpu::BindGroupLayout],
@@ -529,6 +553,7 @@ fn shading_program(
         scene::LIGHT_SHADER,
         FIRST_HIT_SHADER,
         FILM_SHADER,
+        VOLUME,
         PATHS,
         DICE,
         TRAITS,

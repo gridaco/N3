@@ -22,9 +22,9 @@ fn is_open(look: Look) -> bool {
     return false;
 }
 
-// How much light loses on every meter below the surface. None gets there.
-fn absorption_inside(look: Look, scattering: Scattering) -> vec3f {
-    return vec3f(0.0);
+// What light is in below the surface. None gets there.
+fn inside_of(look: Look, scattering: Scattering) -> Inside {
+    return Inside();
 }
 
 // How the surface looks without any light.

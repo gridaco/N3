@@ -78,7 +78,7 @@ struct Question { light: Light, position: vec3f, padding: u32, u: vec2f, padding
 struct Answer { direction: vec3f, distance: f32, density: f32, density_again: f32, crossed: f32, padding: u32 }
 
 fn answer(q: Question) -> Answer {
-    let receiver = Receiver(q.position, vec3f(0.0, 1.0, 0.0), false);
+    let receiver = Receiver(q.position, vec3f(0.0, 1.0, 0.0), false, false);
     let towards = point_on_light(q.light, receiver, q.u);
     let crossed = cross_light(q.light, Ray(q.position, 0.0, towards.direction, 3e38));
     let again = light_density(q.light, receiver, towards.direction, crossed);

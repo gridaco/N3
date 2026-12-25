@@ -5,6 +5,9 @@
 // this part: the brighter, the more often. Both tables have several levels, which `chances.wgsl`
 // makes. On the way from the last level to the first, each step chooses one of four areas by its
 // weight. After Clarberg and others, "Wavelet Importance Sampling" (2005).
+//
+// A place in a cloud faces nowhere. It wants light from all parts of the sky alike, and the second
+// table also knows how bright those are.
 
 // Where a direction is on the picture: (0, 0) is its upper left corner, and (1, 1) is
 // opposite of it.
@@ -34,8 +37,8 @@ fn turned_with(light: Light, direction: vec3f) -> vec3f {
     return vec3f(dot(direction, light.right), dot(direction, light.up), dot(direction, light.center));
 }
 
-fn point_on_dome(light: Light, receiver: Receiver, u: vec2f) -> Towards {
-    let table = table_for(light, receiver);
+// One of the parts of the sky, for a surface.
+fn part_by_chance(light: Light, table: vec2u, u: vec2f) -> Area {
     let halves = corner_of(table, TABLE_LEVELS - 1u);
     let left = dot(textureLoad(textures[light.facings], halves, TABLE_LEVELS - 1u), vec4f(1.0));
     let right = dot(textureLoad(textures[light.facings], halves + vec2u(1u, 0u), TABLE_LEVELS - 1u), vec4f(1.0));
@@ -45,10 +48,20 @@ fn point_on_dome(light: Light, receiver: Receiver, u: vec2f) -> Towards {
         let pixel = corner_of(table, above - 1u) + area.cell;
         area = one_of_four(area, textureLoad(textures[light.facings], pixel, above - 1u));
     }
-    for (var above = level_of_parts(light); above > 0u; above--) {
+    return area;
+}
+
+fn point_on_dome(light: Light, receiver: Receiver, u: vec2f) -> Towards {
+    var area = Area(vec2u(0u), u);
+    var level = textureNumLevels(textures[light.chances]);
+    if !receiver.is_in_cloud {
+        area = part_by_chance(light, table_for(light, receiver), u);
+        level = level_of_parts(light);
+    }
+    for (var above = level; above > 0u; above--) {
         area = one_of_four(area, textureLoad(textures[light.chances], area.cell, above - 1u));
     }
-    let density = density_of_cell(light, table, area.cell);
+    let density = density_of_cell(light, receiver, area.cell);
     if density <= 0.0 {
         return NOT_IN_SIGHT;
     }
@@ -87,17 +100,21 @@ fn one_of_four(area: Area, weights: vec4f) -> Area {
 fn dome_density(light: Light, receiver: Receiver, direction: vec3f) -> f32 {
     let grid = grid_of(light);
     let cell = min(vec2u(place_on_dome(light, direction) * vec2f(grid)), grid - 1u);
-    return density_of_cell(light, table_for(light, receiver), cell);
+    return density_of_cell(light, receiver, cell);
 }
 
 // The mean of all directions and of the three colors.
 fn mean_of_dome(light: Light) -> f32 {
-    let last = textureNumLevels(textures[light.chances]) - 1u;
-    let sum = dot(textureLoad(textures[light.chances], vec2u(0u), last), vec4f(1.0));
     // The table has all pixels in it, each multiplied by the sine of its angle to a pole. The
     // mean of that sine is 2 / PI.
     let pixels = vec2f(textureDimensions(textures[light.picture]));
-    return sum * PI / (6.0 * pixels.x * pixels.y);
+    return weight_of_all(light) * PI / (6.0 * pixels.x * pixels.y);
+}
+
+// The sum of the weights of all parts of the sky.
+fn weight_of_all(light: Light) -> f32 {
+    let last = textureNumLevels(textures[light.chances]) - 1u;
+    return dot(textureLoad(textures[light.chances], vec2u(0u), last), vec4f(1.0));
 }
 
 // How many cells the sky is divided into. Each pixel of the first level has four.
@@ -111,17 +128,24 @@ fn level_of_parts(light: Light) -> u32 {
 }
 
 // Inside a cell, every direction is equally likely.
-fn density_of_cell(light: Light, table: vec2u, cell: vec2u) -> f32 {
-    let level = level_of_parts(light);
-    let part = cell >> vec2u(level);
-    let all_of_part = one_weight(light.chances, vec2u(0u), part, level);
-    if all_of_part <= 0.0 {
+fn density_of_cell(light: Light, receiver: Receiver, cell: vec2u) -> f32 {
+    // Of the part of the sky that it is chosen from.
+    var chance = 1.0;
+    var weight = 0.0;
+    if receiver.is_in_cloud {
+        weight = weight_of_all(light);
+    } else {
+        let level = level_of_parts(light);
+        let part = cell >> vec2u(level);
+        chance = one_weight(light.facings, corner_of(table_for(light, receiver), 0u), part, 0u);
+        weight = one_weight(light.chances, vec2u(0u), part, level);
+    }
+    if weight <= 0.0 {
         return 0.0;
     }
-    let chance = one_weight(light.facings, corner_of(table, 0u), part, 0u);
     let grid = grid_of(light);
     let covers = 2.0 * PI / f32(grid.x) * height_of_row(cell.y, grid);
-    return chance * one_weight(light.chances, vec2u(0u), cell, 0u) / all_of_part / covers;
+    return chance * one_weight(light.chances, vec2u(0u), cell, 0u) / weight / covers;
 }
 
 fn one_weight(texture: u32, corner: vec2u, cell: vec2u, level: u32) -> f32 {

@@ -1,4 +1,4 @@
-//! A matte floor, and how to tell whether it is as bright as it should be.
+//! A matte floor, and how to tell whether it, or something else, is as bright as it should be.
 
 use super::*;
 
@@ -24,7 +24,7 @@ pub(super) fn floor_shot() -> Shot {
     }
 }
 
-/// What a picture of the floor should show.
+/// What a picture of the floor should show, or one of anything else that changes smoothly.
 pub(super) struct FloorPicture {
     size: UVec2,
     /// Pixels where a light ends have none, because some places in them are bright and
@@ -51,13 +51,19 @@ impl Off {
 impl FloorPicture {
     /// `brightness` tells how bright a point of the floor is.
     pub fn new(shot: &Shot, brightness: impl Fn(DVec3) -> Vec3) -> Self {
+        Self::of_sight(shot, |ahead| {
+            brightness(shot.eye - shot.eye.y / ahead.y * ahead)
+        })
+    }
+
+    /// `brightness` tells how bright it is where a line of sight leads to.
+    pub fn of_sight(shot: &Shot, brightness: impl Fn(DVec3) -> Vec3) -> Self {
         // Samples of a pixel also land on its neighbors, so there are two more on each side.
         let wide = shot.size + 4;
         let middles: Vec<Vec3> = (0..wide.element_product())
             .map(|i| {
                 let place = uvec2(i % wide.x, i / wide.x).as_vec2() - 1.5;
-                let ahead = shot.ahead(place);
-                brightness(shot.eye - shot.eye.y / ahead.y * ahead)
+                brightness(shot.ahead(place))
             })
             .collect();
         // Weights that spread as far as samples do are enough for what changes smoothly.

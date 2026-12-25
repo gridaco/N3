@@ -436,8 +436,8 @@ impl Renderer {
         }
         run(&steps.count, count, Visits::Once);
         // The camera sees one surface, and every bounce leads to one more. The last stretch
-        // only picks up light.
-        let last = slice.bounces + 1;
+        // only picks up light. In between, a path can turn in clouds.
+        let last = slice.bounces + 1 + slice.turns_in(scene);
         for round in 0..=last {
             run(&searches.search, search, Visits::Rays);
             run(&steps.count_kinds, count, Visits::Once);

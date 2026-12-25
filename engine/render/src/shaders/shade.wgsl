@@ -38,7 +38,7 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     var path: Path;
     let pixel = pixel_of(slice.first_cell + id.x);
     if any(pixel >= view.size) {
-        path.surfaces = OUTSIDE;
+        path.stops = OUTSIDE;
         paths[id.x] = path;
         return;
     }
@@ -55,15 +55,30 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     path.origin = sight.origin;
     path.direction = sight.direction;
     path.carries = vec3f(1.0);
-    if view.is_in_something == 1u {
-        insides[id.x] = insides[arrayLength(&insides) - 1u];
-    } else if view.has_insides == 1u {
-        insides[id.x].objects = vec4u(NOBODY);
+    if view.has_insides == 1u {
+        begin_inside(id.x, path, dice);
     }
     start_notes(&path, id.x);
     paths[id.x] = path;
     path_goes_on(id.x);
     share_work(WORK_PER_PATH, 0u);
+}
+
+// Writes down what the camera is in, and how far the path gets there.
+fn begin_inside(index: u32, path: Path, dice: Dice) {
+    var around: Around;
+    around.objects = vec4u(NOBODY);
+    if view.is_in_something == 1u {
+        let row = arrayLength(&insides) - 1u;
+        around = Around(insides[row].objects, insides[row].things);
+        insides[index].things = around.things;
+    }
+    insides[index].objects = around.objects;
+    insides[index].turns = 0u;
+    let medium = medium_of(around, 0u);
+    let way = way_by_chance(medium, chances_of_colors(medium, path.carries), roll(dice, ROLL_WAY_TO_TURN).x);
+    let reach = view.near + way / length(path.direction);
+    insides[index].reach = select(FARTHEST, reach, way < FARTHEST);
 }
 
 fn spread_by_filter(u: f32) -> f32 {
@@ -87,7 +102,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     tell_work();
     if is_exhausted() {
         // Nobody knows what happens here.
-        paths[index].surfaces = BROKEN;
+        paths[index].stops = BROKEN;
         return;
     }
     if goes_on {
@@ -105,30 +120,6 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
-// What a ray meets, and what light does there.
-struct Stop {
-    surface: Surface,
-    look: Look,
-    // Back along the ray.
-    viewer: vec3f,
-    scattering: Scattering,
-}
-
-fn stop_at(ray: Ray, hit: Hit, carries: vec3f) -> Stop {
-    let surface = surface_at(ray, hit);
-    // Never quite along the surface, where rounding would decide what is in front of it.
-    let back = -normalize(ray.direction);
-    let viewer = normalize(back + max(1e-3 - dot(back, surface.facing), 0.0) * surface.facing);
-    var look = look_at(surface);
-    let matte_normal = look.normal;
-    // Matte things, the first kind, mirror nothing.
-    if KIND != 0u {
-        look.normal = lifted(look.normal, viewer, surface.facing);
-        look.coat_normal = lifted(look.coat_normal, viewer, surface.facing);
-    }
-    return Stop(surface, look, viewer, scattering_at(surface, look, matte_normal, viewer, carries));
-}
-
 // Collects the light on the way to what the path met, and sends it on from there. `to_light`
 // becomes the ray that has to reach a light, and `goal` where that is, if it is a point on
 // something that glows. False: the path ends here.
@@ -139,20 +130,22 @@ fn follow(
     to_light: ptr<function, ShadowRay>,
     goal: ptr<function, Hit>,
 ) -> bool {
-    let ray = ray_of(*path);
-    let met = surfaces_met(*path);
-    let from_camera = met == 0u;
+    let ray = ray_of(index, *path);
+    let stops = stops_of(*path);
+    let from_camera = stops == 0u;
     let rays = rays_of(*path);
     let has_guides = ((*path).guides & 0xffffffu) != 0u;
-    let around = around_path(index);
-    let absorption = absorption_of(around);
+    var around = around_path(index);
+    let turns = turns_of(index);
+    let medium = medium_of(around, turns);
+    let chances = chances_of_colors(medium, (*path).carries);
     // The camera sees nothing before its rays begin, and their directions are longer than others.
     let begins = ray.t_min;
     let meters = length(ray.direction);
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
         if in_sight.distance < FARTHEST {
-            let left = left_of_light(absorption, (in_sight.distance - begins) * meters);
+            let left = left_by_chance(medium, chances, (in_sight.distance - begins) * meters);
             let light = left * radiance_against(surroundings.lights[in_sight.row], ray.direction);
             (*path).found += light;
             note_thing(index, surroundings.lights[in_sight.row].serial, NO_ARTWORK);
@@ -164,9 +157,10 @@ fn follow(
         }
         if hit.distance < 0.0 {
             var light = sky_in_sight(ray);
-            if any(absorption > vec3f(0.0)) {
+            if any(medium.extinction > vec3f(0.0)) {
                 // The camera is in something, and sees at least that.
-                light = left_of_light(absorption, FARTHEST) * select(light, vec3f(0.0), is_nothing(light));
+                light = select(light, vec3f(0.0), is_nothing(light));
+                light *= left_by_chance(medium, chances, FARTHEST);
             }
             (*path).found += light;
             if has_guides {
@@ -176,38 +170,52 @@ fn follow(
         }
     } else {
         let reach = reach_of_light(hit);
-        let on_light = absorption_of(seen_around(around, rays_of_light(rays)));
-        var light = light_on_the_way(ray, reach, (*path).density, (*path).surfaces >> 8u, on_light);
+        let on_light = seen_around(around, rays_of_light(rays));
+        // Chance has said where the path turns, for everything that is around it. If light is not
+        // in all of that, the search has found out how far it comes without chance.
+        let is_alike = all(on_light.objects == around.objects);
+        let chances_of_light = select(vec3f(0.0), chances, is_alike);
+        let medium_of_light = medium_of(on_light, turns);
+        var light = light_on_the_way(*path, reach, medium_of_light, chances_of_light);
         if reach == FARTHEST {
-            light += left_of_light(on_light, FARTHEST) * surroundings.sky;
+            light += left_by_chance(medium_of_light, chances_of_light, FARTHEST) * surroundings.sky;
         }
         (*path).found += (*path).carries * light;
         if has_guides {
             note_light(*path, index, light);
         }
-        if hit.distance < 0.0 || is_black(hit, rays) {
+        if hit.distance < 0.0 || (!IN_CLOUD && is_black(hit, rays)) {
             return false;
         }
     }
     may_do(WORK / 2u, WORK);
     let way = (hit.distance - begins) * meters;
-    (*path).carries *= left_of_light(absorption, way);
-    let stop = stop_at(ray, hit, (*path).carries);
-    (*path).carries *= left_unnoticed(stop, around.objects, way);
+    if IN_CLOUD {
+        (*path).carries *= turned_by_chance(medium, chances, way);
+    } else {
+        (*path).carries *= left_by_chance(medium, chances, way);
+    }
+    let stop = stop_at(ray, rays, hit, around, (*path).carries);
     let surface = stop.surface;
     let look = stop.look;
     let viewer = stop.viewer;
     let scattering = stop.scattering;
+    let inside = inside_of(look, scattering);
+    (*path).carries *= left_unnoticed(surface, inside, around.objects, way);
+    let is_news = HAS_INSIDES && is_unnoticed(surface, around.objects);
+    if is_news {
+        go_in(&around, surface.object, inside);
+    }
     var trusted = 1.0;
     if CHOOSES_GLOW && !from_camera && any(scattering.glow > vec3f(0.0)) {
         // `light_from_glow` could have found it as well.
-        let left = receiver_from(ray.origin, (*path).surfaces >> 8u);
+        let left = receiver_from(ray.origin, (*path).stops >> 8u);
         let other = glow_density(ray, hit, left);
         trusted = trust((*path).density, other);
     }
     var glow = trusted * (*path).carries * scattering.glow;
     if from_camera {
-        glow = note_object(index, surface.object, glow);
+        glow = note_object(index, object_at(stop), glow);
     }
     (*path).found += glow;
     if has_guides {
@@ -215,17 +223,17 @@ fn follow(
         note_surface(path, index, surface, traits_of(scattering, viewer), hit.distance);
     }
     // The last stretch only picks up light.
-    if met > view.max_bounces {
+    if !IN_CLOUD && stops - turns > view.max_bounces {
         return false;
     }
 
     let dice = dice_of((*path).pixel);
-    let first_roll = ROLLS_PER_SURFACE * met;
+    let first_roll = ROLLS_PER_STOP * stops;
     let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
     let place_on_light = roll(dice, first_roll + ROLL_PLACE_ON_LIGHT);
     // From where the next ray starts if it does not go through, and with a direction as rough as
     // the path remembers it. So that ray knows exactly which lights could have been chosen here.
-    let asks = packed_receiver(surface.facing, is_open(look));
+    let asks = asks_from(stop);
     let receiver = receiver_from(leave(surface, surface.facing), asks);
     let pick = light_by_chance(receiver, choice.x);
     if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
@@ -237,11 +245,16 @@ fn follow(
     (*to_light).light *= (*path).carries;
     // What is around light that goes on behind the surface.
     var behind = around;
+    let turned = turns + select(0u, 1u, IN_CLOUD);
     if HAS_INSIDES {
         if is_open(look) {
-            go_through(&behind, surface, absorption_inside(look, scattering));
+            go_through(&behind, surface, inside);
         }
-        send_off(to_light, index, surface, around, behind);
+        let is_behind = dot((*to_light).direction, surface.facing) < 0.0;
+        let kinds = select((*to_light).goal >> 24u, RAYS_SHADOW, (*to_light).goal == 0u);
+        let around_ray = seen_around(around_which(is_behind, around, behind), kinds);
+        (*to_light).light *= left_of_light(medium_of(around_ray, turned).extinction, (*to_light).distance);
+        insides[index].of_shadow_ray = around_ray.objects;
     }
 
     let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
@@ -263,77 +276,23 @@ fn follow(
     (*path).origin = leave(surface, next.direction);
     (*path).direction = next.direction;
     (*path).density = next.density;
-    (*path).surfaces = (asks << 8u) | (met + 1u);
+    (*path).stops = (asks << 8u) | (stops + 1u);
     (*path).guides = ((*path).guides & 0xffffffu) | (next.rays << 24u);
     if HAS_INSIDES {
-        if dot(next.direction, surface.facing) < 0.0 {
-            insides[index].objects = seen_around(behind, next.rays).objects;
-            insides[index].absorption = behind.absorption;
-        } else {
-            insides[index].objects = seen_around(around, next.rays).objects;
+        let is_behind = dot(next.direction, surface.facing) < 0.0;
+        let around_next = seen_around(around_which(is_behind, around, behind), next.rays);
+        insides[index].objects = around_next.objects;
+        if is_behind || is_news {
+            insides[index].things = around_next.things;
+        }
+        if view.max_turns > 0u {
+            let medium = medium_of(around_next, turned);
+            let u = roll(dice, ROLL_WAY_TO_TURN + stops + 1u).x;
+            insides[index].reach = way_by_chance(medium, chances_of_colors(medium, (*path).carries), u);
+            insides[index].turns = turned;
         }
     }
     return true;
-}
-
-// What is left of light after its last stretch, if that led through the thing it has come to and
-// nobody knew: `objects` are those that count already.
-fn left_unnoticed(stop: Stop, objects: vec4u, way: f32) -> vec3f {
-    if stop.surface.side > 0.0 || is_among(objects, stop.surface.object) {
-        return vec3f(1.0);
-    }
-    return left_of_light(absorption_inside(stop.look, stop.scattering), way);
-}
-
-// What is around a ray to a light takes its share, too.
-fn send_off(ray: ptr<function, ShadowRay>, path: u32, surface: Surface, around: Around, behind: Around) {
-    if (*ray).distance <= 0.0 {
-        return;
-    }
-    var around_ray = around;
-    if dot((*ray).direction, surface.facing) < 0.0 {
-        around_ray = behind;
-    }
-    let rays = select((*ray).goal >> 24u, RAYS_SHADOW, (*ray).goal == 0u);
-    around_ray = seen_around(around_ray, rays);
-    (*ray).light *= left_of_light(absorption_of(around_ray), (*ray).distance);
-    insides[path].of_shadow_ray = around_ray.objects;
-}
-
-// Smooth normals and bumps can lean so far that the surface would mirror what is below it, and
-// from there no light can come. The normal then turns towards the upright one, just until what
-// is mirrored is a little above the surface. That is the rule of Cycles, with its numbers, in
-// `ensure_valid_specular_reflection`.
-fn lifted(given: vec3f, viewer: vec3f, facing: vec3f) -> vec3f {
-    // A mirror is the same from both sides, and some files have normals on the wrong one.
-    let is_behind = dot(given, viewer) < 0.0 && dot(given, facing) < 0.0;
-    let normal = select(given, -given, is_behind);
-    let height = dot(viewer, facing);
-    // From a flat angle, even a flat mirror shows what is hardly above it.
-    let least = min(0.9 * height, 0.01);
-    if dot(reflect(-viewer, normal), facing) >= least {
-        return normal;
-    }
-    // In the plane of both normals, the view and what is mirrored are equally long, and the
-    // new normal is half way between them.
-    let across = normalize(normal - dot(normal, facing) * facing);
-    let seen = dot(viewer, across);
-    let mirrored = sqrt(seen * seen + height * height - least * least);
-    return normalize((seen + mirrored) * across + (height + least) * facing);
-}
-
-// The smooth normal and the triangle itself have to agree on which side a direction is.
-// Otherwise light would leak through at the edges of what looks round. A coat can have a normal
-// of its own: what is above either of them comes from there, and only what is below both has
-// gone through. The matte part has one as well, and `layers.wgsl` looks after that. It leans
-// the same way as the lifted one, but further. Whatever is above it and the triangle is above
-// the lifted one, too. Only if it is on the wrong side, the matte part gets no light.
-fn can_go(surface: Surface, look: Look, direction: vec3f) -> bool {
-    var above = dot(direction, look.normal);
-    if look.settings.coat_weight > 0.0 {
-        above = max(above, dot(direction, look.coat_normal));
-    }
-    return above * dot(direction, surface.facing) > 0.0;
 }
 
 // Whether the ray met something only because that throws shadows.
@@ -342,22 +301,25 @@ fn is_black(hit: Hit, rays: u32) -> bool {
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
-// stop it. The ray has just left a surface that could have asked them itself: `left` is what
-// `packed_receiver` said there.
-fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: u32, absorption: vec3f) -> vec3f {
+// stop it. The path has just left a stop that could have asked them itself. `chances` are those of
+// the colors on this way.
+fn light_on_the_way(path: Path, reach: f32, medium: Medium, chances: vec3f) -> vec3f {
+    // Light that does not notice a cloud also comes from beyond the place where the path turns.
+    let ray = Ray(path.origin, 0.0, path.direction, FARTHEST);
     var sum = vec3f(0.0);
     var next = next_crossing(ray, reach, surroundings.first_light_node);
     if next.row == NO_LIGHT {
         return sum;
     }
-    let receiver = receiver_from(ray.origin, left);
+    let receiver = receiver_from(ray.origin, path.stops >> 8u);
+    let density = path.density;
     var way: WayDown;
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
         // `light_from_lamp` could have found it as well.
         let chance = chance_of_light(receiver, light.leaf, &way);
         let other = chance * light_density(light, receiver, ray.direction, next.distance);
-        let arrives = left_of_light(absorption, next.distance) * radiance_against(light, ray.direction);
+        let arrives = left_by_chance(medium, chances, next.distance) * radiance_against(light, ray.direction);
         sum += trust_in(light, density, other) * arrives;
         next = next_crossing(ray, reach, next.after);
     }
@@ -468,15 +430,18 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
     }
     may_do(WORK / 2u, WORK);
     let hit = hits[(to_light.goal & GOAL) - 1u];
-    let stop = stop_at(Ray(to_light.origin, 0.0, to_light.direction, FARTHEST), hit, vec3f(1.0));
-    var known = vec4u(NOBODY);
+    var around: Around;
+    around.objects = vec4u(NOBODY);
     if view.has_insides == 1u {
-        known = insides[to_light.path].of_shadow_ray;
+        around.objects = insides[to_light.path].of_shadow_ray;
     }
-    let left = left_unnoticed(stop, known, hit.distance);
+    let ray = Ray(to_light.origin, 0.0, to_light.direction, FARTHEST);
+    let stop = stop_at(ray, to_light.goal >> 24u, hit, around, vec3f(1.0));
+    let inside = inside_of(stop.look, stop.scattering);
+    let left = left_unnoticed(stop.surface, inside, around.objects, hit.distance);
     tell_work();
     if is_exhausted() {
-        paths[to_light.path].surfaces = BROKEN;
+        paths[to_light.path].stops = BROKEN;
         return;
     }
     paths[to_light.path].found += to_light.light * left * stop.scattering.glow;
@@ -496,11 +461,11 @@ fn finish(@builtin(global_invocation_id) id: vec3u) {
             receipt.begun_cells += slice.count;
         }
     }
-    if id.x >= slice.count || given_up || paths[id.x].surfaces == OUTSIDE {
+    if id.x >= slice.count || given_up || paths[id.x].stops == OUTSIDE {
         return;
     }
     let path = paths[id.x];
-    if path.surfaces == BROKEN || !is_usable(vec4f(path.found, 1.0)) {
+    if path.stops == BROKEN || !is_usable(vec4f(path.found, 1.0)) {
         atomicAdd(&receipt.broken, 1u);
         return;
     }

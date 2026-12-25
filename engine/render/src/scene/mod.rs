@@ -243,6 +243,13 @@ pub(crate) struct Bound {
     pub insides: Arc<[Bounds]>,
 }
 
+impl Bound {
+    /// Whether paths can also turn in some of these things.
+    pub fn has_clouds(&self) -> bool {
+        !self.insides.is_empty() && self.kinds.contains(Kind::Cloud)
+    }
+}
+
 impl Scene {
     pub(crate) fn new(gpu: &Gpu, search: &Search, common: &Common) -> Self {
         Self {
@@ -706,6 +713,9 @@ impl Scene {
                     demands.kinds.insert(Kind::of(material));
                     demands.holes |= material.has_holes();
                     demands.insides |= material.has_inside();
+                    if material.is_cloudy() {
+                        demands.kinds.insert(Kind::Cloud);
+                    }
                 }
             }
             demands

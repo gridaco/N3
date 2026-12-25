@@ -123,6 +123,13 @@ impl Material {
         gets_in && is_deep && has_color
     }
 
+    /// Whether light may also turn in there.
+    pub(super) fn is_cloudy(&self) -> bool {
+        let scatters = self.settings.transmission_scatter.max_element() > 0.0
+            || self.network.sets(Setting::TransmissionScatter);
+        self.has_inside() && scatters
+    }
+
     /// Its kind, if some of its surface may give off light by itself.
     pub(super) fn glow_kind(&self) -> Option<Kind> {
         let OpenPbr {
@@ -354,7 +361,7 @@ impl OpenPbr {
 /// this and no more, because that takes much less time: a room of matte or plain things is
 /// drawn fifteen times as fast as one of things that can be everything.
 ///
-/// The numbers are used in `shade.wgsl`, and there are `KINDS` in `paths.wgsl`.
+/// The numbers are used in the shaders, and there are `KINDS` in `paths.wgsl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum Kind {
@@ -370,18 +377,29 @@ pub(crate) enum Kind {
     LayeredGlass,
     /// Also those with colors from a thin film, or from glass that splits light like a prism.
     Everything,
+    /// Not a surface, but what light turns at inside of cloudy things.
+    Cloud,
 }
 
 impl Kind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Matte,
         Self::Plain,
         Self::Layered,
         Self::Glass,
         Self::LayeredGlass,
         Self::Everything,
+        Self::Cloud,
     ];
 
+    /// Those of surfaces.
+    #[cfg(test)]
+    pub const SURFACES: [Self; 6] = {
+        let [surfaces @ .., _] = Self::ALL;
+        surfaces
+    };
+
+    /// The kind of a surface.
     pub fn of(material: &Material) -> Self {
         let Material { settings, network } = material;
         let uses = |weight: f32, setting| weight > 0.0 || network.sets(setting);

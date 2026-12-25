@@ -32,19 +32,18 @@ fn look_around() {
         if hit.distance < 0.0 {
             break;
         }
-        var surface = surface_at(ray, hit);
+        let surface = surface_at(ray, hit);
         let look = look_at(surface);
         let scattering = scattering_at(surface, look, surface.normal, -ray.direction, vec3f(1.0));
-        let absorption = absorption_inside(look, scattering);
-        if surface.side < 0.0 && !is_among(entered.objects, surface.object) {
-            surface.side = 1.0;
-            go_through(&around_eye, surface, absorption);
+        let inside = inside_of(look, scattering);
+        if is_unnoticed(surface, entered.objects) {
+            go_in(&around_eye, surface.object, inside);
         } else {
-            go_through(&entered, surface, absorption);
+            go_through(&entered, surface, inside);
         }
     }
     let row = arrayLength(&insides) - 1u;
     insides[row].objects = around_eye.objects;
-    insides[row].absorption = around_eye.absorption;
+    insides[row].things = around_eye.things;
     tell_work();
 }

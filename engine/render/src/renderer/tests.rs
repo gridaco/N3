@@ -13,6 +13,7 @@ mod artwork;
 mod borrowed;
 mod camera;
 mod changes;
+mod clouds;
 mod far;
 mod floor;
 mod glow;

@@ -47,7 +47,7 @@ impl Room {
 const PATH: u64 = 64;
 const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
-const INSIDES: u64 = 96;
+const INSIDES: u64 = 176;
 const ROUND: u64 = 28 + 4 * (4 + KINDS);
 
 const KINDS: u64 = Kind::ALL.len() as u64;
@@ -67,6 +67,9 @@ impl Waiting {
         };
         let paths = u64::from(room.paths);
         let none = wgpu::BufferUsages::empty();
+        // They name paths: for this round, for the next, and for each kind. The last kind is a
+        // cloud, and there are none where paths do not know what they are in.
+        let lists = 2 + KINDS - u64::from(!room.insides);
         let size = (3 + KINDS) * THREE;
         let workgroups = buffer("workgroups", size, wgpu::BufferUsages::INDIRECT);
         Self {
@@ -83,8 +86,7 @@ impl Waiting {
                 INSIDES * if room.insides { paths + 1 } else { 1 },
                 none,
             ),
-            // Lists that name paths: for this round, for the next, and for each kind.
-            round: buffer("round", ROUND + (2 + KINDS) * 4 * paths, none),
+            round: buffer("round", ROUND + lists * 4 * paths, none),
             count: gpu.bind_group("count", count_layout, &[&workgroups]),
             workgroups,
             room,

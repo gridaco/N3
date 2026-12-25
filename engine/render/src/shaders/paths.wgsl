@@ -51,6 +51,8 @@ struct View {
     has_insides: u32,
     // 1: the camera is or may be in one of them. The last row of `insides` says in which.
     is_in_something: u32,
+    // How often a path may turn in clouds. Zero: there are no clouds.
+    max_turns: u32,
 }
 
 // The part of the picture these passes work on.
@@ -69,9 +71,9 @@ struct Slice {
 
 struct Path {
     origin: vec3f,
-    // How many surfaces it has met, in the lowest eight bits, and above them what
-    // `packed_receiver` says about the last one. Or one of the marks below.
-    surfaces: u32,
+    // How often it has stopped at a surface or turned in a cloud, in the lowest eight bits, and
+    // above them what `asks_from` says about the last time. Or one of the marks below.
+    stops: u32,
     direction: vec3f,
     // How likely this direction was, per solid angle.
     density: f32,
@@ -116,8 +118,13 @@ struct Insides {
     objects: vec4u,
     // The same for the ray to a light that the path has sent off last.
     of_shadow_ray: vec4u,
-    // How much light is lost in each of them on every meter. Says nothing where a place is free.
-    absorption: array<vec3f, 4>,
+    // What it is like in each of them. Says nothing where a place is free.
+    things: array<Inside, 4>,
+    // How far the path gets before it turns in a cloud, if it does not meet anything else. Counts
+    // like the distance of a hit.
+    reach: f32,
+    // How often it has done that.
+    turns: u32,
 }
 
 const NOBODY = 0xffffffffu;
@@ -126,8 +133,10 @@ fn is_among(objects: vec4u, object: u32) -> bool {
     return any(objects == vec4u(object));
 }
 
-// How many kinds of materials there are, each with its own shading program.
-const KINDS = 6u;
+// How many kinds of things there are that a path can meet, each with its own shading program:
+// those of materials, and a cloud.
+const KINDS = 7u;
+const CLOUD = 6u;
 
 // What `next_number` counts in each round: paths and shadow rays for the next passes, those of
 // this round that some thread has taken, and for each kind of material the paths that have met it.
@@ -153,7 +162,8 @@ struct Waiting {
     fewest: u32,
     counts: array<atomic<u32>, MET + KINDS>,
     // Several lists, each as long as the slice has paths. The first two name paths. The
-    // others, one for each kind of material, say which of this round's paths have met it.
+    // others, one for each kind of material, say which of this round's paths have met it. The
+    // last one, for clouds, is only there if there are any.
     list: array<u32>,
 }
 
@@ -306,20 +316,29 @@ fn is_marked(first_word: u32, index: u32) -> bool {
     return extractBits(left_out[first_word + index / 32u], index % 32u, 1u) == 1u;
 }
 
-fn surfaces_met(path: Path) -> u32 {
-    return path.surfaces & 0xffu;
+fn stops_of(path: Path) -> u32 {
+    return path.stops & 0xffu;
 }
 
 // Which rays a path is one of, as in `roles.wgsl`.
 fn rays_of(path: Path) -> u32 {
-    return select(path.guides >> 24u, RAYS_CAMERA, path.surfaces == 0u);
+    return select(path.guides >> 24u, RAYS_CAMERA, path.stops == 0u);
 }
 
-fn ray_of(path: Path) -> Ray {
-    if path.surfaces == 0u {
-        return Ray(path.origin, view.near, path.direction, view.far);
+fn ray_of(index: u32, path: Path) -> Ray {
+    let reach = way_to_turn(index);
+    if path.stops == 0u {
+        return Ray(path.origin, view.near, path.direction, min(view.far, reach));
     }
-    return Ray(path.origin, 0.0, path.direction, FARTHEST);
+    return Ray(path.origin, 0.0, path.direction, reach);
+}
+
+// How far a path gets before it turns in a cloud, if it meets nothing before.
+fn way_to_turn(index: u32) -> f32 {
+    if view.max_turns == 0u {
+        return FARTHEST;
+    }
+    return insides[index].reach;
 }
 
 // How far a ray gets.

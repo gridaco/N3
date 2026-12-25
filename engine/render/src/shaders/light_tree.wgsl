@@ -10,13 +10,18 @@
 // Something that glows is one of the lights. Its triangles have a tree of their own, which is the
 // same for all objects with that shape.
 
-// A surface that wants light.
+// Whether there can be clouds. In them, light counts wherever it comes from.
+override HAS_CLOUDS: bool = false;
+
+// A surface that wants light, or a place in a cloud.
 struct Receiver {
     position: vec3f,
     // Upright on it, on the side of the viewer.
     facing: vec3f,
     // Light that comes from behind counts as well.
     is_open: bool,
+    // There is no surface, and light counts the same from everywhere.
+    is_in_cloud: bool,
 }
 
 // What a path has to remember of a surface, together with a position, in 24 bits. So the next ray
@@ -27,9 +32,15 @@ fn packed_receiver(facing: vec3f, is_open: bool) -> u32 {
     return steps.x | (steps.y << 12u) | (u32(is_open) << 23u);
 }
 
+// The same for a place in a cloud. No direction has these steps.
+const FROM_ALL_SIDES = 0x7fffffu;
+
 fn receiver_from(position: vec3f, word: u32) -> Receiver {
+    if HAS_CLOUDS && word == FROM_ALL_SIDES {
+        return Receiver(position, vec3f(0.0), false, true);
+    }
     let steps = vec2u(word & 0xfffu, (word >> 12u) & 0x7ffu);
-    return Receiver(position, unfolded(vec2f(steps) / MIDDLE_STEP - 1.0), (word >> 23u) == 1u);
+    return Receiver(position, unfolded(vec2f(steps) / MIDDLE_STEP - 1.0), (word >> 23u) == 1u, false);
 }
 
 const MIDDLE_STEP = vec2f(2047.0, 1023.0);
@@ -229,6 +240,9 @@ fn light_from_branch(branch: LightNode, node: u32, receiver: Receiver) -> f32 {
     if receiver.is_open {
         height = abs(height);
     }
+    if receiver.is_in_cloud {
+        height = 1.0;
+    }
     var light = branch.light;
     if branch.after == node + 1u && surroundings.lights[branch.what].form == DOME {
         light *= mean_of_dome(surroundings.lights[branch.what]);
@@ -267,7 +281,8 @@ fn light_from_box(box: LitBox, receiver: Receiver) -> f32 {
     // The other way around, how far the surface is in front of the lights.
     let depth = -dot(way, box.axis);
     let deepest = depth + dot(half, abs(box.axis));
-    if highest <= 0.0 || (box.reach >= 0.0 && deepest <= 0.0) {
+    let is_below = highest <= 0.0 && !receiver.is_in_cloud;
+    if is_below || (box.reach >= 0.0 && deepest <= 0.0) {
         return 0.0;
     }
     let squared = dot(way, way);
@@ -283,7 +298,10 @@ fn light_from_box(box: LitBox, receiver: Receiver) -> f32 {
     // Nobody knows where in the box the lights are, so half way from the middle to the corner
     // has to do. They are not all in the middle either, even when the surface is there.
     let closer = inverseSqrt(max(max(squared, 0.25 * radius_squared), 1e-30));
-    let arriving = min(0.5 * (highest + max(height, 0.0)) * closer, 1.0);
+    var arriving = min(0.5 * (highest + max(height, 0.0)) * closer, 1.0);
+    if receiver.is_in_cloud {
+        arriving = 1.0;
+    }
     let leaving = cosine_beyond(clamp(0.5 * (deepest + max(depth, 0.0)) * closer, -1.0, 1.0), box.turn);
     return box.light * arriving * max(leaving, box.least_leaving) * closer * closer;
 }

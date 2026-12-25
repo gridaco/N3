@@ -50,7 +50,7 @@ fn chance_of(path: u32) -> f32 {
     if TO_LAMPS {
         return 0.0;
     }
-    let purpose = ROLLS_PER_SURFACE * surfaces_met(paths[path]) + ROLL_WAY_THROUGH;
+    let purpose = ROLLS_PER_STOP * stops_of(paths[path]) + ROLL_WAY_THROUGH;
     return roll(dice_of(paths[path].pixel), purpose).y;
 }
 

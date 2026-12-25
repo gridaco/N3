@@ -13,13 +13,13 @@ fn sort(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let path = paths[id.x];
-    if path.surfaces == OUTSIDE || path.surfaces == BROKEN || !is_usable(vec4f(path.found, 1.0)) {
+    if path.stops == OUTSIDE || path.stops == BROKEN || !is_usable(vec4f(path.found, 1.0)) {
         return;
     }
     let note = notes[place_of_thing(id.x)];
     if !is_usable(vec4f(note.rgb, 1.0)) {
         // So that `finish` leaves it out as well.
-        paths[id.x].surfaces = BROKEN;
+        paths[id.x].stops = BROKEN;
         return;
     }
     if guide_settings.has_layers == 1u {

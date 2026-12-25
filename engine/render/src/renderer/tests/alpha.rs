@@ -87,6 +87,13 @@ fn a_picture_can_be_laid_over_anything() {
         specular_roughness: 0.0,
         ..Default::default()
     });
+    let milk = made_of(OpenPbr {
+        transmission_weight: 1.0,
+        transmission_color: vec3(0.6, 0.8, 0.9),
+        transmission_depth: 0.2,
+        transmission_scatter: vec3(0.4, 0.2, 0.0),
+        ..Default::default()
+    });
     let lamp = LightForm::Rectangle {
         center: dvec3(1.5, 1.5, 0.0),
         right: Vec3::NEG_X,
@@ -105,6 +112,8 @@ fn a_picture_can_be_laid_over_anything() {
         add(&mut scene, &ball, Material::matte(Vec3::ONE), at(-1.5, 1.5));
         add(&mut scene, &ball, mirror.clone(), at(-1.5, -1.5));
         add(&mut scene, &ball, glass.clone(), at(1.5, -1.5));
+        let small = DAffine3::from_scale(DVec3::splat(0.4));
+        add(&mut scene, &ball, milk.clone(), at(0.0, -1.6) * small);
         add(&mut scene, &sheet(), glowing(Vec3::X, 0.4), at(0.0, 0.0));
         scene.add_light(seen(lamp, Vec3::ONE)).unwrap();
         scene.add_light(seen(sun, Vec3::splat(2.0))).unwrap();

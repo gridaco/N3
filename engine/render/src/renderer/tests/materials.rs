@@ -75,7 +75,8 @@ fn one_of_each() -> [OpenPbr; 6] {
             ..coated
         },
     ];
-    assert_eq!(all.map(|settings| Kind::of(&made_of(settings))), Kind::ALL);
+    let kinds = all.map(|settings| Kind::of(&made_of(settings)));
+    assert_eq!(kinds, Kind::SURFACES);
     all
 }
 
@@ -169,6 +170,7 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
         scene::TABLES_SHADER,
         scene::SURFACE_SHADER,
         scene::LOOK_SHADER,
+        include_str!("../../shaders/volume.wgsl"),
         include_str!("../../shaders/traits.wgsl"),
     ];
     shader.extend(if is_matte {
@@ -460,7 +462,7 @@ fn three_ways_to_find_light_agree_for_every_kind() {
         for (add_lights, for_glass) in [(lamps as fn(&mut Scene), 0.004), (glowing_panels, 0.02)] {
             let [both, chosen, met] =
                 (renderers.each_mut()).map(|renderer| light_from_tiles(renderer, 1.0, add_lights));
-            for (i, kind) in Kind::ALL.iter().enumerate() {
+            for (i, kind) in Kind::SURFACES.iter().enumerate() {
                 let is_glass = one_of_each()[i].transmission_weight > 0.0;
                 let limit = if is_glass { for_glass } else { 0.004 };
                 for (way, other) in [("chosen", chosen[i]), ("met", met[i])] {
@@ -482,7 +484,7 @@ fn what_is_half_there_gives_half_the_light() {
     for search in searches() {
         let mut renderer = renderer(search);
         let [all, half] = [1.0, 0.5].map(|opacity| light_from_tiles(&mut renderer, opacity, lamps));
-        for (i, kind) in Kind::ALL.iter().enumerate() {
+        for (i, kind) in Kind::SURFACES.iter().enumerate() {
             let off = (half[i] / all[i] - 0.5).abs().max_element();
             assert!(off < 0.003, "{search:?}, {kind:?}: off by {off}");
         }
@@ -517,7 +519,7 @@ fn a_material_looks_the_same_next_to_others() {
             shot.draw(&mut renderer, &mut scene, 0, 8).0
         };
         let together = draw(&|_| true);
-        for (i, kind) in Kind::ALL.iter().enumerate() {
+        for (i, kind) in Kind::SURFACES.iter().enumerate() {
             let alone = draw(&|other| other == i);
             // Each ball has a sixth of the width.
             let mine = |at: usize| at % 288 / 48 == i;
@@ -759,13 +761,17 @@ fn a_window_does_not_wait_for_programs() {
         transmission_depth: 1.0,
         ..glass
     };
+    let cloudy = OpenPbr {
+        transmission_scatter: Vec3::splat(0.9),
+        ..hardly_colored
+    };
     let not_there = OpenPbr {
         base_color: Vec3::X,
         specular_weight: 0.0,
         geometry_opacity: 0.0,
         ..Default::default()
     };
-    for settings in [glass, hardly_colored, not_there] {
+    for settings in [glass, hardly_colored, cloudy, not_there] {
         programs_come_later(settings, Role::default(), false);
     }
     // It takes other programs not to see what is there.

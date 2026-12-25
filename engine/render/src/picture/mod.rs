@@ -43,6 +43,7 @@ pub struct Picture {
     bounces: u32,
     /// See [`Self::end_early`].
     ends_early: bool,
+    turns: Option<u32>,
     seed: u32,
     /// Where all samples are in their pixels, seen from the middle, unless they are spread.
     place_in_pixel: Option<Vec2>,
@@ -101,6 +102,9 @@ impl Seen {
 /// swallow almost none. And every bounce takes the card some time, even when no path is
 /// left.
 const MOST_BOUNCES: u32 = 128;
+
+/// The shaders can count to 250 for this and the bounces together.
+const MOST_TURNS: u32 = 120;
 
 /// Beyond this, adding one more sample to the sum would round off too much of it. And
 /// [`Exposed`] has 16 bits for the number.
@@ -182,6 +186,8 @@ struct ViewRow {
     first_light_left_out: u32,
     has_insides: u32,
     is_in_something: u32,
+    max_turns: u32,
+    padding: [u32; 3],
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -217,12 +223,18 @@ pub(crate) struct Slice {
     /// The picture begins from nothing.
     starts_over: bool,
     pub bounces: u32,
+    turns: u32,
 }
 
 impl Slice {
     /// The first sample also notes what each pixel shows.
     pub fn looks(&self) -> bool {
         self.ticket.part.sample == 0
+    }
+
+    /// How often its paths may turn in the clouds of a scene.
+    pub fn turns_in(&self, scene: &Bound) -> u32 {
+        if scene.has_clouds() { self.turns } else { 0 }
     }
 }
 
@@ -267,6 +279,7 @@ impl Picture {
                 camera,
                 bounces: 16,
                 ends_early: false,
+                turns: None,
                 seed: 0,
                 place_in_pixel: None,
                 left_out: LeftOut::default(),
@@ -318,6 +331,16 @@ impl Picture {
     /// For a picture that is only looked at for a moment. See [`FEW`].
     pub(crate) fn end_early(&mut self) {
         self.ends_early = true;
+    }
+
+    /// How often light may turn inside of cloudy things, besides its bounces. After that, it
+    /// goes on straight there, and only loses what it would lose anyway. Without a number, this
+    /// is as often as it may bounce. More than 120 count as 120.
+    pub fn set_turns(&mut self, turns: Option<u32>) {
+        if turns != self.turns {
+            self.turns = turns;
+            self.start_over();
+        }
     }
 
     /// Another seed gives another pattern of noise around the same picture.
@@ -604,6 +627,7 @@ impl Picture {
             ticket: self.receipts.next_ticket(&self.gpu, part, most_work),
             starts_over,
             bounces: self.bounces,
+            turns: self.turns.unwrap_or(self.bounces).min(MOST_TURNS),
         })
     }
 
@@ -666,6 +690,8 @@ impl Picture {
             first_light_left_out: self.marks.first_light,
             has_insides: (!scene.insides.is_empty()).into(),
             is_in_something: self.may_be_in_something(scene).into(),
+            max_turns: slice.turns_in(scene),
+            padding: [0; 3],
         };
         let part = slice.ticket.part;
         let row = SliceRow {

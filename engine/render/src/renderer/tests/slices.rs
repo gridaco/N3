@@ -87,11 +87,21 @@ fn light_a_bulb(scene: &mut Scene) {
 
 /// Puts colored glass in front of the balls, and more of it around the shiny one.
 fn pour_a_drink(scene: &mut Scene) {
+    pour(scene, 0.0);
+}
+
+/// The same, but cloudy.
+fn pour_milk(scene: &mut Scene) {
+    pour(scene, 0.3);
+}
+
+fn pour(scene: &mut Scene, scatter: f32) {
     let drink = |color: Vec3| Material {
         settings: OpenPbr {
             transmission_weight: 1.0,
             transmission_color: color,
             transmission_depth: 0.5,
+            transmission_scatter: Vec3::splat(scatter),
             ..Default::default()
         },
         ..Default::default()
@@ -118,12 +128,13 @@ fn pour_a_drink(scene: &mut Scene) {
 #[test]
 fn slices_of_all_sizes_draw_the_same() {
     type Change = fn(&mut Scene);
-    let changes: [(&str, &[Change]); 5] = [
+    let changes: [(&str, &[Change]); 6] = [
         ("solid", &[]),
         ("a net", &[hang_up_a_net]),
         ("a bulb", &[light_a_bulb]),
         ("a drink", &[pour_a_drink]),
-        ("everything", &[hang_up_a_net, light_a_bulb, pour_a_drink]),
+        ("milk", &[pour_milk]),
+        ("everything", &[hang_up_a_net, light_a_bulb, pour_milk]),
     ];
     for search in searches() {
         let mut renderer = renderer(search);

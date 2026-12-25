@@ -9,37 +9,48 @@ use super::roles::seen_by;
 use super::*;
 use crate::{LightForm, ObjectId, OpenPbr, Rays, Role, Setting, Step};
 
-/// A box of colored glass. Its surface neither mirrors nor bends light, so that everybody knows
-/// where the light goes.
+/// A box of colored or cloudy glass. Its surface neither mirrors nor bends light, so that everybody
+/// knows where the light goes.
 #[derive(Debug, Clone, Copy)]
-struct Block {
-    low: DVec3,
-    high: DVec3,
-    /// How much light is lost in it on every meter.
-    absorption: Vec3,
+pub(super) struct Block {
+    pub low: DVec3,
+    pub high: DVec3,
+    /// How much light is lost in it on every meter, and how much turns.
+    pub absorption: Vec3,
+    pub scattering: Vec3,
+    /// Where to it turns, as a mean cosine.
+    pub anisotropy: f32,
 }
 
 impl Block {
-    fn around(center: DVec3, size: DVec3, absorption: Vec3) -> Self {
+    /// Light does not turn in there.
+    pub fn around(center: DVec3, size: DVec3, absorption: Vec3) -> Self {
         Self {
             low: center - 0.5 * size,
             high: center + 0.5 * size,
             absorption,
+            scattering: Vec3::ZERO,
+            anisotropy: 0.0,
         }
     }
 
-    fn settings(&self) -> OpenPbr {
+    pub fn settings(&self) -> OpenPbr {
+        let extinction = self.absorption + self.scattering;
+        // The color is what is left after this way, and it may not be too dark.
+        let depth = 1.0 / extinction.max_element().max(1.0);
         OpenPbr {
             transmission_weight: 1.0,
-            transmission_color: (-self.absorption).exp(),
-            transmission_depth: 1.0,
+            transmission_color: (-depth * extinction).exp(),
+            transmission_depth: depth,
+            transmission_scatter: depth * self.scattering,
+            transmission_scatter_anisotropy: self.anisotropy,
             specular_weight: 0.0,
             specular_roughness: 0.0,
             ..Default::default()
         }
     }
 
-    fn add_to(&self, scene: &mut Scene, settings: OpenPbr) -> ObjectId {
+    pub fn add_to(&self, scene: &mut Scene, settings: OpenPbr) -> ObjectId {
         let middle = 0.5 * (self.low + self.high);
         let size = self.high - self.low;
         let to_world = DAffine3::from_scale_rotation_translation(size, DQuat::IDENTITY, middle);
@@ -47,7 +58,7 @@ impl Block {
     }
 
     /// How far it is from there to where a ray goes in, and to where it gets out again.
-    fn crossing(&self, from: DVec3, direction: DVec3) -> Option<[f64; 2]> {
+    pub fn crossing(&self, from: DVec3, direction: DVec3) -> Option<[f64; 2]> {
         let [a, b] = [self.low, self.high].map(|corner| (corner - from) / direction);
         let into = a.min(b).max_element().max(0.0);
         let out = a.max(b).min_element();
@@ -346,7 +357,7 @@ fn a_lake_without_walls() {
     let water = Block {
         low: dvec3(-50.0, -1e6, -50.0),
         high: dvec3(50.0, 0.7, 50.0),
-        absorption,
+        ..Block::around(DVec3::ZERO, DVec3::ONE, absorption)
     };
     let shot = Shot {
         half_width: 0.8,
@@ -540,13 +551,21 @@ fn only_what_the_camera_sees_is_around_it() {
         let mut scene = renderer.new_scene().unwrap();
         scene.set_sky(over_nothing).unwrap();
         let glass = block.add_to(&mut scene, block.settings());
-        // The same without a wall in front of the camera.
-        let mut open = renderer.new_scene().unwrap();
-        open.set_sky(over_nothing).unwrap();
-        let mut mesh = cube();
-        mesh.1.drain(..2);
-        let to_world = DAffine3::from_scale(DVec3::splat(4.0));
-        add(&mut open, &mesh, made_of(block.settings()), to_world);
+        // The same without a wall in front of the camera, and once more with fog in it. In that, some
+        // paths go straight to where nothing is, because one color does not turn.
+        let fog = Block {
+            scattering: vec3(0.5, 0.0, 0.2),
+            ..block
+        };
+        let [mut open, mut foggy] = [block, fog].map(|block| {
+            let mut open = renderer.new_scene().unwrap();
+            open.set_sky(over_nothing).unwrap();
+            let mut mesh = cube();
+            mesh.1.drain(..2);
+            let to_world = DAffine3::from_scale(DVec3::splat(4.0));
+            add(&mut open, &mesh, made_of(block.settings()), to_world);
+            open
+        });
         let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
         // The darkest and the brightest of each color, and how much is covered.
         let mut draw = |scene: &mut Scene, picture: &mut Picture| {
@@ -572,6 +591,7 @@ fn only_what_the_camera_sees_is_around_it() {
 
         let black = (Vec3::ZERO, Vec3::ZERO, 1.0);
         assert_eq!(draw(&mut open, &mut picture), black, "{search:?}");
+        assert_eq!(draw(&mut foggy, &mut picture).2, 1.0, "{search:?}");
     }
 }
 
@@ -592,7 +612,7 @@ fn every_program_that_searches_finds_the_same_inside() {
         let mut draw = |unseen: Option<(f32, Role)>| {
             let mut scene = renderer.new_scene().unwrap();
             scene.set_sky(Sky::even(vec3(0.5, 0.7, 1.0))).unwrap();
-            // Three things in each other, and the camera is in the largest one.
+            // Three things in each other, and the camera is in the largest one, which is cloudy.
             let glass = OpenPbr {
                 transmission_weight: 1.0,
                 transmission_color: (-absorption).exp(),
@@ -600,10 +620,14 @@ fn every_program_that_searches_finds_the_same_inside() {
                 specular_roughness: 0.1,
                 ..Default::default()
             };
+            let cloudy = OpenPbr {
+                transmission_scatter: 0.2 * absorption,
+                ..glass
+            };
             let at = |x: f64, size: f64| {
                 DAffine3::from_translation(x * DVec3::X) * DAffine3::from_scale(DVec3::splat(size))
             };
-            add(&mut scene, &cube(), made_of(glass), at(0.0, 8.0));
+            add(&mut scene, &cube(), made_of(cloudy), at(0.0, 8.0));
             add(&mut scene, &ball(24), made_of(glass), at(0.3, 1.0));
             add(
                 &mut scene,
@@ -715,8 +739,8 @@ fn only_colored_glass_is_remembered() {
     }
 }
 
-/// Light fades on its way through colored glass, and some of it is scattered. That goes on
-/// straight here. The corners of a flat wall are farther away than its middle.
+/// Light fades on its way through colored glass, and some of it turns. In a picture that has no
+/// time for this, it goes on straight. The corners of a flat wall are farther away than its middle.
 #[test]
 fn a_white_sky_from_inside_of_colored_glass() {
     // What is left after one meter.
@@ -744,7 +768,10 @@ fn a_white_sky_from_inside_of_colored_glass() {
         let mut scene = renderer.new_scene().unwrap();
         scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         add(&mut scene, &cube(), made_of(glass), two_meters);
-        let (colors, _) = shot.draw(&mut renderer, &mut scene, 2, 64);
+        let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+        picture.set_turns(Some(0));
+        renderer.finish(&mut scene, &mut picture, 64).unwrap();
+        let colors = picture.read_color().unwrap();
         for (i, ours) in colors.into_iter().enumerate() {
             let way = shot.ahead(shot.middle_of(i)).length() as f32;
             let right = (way * (color.map(f32::ln) + scatter)).exp();

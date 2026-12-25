@@ -48,14 +48,15 @@ fn is_open(look: Look) -> bool {
     return is_thin || (EnableTranslucency && look.settings.transmission_weight > 0.0);
 }
 
-// How much light loses on every meter below the surface.
-fn absorption_inside(look: Look, scattering: Scattering) -> vec3f {
+// What light is in below the surface.
+fn inside_of(look: Look, scattering: Scattering) -> Inside {
     if !has_inside(look.settings) {
-        return vec3f(0.0);
+        return Inside();
     }
-    // Light that would go another way in there goes on straight.
     let volume = scattering.prepared.volume;
-    return volume.extinction_coefficient * (1.0 - volume.albedo);
+    // What rounding has taken away from white would add up on the way to the sun.
+    let share = select(volume.albedo, vec3f(1.0), volume.albedo > vec3f(1.0 - 1e-6));
+    return Inside(volume.extinction_coefficient, volume.anisotropy, share * volume.extinction_coefficient);
 }
 
 fn axes_around(normal: vec3f, tangent: vec3f) -> OpenPBR_Basis {

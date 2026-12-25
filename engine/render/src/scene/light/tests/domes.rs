@@ -14,7 +14,8 @@ struct Question {
     is_open: u32,
     /// Where a surface faces.
     facing: Vec3,
-    padding: u32,
+    /// Whether it is no surface but a place in a cloud.
+    is_in_cloud: u32,
     /// For a direction of the sky, and for one that the surface chooses.
     u: Vec2,
     own: Vec2,
@@ -40,22 +41,27 @@ struct Answer {
 }
 
 /// The surface is white and matte. If it is open, it is a sheet that sends half of the light
-/// through.
+/// through. A cloud is white and sends light everywhere alike.
 const QUESTION: &str = "
-struct Question { direction: vec3f, is_open: u32, facing: vec3f, padding: u32, u: vec2f, own: vec2f }
+struct Question { direction: vec3f, is_open: u32, facing: vec3f, is_in_cloud: u32, u: vec2f, own: vec2f }
 struct Answer {
     color: vec3f, mean: f32, direction: vec3f, density: f32,
     from_sky: vec3f, density_again: f32, from_surface: vec3f, padding: u32,
 }
 
+// How much of the light from a direction goes on, times PI. It is also how likely the surface
+// chooses this direction itself.
 fn cosine_for(q: Question, direction: vec3f) -> f32 {
+    if q.is_in_cloud == 1u {
+        return 0.25;
+    }
     let cosine = dot(q.facing, direction);
     return select(max(cosine, 0.0), 0.5 * abs(cosine), q.is_open == 1u);
 }
 
 fn answer(q: Question) -> Answer {
     let light = surroundings.lights[0];
-    let receiver = Receiver(vec3f(1.0, 2.0, 3.0), q.facing, q.is_open == 1u);
+    let receiver = Receiver(vec3f(1.0, 2.0, 3.0), q.facing, q.is_open == 1u, q.is_in_cloud == 1u);
     var answer: Answer;
     answer.color = radiance_against(light, q.direction);
     answer.mean = mean_of_dome(light);
@@ -76,7 +82,12 @@ fn answer(q: Question) -> Answer {
         side = select(-side, side, u.x < 0.5);
         u.x = fract(2.0 * u.x);
     }
-    let direction = on_matte_hemisphere(u, side);
+    var direction = on_matte_hemisphere(u, side);
+    if q.is_in_cloud == 1u {
+        let height = 1.0 - 2.0 * u.x;
+        let flat = sqrt(1.0 - height * height);
+        direction = vec3f(flat * cos(2.0 * PI * u.y), height, flat * sin(2.0 * PI * u.y));
+    }
     let cosine = cosine_for(q, direction);
     if cosine > 0.0 {
         let trusted = trust_in(light, cosine / PI, light_density(light, receiver, direction, FARTHEST));
@@ -192,8 +203,9 @@ fn spread(i: u32) -> (Vec2, Vec2) {
     (vec2(along(1), along(2)), vec2(along(3), along(4)))
 }
 
-/// Surfaces find all light of a sky with one direction of the sky and one of their own. Bright
-/// directions are chosen so much more often that no answer is far from the others.
+/// Surfaces and places in clouds find all light of a sky with one direction of the sky and one of
+/// their own. Bright directions are chosen so much more often that no answer is far from the
+/// others.
 #[test]
 fn surfaces_find_the_light_of_a_sky() {
     let sunny = |size| KnownDome::sunny(size, vec3(2e4, 1e4, 5e3));
@@ -221,25 +233,28 @@ fn surfaces_find_the_light_of_a_sky() {
             KnownDome::new(uvec2(64, 32), half_black),
         ),
     ];
+    let faces = |facing: Vec3, is_open: bool| Question {
+        facing,
+        is_open: is_open.into(),
+        ..Default::default()
+    };
     let surfaces = [
-        (Vec3::Y, false),
-        (vec3(0.3, -0.2, 0.9).normalize(), false),
-        (vec3(-0.6, 0.5, -0.3).normalize(), false),
-        (Vec3::NEG_X, true),
+        faces(Vec3::Y, false),
+        faces(vec3(0.3, -0.2, 0.9).normalize(), false),
+        faces(vec3(-0.6, 0.5, -0.3).normalize(), false),
+        faces(Vec3::NEG_X, true),
+        Question {
+            is_in_cloud: 1,
+            ..Default::default()
+        },
     ];
     const COUNT: u32 = 1 << 15;
     for (name, limit, dome) in cases {
         let dome = dome.turned(2.0);
-        let questions = surfaces.iter().flat_map(|&(facing, is_open)| {
+        let questions = surfaces.iter().flat_map(|&surface| {
             (0..COUNT).map(move |i| {
                 let (u, own) = spread(i);
-                Question {
-                    facing,
-                    is_open: is_open.into(),
-                    u,
-                    own,
-                    ..Default::default()
-                }
+                Question { u, own, ..surface }
             })
         });
         let answers = ask_dome(&mut scene_under(&dome), questions);
@@ -248,8 +263,14 @@ fn surfaces_find_the_light_of_a_sky() {
         let mean = f64::from(answers[0].mean) * 12.0 * PI / all;
         assert!((0.9..1.15).contains(&mean), "{name}: {mean} of its mean");
 
-        for ((facing, is_open), answers) in surfaces.iter().zip(answers.chunks(COUNT as usize)) {
-            let name = format!("{name} on a surface facing {facing}");
+        for (surface, answers) in surfaces.iter().zip(answers.chunks(COUNT as usize)) {
+            let facing = surface.facing;
+            let (is_open, is_in_cloud) = (surface.is_open == 1, surface.is_in_cloud == 1);
+            let name = if is_in_cloud {
+                format!("{name} on a cloud")
+            } else {
+                format!("{name} on a surface facing {facing}")
+            };
             let (mut sum, mut squares, mut behind) = (DVec3::ZERO, 0.0, 0);
             for answer in answers {
                 let light = (answer.from_sky + answer.from_surface).as_dvec3();
@@ -258,15 +279,15 @@ fn surfaces_find_the_light_of_a_sky() {
                 if answer.density > 0.0 {
                     let length = answer.direction.length();
                     assert!((length - 1.0).abs() < 1e-5, "{name}: {answer:?}");
-                    behind += u32::from(!is_open && answer.direction.dot(*facing) < 0.0);
+                    behind += u32::from(!is_open && answer.direction.dot(facing) < 0.0);
                 }
             }
             let right = dome.sum(|direction| {
                 let cosine = direction.dot(facing.as_dvec3());
-                if *is_open {
-                    0.5 * cosine.abs()
-                } else {
-                    cosine.max(0.0)
+                match (is_open, is_in_cloud) {
+                    (_, true) => 0.25,
+                    (true, _) => 0.5 * cosine.abs(),
+                    _ => cosine.max(0.0),
                 }
             });
             let off = (sum / right - 1.0).abs().max_element();

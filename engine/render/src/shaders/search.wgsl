@@ -98,7 +98,7 @@ fn search() {
         }
         if !walk_on(&task.walk, TO_LAMPS && ANYTHING_STOPS_LIGHT && !has_goal(&task)) {
             if task.has_ray {
-                paths[path_of(task.ray)].surfaces = BROKEN;
+                paths[path_of(task.ray)].stops = BROKEN;
             }
             break;
         }
@@ -122,12 +122,33 @@ fn path_of(ray: u32) -> u32 {
     return path_at(ray);
 }
 
-fn ray_number(ray: u32) -> Ray {
+// The ray that a thread follows for what it is doing.
+fn ray_to_follow(task: ptr<function, Task>) -> Ray {
+    let number = (*task).ray;
     if TO_LAMPS {
-        let to_light = shadow_rays[ray];
+        let to_light = shadow_rays[number];
         return Ray(to_light.origin, 0.0, to_light.direction, to_light.distance);
     }
-    return ray_of(paths[path_at(ray)]);
+    let path = path_at(number);
+    var ray = ray_of(path, paths[path]);
+    if HAS_ROLES && (*task).is_for_light && has_other_light(path) {
+        ray.t_max = FARTHEST;
+    }
+    return ray;
+}
+
+// Whether a path is in something that lamps and the sky do not notice, because it throws no shadow.
+// Chance does not say how far they shine then. Where the path turns means nothing to them.
+fn has_other_light(path: u32) -> bool {
+    if HAS_ROLES && view.max_turns > 0u {
+        let around = insides[path].objects;
+        for (var i = 0u; i < 4u; i++) {
+            if around[i] != NOBODY && (objects[around[i]].role_and_glow & RAYS_SHADOW) == 0u {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // Begins with the next ray of this round. False: there are no more.
@@ -137,16 +158,17 @@ fn take_ray(task: ptr<function, Task>) -> bool {
         return false;
     }
     let path = path_of(taken);
-    if paths[path].surfaces == BROKEN {
+    if paths[path].stops == BROKEN {
         return true;
     }
-    let ray = ray_number(taken);
+    (*task).ray = taken;
+    (*task).is_for_light = false;
+    let ray = ray_to_follow(task);
     if !is_sound(ray) {
-        paths[path].surfaces = BROKEN;
+        paths[path].stops = BROKEN;
         return true;
     }
     (*task).has_ray = true;
-    (*task).ray = taken;
     var rays = RAYS_SHADOW;
     if !TO_LAMPS {
         rays = rays_of(paths[path]);
@@ -160,14 +182,13 @@ fn take_ray(task: ptr<function, Task>) -> bool {
     (*task).walk = begin_walk(ray, rays, NO_PLACE);
     (*task).passage = Passage(chance_of(path), 1.0, 0u);
     (*task).lets_light_through = false;
-    (*task).is_for_light = false;
     return true;
 }
 
 // The ray goes on behind what it met, or this was the end, and others will use what it found.
 fn end_walk(task: ptr<function, Task>) {
     let hit = (*task).walk.best;
-    let ray = ray_number((*task).ray);
+    let ray = ray_to_follow(task);
     let rays = (*task).walk.rays;
     (*task).lets_light_through |= HAS_ROLES && !throws_shadow(hit);
     var is_there = false;
@@ -202,21 +223,30 @@ fn end_walk(task: ptr<function, Task>) {
     }
     var met = hit;
     if (*task).is_for_light {
-        hits[(*task).ray].gave_up = bitcast<u32>(reach_of(hit));
+        hits[(*task).ray].gave_up = bitcast<u32>(min(reach_of(hit), ray.t_max));
         met = hits[(*task).ray];
     } else {
-        hits[(*task).ray] = with_reach_of_light(hit, reach_of(hit));
+        let path = path_at((*task).ray);
+        let turn = way_to_turn(path);
+        if hit.distance < 0.0 && turn < FARTHEST && turn <= ray.t_max {
+            met = Hit(turn, NOBODY, 0u, 0u, vec2f(0.0));
+            (*task).lets_light_through |= has_other_light(path);
+        }
+        hits[(*task).ray] = with_reach_of_light(met, reach_of(met));
         if (*task).lets_light_through && (rays & RAYS_SHADOW) != 0u {
             (*task).is_for_light = true;
-            (*task).walk = begin_walk(ray, RAYS_SHADOW, NO_PLACE);
-            (*task).passage = Passage(chance_of(path_of((*task).ray)), 1.0, 0u);
+            (*task).walk = begin_walk(ray_to_follow(task), RAYS_SHADOW, NO_PLACE);
+            (*task).passage = Passage(chance_of(path), 1.0, 0u);
             return;
         }
     }
     (*task).has_ray = false;
     var kind = surroundings.kind_of_nothing;
     if met.distance >= 0.0 {
-        kind = materials[objects[met.object].material].kind;
+        kind = CLOUD;
+        if met.object != NOBODY {
+            kind = materials[objects[met.object].material].kind;
+        }
     }
     // One kind after the other, because threads that ask for a number together must ask for the
     // same one. All stay until the last kind is done: what a thread does right before it leaves a
