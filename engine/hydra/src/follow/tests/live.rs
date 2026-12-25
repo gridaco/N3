@@ -207,6 +207,12 @@ fn lines(scene: &Scene) -> Vec<String> {
         .iter()
         .filter(|missing| !missing.what.starts_with("OpenUSD"));
     lines.extend(missing.map(|missing| format!("{missing:?}")));
+    // Zero is zero with both signs, so nobody has to hear of a change from one to the other.
+    for line in lines.iter_mut().filter(|line| line.contains("-0.0")) {
+        for end in [",", ")", "]", " "] {
+            *line = line.replace(&format!("-0.0{end}"), &format!("0.0{end}"));
+        }
+    }
     lines.sort();
     lines
 }
