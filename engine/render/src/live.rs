@@ -143,8 +143,11 @@ impl LivePicture {
         // anyway, and must not show the new world through an old camera.
         if !self.quick.is_underway() || !self.quick.draws(scene.version()) {
             self.quick.set_camera(self.camera);
+            self.begun = self.begun.wrapping_add(1);
+            // With the same noise in every picture, it would stick to the screen like dirt to a
+            // window, and neither the eye nor a noise remover could average it out.
+            self.quick.set_seed(self.begun);
             if self.quick.guides() == Guides::Moving {
-                self.begun = self.begun.wrapping_add(1);
                 self.quick.set_place_in_pixel(Some(place(self.begun)));
             }
         }
@@ -200,11 +203,11 @@ fn place(picture: u32) -> Vec2 {
 
 #[cfg(test)]
 mod tests {
-    use glam::{DAffine3, Vec3, dvec3, uvec2, vec2};
+    use glam::{DAffine3, Vec3, dvec3, uvec2, vec2, vec3};
 
     use super::*;
     use crate::gpu::testing::test_gpu;
-    use crate::{Guide, Projection, Sky};
+    use crate::{Guide, Light, LightForm, Material, Object, Projection, Shape, Sky};
 
     /// The quick picture has five tiles.
     const SIZE: UVec2 = uvec2(320, 64);
@@ -326,6 +329,67 @@ mod tests {
 
     /// Somebody walks and the camera walks along. Some steps come while the picture of the one
     /// before is still being drawn.
+    /// What is random in one picture says nothing about the next one. So all of them together
+    /// are as clean as a single one with that many samples.
+    #[test]
+    fn noise_does_not_stay_in_its_place() {
+        const PICTURES: u32 = 64;
+        let (mut renderer, mut scene, mut live) = open();
+        scene.set_sky(Sky::even(Vec3::ZERO)).unwrap();
+        let points = [
+            vec3(-60.0, -30.0, -5.0),
+            vec3(60.0, -30.0, -5.0),
+            vec3(0.0, 60.0, -5.0),
+        ];
+        let wall = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2]],
+            normals: None,
+            named: &[],
+        };
+        let white = Material::matte(Vec3::ONE);
+        let wall = Object {
+            shape: scene.add_shape(&wall).unwrap(),
+            material: scene.add_material(white).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        scene.add_object(wall).unwrap();
+        let lamp = |x: f64, radiance: Vec3| Light {
+            form: LightForm::Ball {
+                center: dvec3(x, 0.0, -4.0),
+                radius: 0.5,
+            },
+            radiance,
+            beam: None,
+            seen_by_camera: false,
+        };
+        scene.add_light(lamp(-1.0, Vec3::X)).unwrap();
+        let blue = scene.add_light(lamp(1.0, Vec3::Z)).unwrap();
+        let pictures: Vec<Vec<Vec3>> = (0..PICTURES)
+            .map(|step| {
+                // A change that nobody can see.
+                let green = Vec3::Y * step as f32 * 1e-9;
+                scene.set_light(blue, lamp(1.0, Vec3::Z + green)).unwrap();
+                let before = live.quick().map(Picture::edition);
+                let is_new = |best: &Picture| Some(best.edition()) != before;
+                draw_until((&mut renderer, &mut scene, &mut live), is_new);
+                live.quick().unwrap().read_color().unwrap()
+            })
+            .collect();
+        let mut right = renderer.new_picture(live.quick_size(), camera(0)).unwrap();
+        renderer.finish(&mut scene, &mut right, 4096).unwrap();
+        let right = right.read_color().unwrap();
+        let noise = |picture: &dyn Fn(usize) -> Vec3| {
+            let off = (0..right.len()).map(|pixel| picture(pixel).distance_squared(right[pixel]));
+            (off.sum::<f32>() / right.len() as f32).sqrt()
+        };
+        let one = noise(&|pixel| pictures[0][pixel]);
+        let sum = |pixel: usize| pictures.iter().map(|picture| picture[pixel]).sum::<Vec3>();
+        let all = noise(&|pixel| sum(pixel) / PICTURES as f32);
+        // An eighth of it would be left if everything went as expected.
+        assert!(all < one / 6.0, "{one} in one picture, {all} in all");
+    }
+
     #[test]
     fn a_camera_stays_with_what_it_follows() {
         let (mut renderer, mut scene, mut live) = open();
