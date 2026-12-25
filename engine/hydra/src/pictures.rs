@@ -332,6 +332,13 @@ fn read_tiles(path: &str, colors: &Colors) -> Result<Read, String> {
 }
 
 fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
+    let mut missing = Vec::new();
+    if !raw.unused.is_empty() {
+        let unused = raw.unused.join(", ");
+        missing.push(format!(
+            "Its picture {path} has channels that are not shown: {unused}."
+        ));
+    }
     let raw = raw.without_idle_alpha();
     let about = Picture {
         number: 0,
@@ -340,13 +347,12 @@ fn finish(path: &str, raw: Raw, colors: Colors) -> Read {
         tiles: None,
     };
     let (pixels, known) = raw.pixels(meaning(&colors));
-    let missing = known.err().into_iter();
+    let unknown = known.err().into_iter();
+    missing.extend(unknown.map(|what| format!("Its picture {path}: {what}")));
     Read {
         pixels,
         about,
-        missing: missing
-            .map(|what| format!("Its picture {path}: {what}"))
-            .collect(),
+        missing,
         colors,
         was_gray: false,
     }
@@ -365,6 +371,7 @@ mod tests {
                 channels,
                 numbers,
                 is_srgb,
+                unused: Vec::new(),
             };
             known_colors(&Colors::Auto, &raw)
         };

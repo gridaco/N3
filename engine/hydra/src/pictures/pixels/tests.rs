@@ -13,6 +13,7 @@ fn raw(channels: usize, numbers: Numbers) -> Raw {
         channels,
         numbers,
         is_srgb: None,
+        unused: Vec::new(),
     }
 }
 
@@ -135,6 +136,7 @@ fn a_smaller_picture_has_the_same_light() {
         channels: 2,
         numbers: Numbers::Bytes(vec![0, 0, 255, 100, 255, 200, 0, 100]),
         is_srgb: None,
+        unused: Vec::new(),
     };
     let one = |meaning| board.clone().resized(UVec2::ONE, meaning).numbers;
     assert_eq!(one(Meaning::Plain), Numbers::Bytes(vec![128, 100]));

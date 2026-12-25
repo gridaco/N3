@@ -136,7 +136,8 @@ impl Raw {
             return self;
         }
         let (channels, before) = (self.channels, self.size);
-        // Light adds up, numbers for screens do not.
+        // Light adds up, numbers for screens do not. Those of other color spaces are taken as they
+        // are: most of these are linear, and for the rest it is close.
         let is_srgb = meaning == Meaning::Srgb;
         let is_color = |place: usize| is_srgb && !is_alpha(place % channels, channels);
         let each = |numbers: &mut [f32], change: fn(f32) -> f32| {

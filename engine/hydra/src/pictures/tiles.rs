@@ -54,6 +54,7 @@ pub fn join(
     let has_alpha = tiles.iter().any(|(raw, _)| raw.channels % 2 == 0);
     let channels = if has_color { 3 } else { 1 } + usize::from(has_alpha);
     let is_srgb = tiles[0].0.is_srgb;
+    let unused = tiles[0].0.unused.clone();
 
     let all_are = |kind: fn(&Numbers) -> bool| tiles.iter().all(|(raw, _)| kind(&raw.numbers));
     let mut numbers = if all_are(|numbers| matches!(numbers, Numbers::Bytes(_))) {
@@ -94,6 +95,7 @@ pub fn join(
         channels,
         numbers,
         is_srgb,
+        unused,
     };
     Ok(Joined { raw, first, count })
 }
@@ -150,6 +152,7 @@ mod tests {
             channels: 1,
             numbers: Numbers::Bytes(vec![value; size.element_product() as usize]),
             is_srgb: None,
+            unused: Vec::new(),
         }
     }
 
@@ -195,6 +198,7 @@ mod tests {
             channels: 4,
             numbers: Numbers::Floats(vec![2.0, 3.0, 4.0, 0.5]),
             is_srgb: None,
+            unused: Vec::new(),
         };
         let tiles = [color, gray(UVec2::ONE, 255)];
         let read = |tile: usize| Ok((tiles[tile].clone(), Meaning::Plain));

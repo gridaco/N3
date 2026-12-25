@@ -1,7 +1,9 @@
 //! Reads the files of pictures.
 
 use std::io::Cursor;
+use std::panic::catch_unwind;
 
+use exr::meta::MetaData;
 use exr::prelude::{FlatSamples, ReadChannels, ReadLayers, f16};
 use glam::UVec2;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -17,6 +19,9 @@ pub struct Raw {
     pub numbers: Numbers,
     /// Whether the file itself says that its numbers are made for screens, as sRGB.
     pub is_srgb: Option<bool>,
+    /// The names of channels that somebody may miss, because the file does not say clearly
+    /// which ones make up the picture.
+    pub unused: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,12 +33,33 @@ pub enum Numbers {
     Floats(Vec<f32>),
 }
 
+/// A file that asks for more memory than this is damaged, or nothing for this computer. The
+/// largest picture that a graphics card takes from here needs an eighth of it.
+const MOST_MEMORY: u64 = 8 << 30;
+
+fn check_memory(width: u64, height: u64, needed: Option<u64>) -> Result<(), String> {
+    match needed {
+        Some(needed) if needed <= MOST_MEMORY => Ok(()),
+        _ => Err(format!("it says that it has {width} x {height} pixels")),
+    }
+}
+
 /// Reads a picture, whatever kind of file it is in. `path` only helps for the kinds that do
 /// not start with a sign of their own. The error completes the sentence "it cannot be read".
 pub fn read(bytes: &[u8], path: &str) -> Result<Raw, String> {
-    if bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
-        return read_exr(bytes).map_err(|error| error.to_string());
-    }
+    let read = || {
+        if bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
+            read_exr(bytes)
+        } else {
+            read_any(bytes, path)
+        }
+    };
+    // Some damaged files make the libraries panic. They must not end the whole program.
+    catch_unwind(read).unwrap_or_else(|_| Err("it is damaged".to_owned()))
+}
+
+/// All kinds but EXR.
+fn read_any(bytes: &[u8], path: &str) -> Result<Raw, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
@@ -47,7 +73,7 @@ pub fn read(bytes: &[u8], path: &str) -> Result<Raw, String> {
     // The scene's author chose the picture, and one as large as the card can show may need
     // more than what this library allows by default.
     let mut limits = Limits::default();
-    limits.max_alloc = Some(4 << 30);
+    limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
     let decoder = reader.into_decoder().map_err(|error| error.to_string())?;
     decode(decoder, png_is_srgb(bytes))
@@ -90,7 +116,9 @@ fn decode(mut decoder: impl ImageDecoder, is_srgb: Option<bool>) -> Result<Raw, 
     });
     let (width, height) = decoder.dimensions();
     let color = decoder.color_type();
-    let mut bytes = vec![0; decoder.total_bytes() as usize];
+    let needed = decoder.total_bytes();
+    check_memory(width.into(), height.into(), Some(needed))?;
+    let mut bytes = vec![0; needed as usize];
     decoder
         .read_image(&mut bytes)
         .map_err(|error| error.to_string())?;
@@ -113,6 +141,7 @@ fn decode(mut decoder: impl ImageDecoder, is_srgb: Option<bool>) -> Result<Raw, 
         channels: color.channel_count().into(),
         numbers,
         is_srgb,
+        unused: Vec::new(),
     })
 }
 
@@ -175,74 +204,92 @@ fn camera_says_srgb(notes: &[u8]) -> bool {
     says() == Some(1)
 }
 
-fn read_exr(bytes: &[u8]) -> exr::error::Result<Raw> {
+fn read_exr(bytes: &[u8]) -> Result<Raw, String> {
+    let explain = |error: exr::error::Error| error.to_string();
+    let about = MetaData::read_from_buffered(Cursor::new(bytes), false).map_err(explain)?;
+    for layer in &about.headers {
+        let [width, height] = [layer.layer_size.x(), layer.layer_size.y()].map(|n| n as u64);
+        let pixels = width.checked_mul(height);
+        let needed = pixels.and_then(|n| n.checked_mul(layer.channels.bytes_per_pixel as u64));
+        check_memory(width, height, needed)?;
+    }
     let picture = exr::prelude::read()
         .no_deep_data()
         .largest_resolution_level()
         .all_channels()
         .first_valid_layer()
         .all_attributes()
-        .from_buffered(Cursor::new(bytes))?;
+        .from_buffered(Cursor::new(bytes))
+        .map_err(explain)?;
     let layer = picture.layer_data;
-    let size = UVec2::new(layer.size.x() as u32, layer.size.y() as u32);
-    // Some channels can have fewer pixels than the others.
-    let whole = |samples: &FlatSamples| samples.len() == layer.size.area();
     let all = &layer.channel_data.list;
     let names: Vec<String> = all.iter().map(|channel| channel.name.to_string()).collect();
-    let chosen: Vec<&FlatSamples> = choose_channels(&names)
-        .into_iter()
-        .map(|place| &all[place].sample_data)
-        .filter(|samples| whole(samples))
-        .collect();
+    let (chosen, unused) = choose_channels(&names);
     if chosen.is_empty() {
-        let what = "it has no channels of full size".into();
-        return Err(exr::error::Error::NotSupported(what));
+        return Err("it has no channels".to_owned());
     }
-    let mut numbers = Vec::with_capacity(layer.size.area() * chosen.len());
-    for pixel in 0..layer.size.area() {
+    let chosen: Vec<_> = chosen
+        .into_iter()
+        .map(|place| Some(&all[place?].sample_data))
+        .collect();
+    let count = layer.size.area();
+    let mut numbers = Vec::with_capacity(count * chosen.len());
+    for pixel in 0..count {
         numbers.extend(chosen.iter().map(|samples| match samples {
-            FlatSamples::F16(samples) => f16::to_f32(samples[pixel]),
-            FlatSamples::F32(samples) => samples[pixel],
-            FlatSamples::U32(samples) => samples[pixel] as f32,
+            None => 0.0,
+            Some(FlatSamples::F16(samples)) => f16::to_f32(samples[pixel]),
+            Some(FlatSamples::F32(samples)) => samples[pixel],
+            Some(FlatSamples::U32(samples)) => samples[pixel] as f32,
         }));
     }
     Ok(Raw {
-        size,
+        size: UVec2::new(layer.size.x() as u32, layer.size.y() as u32),
         channels: chosen.len(),
         numbers: Numbers::Floats(numbers),
         is_srgb: None,
+        unused,
     })
 }
 
-/// Which channels of an EXR file make up the picture, by their names.
-fn choose_channels(names: &[String]) -> Vec<usize> {
-    let find = |name: &str| {
-        let is_it = |known: &String| {
-            // Channels of a layer have its name in front, such as `beauty.R`.
-            let last = known.rsplit('.').next().unwrap_or(known);
-            last.eq_ignore_ascii_case(name)
-        };
-        // The one without a layer comes first.
-        let plain = names
-            .iter()
-            .position(|known| known.eq_ignore_ascii_case(name));
-        plain.or_else(|| names.iter().position(is_it))
+/// Which channels of an EXR file make up the picture, by their names: a color, one number, or
+/// either of them with alpha. A color can be zero because it has no channel. The second part
+/// names those that somebody may miss.
+fn choose_channels(names: &[String]) -> (Vec<Option<usize>>, Vec<String>) {
+    // Channels of a layer have its name in front, such as `beauty.R`. The picture itself has
+    // none there, so it goes first.
+    let split = |place: usize| names[place].rsplit_once('.').unwrap_or(("", &names[place]));
+    let all = 0..names.len();
+    let mut layers: Vec<&str> = all.clone().map(|place| split(place).0).collect();
+    layers.sort();
+    layers.dedup();
+    let find = |layer: &str, channel: &str| {
+        all.clone().find(|&place| {
+            let (its_layer, its_name) = split(place);
+            its_layer == layer && its_name.eq_ignore_ascii_case(channel)
+        })
     };
-    let all = |wanted: &[&str]| {
-        wanted
-            .iter()
-            .map(|name| find(name))
-            .collect::<Option<Vec<_>>>()
+    let colors = ["R", "G", "B"];
+    for (wanted, least) in [(colors, 3), (["X", "Y", "Z"], 3), (colors, 2)] {
+        for layer in &layers {
+            let mut found = wanted.map(|channel| find(layer, channel)).to_vec();
+            if found.iter().flatten().count() >= least {
+                let alpha = find(layer, "A").filter(|_| wanted == colors);
+                found.extend(alpha.map(Some));
+                return (found, Vec::new());
+            }
+        }
+    }
+    let is_alpha = |place: &usize| split(*place).1.eq_ignore_ascii_case("A");
+    let brightness = layers.iter().find_map(|layer| find(layer, "Y"));
+    let Some(one) = brightness.or_else(|| all.clone().find(|place| !is_alpha(place))) else {
+        return (all.map(Some).take(1).collect(), Vec::new());
     };
-    let alpha = find("A");
-    if let Some(colors) = all(&["R", "G", "B"]) {
-        return colors.into_iter().chain(alpha).collect();
-    }
-    if let Some(numbers) = all(&["X", "Y", "Z"]) {
-        return numbers;
-    }
-    let first = find("Y").or_else(|| (0..names.len()).find(|&place| Some(place) != alpha));
-    first.into_iter().chain(alpha).collect()
+    let alpha = find(split(one).0, "A");
+    let others = all.filter(|place| *place != one && !is_alpha(place));
+    (
+        [Some(one)].into_iter().chain(alpha.map(Some)).collect(),
+        others.map(|place| names[place].clone()).collect(),
+    )
 }
 
 #[cfg(test)]
