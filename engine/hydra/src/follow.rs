@@ -18,7 +18,7 @@ use crate::copies::Instancer;
 use crate::lamps::Lamps;
 use crate::lights::Kind;
 use crate::scene::{Camera, Missing, Settings};
-use crate::surfaces::Surfaces;
+use crate::surfaces::{Surface, Surfaces};
 use crate::target::Target;
 use crate::things::{Thing, Things, Visit};
 use crate::units::to_meters_y_up;
@@ -383,6 +383,29 @@ impl<T: Target> Following<T> {
         self.settings.as_ref()
     }
 
+    /// What to say when pictures have no places on a surface. Its copies can bring them.
+    fn without_places(&self, path: &str, surface: &Surface<T>) -> Vec<String> {
+        let names = surface.lacks_places();
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let Some(found) = self.things.find(path, &mut Vec::new()) else {
+            return Vec::new();
+        };
+        let passed = self.things.passed(&found);
+        let is_without = |name: &&str| {
+            let mut copies = found.places();
+            copies.any(|(copy, _)| passed.value(name, copy).is_none())
+        };
+        let names = names.into_iter().filter(is_without);
+        let what = names.map(|name| {
+            format!(
+                "It has no places called `{name}` for the pictures and patterns of its material."
+            )
+        });
+        what.collect()
+    }
+
     /// What is in the scene but not shown, or not as the scene has it.
     pub fn missing(&self) -> Vec<Missing> {
         let mut list = Vec::new();
@@ -393,6 +416,7 @@ impl<T: Target> Following<T> {
             let surface = self.shown.surfaces.get(path);
             if let Some(surface) = surface.filter(|surface| !surface.is_hidden()) {
                 missing.extend(surface.missing().cloned());
+                missing.extend(self.without_places(path, surface));
                 if surface.has_shape() && thing.prim.gives_light {
                     missing.push("It is also a light, but gives off none.".to_owned());
                 }

@@ -36,6 +36,8 @@ pub struct Look {
 pub struct Wants {
     /// The names of values.
     pub values: BTreeSet<Arc<str>>,
+    /// Those of them that say where pictures and patterns are. They have two numbers.
+    pub places: BTreeSet<Arc<str>>,
     /// The names of places on pictures that tangents are needed for.
     pub tangents: BTreeSet<Arc<str>>,
 }
@@ -45,10 +47,17 @@ impl Look {
         let mut wants = Wants::default();
         for step in &self.steps {
             match &step.act {
-                Act::Named { name, .. } => wants.values.insert(name.clone()),
-                Act::Tangent(places) => wants.tangents.insert(places.clone()),
-                _ => continue,
-            };
+                Act::Named { name, count, .. } => {
+                    wants.values.insert(name.clone());
+                    if *count == 2 {
+                        wants.places.insert(name.clone());
+                    }
+                }
+                Act::Tangent(places) => {
+                    wants.tangents.insert(places.clone());
+                }
+                _ => {}
+            }
         }
         wants
     }
@@ -57,7 +66,9 @@ impl Look {
     pub fn with(&self, brought: &[(Arc<str>, Vec4)]) -> Self {
         let mut look = self.clone();
         for step in &mut look.steps {
-            if let Act::Named { name, otherwise } = &mut step.act
+            if let Act::Named {
+                name, otherwise, ..
+            } = &mut step.act
                 && let Some((_, value)) = brought.iter().find(|(known, _)| known == name)
             {
                 *otherwise = *value;

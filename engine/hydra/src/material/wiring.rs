@@ -511,6 +511,7 @@ mod tests {
     fn named(wiring: &mut Wiring, name: &str, count: usize) -> Numbers {
         let act = Act::Named {
             name: name.into(),
+            count,
             otherwise: Vec4::ZERO,
         };
         wiring.read(act, &[], count)

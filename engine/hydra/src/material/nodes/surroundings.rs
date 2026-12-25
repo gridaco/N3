@@ -116,6 +116,7 @@ fn named(walk: &mut Walk, name: &str, otherwise: Numbers, count: usize) -> Numbe
     };
     let act = Act::Named {
         name: name.into(),
+        count,
         otherwise: known,
     };
     walk.wiring.read(act, &[], count)

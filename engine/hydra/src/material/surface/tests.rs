@@ -707,15 +707,14 @@ fn a_copy_can_bring_what_its_shape_does_not_have() {
     let brought = [("wear", 0.25), ("nobody asks", 1.0)];
     let brought = brought.map(|(name, value)| (name.into(), Vec4::splat(value)));
     let other = look.with(&brought);
-    let wear = Act::Named {
+    let wear = |otherwise| Act::Named {
         name: "wear".into(),
-        otherwise: Vec4::splat(0.5),
+        count: 1,
+        otherwise: Vec4::splat(otherwise),
     };
-    let wear = look.steps.iter_mut().find(|step| step.act == wear);
-    wear.unwrap().act = Act::Named {
-        name: "wear".into(),
-        otherwise: Vec4::splat(0.25),
-    };
+    let mut steps = look.steps.iter_mut();
+    let step = steps.find(|step| step.act == wear(0.5));
+    step.unwrap().act = wear(0.25);
     assert_eq!(look, other, "nothing else is different");
 }
 

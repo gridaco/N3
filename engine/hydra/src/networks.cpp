@@ -74,7 +74,10 @@ Node NodeOf(const TfToken &name, const HdMaterialNodeSchema &node) {
     const auto connections = node.GetInputConnections();
     for (const TfToken &input : connections.GetNames()) {
         // Several can be there, but no renderer knows what to do with more than one.
-        out.inputs.push_back(Connected(input, connections.Get(input).GetElement(0)));
+        const auto all = connections.Get(input);
+        Input one = Connected(input, all.GetElement(0));
+        one.others = all.GetNumElements() - 1;
+        out.inputs.push_back(std::move(one));
     }
     const auto parameters = node.GetParameters();
     for (const TfToken &input : parameters.GetNames()) {

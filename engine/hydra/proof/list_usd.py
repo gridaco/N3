@@ -31,18 +31,21 @@ SURFACES = (
     "ND_standard_surface_surfaceshader",
     "ND_surface_unlit",
 )
+# Nodes that read where on a picture something is, and which of their inputs has the name for it.
+READS_PLACES = {"UsdPrimvarReader_float2": "varname", "ND_geompropvalue_vector2": "geomprop"}
 LINEAR = Gf.ColorSpace("lin_rec709_scene")
 
 
 class Group:
     """Things that are placed together: the whole scene, or one prototype with all its copies."""
 
-    def __init__(self, root, names, places, colors, outer, key):
+    def __init__(self, root, names, places, colors, outer, instancer, key):
         self.root = root
         self.names = names  # one for each copy, to put in front of the path inside
         self.places = places  # from the root to the world in meters with Y up, for row vectors
         self.colors = colors  # what each copy hands down to shapes without a color, or None
         self.outer = outer  # the group the instancer is in
+        self.instancer = instancer
         self.key = key  # tells apart two uses of the same prototype
 
     def inside(self, path):
@@ -62,7 +65,7 @@ class Reader:
         if UsdGeom.GetStageUpAxis(self.stage) == UsdGeom.Tokens.z:
             to_ours[:3, :3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
         to_ours[:3, :3] *= self.meters
-        whole = Group(self.stage.GetPseudoRoot(), [""], to_ours[None], None, None, "")
+        whole = Group(self.stage.GetPseudoRoot(), [""], to_ours[None], None, None, None, "")
         for child in whole.root.GetFilteredChildren(IN_SCENE):
             self.visit(child, whole, True)
         self.picture()
@@ -122,6 +125,7 @@ class Reader:
                 (matrices[copies][None] @ own[:, None]).reshape(-1, 4, 4),
                 None if colors is None else colors[:, copies].reshape(-1, 3),
                 group,
+                prim,
                 f"{self.name(prim, group)[0]}[{position}]",
             )
             self.visit(inside.root, inside, True)
@@ -188,6 +192,9 @@ class Reader:
             shown = has_surface(material)
             if not shown:
                 self.missing(material.GetPrim(), group, "a surface")
+            for wanted in places_on_pictures(material) if shown else ():
+                if not self.has(wanted, prim, group):
+                    self.missing(prim, group, f"places called {wanted}")
 
         places = self.place(prim, group)
         low, high = -reach(-places[:, :3, :3]) + places[:, 3, :3], reach(places[:, :3, :3]) + places[:, 3, :3]
@@ -214,6 +221,15 @@ class Reader:
                 color,
                 self.name(material.GetPrim(), group)[0] if material else "-",
             )
+
+    def has(self, name, prim, group):
+        """Whether a shape has values under a name, by itself, from what it is in, or from its copies."""
+        while prim:
+            primvar = UsdGeom.PrimvarsAPI(prim).FindPrimvarWithInheritance(name)
+            if primvar and primvar.HasValue():
+                return True
+            prim, group = group.instancer, group.outer
+        return False
 
     def mesh(self, prim, group):
         mesh = UsdGeom.Mesh(prim)
@@ -486,10 +502,33 @@ def bound_material(prim):
     return UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(UsdShade.Tokens.full)[0] or None
 
 
-def has_surface(material):
-    """Whether we know what the material looks like, for renderers that know MaterialX or for all."""
+def surface(material):
+    """What the material looks like, for renderers that know MaterialX or for all, if we know that."""
     sources = (material.ComputeSurfaceSource(name) for name in ("mtlx", "")) if material else ()
-    return any(shader and shader.GetIdAttr().Get() in SURFACES for shader, _, _ in sources)
+    return next((shader for shader, _, _ in sources if shader and shader.GetIdAttr().Get() in SURFACES), None)
+
+
+def has_surface(material):
+    return surface(material) is not None
+
+
+def places_on_pictures(material):
+    """The names of the places that the nodes of a material read from a shape. Nodes of MaterialX that
+    look for `st` by themselves have tests in the crate."""
+    names, seen, nodes = set(), set(), [surface(material)]
+    while nodes:
+        node = nodes.pop()
+        if node.GetPath() in seen:
+            continue
+        seen.add(node.GetPath())
+        has_name = READS_PLACES.get(node.GetIdAttr().Get())
+        for given in node.GetInputs():
+            for source in given.GetValueProducingAttributes():
+                if UsdShade.Utils.GetType(source.GetName()) == UsdShade.AttributeType.Output:
+                    nodes.append(UsdShade.Shader(source.GetPrim()))
+                elif given.GetBaseName() == has_name:
+                    names.add(str(source.Get()))
+    return sorted(names)
 
 
 # ------------------------------------------------------------------------------------ meshes

@@ -176,7 +176,9 @@ fn with_network(look: &Look, pictures: &[render::TextureId]) -> render::Material
         let input = |place: usize| wires[step.inputs[place].0 as usize];
         let step = match &step.act {
             Act::Value(value) => render::Step::Value(*value),
-            Act::Named { name, otherwise } => render::Step::Named {
+            Act::Named {
+                name, otherwise, ..
+            } => render::Step::Named {
                 name: name.clone(),
                 otherwise: *otherwise,
             },

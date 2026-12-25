@@ -357,6 +357,8 @@ mod ffi {
         /// The name of the other node, and of its result. Both are empty without a connection.
         node: String,
         result: String,
+        /// How many more nodes it is connected to.
+        others: usize,
         /// Row by row for a matrix, meant for row vectors.
         numbers: Vec<f32>,
         word: String,

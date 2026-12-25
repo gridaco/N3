@@ -45,7 +45,12 @@ pub fn make(steps: &[Step], world: &World) -> Vec<Vec4> {
             .map(|wire| made[wire.0 as usize])
             .collect();
         let result = match (&step.act, &inputs[..]) {
-            (Act::Named { name, otherwise }, _) => {
+            (
+                Act::Named {
+                    name, otherwise, ..
+                },
+                _,
+            ) => {
                 let mut known = world.named.iter();
                 let found = known.find(|(known, _)| **known == **name);
                 found.map_or(*otherwise, |(_, value)| *value)

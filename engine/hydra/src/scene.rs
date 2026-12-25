@@ -90,6 +90,20 @@ pub enum Values<T> {
     Corners(Vec<[T; 3]>),
 }
 
+impl<T: Copy> Values<T> {
+    /// Something for each of them, which reaches as far.
+    pub(crate) fn map<Made>(&self, make: impl Fn(T) -> Made) -> Values<Made> {
+        match self {
+            Self::Everywhere(value) => Values::Everywhere(make(*value)),
+            Self::Triangles(all) => Values::Triangles(all.iter().copied().map(make).collect()),
+            Self::Points(all) => Values::Points(all.iter().copied().map(make).collect()),
+            Self::Corners(all) => {
+                Values::Corners(all.iter().map(|corners| corners.map(&make)).collect())
+            }
+        }
+    }
+}
+
 /// Values with one to four numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NamedValues {

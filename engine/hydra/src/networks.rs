@@ -75,9 +75,18 @@ fn link(input: &bridge::Input, names: &HashMap<String, usize>) -> Option<Link> {
 fn given(input: bridge::Input, names: &HashMap<String, usize>) -> (Option<Given>, Option<String>) {
     if !input.node.is_empty() {
         let link = link(&input, names).map(Given::Link);
-        let is_lost = link.is_none();
-        let lost = || format!("is connected to `{}`, which is not there.", input.node);
-        return (link, is_lost.then(lost));
+        let what = if link.is_none() {
+            let node = input.node;
+            Some(format!("is connected to `{node}`, which is not there."))
+        } else if input.others > 0 {
+            let count = input.others + 1;
+            Some(format!(
+                "is connected to {count} nodes. Only the first one counts."
+            ))
+        } else {
+            None
+        };
+        return (link, what);
     }
     if !input.unknown.is_empty() {
         let kind = input.unknown;
@@ -161,6 +170,19 @@ mod tests {
         };
         let what = "In its node `Paint`, `color` is connected to `B`, which is not there.";
         assert_eq!(one_node(lost), (vec![], vec![what.into()]));
+        let twice = bridge::Input {
+            node: "A".into(),
+            others: 1,
+            ..Default::default()
+        };
+        let what = "In its node `Paint`, `color` is connected to 2 nodes. Only the first one \
+                    counts.";
+        let first = Given::Link(Link {
+            node: 0,
+            output: "".into(),
+        });
+        let first = vec![("color".to_owned(), first)];
+        assert_eq!(one_node(twice), (first, vec![what.into()]));
         let strange = bridge::Input {
             unknown: "GfQuatf".into(),
             ..Default::default()

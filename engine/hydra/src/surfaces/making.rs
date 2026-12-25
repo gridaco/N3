@@ -133,8 +133,12 @@ impl Ingredients {
             let Some(wants) = wants else {
                 continue;
             };
-            let Wants { values, tangents } = &**wants;
-            for (kind, names) in [(3, values), (4, tangents)] {
+            let Wants {
+                values,
+                places,
+                tangents,
+            } = &**wants;
+            for (kind, names) in [(3, values), (4, places), (5, tangents)] {
                 for name in names {
                     print.add(kind, name.as_bytes());
                 }
@@ -185,7 +189,20 @@ impl Ingredients {
             normals,
             named,
         };
-        add_tangents(&mut whole, &self.wants);
+        for name in names(&self.wants, |wants| &wants.places) {
+            if let Some(NamedValues::One(_)) = whole.named(name) {
+                made.missing(name).push(format!(
+                    "Its {} have 1 number each, not 2. It counts for both.",
+                    called(name)
+                ));
+            }
+        }
+        for places in names(&self.wants, |wants| &wants.tangents) {
+            if let Some(tangents) = tangents::of(&whole, places) {
+                let name = tangents::name(places).into();
+                whole.named.push((name, tangents));
+            }
+        }
         // What was only needed for the tangents goes, and so does what another piece needs.
         let wants = |piece: usize, name: &str| match &self.wants[piece] {
             None => self.has_colors && name == DISPLAY_COLOR,
@@ -292,16 +309,16 @@ impl Made {
     }
 }
 
-/// Made for the whole mesh, so that no seam shows where two materials meet.
-fn add_tangents(whole: &mut Shape, wants: &[Option<Rc<Wants>>]) {
+/// All names of one kind that some of the pieces want, each of them once.
+fn names(
+    wants: &[Option<Rc<Wants>>],
+    kind: impl Fn(&Wants) -> &BTreeSet<Arc<str>>,
+) -> BTreeSet<&str> {
     let wants = wants.iter().flatten();
-    let all: BTreeSet<_> = wants.flat_map(|wants| &wants.tangents).collect();
-    for places in all {
-        if let Some(tangents) = tangents::of(whole, places) {
-            let name = tangents::name(places).into();
-            whole.named.push((name, tangents));
-        }
-    }
+    wants
+        .flat_map(|wants| kind(wants))
+        .map(|name| &**name)
+        .collect()
 }
 
 #[cfg(test)]
@@ -318,10 +335,12 @@ mod tests {
         }
     }
 
-    fn wants(values: &[&str], tangents: &[&str]) -> Option<Rc<Wants>> {
+    /// The first of the values are places on pictures.
+    fn wants(places: usize, values: &[&str], tangents: &[&str]) -> Option<Rc<Wants>> {
         let set = |names: &[&str]| names.iter().map(|&name| name.into()).collect();
         Some(Rc::new(Wants {
             values: set(values),
+            places: set(&values[..places]),
             tangents: set(tangents),
         }))
     }
@@ -348,7 +367,7 @@ mod tests {
             ]),
             indices: BTreeMap::from([("st".into(), vec![0, 1, 2, 3, 0, 1, 2, 3])]),
             piece_of: vec![0, 1],
-            wants: vec![wants(&["st"], &["st"]), wants(&["dirt"], &[])],
+            wants: vec![wants(1, &["st"], &["st"]), wants(0, &["dirt"], &[])],
             has_colors: false,
         }
     }
@@ -373,6 +392,14 @@ mod tests {
         }
         let half = NamedValues::One(Values::Triangles(vec![0.5; 2]));
         assert_eq!(right.named("dirt"), Some(&half));
+    }
+
+    #[test]
+    fn places_need_two_numbers() {
+        let mut squares = squares();
+        squares.wants[1] = wants(1, &["dirt"], &[]);
+        let what = "Its values called `dirt` have 1 number each, not 2. It counts for both.";
+        assert_eq!(squares.make().shape_missing, [what]);
     }
 
     #[test]
@@ -415,8 +442,9 @@ mod tests {
             with(&|all| _ = all.indices.insert("dirt".into(), Vec::new())),
             with(&|all| all.piece_of[0] = 1),
             with(&|all| all.wants[1] = None),
-            with(&|all| all.wants[1] = wants(&[], &[])),
-            with(&|all| all.wants[1] = wants(&[], &["dirt"])),
+            with(&|all| all.wants[1] = wants(0, &[], &[])),
+            with(&|all| all.wants[1] = wants(0, &[], &["dirt"])),
+            with(&|all| all.wants[1] = wants(1, &["dirt"], &[])),
             with(&|all| all.wants.swap(0, 1)),
             with(&|all| all.has_colors = true),
         ]);

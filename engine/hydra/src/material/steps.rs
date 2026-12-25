@@ -21,9 +21,10 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     Value(Vec4),
-    /// What the shape says under this name.
+    /// What the shape says under this name, for something that needs so many numbers.
     Named {
         name: Arc<str>,
+        count: usize,
         otherwise: Vec4,
     },
     /// The tangents that belong to places on pictures. This is the name of the places.

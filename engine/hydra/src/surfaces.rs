@@ -4,7 +4,7 @@ mod known;
 mod making;
 mod reading;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -638,6 +638,16 @@ impl<T: Target> Surface<T> {
     /// What is not shown about it.
     pub fn missing(&self) -> impl Iterator<Item = &String> {
         self.shape_missing.iter().chain(&self.color_missing)
+    }
+
+    /// The names of places for pictures that its materials want and its shapes do not have.
+    pub fn lacks_places(&self) -> BTreeSet<&str> {
+        let pieces = self.pieces.iter();
+        let lacks = pieces.flat_map(|piece| {
+            let places = piece.wants.iter().flat_map(|wants| &wants.places);
+            places.filter(|name| piece.lacks.contains(name))
+        });
+        lacks.map(|name| &**name).collect()
     }
 
     pub fn has_shape(&self) -> bool {

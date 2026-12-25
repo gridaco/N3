@@ -757,6 +757,112 @@ def Material "All"
     assert_eq!(named.count(), 3);
 }
 
+/// Nobody sees much of a picture that has no places on a shape.
+#[test]
+fn places_on_pictures_are_missed() {
+    let photo = |inside: &str| {
+        let binding = "prepend apiSchemas = [\"MaterialBindingAPI\"]";
+        format!(" (\n{binding}\n)\n{{\nrel material:binding = </Photo>\n{inside}\n}}\n")
+    };
+    let card = |name: &str, places: &str| {
+        let mesh = "uniform token subdivisionScheme = \"none\"
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n";
+        format!("def Mesh \"{name}\"{}", photo(&format!("{mesh}{places}")))
+    };
+    let vertex = "(\ninterpolation = \"vertex\"\n)";
+    let live = follow_text(
+        "places",
+        &[
+            card("Bare", ""),
+            card("Flat", &format!("texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, 1)] {vertex}")),
+            card("Deep", &format!("texCoord3f[] primvars:st = [(0, 0, 9), (1, 0, 9), (0, 1, 9)] {vertex}")),
+            card("Line", &format!("float[] primvars:st = [0, 1, 0] {vertex}")),
+            format!("def Sphere \"Ball\"{}", photo("")),
+            format!("def Xform \"Box\"\n{{\ntexCoord2f primvars:st = (0.5, 0.5)\ndef Sphere \"Ball\"{}}}\n", photo("")),
+            format!(
+                "def PointInstancer \"Row\"
+                {{
+                    rel prototypes = [</Row/Ball>, </Row/Other>]
+                    int[] protoIndices = [0, 0, 1]
+                    point3f[] positions = [(2, 0, 0), (4, 0, 0), (6, 0, 0)]
+                    texCoord2f[] primvars:st = [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75)] {vertex}
+                    def Sphere \"Ball\"{0}
+                    def Sphere \"Other\"{0}
+                }}\n",
+                photo("")
+            ),
+            r#"
+def Material "Photo"
+{
+    token outputs:surface.connect = </Photo/Surface.outputs:surface>
+    def Shader "Surface"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = [
+            </Photo/Picture.outputs:rgb>,
+            </Photo/Bumps.outputs:rgb>,
+        ]
+        normal3f inputs:normal.connect = </Photo/Bumps.outputs:rgb>
+        token outputs:surface
+    }
+    def Shader "Picture"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @FILE@
+        float2 inputs:st.connect = </Photo/Places.outputs:result>
+        float3 outputs:rgb
+    }
+    def Shader "Bumps"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @FILE@
+        token inputs:sourceColorSpace = "raw"
+        float2 inputs:st.connect = </Photo/Places.outputs:result>
+        float3 outputs:rgb
+    }
+    def Shader "Places"
+    {
+        uniform token info:id = "UsdPrimvarReader_float2"
+        string inputs:varname = "st"
+        float2 outputs:result
+    }
+}
+"#
+            .replace("FILE", &picture("tiles.png")),
+        ]
+        .concat(),
+    );
+    let scene = live.scene();
+    let missing = scene
+        .missing
+        .iter()
+        .map(|missing| (&*missing.path, &*missing.what));
+    let bare = "It has no places called `st` for the pictures and patterns of its material.";
+    assert_eq!(
+        missing.collect::<Vec<_>>(),
+        [
+            ("/Ball", bare),
+            ("/Bare", bare),
+            (
+                "/Line",
+                "Its values called `st` have 1 number each, not 2. It counts for both."
+            ),
+            (
+                "/Photo",
+                "In its node `UsdPreviewSurface`, `diffuseColor` is connected to 2 nodes. Only the first one counts."
+            ),
+        ]
+    );
+    let both = ["st", "tangents of st"];
+    for path in ["/Flat", "/Deep"] {
+        assert_eq!(at(&scene, path), [piece("/Photo", &both)]);
+    }
+    let tangents = |place: usize| scene.shapes[place].named("tangents of st").unwrap();
+    assert_eq!(tangents(1), tangents(2));
+}
+
 /// What the material of a thing shows for a value that the shape does not have.
 fn shown(scene: &Scene, path: &str, name: &str) -> Vec4 {
     let mut objects = (0..scene.objects.len()).filter(|&index| scene.object_path(index) == path);
@@ -769,6 +875,7 @@ fn shown(scene: &Scene, path: &str, name: &str) -> Vec4 {
         Act::Named {
             name: known,
             otherwise,
+            ..
         } if **known == *name => Some(*otherwise),
         _ => None,
     });
