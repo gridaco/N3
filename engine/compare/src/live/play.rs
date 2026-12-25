@@ -137,7 +137,9 @@ impl Watcher<'_> {
         let developing = thread::spawn(move || develop(shots));
         // The window gets a second to show something at all.
         let start = Instant::now() + Duration::from_secs(1);
-        let (mut shown, mut new_pictures, mut kept) = (first_frame, 0, 0);
+        let (mut shown, mut kept) = (first_frame, 0);
+        // How many pictures the window had shown before things moved.
+        let mut before = None;
         loop {
             let now = start.elapsed().as_secs_f64();
             if now >= AT_REST + seconds + AT_REST {
@@ -146,9 +148,9 @@ impl Watcher<'_> {
             let along = ((now - AT_REST) / seconds).clamp(0.0, 1.0);
             let frame = first_frame + (last_frame - first_frame) * along;
             if frame != shown && self.window.is_ready_for_changes() {
+                before.get_or_insert(self.window.pictures());
                 self.scene.show_frame(frame)?;
                 shown = frame;
-                new_pictures += 1;
             }
             self.next_frame()?;
             let due = (start.elapsed().as_secs_f64() * f64::from(PICTURES_A_SECOND)) as u32;
@@ -164,6 +166,7 @@ impl Watcher<'_> {
                 kept = due;
             }
         }
+        let new_pictures = self.window.pictures() - before.unwrap_or(self.window.pictures());
         drop(hand_over);
         self.ours.device.poll(wgpu::PollType::wait_indefinitely())?;
         let pictures = developing.join().expect("developing does not fail")?;

@@ -49,8 +49,8 @@ pub struct Live {
     pub seconds_to_open: f64,
     /// Right after that.
     pub opened: FirstSeconds,
-    /// How often something new was shown while things went there and back. They went a bit
-    /// further each time the window was ready for it.
+    /// How often the window showed something new while things went there and back. They went a
+    /// bit further each time it was ready for that.
     pub pictures_a_second: f64,
     /// In the middle of the way there.
     pub on_the_way: Glance,
@@ -156,11 +156,10 @@ struct OnTheWay {
     photo: (f64, Photo),
 }
 
-/// Where things are, since when, and how many pictures it took to get them there.
+/// Where things are, and since when.
 struct Pushed {
     frame: f64,
     since: Instant,
-    pictures: u32,
 }
 
 impl<'a> Watcher<'a> {
@@ -237,13 +236,13 @@ impl<'a> Watcher<'a> {
 
     /// Moves things to their last place and back again, as often as the window can show it.
     fn there_and_back(&mut self, last_frame: f64) -> Result<OnTheWay, OurError> {
-        let start = Instant::now();
+        let (start, before) = (Instant::now(), self.window.pictures());
         // Halfway there they are fastest.
         let there = self.push(start, 0.25, last_frame)?;
         let seconds = there.since.elapsed().as_secs_f64();
         let photo = (seconds, self.window.photo(self.ours));
-        let back = self.push(start, 1.0, last_frame)?;
-        let pictures = there.pictures + back.pictures;
+        self.push(start, 1.0, last_frame)?;
+        let pictures = self.window.pictures() - before;
         Ok(OnTheWay {
             pictures_a_second: f64::from(pictures) / start.elapsed().as_secs_f64(),
             frame: there.frame,
@@ -267,7 +266,6 @@ impl<'a> Watcher<'a> {
                 pushed = Some(Pushed {
                     frame,
                     since: Instant::now(),
-                    pictures: pushed.map_or(1, |before| before.pictures + 1),
                 });
                 self.scene.show_frame(frame)?;
             }
@@ -399,13 +397,46 @@ pub(crate) fn objects(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_box_that_moves_is_followed() {
+    /// A box that is at another place in every frame from 1 to 24.
+    fn box_that_moves() -> View {
         let mut view = View::made_up([192, 108]);
         view.scene = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/room-moves-dark.usda");
         view.camera = "/Room/Camera".into();
         view.frame = 1.0;
         view.samples = 64;
+        view
+    }
+
+    /// When a scene changes faster than a window can show it, most changes are never seen.
+    #[test]
+    fn only_what_a_window_has_shown_counts() {
+        let view = box_that_moves();
+        let mut ours = Ours::open().unwrap();
+        let mut watcher = Watcher::new(&mut ours, &view).unwrap();
+        // Then all programs are ready.
+        watcher.finish().unwrap();
+        let show = |watcher: &mut Watcher| {
+            watcher.next_frame().unwrap();
+            while !watcher.window.is_up_to_date().unwrap() {
+                watcher.next_frame().unwrap();
+            }
+            watcher.window.pictures()
+        };
+        assert_eq!(watcher.window.pictures(), 0);
+        for picture in 1..=5 {
+            for part in [0.0, 0.3, 0.6] {
+                let frame = f64::from(picture) + part;
+                watcher.scene.show_frame(frame).unwrap();
+            }
+            assert_eq!(show(&mut watcher), picture);
+            // Now it only gets better.
+            assert_eq!([show(&mut watcher), show(&mut watcher)], [picture; 2]);
+        }
+    }
+
+    #[test]
+    fn a_box_that_moves_is_followed() {
+        let view = box_that_moves();
         let mut ours = Ours::open().unwrap();
         let watcher = Watcher::new(&mut ours, &view).unwrap();
         let live = watcher.watch(24.0, &[0.2, 1.0]).unwrap();

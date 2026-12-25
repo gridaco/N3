@@ -27,6 +27,9 @@ pub struct Window {
     screen: wgpu::Texture,
     /// When the screen shows the next picture.
     next: Instant,
+    /// See [`Self::pictures`], and the edition of the last one.
+    pictures: u32,
+    edition: Option<u64>,
 }
 
 /// What was on the screen at one moment, still on the card.
@@ -62,7 +65,15 @@ impl Window {
             clean: CleanPicture::new(&ours.device, &ours.queue, live, &CleanPicture::intel())?,
             screen,
             next: Instant::now(),
+            pictures: 0,
+            edition: None,
         })
+    }
+
+    /// How many pictures it has shown so far. When one only gets better, that does not count,
+    /// and neither does a change that nobody has seen yet.
+    pub fn pictures(&self) -> u32 {
+        self.pictures
     }
 
     /// See [`n3_render::LivePicture::is_ready_for_changes`].
@@ -110,6 +121,11 @@ impl Window {
         self.clean
             .paint(&mut ours.renderer, &mut encoder, &screen, FORMAT);
         ours.queue.submit([encoder.finish()]);
+        let edition = self.clean.live().quick().map(n3_render::Picture::edition);
+        if edition.is_some() && edition != self.edition {
+            self.edition = edition;
+            self.pictures += 1;
+        }
         // Who comes late for one picture of the screen has to wait for the one after it.
         let now = Instant::now();
         while self.next <= now {
