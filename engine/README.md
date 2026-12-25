@@ -31,6 +31,11 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
   gives color, depth, and which object is where, also the normals, surface colors and motion that
   noise removers ask for, and paints all of it into your textures.
+- **Drawings among solid things.** A picture can be see-through where nothing is, so your program
+  can lay it over something of its own. A drawing that it has on the graphics card can stand in the
+  scene or lie on something without a gap, keeps its exact colors, and lights nothing. Smooth masks
+  say how much of each pixel a thing covers. [A small example](render/examples/host.rs) does all of
+  it.
 
 ## What is missing
 

@@ -1327,6 +1327,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "glam",
+ "image",
  "pollster",
  "thiserror 2.0.24",
  "wgpu",

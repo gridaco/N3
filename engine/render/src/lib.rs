@@ -2,6 +2,10 @@
 //!
 //! It knows shapes, materials, lights and cameras, and draws with the graphics device its
 //! caller already opened. It knows nothing about files, windows, time or who is calling.
+//!
+//! Programs that mix its pictures with drawings of their own find what they need at [`Role`],
+//! [`Material::artwork`], [`Sky::backdrop`] and [`Renderer::paint_layer`]. `examples/host.rs` is a
+//! small one that does all of it.
 
 mod camera;
 mod error;
