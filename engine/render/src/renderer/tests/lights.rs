@@ -678,6 +678,129 @@ fn three_ways_to_find_light_agree() {
     }
 }
 
+/// Lamps of all forms above the middle of the floor, with their own colors. Some have a beam.
+fn many_lamps(first: u32) -> Vec<Light> {
+    let wave = |i: u32, speed: f32| (i as f32 * speed).sin();
+    let turned = |i: u32| vec3(wave(i, 1.7), -1.0, wave(i, 2.9)).normalize();
+    let lamp = |i: u32| {
+        let place = vec3(4.0 * wave(i, 1.1), 1.6 + wave(i, 5.3), 4.0 * wave(i, 2.3));
+        let (center, size) = (place.as_dvec3(), 0.35 + 0.15 * wave(i, 0.7));
+        let facing = turned(i);
+        let up = facing.any_orthonormal_vector();
+        let right = facing.cross(up);
+        let form = match i % 4 {
+            0 => LightForm::Rectangle {
+                center,
+                right: size * right,
+                up: 2.0 * size * up,
+            },
+            1 => LightForm::Disk {
+                center,
+                right: 2.0 * size * right,
+                up: 2.0 * size * up,
+            },
+            2 => LightForm::Ball {
+                center,
+                radius: size,
+            },
+            _ => LightForm::Tube {
+                center,
+                along: 3.0 * size * right,
+                radius: 0.3 * size,
+            },
+        };
+        let beam = Beam {
+            axis: facing,
+            cone: 0.9,
+            softness: 1.0,
+            focus: 0.0,
+            focus_tint: Vec3::ZERO,
+        };
+        let color = vec3(1.0 + wave(i, 3.1), 1.0 + wave(i, 4.7), 1.0 + wave(i, 6.1));
+        Light {
+            beam: i.is_multiple_of(5).then_some(beam),
+            ..unseen(form, color)
+        }
+    };
+    (first..first + 40).map(lamp).collect()
+}
+
+/// Every surface asks only one of many lights. How often it asks which of them must not change
+/// how bright it gets. That holds as well after lights have moved, are gone or have become dark.
+#[test]
+fn three_ways_to_find_light_agree_among_many_lights() {
+    let shot = Shot {
+        size: uvec2(48, 32),
+        ..floor_shot()
+    };
+    let sun = |x: f32, angle| LightForm::Sun {
+        direction: vec3(x, -1.0, 0.3),
+        angle,
+    };
+    let suns = [
+        unseen(sun(0.5, 1.2), vec3(0.6, 0.4, 0.2)),
+        unseen(sun(-2.0, 0.6), vec3(0.2, 0.9, 1.6)),
+    ];
+    let before = many_lamps(0);
+    let mut after = before.clone();
+    after.splice(..20, many_lamps(40).into_iter().take(20));
+    after.truncate(35);
+    for lamp in &mut after[24..28] {
+        lamp.radiance = Vec3::ZERO;
+    }
+    let pictures = [&before, &after].map(|lamps| {
+        let gives: Vec<_> = (lamps.iter().chain(&suns))
+            .map(|light| {
+                let beam = light.beam.as_ref();
+                (
+                    light,
+                    beam.map(|beam| in_beam(&light.form, beam, light.radiance)),
+                )
+            })
+            .collect();
+        FloorPicture::new(&shot, |point| {
+            let given = gives.iter().map(|(light, beam)| match beam {
+                Some(beam) => beam(point),
+                None => received(&light.form, point, DVec3::Y) as f32 / PI * light.radiance,
+            });
+            given.sum()
+        })
+    });
+    let ways = [
+        (Way::Both, 0.002, 0.02),
+        (Way::Chosen, 0.002, 0.02),
+        (Way::Met, 0.003, 0.03),
+    ];
+    for search in searches() {
+        for (way, total, typical) in ways {
+            let mut renderer = renderer_that_finds(way, search);
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            for sun in suns {
+                scene.add_light(sun).unwrap();
+            }
+            let names: Vec<_> = (before.iter())
+                .map(|&lamp| scene.add_light(lamp).unwrap())
+                .collect();
+            for (right, moved) in pictures.iter().zip([false, true]) {
+                if moved {
+                    for (&name, &lamp) in names.iter().zip(&after) {
+                        scene.set_light(name, lamp).unwrap();
+                    }
+                    for &name in &names[after.len()..] {
+                        scene.remove_light(name).unwrap();
+                    }
+                }
+                let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 1024);
+                let off = right.compare(&colors);
+                assert!(
+                    off.total < total && off.typical < typical,
+                    "{search:?}, {way:?}, after moving: {moved}, {off:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Inside a matte ball, light that left any place reaches all others evenly. So after the
 /// first surface every bounce adds the same everywhere: the average of what the lamp gives,
 /// times the ball's color once more.

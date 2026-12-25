@@ -5,7 +5,7 @@ use glam::Vec4;
 use super::networks::add;
 use super::*;
 use crate::picture::FULL_LOAD;
-use crate::{Binary, Error, Network, Setting, Space, Step};
+use crate::{Binary, Error, Light, LightForm, Network, Setting, Space, Step};
 
 /// To find out how gray this is takes almost as long as a material may take.
 const LABORIOUS_STEPS: u32 = 250 * 16 + 500;
@@ -162,6 +162,41 @@ fn a_surprise_is_shown_whole() {
             }
         }
     }
+}
+
+/// As many lamps as there may be, all in the same place. Every ray that crosses one of them
+/// crosses all, and wants to know how likely it was to choose each.
+#[test]
+fn a_heap_of_lamps_is_not_too_much() {
+    const COUNT: u32 = 1 << 14;
+    let lamp = Light {
+        form: LightForm::Ball {
+            center: dvec3(0.0, 0.0, 2.0),
+            radius: 1.0,
+        },
+        radiance: Vec3::ONE / COUNT as f32,
+        beam: None,
+        seen_by_camera: false,
+    };
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 0.9),
+        half_width: 0.01,
+        size: uvec2(64, 64),
+        ..AT_THE_SQUARE
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
+    scene.set_sky(Sky::default()).unwrap();
+    for _ in 0..COUNT {
+        scene.add_light(lamp).unwrap();
+    }
+    let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+    renderer.finish(&mut scene, &mut picture, 64).unwrap();
+    assert_eq!(picture.broken_samples(), 0);
+    // They cover a quarter of what the floor sees of the sky, as the cosine weighs it.
+    let colors = picture.read_color().unwrap();
+    let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+    assert!((mean / 0.25 - 1.0).abs().max_element() < 0.003, "{mean}");
 }
 
 /// Some things take so long that nobody can wait for the answer. The picture says so.

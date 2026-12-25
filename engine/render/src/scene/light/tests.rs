@@ -14,6 +14,7 @@ use crate::trace::{RAY_SHADER, Search};
 use crate::{RaySearch, Texture};
 
 mod choices;
+mod crossings;
 mod domes;
 
 fn empty_scene() -> Scene {

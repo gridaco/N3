@@ -18,8 +18,8 @@ const WORK_PER_PATH = 8u;
 const WORK_PER_SEARCH_STEP = 4u;
 const WORK_PER_ROW = 1u;
 const WORK_PER_OCTAVE = 1u;
-// Lights are simple. One is half a step, and half a unit of work.
-const LIGHTS_PER_STEP = 2u;
+// In the tree of lights: for looking whether a ray crosses a branch, and for choosing one.
+const WORK_PER_LIGHT = 1u;
 const WORK_PER_FORK = 8u;
 
 // What one thread may do in one pass at most. So every pass ends, after about 30

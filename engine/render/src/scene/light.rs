@@ -16,9 +16,10 @@ pub(crate) const SHADER: &str = concat!(
     include_str!("../shaders/flat_lights.wgsl"),
     include_str!("../shaders/round_lights.wgsl"),
     include_str!("../shaders/dome.wgsl"),
+    include_str!("../shaders/crossed_lights.wgsl"),
 );
 
-/// Paths look at all of them wherever they go, and no thread may be busy for too long.
+/// A ray may cross all of them, and no thread may be busy for too long.
 pub(super) const MOST_LIGHTS: usize = 1 << 14;
 
 /// Something that glows. To the camera it is a solid thing, as bright as `radiance` says. It

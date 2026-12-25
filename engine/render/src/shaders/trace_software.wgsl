@@ -41,7 +41,6 @@ struct LeafTriangle {
 const STACK = 96u;
 // The most triangles in one leaf.
 const LEAF = 8u;
-const MISSED = 3.4028234e38;
 
 fn search_scene(ray: Ray, any: bool) -> Hit {
     var best = NOTHING_MET;
@@ -67,8 +66,8 @@ fn search_scene(ray: Ray, any: bool) -> Hit {
         if node.count == 0u {
             let one = tree_node(inside, node.first);
             let two = tree_node(inside, node.first + 1u);
-            let to_one = distance_to_box(one, origin, inverse, ray.t_min, t_max);
-            let to_two = distance_to_box(two, origin, inverse, ray.t_min, t_max);
+            let to_one = distance_to_box(one.low, one.high, origin, inverse, ray.t_min, t_max);
+            let to_two = distance_to_box(two.low, two.high, origin, inverse, ray.t_min, t_max);
             if min(to_one, to_two) < MISSED {
                 // The nearer child first: a hit in it may make the other one needless.
                 let two_first = to_two < to_one;
@@ -132,24 +131,6 @@ fn tree_node(inside: bool, index: u32) -> TreeNode {
 
 fn transform_by_rows(rows: array<vec4f, 3>, v: vec4f) -> vec3f {
     return vec3f(dot(rows[0], v), dot(rows[1], v), dot(rows[2], v));
-}
-
-// A direction component of zero would divide zero by zero on a box's own plane.
-fn safe_inverse(direction: vec3f) -> vec3f {
-    let tiny = select(vec3f(1e-20), vec3f(-1e-20), direction < vec3f(0.0));
-    return 1.0 / select(direction, tiny, abs(direction) < vec3f(1e-20));
-}
-
-// How far away the ray enters the box, or MISSED.
-fn distance_to_box(node: TreeNode, origin: vec3f, inverse: vec3f, t_min: f32, t_max: f32) -> f32 {
-    let a = (node.low - origin) * inverse;
-    let b = (node.high - origin) * inverse;
-    let near = min(a, b);
-    // A little farther than computed, so rounding never hides a box.
-    let far = max(a, b) * 1.0000005;
-    let enter = max(max(near.x, near.y), max(near.z, t_min));
-    let leave = min(min(far.x, far.y), min(far.z, t_max));
-    return select(MISSED, enter, enter <= leave);
 }
 
 // Turns space so that a ray runs along z. After Woop, Benthin and Wald, "Watertight
