@@ -24,6 +24,13 @@ IN_PROTOTYPE = Usd.TraverseInstanceProxies(Usd.PrimIsActive & Usd.PrimIsLoaded)
 
 SHOWN, NOT_SHOWN = ("default", "render"), ("proxy", "guide")  # purposes
 SOLIDS = ("Sphere", "Cube", "Cylinder", "Cylinder_1", "Cone", "Capsule", "Capsule_1", "Plane")
+SURFACES = (
+    "UsdPreviewSurface",
+    "ND_UsdPreviewSurface_surfaceshader",
+    "ND_open_pbr_surface_surfaceshader",
+    "ND_standard_surface_surfaceshader",
+    "ND_surface_unlit",
+)
 LINEAR = Gf.ColorSpace("lin_rec709_scene")
 
 
@@ -159,24 +166,28 @@ class Reader:
 
     def shape(self, prim, group):
         if prim.IsA(UsdGeom.Mesh):
-            facts = self.mesh(prim, group)
+            pieces = self.mesh(prim, group)
         elif prim.GetTypeName() in SOLIDS:
-            facts = self.solid(prim, group)
+            pieces = self.solid(prim, group)
         else:
             return self.missing(prim, group, prim.GetTypeName())
-        if not facts:
-            return None
-        triangles, reach, area, volume, normals, colors = facts
-        if prim.HasAPI(UsdLux.LightAPI):
+        if pieces and prim.HasAPI(UsdLux.LightAPI):
             self.missing(prim, group, "its light")
+        for material, *facts in pieces or ():
+            self.piece(prim, group, material, *facts)
+        return None
 
-        material = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(UsdShade.Tokens.full)[0]
+    def piece(self, prim, group, material, triangles, reach, area, volume, normals, colors):
+        """What of a shape has one material, once for each copy."""
+        shown = False
         if material:
-            self.missing(material.GetPrim(), group, "a material")
-        for part in UsdGeom.Subset.GetAllGeomSubsets(UsdGeom.Imageable(prim)):
-            own = UsdShade.MaterialBindingAPI(part.GetPrim()).ComputeBoundMaterial(UsdShade.Tokens.full)[0]
-            if own.GetPath() != material.GetPath():
-                self.missing(part.GetPrim(), group, "a material for some faces")
+            name = self.name(material.GetPrim(), group)
+            if name not in self.said:
+                self.said.add(name)
+                self.line("material", *name)
+            shown = has_surface(material)
+            if not shown:
+                self.missing(material.GetPrim(), group, "a surface")
 
         places = self.place(prim, group)
         low, high = -reach(-places[:, :3, :3]) + places[:, 3, :3], reach(places[:, :3, :3]) + places[:, 3, :3]
@@ -186,7 +197,9 @@ class Reader:
             if not places[copy, :3, :3].any():
                 continue  # shrunk to a point, so there is nothing to see
             color = colors
-            if color == "-" and group.colors is not None:
+            if shown:
+                color = "-"  # the material has its own
+            elif color == "-" and group.colors is not None:
                 color = f"all {numbers(group.colors[copy])}"
             self.line(
                 "object",
@@ -210,11 +223,14 @@ class Reader:
         fits = counts.sum() == len(corners) and (counts >= 0).all() and ((corners >= 0) & (corners < len(points))).all()
         if not fits:
             return self.missing(prim, group, "a mesh that contradicts itself")
-        faces = Faces(points.astype("f8"), counts, corners, mesh.GetHoleIndicesAttr().Get(self.time) or [])
-        if not len(faces.used):
+        solid = counts >= 3
+        solid[np.array(mesh.GetHoleIndicesAttr().Get(self.time) or [], "i8")] = False
+        pieces = [(m, Faces(points.astype("f8"), counts, corners, solid & mine)) for m, mine in self.materials(prim, len(counts))]
+        pieces = [(material, faces) for material, faces in pieces if len(faces.used)]
+        if not pieces:
             return None
 
-        normals = "-"
+        normals = None
         if mesh.GetSubdivisionSchemeAttr().Get(self.time) == UsdGeom.Tokens.none:
             primvar = UsdGeom.PrimvarsAPI(prim).GetPrimvar("normals")  # wins over the plain attribute
             if primvar and primvar.HasValue():
@@ -224,22 +240,37 @@ class Reader:
             if values:
                 values = np.array(values, "f4")
                 lengths = np.linalg.norm(values, axis=1, keepdims=True)
-                normals = faces.summary(np.divide(values, lengths, np.zeros_like(values), where=lengths > 0), spread)
+                normals = np.divide(values, lengths, np.zeros_like(values), where=lengths > 0), spread
         else:
             self.missing(prim, group, "smoothing")
-        if normals is None:
-            normals = self.missing(prim, group, "normals that do not fit") or "-"
+        primvar = self.closest(prim, group)
+        colors = primvar and (self.linear(primvar), primvar.GetInterpolation())
 
-        colors, primvar = "-", self.closest(prim, group)
-        if primvar:
-            colors = faces.summary(self.linear(primvar), primvar.GetInterpolation())
-        if colors is None:
-            colors = self.missing(prim, group, "colors that do not fit") or "-"
+        outside = -1 if mesh.GetOrientationAttr().Get(self.time) == UsdGeom.Tokens.leftHanded else 1
+        out = []
+        for material, faces in pieces:
+            told = [faces.summary(*values) if values else "-" for values in (normals, colors)]
+            for position, what in enumerate(("normals", "colors")):
+                # Nobody needs the colors when the material has its own.
+                if told[position] is None and not (what == "colors" and has_surface(material)):
+                    self.missing(prim, group, f"{what} that do not fit")
+            told = [text or "-" for text in told]
+            out.append((material, faces.triangles, faces.reach, faces.area, outside * faces.volume, *told))
+        return out
 
-        volume = faces.volume
-        if mesh.GetOrientationAttr().Get(self.time) == UsdGeom.Tokens.leftHanded:
-            volume = -volume
-        return faces.triangles, faces.reach, faces.area, volume, normals, colors
+    def materials(self, prim, count):
+        """Which faces have which material. Those that no part names have the material of the mesh."""
+        found = {}
+        parts = UsdShade.MaterialBindingAPI(prim).GetMaterialBindSubsets()
+        parts = [(part.GetPrim(), part.GetIndicesAttr().Get(self.time) or []) for part in parts]
+        for who, faces in [(prim, range(count)), *sorted(parts, key=lambda part: str(part[0].GetPath()))]:
+            faces = np.array(faces, "i8")
+            for _, others in found.values():
+                others[faces] = False
+            material = bound_material(who)
+            path = material.GetPath() if material else None
+            found.setdefault(path, (material, np.zeros(count, bool)))[1][faces] = True
+        return found.values()
 
     def solid(self, prim, group):
         def value(name):
@@ -265,7 +296,10 @@ class Reader:
             facts = capsule(value("radiusBottom"), value("radiusTop"), value("height"), axis)
         if not facts[1]:
             return None  # without an area there is nothing to see
+        material = bound_material(prim)
         colors, primvar = "-", self.closest(prim, group)
+        if has_surface(material):
+            primvar = None
         if primvar and primvar.GetInterpolation() != UsdGeom.Tokens.constant:
             self.missing(prim, group, "colors along a solid")
         elif primvar:
@@ -274,7 +308,7 @@ class Reader:
                 colors = f"all {numbers(values[0])}"
             else:
                 self.missing(prim, group, "colors that do not fit")
-        return kind, *facts, "-", colors
+        return [(material, kind, *facts, "-", colors)]
 
     # ------------------------------------------------------------------------------- colors
 
@@ -432,17 +466,28 @@ class Reader:
             self.line("missing", path, path, what)
 
 
+# --------------------------------------------------------------------------------- materials
+
+
+def bound_material(prim):
+    return UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(UsdShade.Tokens.full)[0] or None
+
+
+def has_surface(material):
+    """Whether we know what the material looks like, for renderers that know MaterialX or for all."""
+    sources = (material.ComputeSurfaceSource(name) for name in ("mtlx", "")) if material else ()
+    return any(shader and shader.GetIdAttr().Get() in SURFACES for shader, _, _ in sources)
+
+
 # ------------------------------------------------------------------------------------ meshes
 
 
 class Faces:
-    """Measures a mesh without cutting anything but quads, whose cut has a rule."""
+    """Measures some faces of a mesh without cutting anything but quads, whose cut has a rule."""
 
-    def __init__(self, points, counts, corners, holes):
+    def __init__(self, points, counts, corners, keep):
         self.sizes = {"constant": 1, "uniform": len(counts), "varying": len(points), "vertex": len(points)}
         self.sizes["faceVarying"] = len(corners)
-        keep = counts >= 3
-        keep[np.array(holes, "i8")] = False
         starts = np.cumsum(counts) - counts
         self.triangles, self.area, self.volume = int((counts[keep] - 2).sum()), 0.0, 0.0
         places, faces = [], []

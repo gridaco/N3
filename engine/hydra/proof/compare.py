@@ -89,14 +89,13 @@ class Scene:
         self.differences = []  # (path, what)
         self.counts = Counter()
         self.triangles = 0
-        lines, missing = {}, Counter()
+        # A mesh whose faces have different materials is several objects, which come in the same order.
+        lines, missing = defaultdict(list), Counter()
         for kind, path, rest in entries(ours):
             if kind == "missing":
                 missing[path] += 1
-            elif (kind, path) in lines:
-                self.differ(path, f"we list this {kind} twice")
             else:
-                lines[kind, path] = rest
+                lines[kind, path].append(rest)
 
         self.materials = []  # (path, ours, theirs) where the names differ
         names, expected = defaultdict(set), defaultdict(Counter)
@@ -104,22 +103,23 @@ class Scene:
             if kind == "missing":
                 name, what = rest.split("\t")
                 expected[key][name] += 1
-                if what == "a material":
-                    names[key].add(name)
-            elif (kind, key) not in lines:
+            elif kind == "material":
+                names[key].add(rest)
+            elif not lines[kind, key]:
                 self.differ(key, f"we do not have this {kind}")
             elif kind == "object":
-                self.compare_object(key, lines.pop((kind, key)), rest)
+                self.compare_object(key, lines[kind, key].pop(0), rest)
             else:
                 self.counts[kind] += 1
-                self.compare_columns(key, lines.pop((kind, key)), rest)
-        for kind, path in lines:
-            self.differ(path, f"only we have this {kind}")
+                self.compare_columns(key, lines[kind, key].pop(0), rest)
+        for (kind, path), rest in lines.items():
+            if rest:
+                self.differ(path, f"only we have this {kind}")
         # Copies share a material. We name it by the first copy, the other reader by what it is a copy of.
         for path, ours, theirs in self.materials:
             if ours not in names[theirs]:
                 self.differ(path, f"material: we have {ours}, not {theirs}")
-        self.compare_missing(missing, expected)
+        self.compare_missing(missing, expected, {name for all_names in names.values() for name in all_names})
 
     def differ(self, path, what):
         self.differences.append((path, what))
@@ -170,11 +170,14 @@ class Scene:
         if worst > slack:
             self.differ(path, f"{column}: we have {mine}, not {other} (off by {worst:.2g}, allowed {slack:.2g})")
 
-    def compare_missing(self, ours, expected):
+    def compare_missing(self, ours, expected, materials):
         """What a thing is missing is said once for all its copies, by the name of one of them.
 
         Lights have a second key, for copies that are stretched out of their true form. Both
         can be said of the same copy.
+
+        The other reader only knows which materials have no surface. What else we say about
+        `materials` has tests in the crate.
         """
         together = Counter()
         for names in expected.values():
@@ -187,7 +190,7 @@ class Scene:
             for name in here:
                 if ours[name] % count and ours[name] != together[name]:
                     self.differ(name, f"we say {ours[name]} times that something is missing, not {count}")
-        known = {name for names in expected.values() for name in names}
+        known = materials.union(*expected.values())
         for name in ours.keys() - known:
             self.differ(name, "only we say that something is missing")
 
