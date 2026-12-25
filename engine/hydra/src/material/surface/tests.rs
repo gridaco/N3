@@ -163,6 +163,7 @@ fn a_varnished_metal_in_usd() {
     let expected = OpenPbr {
         base_color: vec3(1.0, 0.7, 0.3),
         base_metalness: 1.0,
+        specular_color: vec3(1.0, 0.878399, 0.618523),
         specular_roughness: 0.2,
         // It shines out of a coat as it does out of air.
         specular_ior: 1.6 * 1.3,
@@ -187,6 +188,7 @@ fn metal_shines_whatever_its_refraction() {
     };
     let expected = |metallic: f32, weight: f32| OpenPbr {
         base_metalness: metallic,
+        specular_color: Vec3::splat(1.0 - 0.498379 * metallic),
         specular_weight: weight,
         specular_ior: 1.0,
         ..plastic()
@@ -194,6 +196,37 @@ fn metal_shines_whatever_its_refraction() {
     check(&with(0.0), expected(0.0, 0.0));
     check(&with(0.5), expected(0.5, 1.0));
     check(&with(1.0), expected(1.0, 1.0));
+}
+
+/// The same light comes back from every angle, as USD has it. OpenPBR's metal cannot do that,
+/// but it can come close.
+#[test]
+fn metal_in_usd_has_no_white_edge() {
+    for albedo in [0.18, 0.5, 0.9, 1.0] {
+        let given = [
+            ("diffuseColor", numbers(&[albedo; 3])),
+            ("metallic", numbers(&[1.0])),
+        ];
+        let tint = one(PREVIEW, &given).settings.specular_color.x;
+        // What OpenPBR's metal reflects at an angle with this cosine, by its definition.
+        let usual = |cos: f32| albedo + (1.0 - albedo) * (1.0 - cos).powi(5);
+        let shape = |cos: f32| cos * (1.0 - cos).powi(6);
+        let at_82 = 1.0 / 7.0;
+        let less = usual(at_82) * (1.0 - tint) / shape(at_82);
+        let reflected = |cos: f32| usual(cos) - less * shape(cos);
+
+        let steps = 1000;
+        let cosines = (0..steps).map(|i| (i as f32 + 0.5) / steps as f32);
+        let mean = cosines.map(|cos| 2.0 * cos * reflected(cos)).sum::<f32>() / steps as f32;
+        assert!((mean - albedo).abs() < 1e-3, "{albedo}: {mean}");
+        for degrees in 0..=80 {
+            let found = reflected((degrees as f32).to_radians().cos());
+            assert!(
+                (found - albedo).abs() < 0.05,
+                "{albedo} at {degrees} degrees: {found}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -320,6 +353,7 @@ fn pictures_for_everything_in_usd() {
     let expected = OpenPbr {
         base_color: vec3(1.0, 0.5, 0.75),
         base_metalness: 0.75,
+        specular_color: vec3(1.0, 0.825665, 0.926358),
         specular_roughness: 0.5,
         specular_ior: 1.5 * 1.5,
         coat_weight: 1.0,
@@ -346,8 +380,9 @@ fn pictures_for_everything_in_usd() {
         count(|act| matches!(act, Act::Tangent(places) if &**places == "UVMap")),
         1
     );
-    // The other ones: the place, two numbers of the picture, the way it leans, and the normal.
-    assert_eq!(steps.len(), 7, "{steps:#?}");
+    // The other ones: the place, two numbers of the picture, the way it leans, the normal, and
+    // five for the edge of the metal.
+    assert_eq!(steps.len(), 12, "{steps:#?}");
 }
 
 /// Lengths are in centimeters in this file.

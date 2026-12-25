@@ -164,6 +164,8 @@ class Network(Nodes):
                 tint = tuple(channel / max(color) for channel in color)
         else:
             metal = value("metallic")
+            if is_socket(metal) or metal > 0:
+                tint = self.mixed(metal, (1, 1, 1), self.edge_of_metal(value("diffuseColor")))
         normal = self.bump(value("normal"))
         solid, cut = value("opacity"), value("opacityThreshold")
         if cut > 0:
@@ -180,6 +182,13 @@ class Network(Nodes):
             )  # fmt: skip
         )
         return solid, look
+
+    def edge_of_metal(self, color):
+        """The tint of a metal whose edge is as dark as its middle, as USD has it. Blender's metal gets white at the very edge,
+        and a tint only says how much of that is left at 82 degrees. This one makes the metal as bright as a whole as it has to
+        be: averaged over all directions, the white edge adds a 21st of what the middle lacks, and as much is taken away again."""
+        left, usual = (self.vector("MULTIPLY_ADD", color, by, plus) for by, plus in ((0.8773, 0.1227), (0.5373, 0.4627)))
+        return self.vector("DIVIDE", left, usual)
 
     def bump(self, direction):
         """A normal in the surface's own space, from -1 to 1. Blender wants it as a color from 0 to 1."""

@@ -9,7 +9,7 @@ use super::standard::as_without_coat;
 use crate::material::nodes::PLACES;
 use crate::material::steps::Act;
 use crate::material::value::{Kind, Value};
-use crate::material::wiring::Numbers;
+use crate::material::wiring::{Numbers, Wiring};
 
 pub fn read(surface: &mut Surface) {
     let [none, all] = [0.0, 1.0].map(Numbers::one);
@@ -60,7 +60,10 @@ pub fn read(surface: &mut Surface) {
         let weight = w.scale(most, Vec4::splat(1.0 / USUAL_SHINE), Vec4::ZERO);
         surface.set(SpecularColor, tint);
         surface.set(SpecularWeight, weight);
-    } else if refraction.is(1.0) && metallic.is(0.0) {
+    } else if !metallic.is(0.0) {
+        let tint = edge_of_metal(surface.call.wiring(), albedo, metallic);
+        surface.set(SpecularColor, tint);
+    } else if refraction.is(1.0) {
         // Nothing shines that bends light like air, except metal.
         surface.set(SpecularWeight, none);
     }
@@ -80,6 +83,19 @@ pub fn read(surface: &mut Surface) {
 /// light that comes head-on.
 const USUAL_REFRACTION: f32 = 1.5;
 const USUAL_SHINE: f32 = 0.04;
+
+/// USD's metal reflects as much at its edge as in its middle. OpenPBR's gets white there, and
+/// the color of its shine only says how much of that is left at 82 degrees.
+///
+/// This color makes the metal as bright as a whole as it has to be: averaged over all
+/// directions, the white edge adds a 21st of what the middle lacks, and as much is taken away
+/// at 82 degrees and around.
+fn edge_of_metal(w: &mut Wiring, albedo: Numbers, metallic: Numbers) -> Numbers {
+    let [left, usual] = [(0.8773, 0.1227), (0.5373, 0.4627)]
+        .map(|(by, plus)| w.scale(albedo, Vec4::splat(by), Vec4::splat(plus)));
+    let tint = w.divide(left, usual);
+    w.mix(Numbers::new(&[1.0; 3]), tint, metallic)
+}
 
 fn opacity(surface: &mut Surface, shines_or_glows: bool) {
     let mut number = |name, otherwise| {

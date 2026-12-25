@@ -2,7 +2,8 @@
 (
     defaultPrim = "Chart"
     doc = """The ball chart again, with the same materials described as OpenPBR in MaterialX. A renderer that
-reads MaterialX must prefer it over the UsdPreviewSurface underneath.
+reads MaterialX must prefer it over the UsdPreviewSurface underneath. Metal in UsdPreviewSurface has no white
+edge, so here its shine has a color that takes most of it away.
 
 Needs no Cycles: the picture must match ball-chart.usda."""
     metersPerUnit = 1
@@ -110,6 +111,7 @@ over "Chart"
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
                 color3f inputs:base_color = (1, 0.71, 0.29)
                 float inputs:base_metalness = 1
+                color3f inputs:specular_color = (1, 0.8832, 0.6097)
                 float inputs:specular_roughness = 0
                 token outputs:out
             }
@@ -124,6 +126,7 @@ over "Chart"
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
                 color3f inputs:base_color = (1, 0.71, 0.29)
                 float inputs:base_metalness = 1
+                color3f inputs:specular_color = (1, 0.8832, 0.6097)
                 float inputs:specular_roughness = 0.1
                 token outputs:out
             }
@@ -138,6 +141,7 @@ over "Chart"
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
                 color3f inputs:base_color = (1, 0.71, 0.29)
                 float inputs:base_metalness = 1
+                color3f inputs:specular_color = (1, 0.8832, 0.6097)
                 float inputs:specular_roughness = 0.25
                 token outputs:out
             }
@@ -152,6 +156,7 @@ over "Chart"
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
                 color3f inputs:base_color = (1, 0.71, 0.29)
                 float inputs:base_metalness = 1
+                color3f inputs:specular_color = (1, 0.8832, 0.6097)
                 float inputs:specular_roughness = 0.5
                 token outputs:out
             }
@@ -166,6 +171,7 @@ over "Chart"
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
                 color3f inputs:base_color = (1, 0.71, 0.29)
                 float inputs:base_metalness = 1
+                color3f inputs:specular_color = (1, 0.8832, 0.6097)
                 float inputs:specular_roughness = 0.75
                 token outputs:out
             }
@@ -180,6 +186,7 @@ over "Chart"
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
                 color3f inputs:base_color = (1, 0.71, 0.29)
                 float inputs:base_metalness = 1
+                color3f inputs:specular_color = (1, 0.8832, 0.6097)
                 float inputs:specular_roughness = 1
                 token outputs:out
             }
