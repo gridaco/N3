@@ -66,16 +66,16 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
 
 // Writes down what the camera is in, and how far the path gets there.
 fn begin_inside(index: u32, path: Path, dice: Dice) {
-    var around: Around;
-    around.objects = vec4u(NOBODY);
-    if view.is_in_something == 1u {
-        let row = arrayLength(&insides) - 1u;
-        around = Around(insides[row].objects, insides[row].things);
-        insides[index].things = around.things;
-    }
-    insides[index].objects = around.objects;
+    insides[index].objects = vec4u(NOBODY);
+    insides[index].reach = FARTHEST;
     insides[index].turns = 0u;
-    let medium = medium_of(around, 0u);
+    if view.is_in_something == 0u {
+        return;
+    }
+    let row = arrayLength(&insides) - 1u;
+    insides[index].objects = insides[row].objects;
+    insides[index].things = insides[row].things;
+    let medium = medium_of(around_row(row), 0u);
     let way = way_by_chance(medium, chances_of_colors(medium, path.carries), roll(dice, ROLL_WAY_TO_TURN).x);
     let reach = view.near + way / length(path.direction);
     insides[index].reach = select(FARTHEST, reach, way < FARTHEST);
@@ -143,7 +143,7 @@ fn follow(
     let from_camera = stops == 0u;
     let rays = rays_of(*path);
     let has_guides = ((*path).guides & 0xffffffu) != 0u;
-    var around = around_path(index);
+    var around = around_row(index);
     let turns = turns_of(index);
     if COMES_OUT {
         // Whatever was on the way here, the path has collected before it went below the skin.
@@ -190,7 +190,14 @@ fn follow(
         let is_alike = all(on_light.objects == around.objects);
         let chances_of_light = select(vec3f(0.0), chances, is_alike);
         let medium_of_light = medium_of(on_light, turns);
-        var light = light_on_the_way(*path, reach, medium_of_light, chances_of_light);
+        var to_lamps = ray;
+        if HAS_INSIDES {
+            // Light that does not notice a cloud also comes from beyond the place where the path
+            // turns.
+            to_lamps.t_max = FARTHEST;
+        }
+        let asks = (*path).stops >> 8u;
+        var light = light_on_the_way(to_lamps, reach, (*path).density, asks, medium_of_light, chances_of_light);
         if reach == FARTHEST {
             light += left_by_chance(medium_of_light, chances_of_light, FARTHEST) * surroundings.sky;
         }
@@ -307,8 +314,7 @@ fn send_on(
     (*path).direction = next.direction;
     if HAS_SKIN && next.is_below {
         if is_news {
-            insides[index].objects = around.objects;
-            insides[index].things = around.things;
+            remember(index, around);
         }
         let skin = skin_of(surface, look.settings);
         ways_below[index] = WayBelow(
@@ -321,10 +327,7 @@ fn send_on(
     if HAS_INSIDES {
         let is_behind = dot(next.direction, surface.facing) < 0.0;
         let around_next = seen_around(around_which(is_behind, around, behind), next.rays);
-        insides[index].objects = around_next.objects;
-        if is_behind || is_news {
-            insides[index].things = around_next.things;
-        }
+        remember(index, around_next);
         if view.max_turns > 0u {
             let medium = medium_of(around_next, turned);
             let u = roll(dice, ROLL_WAY_TO_TURN + stops + 1u).x;
@@ -341,18 +344,15 @@ fn is_black(hit: Hit, rays: u32) -> bool {
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
-// stop it. The path has just left a stop that could have asked them itself. `chances` are those of
-// the colors on this way.
-fn light_on_the_way(path: Path, reach: f32, medium: Medium, chances: vec3f) -> vec3f {
-    // Light that does not notice a cloud also comes from beyond the place where the path turns.
-    let ray = Ray(path.origin, 0.0, path.direction, FARTHEST);
+// stop it. The path has just left a stop that could have asked them itself, as `asks_from` says.
+// `density` is that of the path, and `chances` are those of the colors on this way.
+fn light_on_the_way(ray: Ray, reach: f32, density: f32, asks: u32, medium: Medium, chances: vec3f) -> vec3f {
     var sum = vec3f(0.0);
     var next = next_crossing(ray, reach, surroundings.first_light_node);
     if next.row == NO_LIGHT {
         return sum;
     }
-    let receiver = receiver_from(ray.origin, path.stops >> 8u);
-    let density = path.density;
+    let receiver = receiver_from(ray.origin, asks);
     var way: WayDown;
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];

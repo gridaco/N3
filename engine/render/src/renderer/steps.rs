@@ -241,7 +241,7 @@ impl Steps {
             start: counting.step(gpu, "start", &[]),
             count: counting.step(gpu, "count", &[]),
             count_kinds: counting.step(gpu, "count_kinds", &[]),
-            begin: shading.matte.step(gpu, "begin", &[("HAS_INSIDES", 1.0)]),
+            begin: shading.matte.step(gpu, "begin", &[]),
             note: shading.matte.step(gpu, "note", &[]),
             sort: sorting.step(gpu, "sort", &[]),
             finish: shading.matte.step(gpu, "finish", &[]),

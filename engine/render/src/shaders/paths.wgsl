@@ -115,6 +115,10 @@ struct ShadowRay {
 // All but the highest eight bits.
 const GOAL = 0xffffffu;
 
+// Whether a program knows that light can change in things. When nothing does that, one that does not
+// know is faster.
+override HAS_INSIDES: bool = true;
+
 // What a path is in, besides air: colored glass, and maybe a drink in it. There are four places,
 // and more than that only a path in a very strange scene would need. `insides.wgsl` fills them.
 struct Insides {
@@ -376,7 +380,7 @@ fn ray_of(index: u32, path: Path) -> Ray {
 
 // How far a path gets before it turns in a cloud, if it meets nothing before.
 fn way_to_turn(index: u32) -> f32 {
-    if view.max_turns == 0u {
+    if !HAS_INSIDES || view.max_turns == 0u {
         return FARTHEST;
     }
     return insides[index].reach;

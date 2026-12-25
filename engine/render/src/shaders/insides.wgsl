@@ -8,25 +8,23 @@
 // have their index of refraction against air, also where glass touches a drink. If they should
 // know better one day, this is the place that can tell them what is on the other side.
 
-// Whether a program knows about all this. It does not have to when nothing changes light on its
-// way.
-override HAS_INSIDES: bool = false;
-
 // What is around a path, or around a ray to a light.
 struct Around {
     // As in `Insides`.
     objects: vec4u,
-    things: array<Inside, 4>,
+    // The row of `insides` that says what these objects are like.
+    row: u32,
+    // Except for the one that light goes through right now. That one is in this place, and NOBODY
+    // has written it down yet.
+    place: u32,
+    thing: Inside,
 }
 
-fn around_path(path: u32) -> Around {
-    var around: Around;
-    around.objects = vec4u(NOBODY);
+// What some row of `insides` says.
+fn around_row(row: u32) -> Around {
+    var around = Around(vec4u(NOBODY), row, NOBODY, Inside());
     if HAS_INSIDES {
-        around.objects = insides[path].objects;
-        if any(around.objects != vec4u(NOBODY)) {
-            around.things = insides[path].things;
-        }
+        around.objects = insides[row].objects;
     }
     return around;
 }
@@ -45,6 +43,21 @@ fn seen_around(around: Around, rays: u32) -> Around {
         }
     }
     return seen;
+}
+
+fn thing_in(around: Around, place: u32) -> Inside {
+    if place == around.place {
+        return around.thing;
+    }
+    return insides[around.row].things[place];
+}
+
+// Writes down what is around a path from here on.
+fn remember(path: u32, around: Around) {
+    insides[path].objects = around.objects;
+    if around.place != NOBODY {
+        insides[path].things[around.place] = around.thing;
+    }
 }
 
 // What is around light on one side of a surface.
@@ -71,8 +84,9 @@ fn medium_of(around: Around, turns: u32) -> Medium {
     if HAS_INSIDES {
         for (var i = 0u; i < 4u; i++) {
             if around.objects[i] != NOBODY {
-                medium.extinction += around.things[i].extinction;
-                medium.scattering += around.things[i].scattering;
+                let thing = thing_in(around, i);
+                medium.extinction += thing.extinction;
+                medium.scattering += thing.scattering;
             }
         }
         if turns >= view.max_turns {
@@ -104,7 +118,8 @@ fn go_in(around: ptr<function, Around>, object: u32, inside: Inside) {
     for (var i = 0u; i < 4u; i++) {
         if (*around).objects[i] == NOBODY {
             (*around).objects[i] = object;
-            (*around).things[i] = inside;
+            (*around).place = i;
+            (*around).thing = inside;
             return;
         }
     }

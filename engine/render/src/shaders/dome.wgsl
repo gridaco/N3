@@ -54,7 +54,7 @@ fn part_by_chance(light: Light, table: vec2u, u: vec2f) -> Area {
 fn point_on_dome(light: Light, receiver: Receiver, u: vec2f) -> Towards {
     var area = Area(vec2u(0u), u);
     var level = textureNumLevels(textures[light.chances]);
-    if !receiver.is_in_cloud {
+    if !is_in_cloud(receiver) {
         area = part_by_chance(light, table_for(light, receiver), u);
         level = level_of_parts(light);
     }
@@ -132,7 +132,7 @@ fn density_of_cell(light: Light, receiver: Receiver, cell: vec2u) -> f32 {
     // Of the part of the sky that it is chosen from.
     var chance = 1.0;
     var weight = 0.0;
-    if receiver.is_in_cloud {
+    if is_in_cloud(receiver) {
         weight = weight_of_all(light);
     } else {
         let level = level_of_parts(light);

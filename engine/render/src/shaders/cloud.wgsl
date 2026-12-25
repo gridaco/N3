@@ -47,7 +47,7 @@ fn stop_at(ray: Ray, rays: u32, hit: Hit, around: Around, carries: vec3f) -> Sto
     var most = 0.0;
     for (var i = 0u; i < 4u; i++) {
         if around.objects[i] != NOBODY {
-            let thing = around.things[i];
+            let thing = thing_in(around, i);
             medium.extinction += thing.extinction;
             medium.scattering += thing.scattering;
             stop.scattering.shares[i] = thing.scattering;

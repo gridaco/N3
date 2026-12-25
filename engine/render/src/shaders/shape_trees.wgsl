@@ -65,13 +65,13 @@ fn light_from_triangle(leaf: LightNode, shape: ShapeInWorld, receiver: Receiver)
     }
     let highest = max(heights.x, max(heights.y, heights.z));
     let size = length(seen.upright);
-    if (highest <= 0.0 && !receiver.is_in_cloud) || size <= 0.0 {
+    if (highest <= 0.0 && !is_in_cloud(receiver)) || size <= 0.0 {
         return 0.0;
     }
     let height = (heights.x + heights.y + heights.z) / 3.0;
     let away = length(seen.first + (seen.to_second + seen.to_third) / 3.0);
     var arriving = min(0.5 * (highest + max(height, 0.0)) / max(away, 1e-15), 1.0);
-    if receiver.is_in_cloud {
+    if is_in_cloud(receiver) {
         arriving = 1.0;
     }
     let outside = shape.sides * leaf.axis;

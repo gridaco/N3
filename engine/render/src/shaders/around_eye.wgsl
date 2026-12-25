@@ -20,8 +20,9 @@ fn look_around() {
     if is_given_up() {
         return;
     }
-    var around_eye: Around;
-    around_eye.objects = vec4u(NOBODY);
+    let row = arrayLength(&insides) - 1u;
+    insides[row].objects = vec4u(NOBODY);
+    var around_eye = around_row(row);
     // What is around the ray, but not around the camera.
     var entered = around_eye;
     let sight = sight_through(0.5 * vec2f(view.size), vec2f(0.0));
@@ -38,12 +39,10 @@ fn look_around() {
         let inside = inside_of(look, scattering);
         if is_unnoticed(surface, entered.objects) {
             go_in(&around_eye, surface.object, inside);
+            remember(row, around_eye);
         } else {
             go_through(&entered, surface, inside);
         }
     }
-    let row = arrayLength(&insides) - 1u;
-    insides[row].objects = around_eye.objects;
-    insides[row].things = around_eye.things;
     tell_work();
 }

@@ -309,6 +309,58 @@ fn colors_are_as_bright_as_the_material() {
     }
 }
 
+/// Whoever cleans a picture can treat skin like something matte: guides know nothing of the way that
+/// light takes below it.
+#[test]
+fn skin_has_the_guides_of_something_matte() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let id = add(
+        &mut scene,
+        &sheet(),
+        Material::default(),
+        moved(DVec3::ZERO),
+    );
+    let id = scene.object(id).unwrap().material;
+    let turn = DAffine3::from_rotation_x(-60.0_f64.to_radians());
+    let to_world = turn * DAffine3::from_translation(DVec3::Z);
+    let camera = Camera::centered(to_world, Projection::Parallel, 0.01, 1.0);
+    let mut kinds = std::collections::BTreeSet::new();
+    for (name, case) in cases() {
+        let settings = case.question.settings();
+        if settings.subsurface_weight == 0.0 || settings.geometry_thin_walled {
+            continue;
+        }
+        kinds.insert(name);
+        let mut guides = |subsurface_radius| {
+            let settings = OpenPbr {
+                subsurface_radius,
+                ..settings
+            };
+            scene.set_material(id, made_of(settings)).unwrap();
+            let mut picture = renderer.new_picture(uvec2(8, 8), camera).unwrap();
+            picture.set_guides(Guides::Moving).unwrap();
+            picture.set_bounces(0);
+            renderer.finish(&mut scene, &mut picture, 1).unwrap();
+            [
+                Guide::SurfaceColor,
+                Guide::MirrorColor,
+                Guide::Normal,
+                Guide::Roughness,
+            ]
+            .map(|guide| picture.read_guide(guide).unwrap())
+            .concat()
+        };
+        let (skin, matte) = (guides(0.1), guides(0.0));
+        let mut both = skin.iter().zip(&matte);
+        assert!(
+            both.all(|(skin, matte)| skin.abs_diff_eq(*matte, 1e-4)),
+            "{name}: {skin:?}, not {matte:?}"
+        );
+    }
+    assert!(!kinds.is_empty());
+}
+
 /// What a camera sees in a picture of a certain size.
 #[derive(Clone, Copy)]
 struct View {
@@ -632,10 +684,10 @@ fn what_was_behind_the_camera_comes_from_far_outside() {
 #[test]
 fn what_is_no_number_does_not_count() {
     let mut renderer = renderer(RaySearch::Software);
-    let right = "traits_of(scattering, viewer), hit.distance)";
+    let right = "traits_of(scattering, stop.viewer), hit.distance)";
     assert_eq!(SOURCES.shade.matches(right).count(), 1);
     // The second sample does not know how far away it is.
-    let wrong = "traits_of(scattering, viewer), \
+    let wrong = "traits_of(scattering, stop.viewer), \
         select(hit.distance, bitcast<f32>(0x7fc00000u + index), slice.sample == 1u))";
     let shade = &SOURCES.shade.replace(right, wrong);
     change(&mut renderer, Sources { shade, ..SOURCES });

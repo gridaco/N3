@@ -10,8 +10,9 @@
 // Something that glows is one of the lights. Its triangles have a tree of their own, which is the
 // same for all objects with that shape.
 
-// Whether there can be clouds. In them, light counts wherever it comes from.
-override HAS_CLOUDS: bool = false;
+// Whether there can be clouds. In them, light counts wherever it comes from. Without any, a program
+// that does not know that is faster.
+override HAS_CLOUDS: bool = true;
 
 // A surface that wants light, or a place in a cloud.
 struct Receiver {
@@ -22,6 +23,12 @@ struct Receiver {
     is_open: bool,
     // There is no surface, and light counts the same from everywhere.
     is_in_cloud: bool,
+}
+
+// The switch comes first. So where there are no clouds, the compiler leaves out all that would depend
+// on this.
+fn is_in_cloud(receiver: Receiver) -> bool {
+    return HAS_CLOUDS && receiver.is_in_cloud;
 }
 
 // What a path has to remember of a surface, together with a position, in 24 bits. So the next ray
@@ -240,7 +247,7 @@ fn light_from_branch(branch: LightNode, node: u32, receiver: Receiver) -> f32 {
     if receiver.is_open {
         height = abs(height);
     }
-    if receiver.is_in_cloud {
+    if is_in_cloud(receiver) {
         height = 1.0;
     }
     var light = branch.light;
@@ -281,7 +288,7 @@ fn light_from_box(box: LitBox, receiver: Receiver) -> f32 {
     // The other way around, how far the surface is in front of the lights.
     let depth = -dot(way, box.axis);
     let deepest = depth + dot(half, abs(box.axis));
-    let is_below = highest <= 0.0 && !receiver.is_in_cloud;
+    let is_below = highest <= 0.0 && !is_in_cloud(receiver);
     if is_below || (box.reach >= 0.0 && deepest <= 0.0) {
         return 0.0;
     }
@@ -299,7 +306,7 @@ fn light_from_box(box: LitBox, receiver: Receiver) -> f32 {
     // has to do. They are not all in the middle either, even when the surface is there.
     let closer = inverseSqrt(max(max(squared, 0.25 * radius_squared), 1e-30));
     var arriving = min(0.5 * (highest + max(height, 0.0)) * closer, 1.0);
-    if receiver.is_in_cloud {
+    if is_in_cloud(receiver) {
         arriving = 1.0;
     }
     let leaving = cosine_beyond(clamp(0.5 * (deepest + max(depth, 0.0)) * closer, -1.0, 1.0), box.turn);
