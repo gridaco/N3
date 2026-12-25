@@ -30,8 +30,10 @@ pub struct LivePicture {
 
 impl LivePicture {
     pub(crate) fn new(renderer: &Renderer, size: UVec2, camera: Camera) -> Result<Self, Error> {
+        let mut quick = renderer.new_picture(size.map(|side| side.div_ceil(2)), camera)?;
+        quick.end_early();
         Ok(Self {
-            quick: renderer.new_picture(size.map(|side| side.div_ceil(2)), camera)?,
+            quick,
             full: renderer.new_picture(size, camera)?,
             camera,
             asked: None,
@@ -122,7 +124,16 @@ impl LivePicture {
                 self.quick.set_place_in_pixel(Some(place(self.begun)));
             }
         }
-        renderer.advance(scene, &mut self.quick, budget)
+        // Only whole samples. For a few pixels more, the card would need almost as long.
+        let needed = self.quick.time_after_a_change();
+        let samples = budget.as_secs_f64() / needed.as_secs_f64();
+        renderer.submit(
+            scene,
+            &mut self.quick,
+            budget,
+            (samples as u32).max(1),
+            false,
+        )
     }
 
     /// The best picture there is. While there is none, keep showing the last one. The card may

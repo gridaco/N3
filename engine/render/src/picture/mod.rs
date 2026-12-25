@@ -36,6 +36,8 @@ pub struct Picture {
     tiles: Tiles,
     camera: Camera,
     bounces: u32,
+    /// See [`Self::end_early`].
+    ends_early: bool,
     seed: u32,
     /// Where all samples are in their pixels, seen from the middle, unless they are spread.
     place_in_pixel: Option<Vec2>,
@@ -146,7 +148,13 @@ struct SliceRow {
     serial: u32,
     most_work: u32,
     given_up: u32,
+    few: u32,
 }
+
+/// Every pass takes some time even for a single path, and light between two mirrors, or inside
+/// of glass, goes on for long. In a picture that ends early, the last paths of a slice do not go
+/// on when fewer than one in so many is left.
+const FEW: u32 = 1024;
 
 /// One sample for some cells that follow each other. There is a path for each of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +220,7 @@ impl Picture {
                 tiles: Tiles::over(size),
                 camera,
                 bounces: 16,
+                ends_early: false,
                 seed: 0,
                 place_in_pixel: None,
                 edition: new_edition(),
@@ -255,6 +264,11 @@ impl Picture {
             self.bounces = bounces;
             self.start_over();
         }
+    }
+
+    /// For a picture that is only looked at for a moment. See [`FEW`].
+    pub(crate) fn end_early(&mut self) {
+        self.ends_early = true;
     }
 
     /// Another seed gives another pattern of noise around the same picture.
@@ -491,6 +505,7 @@ impl Picture {
             serial: slice.ticket.serial,
             most_work: slice.ticket.most_work,
             given_up: slice.ticket.given_up,
+            few: if self.ends_early { FEW } else { u32::MAX },
         };
         let gpu = &self.gpu;
         gpu.write_within(encoder, &self.view, bytemuck::bytes_of(&view));

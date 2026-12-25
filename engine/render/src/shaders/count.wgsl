@@ -22,13 +22,17 @@ fn start() {
     atomicStore(&waiting.work, select(NOT_STARTED, 0u, receipt.given_up == slice.given_up));
     atomicStore(&waiting.longest, 0u);
     waiting.waited = 0u;
+    waiting.fewest = 0u;
 }
 
 // Whoever is on the list for the next round takes part from now on.
 @compute @workgroup_size(1)
 fn count() {
     let given_up = is_given_up();
-    waiting.paths = select(atomicLoad(&waiting.counts[NEXT_PATHS]), 0u, given_up);
+    let paths = atomicLoad(&waiting.counts[NEXT_PATHS]);
+    waiting.paths = select(paths, 0u, given_up || paths < waiting.fewest);
+    // Only the first round has more.
+    waiting.fewest = max(waiting.fewest, paths / slice.few);
     waiting.shadow_rays = select(atomicLoad(&waiting.counts[NEXT_SHADOW_RAYS]), 0u, given_up);
     waiting.waited += atomicExchange(&waiting.longest, 0u);
     waiting.half = 1u - waiting.half;

@@ -214,7 +214,7 @@ impl Renderer {
             .map_err(|error| Error::Device(error.to_string()))
     }
 
-    fn submit(
+    pub(crate) fn submit(
         &mut self,
         scene: &mut Scene,
         picture: &mut Picture,

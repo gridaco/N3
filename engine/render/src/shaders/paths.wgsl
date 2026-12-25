@@ -55,6 +55,8 @@ struct Slice {
     most_work: u32,
     // How many the card had given up as far as the host knew when it made this slice.
     given_up: u32,
+    // When fewer paths than one in so many are left, those end as well.
+    few: u32,
 }
 
 struct Path {
@@ -115,6 +117,8 @@ struct Waiting {
     // the rounds before.
     longest: atomic<u32>,
     waited: u32,
+    // Fewer paths than this are not worth another round.
+    fewest: u32,
     counts: array<atomic<u32>, MET + KINDS>,
     // Several lists, each as long as the slice has paths. The first two name paths. The
     // others, one for each kind of material, say which of this round's paths have met it.

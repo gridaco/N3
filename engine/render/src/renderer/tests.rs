@@ -26,6 +26,7 @@ mod materials;
 mod networks;
 mod numbers;
 mod openpbr;
+mod quick;
 mod room;
 mod shadows;
 mod skies;
