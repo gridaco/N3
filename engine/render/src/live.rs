@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use glam::UVec2;
+use glam::{UVec2, Vec2};
 
-use crate::{Camera, Error, Picture, Renderer, Scene};
+use crate::{Camera, Error, Guides, Picture, Renderer, Scene};
 
 /// The time for the card when many pictures a second are possible. It leaves some of a
 /// sixtieth of a second to everything else.
@@ -24,6 +24,8 @@ pub struct LivePicture {
     camera: Camera,
     /// Camera and scene of the last call.
     asked: Option<(Camera, u64)>,
+    /// How many quick pictures have begun since they keep guides.
+    begun: u32,
 }
 
 impl LivePicture {
@@ -33,6 +35,7 @@ impl LivePicture {
             full: renderer.new_picture(size, camera)?,
             camera,
             asked: None,
+            begun: 0,
         })
     }
 
@@ -49,6 +52,24 @@ impl LivePicture {
     pub fn set_bounces(&mut self, bounces: u32) {
         self.quick.set_bounces(bounces);
         self.full.set_bounces(bounces);
+    }
+
+    /// Whether its pictures keep guides for noise removers: the small ones [`Guides::Moving`], and
+    /// the large ones [`Guides::Still`].
+    ///
+    /// Each of the small ones then looks through [another place](Picture::place_in_pixel) in its
+    /// pixels. So together they know more about the edges of things than any of them alone.
+    pub fn keep_guides(&mut self, keeps: bool) -> Result<(), Error> {
+        let [quick, full] = if keeps {
+            [Guides::Moving, Guides::Still]
+        } else {
+            [Guides::None; 2]
+        };
+        self.full.set_guides(full)?;
+        self.quick.set_guides(quick)?;
+        self.quick
+            .set_place_in_pixel(keeps.then(|| place(self.begun)));
+        Ok(())
     }
 
     /// Whether this is a good moment to change the scene. At other times a change throws
@@ -95,6 +116,10 @@ impl LivePicture {
         // anyway, and must not show the new world through an old camera.
         if !self.quick.is_underway() || !self.quick.draws(scene.version()) {
             self.quick.set_camera(self.camera);
+            if self.quick.guides() != Guides::None {
+                self.begun = self.begun.wrapping_add(1);
+                self.quick.set_place_in_pixel(Some(place(self.begun)));
+            }
         }
         renderer.advance(scene, &mut self.quick, budget)
     }
@@ -113,13 +138,28 @@ impl LivePicture {
     }
 }
 
+/// Where in its pixels a picture looks, seen from the middle. Any 32 pictures that follow each
+/// other have looked everywhere. These are Halton's points.
+fn place(picture: u32) -> Vec2 {
+    let mirrored = |base: u32| {
+        let (mut rest, mut share, mut place) = (picture % 32 + 1, 1.0, 0.0);
+        while rest > 0 {
+            share /= base as f32;
+            place += share * (rest % base) as f32;
+            rest /= base;
+        }
+        place
+    };
+    Vec2::new(mirrored(2), mirrored(3)) - 0.5
+}
+
 #[cfg(test)]
 mod tests {
-    use glam::{DAffine3, Vec3, dvec3, uvec2};
+    use glam::{DAffine3, Vec3, dvec3, uvec2, vec2};
 
     use super::*;
     use crate::gpu::testing::test_gpu;
-    use crate::{Projection, Sky};
+    use crate::{Guide, Projection, Sky};
 
     /// The quick picture has five tiles.
     const SIZE: UVec2 = uvec2(320, 64);
@@ -182,6 +222,60 @@ mod tests {
         let is_new = |best: &Picture| best.read_color().unwrap()[0] == Vec3::X;
         draw_until((&mut renderer, &mut scene, &mut live), is_new);
         assert_eq!(live.best().unwrap().size(), SIZE / 2);
+    }
+
+    /// Each picture on the move looks through another place in its pixels, and together they look
+    /// everywhere.
+    #[test]
+    fn a_picture_on_the_move_never_looks_through_the_same_place_twice() {
+        let (mut renderer, mut scene, mut live) = open();
+        live.keep_guides(true).unwrap();
+        let mut places = Vec::new();
+        for step in 1..=32 {
+            live.set_camera(camera(step));
+            let is_there = |best: &Picture| *best.camera() == camera(step);
+            draw_until((&mut renderer, &mut scene, &mut live), is_there);
+            let best = live.best().unwrap();
+            assert_eq!(best.guides(), Guides::Moving);
+            // The motion is known, up to the last whole picture.
+            let motion = best.read_guide(Guide::Motion).unwrap()[0];
+            assert_eq!(motion, Vec3::ZERO);
+            places.push(best.place_in_pixel().unwrap());
+        }
+        for (i, place) in places.iter().enumerate() {
+            assert!(place.abs().max_element() < 0.5);
+            assert!(
+                places[..i]
+                    .iter()
+                    .all(|other| other.distance(*place) > 0.03)
+            );
+        }
+        // Each quarter of the pixel has a quarter of them.
+        for corner in [
+            vec2(-0.5, -0.5),
+            vec2(-0.5, 0.0),
+            vec2(0.0, -0.5),
+            Vec2::ZERO,
+        ] {
+            let is_in = |place: &&Vec2| (**place - corner - 0.25).abs().max_element() < 0.25;
+            let count = places.iter().filter(is_in).count();
+            assert!((6..=10).contains(&count), "{count}: {places:?}");
+        }
+
+        // At rest, light from everywhere in the pixel makes edges smooth.
+        let is_sharp = |best: &Picture| best.size() == SIZE;
+        draw_until((&mut renderer, &mut scene, &mut live), is_sharp);
+        let best = live.best().unwrap();
+        assert_eq!(
+            (best.guides(), best.place_in_pixel()),
+            (Guides::Still, None)
+        );
+
+        live.keep_guides(false).unwrap();
+        assert!(live.best().is_none());
+        draw_until((&mut renderer, &mut scene, &mut live), |_| true);
+        let best = live.best().unwrap();
+        assert_eq!((best.guides(), best.place_in_pixel()), (Guides::None, None));
     }
 
     /// Somebody walks and the camera walks along. Some steps come while the picture of the one
