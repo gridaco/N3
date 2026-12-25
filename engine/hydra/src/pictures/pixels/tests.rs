@@ -161,13 +161,18 @@ fn a_smaller_picture_has_the_same_light() {
 
 #[test]
 fn pixels_between_two_others_count_for_both() {
-    let row = raw(1, Numbers::Floats(vec![0.0, 3.0, 6.0]));
-    let two = row.resized(uvec2(2, 1), Meaning::Plain);
-    assert_eq!(two.size, uvec2(2, 1));
-    let Numbers::Floats(numbers) = two.numbers else {
-        panic!("{:?}", two.numbers);
-    };
-    assert_close(&numbers, &[1.0, 5.0]);
+    for (before, after) in [(uvec2(3, 1), uvec2(2, 1)), (uvec2(1, 3), uvec2(1, 2))] {
+        let three = Raw {
+            size: before,
+            ..raw(1, Numbers::Floats(vec![0.0, 3.0, 6.0]))
+        };
+        let two = three.resized(after, Meaning::Plain);
+        assert_eq!(two.size, after);
+        let Numbers::Floats(numbers) = two.numbers else {
+            panic!("{:?}", two.numbers);
+        };
+        assert_close(&numbers, &[1.0, 5.0]);
+    }
     // It also works the other way.
     let one = raw(1, Numbers::Shorts(vec![7]));
     let four = one.resized(uvec2(2, 2), Meaning::Plain);

@@ -1,5 +1,7 @@
 //! Turns the numbers of a picture into pixels for the graphics card.
 
+use std::ops::Range;
+
 use exr::prelude::f16;
 use glam::UVec2;
 use n3_render::wgpu::TextureFormat;
@@ -155,18 +157,29 @@ impl Raw {
             ),
             Numbers::Floats(_) => Numbers::Floats(numbers),
         };
-        let mut floats = self.numbers.clone().floats();
-        each(&mut floats, from_srgb);
-        // First along the rows, and then across them.
-        let row = before.x as usize * channels;
-        let narrow = averages(before.x, size.x);
-        let mut rows = Vec::with_capacity((size.x * before.y) as usize * channels);
-        for row in floats.chunks_exact(row) {
-            average(row, channels, &narrow, &mut rows);
+        // First along each row, and then across them. Only one of the old rows is there as
+        // fractions, because all of them take four times as much memory as a file with 8 bits.
+        let width = before.x as usize * channels;
+        let along = averages(before.x, size.x);
+        let narrowed = |row: usize| {
+            let mut light = self.numbers.part(row * width..(row + 1) * width);
+            each(&mut light, from_srgb);
+            average(&light, channels, &along)
+        };
+        let mut floats = vec![0.0; size.element_product() as usize * channels];
+        let rows = floats.chunks_exact_mut(size.x as usize * channels);
+        let mut last = (usize::MAX, Vec::new());
+        for (sums, (first, shares)) in rows.zip(averages(before.y, size.y)) {
+            for (row, share) in (first..).zip(shares) {
+                // Two new rows can share an old one.
+                if last.0 != row {
+                    last = (row, narrowed(row));
+                }
+                for (sum, number) in sums.iter_mut().zip(&last.1) {
+                    *sum += number * share;
+                }
+            }
         }
-        let row = size.x as usize * channels;
-        let mut floats = Vec::with_capacity((size.x * size.y) as usize * channels);
-        average(&rows, row, &averages(before.y, size.y), &mut floats);
         each(&mut floats, to_srgb);
         Self {
             size,
@@ -192,25 +205,38 @@ fn averages(before: u32, after: u32) -> Vec<(usize, Vec<f32>)> {
     (0..after).map(covered).collect()
 }
 
-/// Averages values with this many numbers each.
-fn average(values: &[f32], width: usize, shares: &[(usize, Vec<f32>)], out: &mut Vec<f32>) {
-    for (first, shares) in shares {
-        let start = out.len();
-        out.resize(start + width, 0.0);
-        for (value, share) in values[first * width..].chunks_exact(width).zip(shares) {
-            for (sum, number) in out[start..].iter_mut().zip(value) {
+/// Averages pixels with this many channels.
+fn average(pixels: &[f32], channels: usize, shares: &[(usize, Vec<f32>)]) -> Vec<f32> {
+    let mut all = vec![0.0; shares.len() * channels];
+    for (sums, (first, shares)) in all.chunks_exact_mut(channels).zip(shares) {
+        let covered = pixels[first * channels..].chunks_exact(channels);
+        for (pixel, share) in covered.zip(shares) {
+            for (sum, number) in sums.iter_mut().zip(pixel) {
                 *sum += number * share;
             }
         }
     }
+    all
 }
 
 impl Numbers {
     pub fn floats(self) -> Vec<f32> {
         match self {
-            Self::Bytes(all) => all.iter().map(|&n| f32::from(n) / 255.0).collect(),
-            Self::Shorts(all) => all.iter().map(|&n| f32::from(n) / 65535.0).collect(),
             Self::Floats(all) => all,
+            Self::Bytes(ref all) => self.part(0..all.len()),
+            Self::Shorts(ref all) => self.part(0..all.len()),
+        }
+    }
+
+    /// Some of them as fractions.
+    fn part(&self, places: Range<usize>) -> Vec<f32> {
+        match self {
+            Self::Bytes(all) => all[places].iter().map(|&n| f32::from(n) / 255.0).collect(),
+            Self::Shorts(all) => all[places]
+                .iter()
+                .map(|&n| f32::from(n) / 65535.0)
+                .collect(),
+            Self::Floats(all) => all[places].to_vec(),
         }
     }
 }
