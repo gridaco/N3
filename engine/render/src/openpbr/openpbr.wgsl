@@ -1774,6 +1774,8 @@ fn openpbr_compute_dielectric_reflectance(r12_2: OpenPBR_PolarizedFloat, t12_2: 
 fn openpbr_compute_metal_reflectance(r12_3: OpenPBR_PolarizedFloat, t12_3: OpenPBR_PolarizedFloat, r21_3: OpenPBR_PolarizedFloat, t21_3: OpenPBR_PolarizedFloat, eta_film_1: f32, cos_theta_t_film_1: f32, delta_phi_2: vec3<f32>, metal_F0_: vec3<f32>, metal_F82_tint: vec3<f32>) -> vec3<f32> {
     var reflectance_metal: vec3<f32>;
     var color_channel_3: i32 = 0i;
+    var without_tint: f32;
+    var metal_F82_: f32;
     var n_and_k_1: vec2<f32>;
     var r23_metal: OpenPBR_PolarizedComplex;
 
@@ -1784,24 +1786,29 @@ fn openpbr_compute_metal_reflectance(r12_3: OpenPBR_PolarizedFloat, t12_3: OpenP
         }
         {
             let _e19 = color_channel_3;
-            let _e21 = color_channel_3;
-            let _e23 = openpbr_compute_gulbrandsen_n_and_k(metal_F0_[_e19], metal_F82_tint[_e21]);
-            n_and_k_1 = _e23;
-            let _e26 = n_and_k_1;
-            openpbr_compute_fresnel_unified_polarized_reflection_amplitude(cos_theta_t_film_1, eta_film_1, _e26, (&r23_metal));
-            let _e27 = color_channel_3;
-            let _e29 = r23_metal;
+            without_tint = mix(metal_F0_[_e19], 1f, 0.462664f);
+            let _e25 = without_tint;
+            let _e26 = color_channel_3;
+            metal_F82_ = (_e25 * metal_F82_tint[_e26]);
             let _e30 = color_channel_3;
-            let _e32 = openpbr_compute_combined_reflectance_for_thin_film_and_base(r12_3, t12_3, r21_3, t21_3, _e29, delta_phi_2[_e30]);
-            reflectance_metal[_e27] = _e32;
+            let _e32 = metal_F82_;
+            let _e33 = openpbr_compute_gulbrandsen_n_and_k(metal_F0_[_e30], _e32);
+            n_and_k_1 = _e33;
+            let _e36 = n_and_k_1;
+            openpbr_compute_fresnel_unified_polarized_reflection_amplitude(cos_theta_t_film_1, eta_film_1, _e36, (&r23_metal));
+            let _e37 = color_channel_3;
+            let _e39 = r23_metal;
+            let _e40 = color_channel_3;
+            let _e42 = openpbr_compute_combined_reflectance_for_thin_film_and_base(r12_3, t12_3, r21_3, t21_3, _e39, delta_phi_2[_e40]);
+            reflectance_metal[_e37] = _e42;
         }
         continuing {
             let _e16 = color_channel_3;
             color_channel_3 = (_e16 + 1i);
         }
     }
-    let _e33 = reflectance_metal;
-    return _e33;
+    let _e43 = reflectance_metal;
+    return _e43;
 }
 
 fn openpbr_thin_film_and_base_reflectance(cos_theta_i_7: f32, eta_exterior: f32, eta_film_2: f32, eta_base_1: vec3<f32>, enable_dispersion_2: bool, metal_F0_1: vec3<f32>, metal_F82_tint_1: vec3<f32>, enable_dielectric: bool, enable_metal: bool, thin_film_thickness_nm: f32, lambda_rgb_nm: vec3<f32>) -> OpenPBR_ThinFilmResults {

@@ -66,6 +66,17 @@ CHANGES = [
         sampled_type = OpenPBR_BsdfLobeTypeDiffuse | OpenPBR_BsdfLobeTypeReflection;
 """,
     ),
+    (
+        "impl/openpbr_thin_film_iridescence_utils.h",
+        """\
+        const openpbr_complex n_and_k = openpbr_compute_gulbrandsen_n_and_k(metal_F0[color_channel], metal_F82_tint[color_channel]);
+""",
+        """\
+        const float without_tint = mix(metal_F0[color_channel], 1.0f, 0.462664f);
+        const float metal_F82 = without_tint * metal_F82_tint[color_channel];
+        const openpbr_complex n_and_k = openpbr_compute_gulbrandsen_n_and_k(metal_F0[color_channel], metal_F82);
+""",
+    ),
 ]
 
 NOTICE = f"""\

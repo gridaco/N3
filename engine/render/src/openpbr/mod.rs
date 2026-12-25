@@ -121,7 +121,7 @@ pub(crate) mod known;
 mod tests {
     use std::array::from_fn;
 
-    use glam::{Vec3, vec3};
+    use glam::{DVec2, Vec3, dvec2, vec3};
 
     use super::known::{Case, Question, answers, cases};
     use crate::OpenPbr;
@@ -156,6 +156,86 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Metal has two colors here, straight on and near the edge, and in nature a refractive index
+    /// with two parts. For iron, that makes no difference.
+    #[test]
+    fn films_on_iron_have_the_colors_of_real_ones() {
+        let waves = [620.0, 540.0, 450.0];
+        let iron = [
+            dvec2(2.9114, 3.0893),
+            dvec2(2.9497, 2.9318),
+            dvec2(2.5845, 2.7670),
+        ];
+        let near_edge = 1.0 / 7.0;
+        let straight = iron.map(|metal| film_on(metal, 1.0, 0.0, 1.0));
+        let edge = iron.map(|metal| film_on(metal, 1.0, 0.0, near_edge));
+        let usual = straight.map(|share| share + (1.0 - share) * (1.0 - near_edge).powi(5));
+        let mut questions = Vec::new();
+        let mut right = Vec::new();
+        for index in [1.5, 2.0, 2.4] {
+            for thickness in [60.0, 150.0, 250.0, 400.0] {
+                for cosine in [1.0, 0.7, 0.4f64] {
+                    let settings = OpenPbr {
+                        base_color: straight.map(|share| share as f32).into(),
+                        base_metalness: 1.0,
+                        specular_color: from_fn(|c| (edge[c] / usual[c]) as f32).into(),
+                        specular_roughness: 0.0,
+                        thin_film_weight: 1.0,
+                        thin_film_thickness: thickness as f32 / 1000.0,
+                        thin_film_ior: index as f32,
+                        ..OpenPbr::default()
+                    };
+                    questions.push(Question {
+                        settings: settings.numbers(),
+                        view: vec3((1.0 - cosine * cosine).sqrt() as f32, 0.0, cosine as f32),
+                        random: Vec3::splat(0.5),
+                        elsewhere: Vec3::Z,
+                    });
+                    let ways = waves.map(|wave| 2.0 * thickness / wave);
+                    let share = |c: usize| film_on(iron[c], index, ways[c], cosine) as f32;
+                    right.push(Vec3::from_array(from_fn(share)));
+                }
+            }
+        }
+        for (i, (answer, right)) in answers(&questions).iter().zip(right).enumerate() {
+            let off = (answer.weight - right).abs().max_element();
+            assert!(off < 0.02, "case {i}: {}, not {right}", answer.weight);
+        }
+    }
+
+    /// The share of light that metal with this refractive index reflects through a film, after
+    /// Airy. `way` is there and back through the film, counted in waves in the air.
+    fn film_on(metal: DVec2, index: f64, way: f64, cosine: f64) -> f64 {
+        let times = |a: DVec2, b: DVec2| dvec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+        let over = |a: DVec2, b: DVec2| times(a, dvec2(b.x, -b.y)) / b.length_squared();
+        let root = |a: DVec2| {
+            let size = a.length();
+            dvec2(((size + a.x) / 2.0).sqrt(), ((size - a.x) / 2.0).sqrt())
+        };
+        let [air, film] = [1.0, index].map(|index| dvec2(index, 0.0));
+        let [in_air, in_film, in_metal] = [air, film, metal].map(|to| {
+            let sine = over(dvec2((1.0 - cosine * cosine).sqrt(), 0.0), to);
+            root(DVec2::X - times(sine, sine))
+        });
+        let back = |a: DVec2, b: DVec2| over(a - b, a + b);
+        let turn = std::f64::consts::TAU * index * way * in_film.x;
+        let turned = dvec2(turn.cos(), turn.sin());
+        // Light that swings across the plane of its way, and light that swings in it.
+        let across = [
+            back(times(air, in_air), times(film, in_film)),
+            back(times(film, in_film), times(metal, in_metal)),
+        ];
+        let within = [
+            back(times(film, in_air), times(air, in_film)),
+            back(times(metal, in_film), times(film, in_metal)),
+        ];
+        let share = |[first, second]: [DVec2; 2]| {
+            let second = times(second, turned);
+            over(first + second, DVec2::X + times(first, second)).length_squared()
+        };
+        (share(across) + share(within)) / 2.0
     }
 
     /// Networks can come up with anything. What is beyond the smallest or the largest number that

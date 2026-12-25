@@ -33,7 +33,14 @@ Light that fuzz reflects is called diffuse, not glossy. That changes nothing abo
 But the renderer wants to know whether it left something matte or a mirror, because some objects are
 only seen in mirrors, and fuzz is as matte as felt.
 
-`make.py` has both changes.
+The colors of a film on metal depend on the refractive index of the metal, and that is worked out
+from two colors: what the metal reflects straight on, and what it reflects near the edge, at 82
+degrees. For the second one, Adobe takes the tint of the edge, which only says how much that differs
+from a usual metal. So white edges turned steel into something else. Here it is what the metal
+reflects at that angle, as in Cycles. A test compares films on iron with exact ones: they are the
+same within 2%, where they were off by up to 72%.
+
+`make.py` has all of these changes.
 
 ## What it cannot do
 
