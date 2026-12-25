@@ -130,6 +130,38 @@ fn changes_of_a_sky_are_small() {
     assert_eq!(dome.radiance, vec3(4.0, 2.0, 1.0));
 }
 
+/// Nobody looks at it then, but what happens to it counts later.
+#[test]
+fn a_hidden_sky_changes_and_goes() {
+    let mut live = sky();
+    let usual = skies(&live);
+    let hidden = "token visibility = \"invisible\"\n";
+    let another = shows("fmt_16bit.png") + "\nfloat inputs:intensity = 2\n";
+    say(&mut live, "/Sky", hidden);
+    live.update();
+    say(&mut live, "/Sky", &(hidden.to_owned() + &another));
+    live.update();
+    assert_eq!(skies(&live), []);
+    say(&mut live, "/Sky", &another);
+    live.update();
+    let [(format, to_world, radiance)] = skies(&live)[..] else {
+        panic!("{:?}", skies(&live));
+    };
+    assert_ne!(format, usual[0].0, "it shows the new picture");
+    assert_eq!((to_world, radiance), (usual[0].1, vec3(2.0, 1.0, 0.5)));
+    assert_eq!(pictures(&live), 2);
+
+    say(&mut live, "/Sky", &(hidden.to_owned() + &another));
+    live.update();
+    live.stage
+        .overlay("over \"Sky\" (\nactive = false\n)\n{\n}\n");
+    live.update();
+    assert_eq!(pictures(&live), 1, "only the photo has one now");
+    live.stage.overlay("");
+    live.update();
+    assert_eq!(skies(&live), usual);
+}
+
 #[test]
 fn a_picture_that_cannot_be_shown_leaves_the_sky_dark() {
     let mut live = sky();

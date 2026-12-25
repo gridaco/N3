@@ -509,10 +509,19 @@ over "Surface"
         (itself, Vec3::splat(0.8), 1),
     ] {
         let mut live = live();
+        // Also what nothing in the circle has to do with makes OpenUSD go around.
+        let aside = |color: &str| {
+            let color = format!("color3f inputs:value = {color}\ncolor3f outputs:out");
+            format!(
+                "def Shader \"Aside\"\n{{\nuniform token info:id = \"ND_constant_color3\"\n{color}\n}}"
+            )
+        };
         for more in [
             "",
             "token visibility = \"inherited\"",
             "token outputs:other",
+            &aside("(1, 0, 0)"),
+            &aside("(0, 1, 0)"),
         ] {
             say(&mut live, "/Looks", &stone(&format!("{more}\n{links}")));
             live.update();
