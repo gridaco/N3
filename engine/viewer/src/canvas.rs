@@ -439,6 +439,8 @@ mod tests {
 
         let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 2.0, 2.0);
         let mut canvas = Canvas::new(device, queue, &renderer, size).unwrap();
+        // The noise removers are not exact.
+        canvas.show_noise(true);
         while !canvas.is_sharp() {
             canvas.draw(&mut renderer, &mut scene, camera).unwrap();
             wait();
