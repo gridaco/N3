@@ -54,10 +54,13 @@ pub(crate) fn open_gpu(change: impl FnOnce(wgpu::Limits) -> wgpu::Limits) -> Gpu
     Gpu::new(&device, &queue)
 }
 
-/// `WORK_SHADER` for threads that do not add up their work.
+/// `WORK_SHADER` for threads that do not add up their work. There is no picture that could leave
+/// out something either.
 pub(crate) const LONELY_WORK_SHADER: &str = concat!(
     include_str!("../shaders/work.wgsl"),
     "fn share_work(work: u32, steps: u32) -> bool { return true; }\n",
+    "fn is_object_left_out(object: u32) -> bool { return false; }\n",
+    "fn is_light_left_out(light: u32) -> bool { return false; }\n",
 );
 
 /// How many questions one group of threads answers.

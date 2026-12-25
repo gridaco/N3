@@ -1,6 +1,7 @@
 //! A picture that gets better the longer it is drawn.
 
 mod guides;
+mod left_out;
 mod pace;
 mod receipts;
 mod sorted;
@@ -17,11 +18,12 @@ use glam::{Affine3A, DVec3, UVec2, Vec2, Vec3, Vec4, Vec4Swizzles};
 use crate::gpu::Gpu;
 use crate::scene::{Bound, Key};
 use crate::trace::rows;
-use crate::{Camera, Error, Layer, LightId, ObjectId, Projection};
+use crate::{Camera, Error, Layer, LightId, ObjectId, Projection, Scene};
 
 use guides::Kept;
 pub use guides::{Guide, Guides};
 pub(crate) use guides::{Place, ROW_BYTES};
+use left_out::{LeftOut, Marks};
 pub(crate) use pace::FULL_LOAD;
 use pace::{MOST_PATHS, Pace};
 use receipts::{Outcome, Receipts, Ticket};
@@ -44,6 +46,7 @@ pub struct Picture {
     seed: u32,
     /// Where all samples are in their pixels, seen from the middle, unless they are spread.
     place_in_pixel: Option<Vec2>,
+    left_out: LeftOut,
     edition: u64,
 
     view: wgpu::Buffer,
@@ -53,6 +56,7 @@ pub struct Picture {
     first_hits: wgpu::Buffer,
     size_on_card: wgpu::Buffer,
     guides: Kept,
+    marks: Marks,
 
     /// The scene's version the samples so far belong to.
     scene: Option<u64>,
@@ -175,7 +179,8 @@ struct ViewRow {
     spread: f32,
     lens_radius: f32,
     one_by_focus: f32,
-    padding: [u32; 3],
+    first_light_left_out: u32,
+    padding: [u32; 2],
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -263,6 +268,7 @@ impl Picture {
                 ends_early: false,
                 seed: 0,
                 place_in_pixel: None,
+                left_out: LeftOut::default(),
                 edition: new_edition(),
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
@@ -271,6 +277,7 @@ impl Picture {
                 first_hits: storage(gpu, "first hits", FirstHit::BYTES * pixels),
                 size_on_card,
                 guides,
+                marks: Marks::new(gpu),
                 scene: None,
                 handed_in: 0,
                 next_cell: 0,
@@ -416,6 +423,49 @@ impl Picture {
         self.place_in_pixel
     }
 
+    /// Lets the camera look through these things, as if they were not there. Everybody else still
+    /// sees them: they throw shadows, light others up, and show in mirrors and behind glass. That
+    /// is only about this picture, others can leave out something else. It replaces what was left
+    /// out before, and with an empty list the picture shows everything again. Names of things that
+    /// are gone do no harm. While something is left out, drawing takes about an eighth longer.
+    ///
+    /// ```no_run
+    /// # use n3_render::{ObjectId, Picture, Seen};
+    /// # let (mut picture, front_wall): (Picture, ObjectId) = todo!();
+    /// // Looks into a room from outside.
+    /// picture.leave_out(&[Seen::Object(front_wall)]);
+    /// ```
+    pub fn leave_out(&mut self, things: &[Seen]) {
+        self.set_left_out(LeftOut::these(things, false));
+    }
+
+    /// Like [`Self::leave_out`] for everything but these things, also for what comes into the
+    /// scene later. In front of them is nothing, so their [masks](Self::read_mask) are their
+    /// whole shapes. For that alone, zero [bounces](Self::set_bounces) are enough. The
+    /// [backdrop](crate::Sky::backdrop) is not a thing, and stays.
+    pub fn show_only(&mut self, things: &[Seen]) {
+        self.set_left_out(LeftOut::these(things, true));
+    }
+
+    fn set_left_out(&mut self, left_out: LeftOut) {
+        if left_out != self.left_out {
+            self.left_out = left_out;
+            self.start_over();
+        }
+    }
+
+    pub(crate) fn leaves_something_out(&self) -> bool {
+        self.left_out != LeftOut::default()
+    }
+
+    /// Goes before [`Self::buffers`]. Something has to be done only when the picture starts over.
+    pub(crate) fn find_left_out(&mut self, scene: &Scene) -> Result<(), Error> {
+        if self.draws(scene.version()) {
+            return Ok(());
+        }
+        self.marks.find(&self.gpu, &self.left_out, scene)
+    }
+
     /// A number that changes whenever the picture starts over, and when the card has given up
     /// some of its work. As long as it stays the same, the picture only gets better. No two
     /// pictures ever have the same one.
@@ -435,7 +485,8 @@ impl Picture {
     }
 
     /// Whether something still looks simpler than it is: materials may be matte or without their
-    /// holes, and [roles](crate::Role) may not count yet. In the light of things that glow, there
+    /// holes, [roles](crate::Role) may not count yet, and what the picture
+    /// [leaves out](Self::leave_out) may still be there. In the light of things that glow, there
     /// may also be more noise than necessary.
     ///
     /// The programs for them take about a second to make, and [`Renderer::advance`] does not
@@ -449,7 +500,11 @@ impl Picture {
         self.is_provisional
     }
 
+    /// What was drawn before everything was there does not stay.
     pub(crate) fn set_provisional(&mut self, is_provisional: bool) {
+        if self.is_provisional && !is_provisional {
+            self.start_over();
+        }
         self.is_provisional = is_provisional;
     }
 
@@ -508,14 +563,15 @@ impl Picture {
         self.receipts.forget();
     }
 
-    /// View, slice, film, first hits and receipt.
-    pub(crate) fn buffers(&self) -> [&wgpu::Buffer; 5] {
+    /// View, slice, film, first hits, receipt and what is left out.
+    pub(crate) fn buffers(&self) -> [&wgpu::Buffer; 6] {
         [
             &self.view,
             &self.slice,
             &self.film,
             &self.first_hits,
             self.receipts.written(),
+            self.marks.buffer(),
         ]
     }
 
@@ -600,7 +656,8 @@ impl Picture {
             spread: f32::from(self.place_in_pixel.is_none()),
             lens_radius: self.camera.lens.map_or(0.0, |lens| lens.radius),
             one_by_focus: self.camera.lens.map_or(0.0, |lens| 1.0 / lens.focus),
-            padding: [0; 3],
+            first_light_left_out: self.marks.first_light,
+            padding: [0; 2],
         };
         let part = slice.ticket.part;
         let row = SliceRow {

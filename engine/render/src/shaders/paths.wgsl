@@ -45,6 +45,8 @@ struct View {
     lens_radius: f32,
     // One divided by how far straight ahead things are sharp.
     one_by_focus: f32,
+    // Where the lights start in `left_out`. Zero: nothing is left out.
+    first_light_left_out: u32,
 }
 
 // The part of the picture these passes work on.
@@ -164,6 +166,9 @@ const NOT_STARTED = 0xffffffffu;
 @group(0) @binding(7) var<storage, read_write> first_hits: array<FirstHit>;
 @group(0) @binding(8) var<storage, read_write> receipt: Receipt;
 @group(0) @binding(9) var<storage, read_write> waiting: Waiting;
+// What the camera looks through although it is there: one bit for each object of the scene, and
+// then one for each light.
+@group(0) @binding(10) var<storage, read> left_out: array<u32>;
 
 // All threads of the card have to wait in line for a number that they share. So those that run
 // together, in a subgroup, send one of them for all, here and in `next_number`.
@@ -265,6 +270,18 @@ fn middle_ray(pixel: vec2u) -> Ray {
 
 fn camera_to_world(v: vec4f) -> vec3f {
     return vec3f(dot(view.to_world[0], v), dot(view.to_world[1], v), dot(view.to_world[2], v));
+}
+
+fn is_object_left_out(object: u32) -> bool {
+    return view.first_light_left_out > 0u && is_marked(0u, object);
+}
+
+fn is_light_left_out(light: u32) -> bool {
+    return view.first_light_left_out > 0u && is_marked(view.first_light_left_out, light);
+}
+
+fn is_marked(first_word: u32, index: u32) -> bool {
+    return extractBits(left_out[first_word + index / 32u], index % 32u, 1u) == 1u;
 }
 
 fn surfaces_met(path: Path) -> u32 {

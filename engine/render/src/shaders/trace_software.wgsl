@@ -206,7 +206,7 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
 }
 
 fn enter_shape(walk: ptr<function, Walk>, placed: PlacedShape) {
-    if HAS_ROLES && (placed.role & (*walk).rays) == 0u {
+    if HAS_ROLES && !is_there(placed, (*walk).rays) {
         go_back(walk);
         return;
     }
@@ -219,6 +219,12 @@ fn enter_shape(walk: ptr<function, Walk>, placed: PlacedShape) {
     (*walk).role = placed.role;
     (*walk).outside = (*walk).height;
     (*walk).branch = placed.root;
+}
+
+// Whether such rays meet the object at all.
+fn is_there(placed: PlacedShape, rays: u32) -> bool {
+    let is_left_out = rays == RAYS_CAMERA && is_object_left_out(placed.object);
+    return (placed.role & rays) != 0u && !is_left_out;
 }
 
 fn transform_by_rows(rows: array<vec4f, 3>, v: vec4f) -> vec3f {

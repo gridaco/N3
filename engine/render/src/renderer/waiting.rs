@@ -136,6 +136,7 @@ pub(super) fn path_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     let mut entries = vec![uniform_entry(0), uniform_entry(1)];
     entries.extend(storage_entries(2..3, true));
     entries.extend(storage_entries(3..10, false));
+    entries.extend(storage_entries(10..11, true));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("paths"),

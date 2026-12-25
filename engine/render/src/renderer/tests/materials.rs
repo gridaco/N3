@@ -767,7 +767,7 @@ fn a_window_does_not_wait_for_programs() {
         ..Default::default()
     };
     for settings in [glass, not_there] {
-        programs_come_later(settings, Role::default());
+        programs_come_later(settings, Role::default(), false);
     }
     // It takes other programs not to see what is there.
     let red = OpenPbr {
@@ -779,12 +779,13 @@ fn a_window_does_not_wait_for_programs() {
         seen_by: Rays::empty(),
         ..Default::default()
     };
-    programs_come_later(red, hidden);
+    programs_come_later(red, hidden, false);
+    programs_come_later(red, Role::default(), true);
 }
 
 /// `settings` and `role` are those of something that is red until its program is ready, and then
-/// cannot be seen.
-fn programs_come_later(settings: OpenPbr, role: Role) {
+/// cannot be seen. Or the picture leaves it out.
+fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
     let size = uvec2(32, 32);
     let to_world = DAffine3::from_translation(7.0 * DVec3::Z);
     let camera = Camera::centered(to_world, Projection::Perspective, 0.02, 1.0);
@@ -794,15 +795,17 @@ fn programs_come_later(settings: OpenPbr, role: Role) {
         let ball = add(&mut scene, &ball(96), made_of(settings), DAffine3::IDENTITY);
         scene.set_role(ball, role).unwrap();
         scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
-        (renderer, scene)
+        let left_out = is_left_out.then_some(Seen::Object(ball));
+        (renderer, scene, left_out)
     };
     let average = |picture: &Picture| {
         let colors = picture.read_color().unwrap();
         colors.iter().sum::<Vec3>() / colors.len() as f32
     };
 
-    let (mut renderer, mut scene) = open();
+    let (mut renderer, mut scene, left_out) = open();
     let mut live = renderer.new_live_picture(size, camera).unwrap();
+    live.leave_out(left_out.as_slice());
     let mut shown = Vec::new();
     let start = std::time::Instant::now();
     while shown
@@ -825,8 +828,9 @@ fn programs_come_later(settings: OpenPbr, role: Role) {
     assert!(provisional.iter().all(is_red), "{provisional:?}");
     assert!(!provisional.is_empty() && last.y > 0.9, "{last}");
 
-    let (mut renderer, mut scene) = open();
+    let (mut renderer, mut scene, left_out) = open();
     let mut picture = renderer.new_picture(size, camera).unwrap();
+    picture.leave_out(left_out.as_slice());
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
     assert!(!picture.is_provisional() && average(&picture).y > 0.9);
 }

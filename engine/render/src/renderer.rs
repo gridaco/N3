@@ -286,13 +286,16 @@ impl Renderer {
                 Waiting::new(&self.gpu, &self.count_layout, room)
             })?;
         }
-        let demands = scene.demands();
+        let mut demands = scene.demands();
+        // Whoever knows that some rays do not meet everything also knows what a picture leaves out.
+        demands.roles |= picture.leaves_something_out();
         let ready = self.steps.prepare(demands, wait)?;
         let usable = demands.and(ready);
         // When more gets ready, the scene has a new version, and the picture starts over.
         picture.set_provisional(usable != demands);
         let bound = scene.bind(picture.eye(), ready)?;
         let version = scene.version();
+        picture.find_left_out(scene)?;
         let picture_bound = self.bind_picture(picture);
         while let Some(slice) = picture.next_slice(version, budget, samples) {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
@@ -309,7 +312,7 @@ impl Renderer {
 
     /// In the order of the bind group in `paths.wgsl`.
     fn bind_picture(&self, picture: &Picture) -> wgpu::BindGroup {
-        let [view, slice, film, first_hits, receipt] = picture.buffers();
+        let [view, slice, film, first_hits, receipt, left_out] = picture.buffers();
         let Waiting {
             paths,
             hits,
@@ -328,6 +331,7 @@ impl Renderer {
             first_hits,
             receipt,
             round,
+            left_out,
         ];
         self.gpu.bind_group("picture", &self.path_layout, &buffers)
     }

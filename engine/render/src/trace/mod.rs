@@ -35,6 +35,10 @@ pub enum RaySearch {
     /// Not safe yet. It should be faster, but in December 2026 it hung an
     /// M4 Pro under macOS 26.6, which disturbs every program on the computer, and the
     /// cause is not known.
+    ///
+    /// It also does less than the other one: of things in the same place it finds any, whatever
+    /// their [order](crate::Role::order) is, and pictures still show what they should
+    /// [leave out](crate::Picture::leave_out).
     Hardware,
 }
 

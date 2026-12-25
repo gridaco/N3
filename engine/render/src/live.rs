@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use glam::{UVec2, Vec2};
 
-use crate::{Camera, Error, Guides, Picture, Renderer, Scene};
+use crate::{Camera, Error, Guides, Picture, Renderer, Scene, Seen};
 
 /// The time for the card when many pictures a second are possible. It leaves some of a
 /// sixtieth of a second to everything else.
@@ -85,6 +85,18 @@ impl LivePicture {
     /// sample in each pixel, so their masks always have steps.
     pub fn keep_masks(&mut self, keep: bool) -> Result<(), Error> {
         self.full.keep_masks(keep)
+    }
+
+    /// See [`Picture::leave_out`].
+    pub fn leave_out(&mut self, things: &[Seen]) {
+        self.quick.leave_out(things);
+        self.full.leave_out(things);
+    }
+
+    /// See [`Picture::show_only`].
+    pub fn show_only(&mut self, things: &[Seen]) {
+        self.quick.show_only(things);
+        self.full.show_only(things);
     }
 
     /// Whether this is a good moment to change the scene. At other times a change throws

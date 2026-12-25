@@ -62,7 +62,7 @@ fn light_in_sight(ray: Ray, reach: f32) -> Crossing {
         let light = surroundings.lights[next.row];
         let is_first = next.distance == closest.distance && next.row < closest.row;
         let is_closer = next.distance < closest.distance || is_first;
-        if light.seen_by_camera == 1u && light.form != DOME && is_closer {
+        if is_seen(light) && light.form != DOME && is_closer {
             closest = next;
         }
         next = next_crossing(ray, min(reach, closest.distance), next.after);
@@ -77,10 +77,15 @@ fn sky_in_sight(ray: Ray) -> vec3f {
     var next = next_crossing(ray, FARTHEST, surroundings.first_far);
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
-        if light.seen_by_camera == 1u {
+        if is_seen(light) {
             sum = select(sum, vec3f(0.0), is_nothing(sum)) + radiance_against(light, ray.direction);
         }
         next = next_crossing(ray, FARTHEST, next.after);
     }
     return sum;
+}
+
+// Whether the camera sees it.
+fn is_seen(light: Light) -> bool {
+    return light.seen_by_camera == 1u && !is_light_left_out(light.index);
 }

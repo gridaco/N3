@@ -612,6 +612,11 @@ impl Scene {
         Ok(())
     }
 
+    /// How many places the tables of objects and of lights have, the empty ones included.
+    pub(crate) fn places(&self) -> [usize; 2] {
+        [self.objects.things.places(), self.lights.places()]
+    }
+
     /// Different after every change that can be seen, and in every scene. So pictures
     /// know when to start over, and a host knows when there is something to draw.
     pub fn version(&self) -> u64 {
