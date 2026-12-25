@@ -1,0 +1,227 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """Four balls with the color of skin. Light does not get below the first one. In the others it travels one, six and thirty
+centimeters on average before it turns, red the furthest. A bar in front of the lamp throws a shadow over all of them.
+
+Compare with Cycles, but it is not the truth here: its three balls are 8 to 12% darker. Where light hardly gets below, skin
+has to look like something matte in the same color. In Cycles, the second ball is 7% too dark in green and 9% in blue.
+
+Look for: the shadow of the bar gets softer from left to right, first in red and last in blue, and so does the edge between the
+lit and the dark side. The last ball is the least red, because red light gets through it and leaves on its other side."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.5
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        float xformOp:rotateX = -7
+        double3 xformOp:translate = (0, 1.1, 5.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.15
+    }
+
+    def RectLight "Lamp"
+    {
+        float inputs:height = 0.3
+        float inputs:intensity = 160
+        float inputs:width = 0.3
+        float3 xformOp:rotateXYZ = (-38, -35, 0)
+        double3 xformOp:translate = (-2.6, 3.2, 3.2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </World/Looks/Checker>
+        float xformOp:rotateX = -90
+        float3 xformOp:scale = (10, 10, 1)
+        double3 xformOp:translate = (0, 0, -1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+    }
+
+    def "Bar" (
+        references = @./shapes.usda@</Box>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)] (
+            interpolation = "constant"
+        )
+        float3 xformOp:scale = (4.4, 0.05, 0.05)
+        double3 xformOp:translate = (-0.55, 1.12, 0.75)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Matte" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/None>
+        float3 xformOp:scale = (0.42, 0.42, 0.42)
+        double3 xformOp:translate = (-1.5, 0.421, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Short" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Short>
+        float3 xformOp:scale = (0.42, 0.42, 0.42)
+        double3 xformOp:translate = (-0.5, 0.421, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Middle" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Middle>
+        float3 xformOp:scale = (0.42, 0.42, 0.42)
+        double3 xformOp:translate = (0.5, 0.421, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Long" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Long>
+        float3 xformOp:scale = (0.42, 0.42, 0.42)
+        double3 xformOp:translate = (1.5, 0.421, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "None"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.35
+                color3f inputs:subsurface_color = (0.8, 0.5, 0.4)
+                float inputs:subsurface_radius = 0
+                color3f inputs:subsurface_radius_scale = (1, 0.5, 0.25)
+                float inputs:subsurface_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Short"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.35
+                color3f inputs:subsurface_color = (0.8, 0.5, 0.4)
+                float inputs:subsurface_radius = 0.01
+                color3f inputs:subsurface_radius_scale = (1, 0.5, 0.25)
+                float inputs:subsurface_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Middle"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.35
+                color3f inputs:subsurface_color = (0.8, 0.5, 0.4)
+                float inputs:subsurface_radius = 0.06
+                color3f inputs:subsurface_radius_scale = (1, 0.5, 0.25)
+                float inputs:subsurface_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Long"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.35
+                color3f inputs:subsurface_color = (0.8, 0.5, 0.4)
+                float inputs:subsurface_radius = 0.3
+                color3f inputs:subsurface_radius_scale = (1, 0.5, 0.25)
+                float inputs:subsurface_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Checker"
+        {
+            token outputs:surface.connect = <Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = <../Picture.outputs:rgb>
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+
+            def Shader "Picture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @./textures/checker.png@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = <../Place.outputs:result>
+                token inputs:wrapS = "repeat"
+                token inputs:wrapT = "repeat"
+                float3 outputs:rgb
+            }
+
+            def Shader "Place"
+            {
+                uniform token info:id = "UsdTransform2d"
+                float2 inputs:in.connect = <../Coordinates.outputs:result>
+                float2 inputs:scale = (4, 4)
+                float2 outputs:result
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}

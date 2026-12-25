@@ -18,7 +18,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   disks, balls, tubes, suns and whole skies with a picture, and they can shine in a beam. Things
   can glow, too. There may be thousands of both: surfaces ask those that matter most to them.
 - **Materials.** Metal, plastic, glass, coats and cloth, as [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/)
-  describes them, with textures, patterns, fine relief and holes.
+  describes them, with textures, patterns, fine relief and holes. Light also goes into things and
+  comes out somewhere else: colored and cloudy glass, milk, wax and skin.
 - **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
   changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, copies,
   cameras, lamps, skies, and what moves over time. Materials can come as UsdPreviewSurface or
@@ -42,6 +43,7 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - Some of MaterialX: hair, flakes, cells, materials put together from single layers, and bumps
   that move the surface itself.
 - Curves, points and volumes.
+- Glass that touches a drink. Light bends at every surface as if there was air on its other side.
 - Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet. On the first
   two, pictures keep their noise while something moves.
 

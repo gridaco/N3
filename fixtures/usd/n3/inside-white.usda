@@ -1,0 +1,190 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """White things that light goes into, under a sky that is equally bright everywhere: a ball of cloudy glass with a white
+stone in it, two balls of white wax with short and long ways for light, the second one a mirrored copy, and two frosted panes
+without an inside.
+
+Needs no Cycles, the answer is known: every pixel is 0.5 and nothing can be seen. Cycles itself loses light here.
+Its cloudy ball is 4 to 7% too dark, because there every turn of the light counts as one of 16 bounces, and its wax with short
+ways up to 6%, because it gives up after 256 turns."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 100)
+        float focalLength = 0.5
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 0, 8.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 0.5
+    }
+
+    def "CloudyBall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/Cloudy>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-2.32, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Stone" (
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        color3f[] primvars:displayColor = [(1, 1, 1)] (
+            interpolation = "constant"
+        )
+        float3 xformOp:scale = (0.2, 0.2, 0.2)
+        double3 xformOp:translate = (-2.42, -0.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "ShortWays" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/ShortWays>
+        float3 xformOp:scale = (0.5, 0.5, 0.5)
+        double3 xformOp:translate = (-1.16, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "LongWays" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Ball>
+    )
+    {
+        rel material:binding = </World/Looks/LongWays>
+        float3 xformOp:scale = (-0.5, 0.5, 0.5)
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def "Pane" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </World/Looks/Frosted>
+        float xformOp:rotateY = 30
+        float3 xformOp:scale = (0.9, 0.9, 1)
+        double3 xformOp:translate = (1.16, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+    }
+
+    def "RougherPane" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = @./shapes.usda@</Card>
+    )
+    {
+        rel material:binding = </World/Looks/MoreFrosted>
+        float xformOp:rotateY = -30
+        float3 xformOp:scale = (0.9, 0.9, 1)
+        double3 xformOp:translate = (2.32, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Cloudy"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0
+                color3f inputs:transmission_color = (0.3678794, 0.6065307, 0.7788008)
+                float inputs:transmission_depth = 0.5
+                color3f inputs:transmission_scatter = (1, 0.5, 0.25)
+                float inputs:transmission_scatter_anisotropy = 0.5
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "ShortWays"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.3
+                color3f inputs:subsurface_color = (1, 1, 1)
+                float inputs:subsurface_radius = 0.05
+                color3f inputs:subsurface_radius_scale = (1, 0.5, 0.25)
+                float inputs:subsurface_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "LongWays"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.3
+                color3f inputs:subsurface_color = (1, 1, 1)
+                float inputs:subsurface_radius = 0.5
+                color3f inputs:subsurface_radius_scale = (1, 0.5, 0.25)
+                float inputs:subsurface_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Frosted"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                bool inputs:geometry_thin_walled = 1
+                float inputs:specular_roughness = 0.3
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "MoreFrosted"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                bool inputs:geometry_thin_walled = 1
+                float inputs:specular_roughness = 1
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (960, 540)
+    }
+}
