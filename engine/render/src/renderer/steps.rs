@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use super::later::Later;
 use super::sampling;
 use crate::gpu::{Gpu, shader_module};
-use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, WORK_SHADER};
+use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, SHARES_SHADER, WORK_SHADER};
 use crate::scene::{self, Demands, Kind, Kinds};
 use crate::trace::{RAY_SHADER, Search};
 use crate::{Error, openpbr};
@@ -150,7 +150,10 @@ impl Steps {
                 FILM_SHADER,
                 WORK_SHADER,
                 PATHS,
+                sampling::SHADER,
+                DICE,
                 NOTES,
+                SHARES_SHADER,
                 include_str!("../shaders/sort.wgsl"),
             ],
         );

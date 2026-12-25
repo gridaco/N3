@@ -19,7 +19,7 @@ const DRAWING: Role = Role {
 };
 
 /// Shows four by four meters, straight from the front. A [`sheet`] covers the middle.
-fn camera() -> Camera {
+pub(super) fn camera() -> Camera {
     let to_world = DAffine3::from_translation(2.0 * DVec3::Z);
     Camera::centered(to_world, Projection::Parallel, 2.0, 1.0)
 }

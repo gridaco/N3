@@ -69,18 +69,34 @@ fn the_noise_is_gone_long_before_the_picture_is_finished() {
 fn a_picture_that_stands_still_gets_sharp_and_then_rests() {
     let mut window = TestWindow::open("n3/white-ball.usda");
     let samples = |window: &TestWindow| window.app.canvas.as_ref().unwrap().samples();
+    // Small and simple, so it is done soon.
+    let rest = |window: &mut TestWindow| {
+        let rests = (0..10_000).any(|_| {
+            window.frame([]);
+            !window.app.is_drawing()
+        });
+        assert!(rests, "it never rests: {}", samples(window));
+        samples(window)
+    };
     window.settle(1);
     assert!(samples(&window) < ENOUGH);
-    // Small and simple, so it is done soon.
-    for _ in 0..10_000 {
-        if window.frame([]).again > Duration::ZERO {
-            break;
-        }
-    }
-    let done = samples(&window);
+    let done = rest(&mut window);
     assert!((ENOUGH..2 * ENOUGH).contains(&done), "{done}");
     window.frames(60);
     assert_eq!(samples(&window), done);
+
+    // It goes on until the line around what is selected is smooth. Nothing starts over for that.
+    let ball = window.middle_of("/World/Ball");
+    window.click(ball);
+    let selected = rest(&mut window);
+    assert!((done + 16..2 * ENOUGH).contains(&selected), "{selected}");
+    // What the line needs does not stay when nobody sees it any more.
+    window.key(Modifiers::NONE, Key::Escape);
+    assert_eq!(rest(&mut window), selected);
+    window.click(ball);
+    window.text("Finished");
+    let again = rest(&mut window);
+    assert!(again >= selected + 16, "{selected} {again}");
 }
 
 /// A change throws away what is half drawn. When that happens at every frame, as while a

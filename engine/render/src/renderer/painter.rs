@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::gpu::{Gpu, shader_module, storage_entries, uniform_entry};
-use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, Place};
-use crate::{Layer, LightId, ObjectId, Picture, Seen};
+use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, Place, SHARES_SHADER, serials_of};
+use crate::{Layer, Picture, Seen};
 
 /// Paints what a picture shows over textures of the caller.
 #[derive(Debug)]
@@ -18,13 +18,15 @@ impl Painter {
         let paint = &[cover, FILM_SHADER, include_str!("../shaders/paint.wgsl")];
         let mask = &[
             cover,
+            FILM_SHADER,
             FIRST_HIT_SHADER,
+            SHARES_SHADER,
             include_str!("../shaders/mask.wgsl"),
         ];
         let guide = &[cover, FILM_SHADER, include_str!("../shaders/guide.wgsl")];
         Self {
             paint: Brush::new(gpu, "paint", paint, 2),
-            mask: Brush::new(gpu, "mask", mask, 2),
+            mask: Brush::new(gpu, "mask", mask, 3),
             guide: Brush::new(gpu, "guide", guide, 2),
         }
     }
@@ -53,8 +55,8 @@ impl Painter {
     }
 
     pub fn mask(&mut self, gpu: &Gpu, picture: &Picture, things: &[Seen], target: Target) {
-        let wanted = wanted(things);
-        let bytes: &[u8] = bytemuck::cast_slice(&wanted);
+        let serials = serials_of(things);
+        let bytes: &[u8] = bytemuck::cast_slice(&serials);
         let wanted = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("what to mask"),
             size: bytes.len() as u64,
@@ -62,8 +64,9 @@ impl Painter {
             mapped_at_creation: false,
         });
         gpu.write_within(target.encoder, &wanted, bytes);
-        let content = [picture.first_hits(), &wanted];
-        self.mask.cover(gpu, picture, &content, vec![], target);
+        let content = [picture.first_hits(), picture.shares(), &wanted];
+        let constants = vec![("IS_SMOOTH", picture.has_smooth_masks().into())];
+        self.mask.cover(gpu, picture, &content, constants, target);
     }
 }
 
@@ -72,33 +75,6 @@ pub(super) struct Target<'a> {
     pub encoder: &'a mut wgpu::CommandEncoder,
     pub view: &'a wgpu::TextureView,
     pub format: wgpu::TextureFormat,
-}
-
-/// Matches `Wanted` in `mask.wgsl`.
-fn wanted(things: &[Seen]) -> Vec<u32> {
-    let [mut objects, mut lights] = [Vec::new(), Vec::new()];
-    for thing in things {
-        match thing {
-            Seen::Object(ObjectId(name)) => objects.push(name),
-            Seen::Light(LightId(name)) => lights.push(name),
-        }
-    }
-    let (mut lists, mut serials) = (Vec::new(), Vec::new());
-    for names in [objects, lights] {
-        let places = || names.iter().map(|name| name.index);
-        let first = places().min().unwrap_or(0);
-        let count = places().max().map_or(0, |last| last - first + 1);
-        let start = serials.len();
-        lists.extend([first, count, start as u32]);
-        serials.resize(start + count as usize, 0);
-        for name in names {
-            serials[start + (name.index - first) as usize] = name.serial;
-        }
-    }
-    // The shader needs at least one.
-    serials.push(0);
-    lists.extend(serials);
-    lists
 }
 
 /// The numbers that a shader leaves open, with their names.
@@ -228,7 +204,7 @@ impl Brush {
 mod tests {
     use std::time::Duration;
 
-    use glam::{DAffine3, UVec2, Vec3, Vec4, dvec3, uvec2, vec3};
+    use glam::{DAffine3, UVec2, Vec2, Vec3, Vec4, dvec3, uvec2, vec3};
 
     use super::super::{Camera, Renderer};
     use crate::gpu::testing::test_gpu;
@@ -556,7 +532,7 @@ mod tests {
         }
     }
 
-    /// Two walls and a lamp side by side, and masks for each, for some and for none.
+    /// Two walls, a lamp and the sky side by side, and masks for each, for some and for none.
     #[test]
     fn a_mask_shows_what_was_asked_for_only() {
         let (mut renderer, mut scene) = open();
@@ -585,8 +561,8 @@ mod tests {
         });
         let lamp = Light {
             form: LightForm::Rectangle {
-                center: dvec3(0.5, 0.0, -1.0),
-                right: Vec3::NEG_X,
+                center: dvec3(0.25, 0.0, -1.0),
+                right: 0.5 * Vec3::NEG_X,
                 up: 2.0 * Vec3::Y,
             },
             radiance: Vec3::ONE,
@@ -594,28 +570,127 @@ mod tests {
             seen_by_camera: true,
         };
         let lamp = scene.add_light(lamp).unwrap();
-        let picture = picture(&mut renderer, &mut scene, 1);
+        let ordinary = picture(&mut renderer, &mut scene, 1);
+        let mut smooth = picture(&mut renderer, &mut scene, 1);
+        smooth.keep_masks(true).unwrap();
+        // So that no pixel shows two of them.
+        smooth.set_place_in_pixel(Some(Vec2::ZERO));
+        renderer.finish(&mut scene, &mut smooth, 16).unwrap();
+        assert!(smooth.has_smooth_masks());
         // An object that is gone does not come back with the next one in its place.
         scene.remove_object(left).unwrap();
         let other = scene.add_object(*scene.object(middle).unwrap()).unwrap();
         let [left, middle, other] = [left, middle, other].map(Seen::Object);
         let lamp = Seen::Light(lamp);
         let masks: [(&[_], _); 7] = [
-            (&[left], [true, false, false]),
-            (&[middle], [false, true, false]),
-            (&[lamp], [false, false, true]),
-            (&[lamp, left], [true, false, true]),
-            (&[middle, lamp, left], [true, true, true]),
-            (&[other], [false, false, false]),
-            (&[], [false, false, false]),
+            (&[left], [true, false, false, false]),
+            (&[middle], [false, true, false, false]),
+            (&[lamp], [false, false, true, false]),
+            (&[lamp, left], [true, false, true, false]),
+            (&[middle, lamp, left], [true, true, true, false]),
+            (&[other], [false; 4]),
+            (&[], [false; 4]),
         ];
-        for (things, places) in masks {
-            let pixels = covered(uvec2(16, 8), |encoder, target| {
-                renderer.paint_mask(&picture, things, encoder, target, FORMAT)
+        for (picture, scale) in [(&ordinary, 2), (&smooth, 1)] {
+            for (things, places) in masks {
+                let pixels = covered(scale * uvec2(8, 4), |encoder, target| {
+                    renderer.paint_mask(picture, things, encoder, target, FORMAT)
+                });
+                for (i, pixel) in pixels.into_iter().enumerate() {
+                    let is_there = places[(i as u32 % (8 * scale) / (2 * scale)) as usize];
+                    assert_eq!(pixel, [f32::from(is_there); 4], "{things:?}, pixel {i}");
+                }
+            }
+        }
+    }
+
+    /// So much light that nobody can count with it. Then the mask is about the middle of the pixel.
+    #[test]
+    fn a_mask_also_shows_what_went_wrong() {
+        let (mut renderer, mut scene) = open();
+        scene.set_sky(Sky::even(Vec3::splat(3e38))).unwrap();
+        let points = [
+            vec3(-0.5, -1.0, -1.0),
+            vec3(0.5, -1.0, -1.0),
+            vec3(0.5, 1.0, -1.0),
+            vec3(-0.5, 1.0, -1.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(Material::matte(Vec3::ONE)).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        let card = [Seen::Object(scene.add_object(object).unwrap())];
+        let mut picture = picture(&mut renderer, &mut scene, 1);
+        picture.keep_masks(true).unwrap();
+        renderer.finish(&mut scene, &mut picture, 17).unwrap();
+        assert_eq!(picture.broken_samples(), 17 * 32);
+        assert!(picture.has_smooth_masks());
+        let painted = covered(picture.size(), |encoder, target| {
+            renderer.paint_mask(&picture, &card, encoder, target, FORMAT)
+        });
+        let read = picture.read_mask(&card).unwrap();
+        for (i, (painted, read)) in painted.into_iter().zip(read).enumerate() {
+            let is_there = (2..6).contains(&(i % 8));
+            assert_eq!([painted[0], read], [f32::from(is_there); 2], "pixel {i}");
+        }
+    }
+
+    /// A white card is its own mask, on targets of every size.
+    #[test]
+    fn smooth_masks_are_blended_like_the_picture() {
+        let (mut renderer, mut scene) = open();
+        let points = [
+            vec3(0.0, -0.4, -1.0),
+            vec3(0.7, 0.0, -1.0),
+            vec3(0.0, 0.4, -1.0),
+            vec3(-0.6, 0.1, -1.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(Material::unlit(Vec3::ONE)).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        let card = Seen::Object(scene.add_object(object).unwrap());
+        // Other things that are wanted as well make no difference.
+        let others = [0; 5].map(|_| {
+            let other = scene.add_object(object).unwrap();
+            scene.remove_object(other).unwrap();
+            Seen::Object(other)
+        });
+        let mut picture = picture(&mut renderer, &mut scene, 1);
+        picture.keep_masks(true).unwrap();
+        // It starts over, so all of its samples count for the mask.
+        picture.set_bounces(0);
+        renderer.finish(&mut scene, &mut picture, 32).unwrap();
+        for size in [uvec2(8, 4), uvec2(16, 8), uvec2(37, 5)] {
+            let whole = covered(size, |encoder, target| {
+                renderer.paint(&picture, encoder, target, FORMAT)
             });
-            for (i, pixel) in pixels.into_iter().enumerate() {
-                let is_there = places[(i % 16 / 4).min(2)];
-                assert_eq!(pixel, [f32::from(is_there); 4], "{things:?}, pixel {i}");
+            let wanted: Vec<Seen> = others.into_iter().chain([card]).collect();
+            let mask = covered(size, |encoder, target| {
+                renderer.paint_mask(&picture, &wanted, encoder, target, FORMAT)
+            });
+            assert!(mask.iter().any(|mask| mask[0] > 0.1 && mask[0] < 0.9));
+            for (mask, whole) in mask.iter().zip(whole) {
+                let off = (Vec4::from(*mask) - Vec4::splat(whole[0])).abs();
+                assert!(off.max_element() < 1e-6, "{mask:?}, not {}", whole[0]);
+            }
+            if size == picture.size() {
+                let read = picture.read_mask(&wanted).unwrap();
+                assert!(mask.iter().zip(read).all(|(mask, read)| mask[0] == read));
             }
         }
     }

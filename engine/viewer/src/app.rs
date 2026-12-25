@@ -329,10 +329,10 @@ impl App {
         }
     }
 
-    /// The picture still gets better.
+    /// The picture still gets better, or the line around what is selected.
     fn is_drawing(&self) -> bool {
-        let is_finished = self.canvas.as_ref().is_some_and(Canvas::is_finished);
-        self.world.is_some() && !is_finished && !matches!(self.problem, Some(Problem::Drawing(_)))
+        let can_rest = self.canvas.as_ref().is_some_and(Canvas::can_rest);
+        self.world.is_some() && !can_rest && !matches!(self.problem, Some(Problem::Drawing(_)))
     }
 
     /// Lets the renderer go on with the picture.
@@ -371,10 +371,12 @@ impl App {
                 selected.parts = world.parts(&selected.path);
             }
         }
+        let selected = self.selected.as_ref();
+        canvas.outline(selected.is_some_and(|selected| !selected.parts.is_empty()))?;
         let asked = (self.view.camera(canvas.size()), world.scene.version());
         let moves = self.asked != Some(asked);
         self.asked = Some(asked);
-        if moves || !canvas.is_finished() {
+        if moves || !canvas.can_rest() {
             canvas.draw(&mut self.renderer, &mut world.scene, asked.0)?;
         }
         let has_questions = self.next_exposure.is_some() || self.needs_distance;

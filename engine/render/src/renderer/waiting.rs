@@ -8,7 +8,7 @@ pub(super) struct Waiting {
     pub paths: wgpu::Buffer,
     pub hits: wgpu::Buffer,
     pub shadow_rays: wgpu::Buffer,
-    /// What the paths find out for the guides and layers of the picture.
+    /// What the paths find out for the guides, layers and masks of the picture.
     pub notes: wgpu::Buffer,
     /// Which paths take part in this round and in the next.
     pub round: wgpu::Buffer,
@@ -123,7 +123,7 @@ pub(super) fn guide_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
 /// Matches bind group 2 in `notes.wgsl` and `sort.wgsl`.
 pub(super) fn sort_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     let mut entries = vec![uniform_entry(0)];
-    entries.extend(storage_entries(1..3, false));
+    entries.extend(storage_entries(1..4, false));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sort"),

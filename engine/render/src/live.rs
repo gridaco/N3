@@ -81,6 +81,12 @@ impl LivePicture {
         self.quick.keep_layers(keep)
     }
 
+    /// See [`Picture::keep_masks`]. That is about the large picture. The small ones have a single
+    /// sample in each pixel, so their masks always have steps.
+    pub fn keep_masks(&mut self, keep: bool) -> Result<(), Error> {
+        self.full.keep_masks(keep)
+    }
+
     /// Whether this is a good moment to change the scene. At other times a change throws
     /// away what is half drawn, and when that happens at every call, nothing is ever
     /// shown.

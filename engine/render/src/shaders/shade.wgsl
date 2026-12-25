@@ -144,6 +144,7 @@ fn follow(
         if in_sight.distance < FARTHEST {
             let light = radiance_against(surroundings.lights[in_sight.row], ray.direction);
             (*path).found += light;
+            note_thing(index, surroundings.lights[in_sight.row].serial, NO_ARTWORK);
             if has_guides {
                 let place = ray.origin + in_sight.distance * ray.direction;
                 note_end(path, index, light, in_sight.distance, vec4f(place, 1.0));
@@ -188,7 +189,7 @@ fn follow(
     }
     var glow = trusted * (*path).carries * scattering.glow;
     if from_camera {
-        glow = without_artwork(index, surface.object, glow);
+        glow = note_object(index, surface.object, glow);
     }
     (*path).found += glow;
     if has_guides {

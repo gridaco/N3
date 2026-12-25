@@ -38,18 +38,25 @@ fn start_notes(path: ptr<function, Path>, index: u32) {
     for (var row = 0u; row < rows; row++) {
         notes[index * rows + row] = vec4f(0.0);
     }
-    if guide_settings.has_layers == 1u {
-        notes[place_of_artwork(index)] = NO_ARTWORK;
+    // The sky has no serial.
+    note_thing(index, 0u, NO_ARTWORK);
+}
+
+// What the path has seen first.
+fn note_thing(index: u32, serial: u32, artwork: vec3f) {
+    if guide_settings.has_layers == 1u || guide_settings.has_masks == 1u {
+        notes[place_of_thing(index)] = vec4f(artwork, bitcast<f32>(serial));
     }
 }
 
-// The camera sees an object that gives off light. Returns what of that belongs to the scene.
-fn without_artwork(index: u32, object: u32, glow: vec3f) -> vec3f {
-    if guide_settings.has_layers == 0u || (objects[object].role_and_glow & ARTWORK) == 0u {
-        return glow;
+// The camera sees an object that gives off this light. Returns what of it belongs to the scene.
+fn note_object(index: u32, object: u32, glow: vec3f) -> vec3f {
+    if guide_settings.has_layers == 1u && (objects[object].role_and_glow & ARTWORK) != 0u {
+        note_thing(index, objects[object].serial, glow);
+        return vec3f(0.0);
     }
-    notes[place_of_artwork(index)] = vec4f(glow, 0.0);
-    return vec3f(0.0);
+    note_thing(index, objects[object].serial, NO_ARTWORK);
+    return glow;
 }
 
 // Something that shines, with its color. Whether more is behind it is up to the caller.

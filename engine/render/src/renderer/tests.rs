@@ -24,6 +24,7 @@ mod lights;
 mod limits;
 mod looks;
 mod losses;
+mod masks;
 mod materials;
 mod networks;
 mod numbers;

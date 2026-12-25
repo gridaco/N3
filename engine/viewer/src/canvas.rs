@@ -2,7 +2,7 @@
 
 use glam::{DAffine3, DVec2, UVec2, Vec3};
 use n3_live::CleanPicture;
-use n3_render::{Camera, Error, FirstHit, Projection, Renderer, Scene, Seen};
+use n3_render::{Camera, Error, FirstHit, Picture, Projection, Renderer, Scene, Seen};
 use wgpu::util::DeviceExt;
 
 /// With this many samples a picture is finished, and the card can rest.
@@ -122,6 +122,13 @@ impl Canvas {
         self.shows_samples(ENOUGH)
     }
 
+    /// Whether there is nothing left to do: the picture is finished, and so is the line around what
+    /// is selected.
+    pub fn can_rest(&self) -> bool {
+        let is_smooth = |full: &Picture| full.has_smooth_masks() || !full.keeps_masks();
+        self.is_finished() && self.clean.live().full().is_some_and(is_smooth)
+    }
+
     /// See [`CleanPicture::is_finished`].
     pub fn shows_samples(&self, count: u32) -> bool {
         self.clean.is_finished(count)
@@ -146,6 +153,13 @@ impl Canvas {
         let best = self.clean.live().best();
         let size = self.size();
         best.is_some_and(|picture| picture.size() == size && !picture.is_provisional())
+    }
+
+    /// Whether there is anything selected. The line around that gets smooth a few samples later,
+    /// also when the picture was finished before. It takes so much memory that there should not be
+    /// any for a line that nobody sees.
+    pub fn outline(&mut self, yes: bool) -> Result<(), Error> {
+        self.clean.live_mut().keep_masks(yes)
     }
 
     /// See [`CleanPicture::advance`].
@@ -408,6 +422,17 @@ mod tests {
     /// Shows a square in front of an evenly bright sky on the right side of a target of
     /// 90 by 40 pixels, where it takes 80 of them. Returns the canvas as well.
     fn shown(size: UVec2, exposure: f32, is_selected: bool) -> (Canvas, Vec<[u8; 3]>) {
+        shown_from(0.0, 1, size, exposure, is_selected)
+    }
+
+    /// The same from so many meters farther to the right, with at least so many samples.
+    fn shown_from(
+        step: f64,
+        samples: u32,
+        size: UVec2,
+        exposure: f32,
+        is_selected: bool,
+    ) -> (Canvas, Vec<[u8; 3]>) {
         let (device, queue) = gpu();
         let mut renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
         let mut scene = renderer.new_scene().unwrap();
@@ -437,11 +462,13 @@ mod tests {
             Vec::new()
         };
 
-        let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 2.0, 2.0);
+        let to_world = DAffine3::from_translation(step * glam::DVec3::X);
+        let camera = Camera::centered(to_world, Projection::Perspective, 2.0, 2.0);
         let mut canvas = Canvas::new(device, queue, &renderer, size).unwrap();
         // The noise removers are not exact.
         canvas.show_noise(true);
-        while !canvas.is_sharp() {
+        canvas.outline(is_selected).unwrap();
+        while !canvas.is_sharp() || canvas.samples() < samples {
             canvas.draw(&mut renderer, &mut scene, camera).unwrap();
             wait();
         }
@@ -505,6 +532,25 @@ mod tests {
         for (x, y) in [(31, 20), (40, 20), (48, 28)] {
             assert_close(at(&pixels, x, y), [0; 3]);
         }
+    }
+
+    /// The left edge of the square runs through the middle of a column of pixels, and half of the
+    /// line is there.
+    #[test]
+    fn the_line_ends_where_the_selection_starts() {
+        let half_a_pixel = -0.05;
+        let (_, pixels) = shown_from(half_a_pixel, 16, uvec2(80, 40), 0.0, true);
+        let here: Vec<[u8; 3]> = (12..28).map(|y| at(&pixels, 30, y)).collect();
+        for (channel, line) in [0, 255, 0].into_iter().enumerate() {
+            let sum: u32 = here.iter().map(|pixel| u32::from(pixel[channel])).sum();
+            let mean = sum as f32 / here.len() as f32;
+            // Without the line, half of the sky is there.
+            let sky = [137.0, 92.0, 255.0][channel];
+            let right = (sky + line as f32) / 2.0;
+            assert!((mean - right).abs() < 12.0, "{mean}, not {right}: {here:?}");
+        }
+        assert_eq!(at(&pixels, 29, 20), [0, 255, 0]);
+        assert_close(at(&pixels, 32, 20), [0; 3]);
     }
 
     #[test]

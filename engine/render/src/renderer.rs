@@ -187,8 +187,10 @@ impl Renderer {
         self.painter.paint(&self.gpu, picture, Some(layer), target);
     }
 
-    /// Like [`Self::paint`], but paints ones where one of `things` is the first that the
-    /// middle of a pixel shows, and zeros everywhere else.
+    /// Like [`Self::paint`], but paints how much of each pixel `things` cover, in all channels.
+    /// Pictures with [smooth masks](Picture::has_smooth_masks) know that exactly, and
+    /// [`Picture::read_mask`] says what counts. For others it is one where the middle of a pixel
+    /// shows one of them, and zero everywhere else, without blending any pixels.
     pub fn paint_mask(
         &mut self,
         picture: &Picture,
@@ -297,7 +299,7 @@ impl Renderer {
             picture.begin(&slice, &bound, &mut encoder)?;
             scene.record_changes(&mut encoder);
             let groups = [&picture_bound, &self.bind_guides(picture)];
-            let sorts = self.bind_layers(picture);
+            let sorts = self.bind_sorting(picture);
             let sorts = sorts.as_ref();
             let passes = self.record(&mut encoder, &slice, &bound, usable, groups, sorts);
             picture.submit(slice, encoder, passes)?;
@@ -339,18 +341,19 @@ impl Renderer {
 
     /// In the order of the bind groups in `notes.wgsl` and `sort.wgsl`. `None`: the picture has
     /// nothing to sort.
-    fn bind_layers(&self, picture: &Picture) -> Option<wgpu::BindGroup> {
-        if !picture.keeps_layers() {
+    fn bind_sorting(&self, picture: &Picture) -> Option<wgpu::BindGroup> {
+        if !picture.sorts() {
             return None;
         }
         let [settings, ..] = picture.guide_buffers();
-        let buffers = [settings, &self.waiting.notes, picture.artwork()];
+        let notes = &self.waiting.notes;
+        let buffers = [settings, notes, picture.artwork(), picture.shares()];
         Some(self.gpu.bind_group("sort", &self.sort_layout, &buffers))
     }
 
     /// Follows the slice's paths from the camera to their ends. Returns how many programs
-    /// that starts. The bind groups are those of the picture and of its guides, and `sorts` that
-    /// of its layers, if it has any.
+    /// that starts. The bind groups are those of the picture and of its guides, and `sorts` is
+    /// the one for its layers and masks, if it keeps any.
     ///
     /// For wgpu it is a single pass: its dispatches run one after the other, and each sees
     /// what the ones before it wrote.

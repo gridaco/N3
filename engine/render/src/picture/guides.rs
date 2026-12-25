@@ -2,6 +2,7 @@
 
 use glam::{DVec3, DVec4, UVec2, dvec4};
 
+use super::sorted::Sorted;
 use crate::gpu::Gpu;
 use crate::scene::Bound;
 use crate::{Camera, Error, Projection};
@@ -115,7 +116,8 @@ struct Shown {
 struct SettingsRow {
     rows: u32,
     has_layers: u32,
-    padding: [u32; 2],
+    has_masks: u32,
+    padding: u32,
     to_picture: [[f32; 4]; 3],
     to_picture_before: [[f32; 4]; 3],
     zero_before: [f32; 3],
@@ -201,11 +203,12 @@ impl Kept {
         Ok(())
     }
 
-    /// Tells the shaders about it, and whether the picture keeps layers as well.
-    pub fn write_settings(&self, gpu: &Gpu, has_layers: bool, encoder: &mut wgpu::CommandEncoder) {
+    /// Tells the shaders about it, and about what else the picture keeps.
+    pub fn write_settings(&self, gpu: &Gpu, sorted: &Sorted, encoder: &mut wgpu::CommandEncoder) {
         let mut row = SettingsRow {
             rows: self.guides.rows(),
-            has_layers: has_layers.into(),
+            has_layers: sorted.keeps_layers.into(),
+            has_masks: sorted.keeps_masks.into(),
             ..bytemuck::Zeroable::zeroed()
         };
         let numbers = |rows: [DVec4; 3]| rows.map(|row| row.as_vec4().to_array());

@@ -3,6 +3,7 @@
 mod guides;
 mod pace;
 mod receipts;
+mod sorted;
 mod tiles;
 
 use std::collections::VecDeque;
@@ -24,6 +25,8 @@ pub(crate) use guides::{Place, ROW_BYTES};
 pub(crate) use pace::FULL_LOAD;
 use pace::{MOST_PATHS, Pace};
 use receipts::{Outcome, Receipts, Ticket};
+pub(crate) use sorted::serials_of;
+use sorted::{SHARES, Share, Sorted, covered_by};
 use tiles::Tiles;
 
 /// A picture of a scene, on the graphics card. Every sample makes it less noisy.
@@ -46,10 +49,7 @@ pub struct Picture {
     view: wgpu::Buffer,
     slice: wgpu::Buffer,
     film: wgpu::Buffer,
-    /// The light that artwork gives off, if the picture keeps layers. It is not in `film` then.
-    /// Otherwise there is only one empty pixel.
-    artwork: wgpu::Buffer,
-    keeps_layers: bool,
+    sorted: Sorted,
     first_hits: wgpu::Buffer,
     size_on_card: wgpu::Buffer,
     guides: Kept,
@@ -85,6 +85,14 @@ pub enum Seen {
     Light(LightId),
 }
 
+impl Seen {
+    fn name(&self) -> Key {
+        match self {
+            Self::Object(ObjectId(name)) | Self::Light(LightId(name)) => *name,
+        }
+    }
+}
+
 /// Light that bounced this often carries nothing any more, except between surfaces that
 /// swallow almost none. And every bounce takes the card some time, even when no path is
 /// left.
@@ -102,6 +110,7 @@ fn new_edition() -> u64 {
 
 pub(crate) const FIRST_HIT_SHADER: &str = include_str!("../shaders/first_hit.wgsl");
 pub(crate) const FILM_SHADER: &str = include_str!("../shaders/film.wgsl");
+pub(crate) const SHARES_SHADER: &str = include_str!("../shaders/shares.wgsl");
 
 /// Counts work. Whoever has loops of an unknown length needs it.
 pub(crate) const WORK_SHADER: &str = include_str!("../shaders/work.wgsl");
@@ -258,8 +267,7 @@ impl Picture {
                 view: uniform("view", size_of::<ViewRow>() as u64),
                 slice: uniform("slice", size_of::<SliceRow>() as u64),
                 film: storage(gpu, "film", Exposed::BYTES * pixels),
-                artwork: storage(gpu, "no artwork", Exposed::BYTES),
-                keeps_layers: false,
+                sorted: Sorted::new(gpu),
                 first_hits: storage(gpu, "first hits", FirstHit::BYTES * pixels),
                 size_on_card,
                 guides,
@@ -334,26 +342,57 @@ impl Picture {
     ///
     /// [`Renderer::paint_layer`]: crate::Renderer::paint_layer
     pub fn keep_layers(&mut self, keep: bool) -> Result<(), Error> {
-        if keep != self.keeps_layers {
-            let pixels = if keep { self.pixels() } else { 1 };
-            self.artwork = self.gpu.checked("the layers of the picture", || {
-                storage(&self.gpu, "artwork", Exposed::BYTES * pixels)
-            })?;
-            self.keeps_layers = keep;
+        if keep != self.keeps_layers() {
+            let pixels = self.pixels();
+            self.sorted.keep_layers(&self.gpu, keep, pixels)?;
             self.start_over();
         }
         Ok(())
     }
 
     pub fn keeps_layers(&self) -> bool {
-        self.keeps_layers
+        self.sorted.keeps_layers
     }
 
     /// # Panics
     ///
     /// If the picture does not keep layers.
     pub(crate) fn expect_layers(&self) {
-        assert!(self.keeps_layers, "the picture does not keep layers");
+        assert!(self.keeps_layers(), "the picture does not keep layers");
+    }
+
+    /// Whether to keep how much of each pixel every object and light covers. Then the masks of
+    /// [`Renderer::paint_mask`] and [`Self::read_mask`] have edges as smooth as those in the
+    /// picture, know what is only partly there, and can be about anything: nobody has to know
+    /// beforehand which ones will be asked for.
+    ///
+    /// That takes another 32 bytes for each pixel, and a little time. So it can begin and end while
+    /// the picture goes on: nothing starts over. But only what is drawn from then on counts, and
+    /// until that is [enough](Self::has_smooth_masks), masks are the same as without this. When
+    /// there is no room for them, nothing changes.
+    ///
+    /// A pixel remembers four things, or three and the sky. Where more of them meet, the smallest
+    /// ones share a place, and only the mean of some pixels is right for each of them.
+    ///
+    /// [`Renderer::paint_mask`]: crate::Renderer::paint_mask
+    pub fn keep_masks(&mut self, keep: bool) -> Result<(), Error> {
+        if keep != self.keeps_masks() {
+            let pixels = self.pixels();
+            // Some pixels may already have the one that is under way.
+            let first = self.handed_in + u32::from(self.next_cell > 0);
+            self.sorted.keep_masks(&self.gpu, keep, pixels, first)?;
+        }
+        Ok(())
+    }
+
+    pub fn keeps_masks(&self) -> bool {
+        self.sorted.keeps_masks
+    }
+
+    /// Whether 16 samples have counted since the picture keeps masks. With fewer, smooth edges
+    /// would flicker in a window, so until then they have steps, which do not.
+    pub fn has_smooth_masks(&self) -> bool {
+        self.sorted.has_smooth_masks(self.samples())
     }
 
     fn pixels(&self) -> u64 {
@@ -455,6 +494,7 @@ impl Picture {
         self.guides.start_over(self.samples());
         self.edition = new_edition();
         self.scene = None;
+        self.sorted.start_over();
         self.handed_in = 0;
         self.next_cell = 0;
         self.again.clear();
@@ -577,18 +617,23 @@ impl Picture {
         gpu.write_within(encoder, &self.slice, bytemuck::bytes_of(&row));
         if slice.starts_over {
             encoder.clear_buffer(&self.film, 0, None);
-            encoder.clear_buffer(&self.artwork, 0, None);
+            self.sorted.clear(encoder);
             self.receipts.start_over(encoder);
             let view = (&self.camera, self.size);
             self.guides.begin(gpu, view, scene, encoder)?;
         }
-        self.guides.write_settings(gpu, self.keeps_layers, encoder);
+        self.guides.write_settings(gpu, &self.sorted, encoder);
         Ok(())
+    }
+
+    /// Whether there is anything to do for `sort.wgsl`.
+    pub(crate) fn sorts(&self) -> bool {
+        self.sorted.sorts()
     }
 
     /// How many rows the paths need for `notes.wgsl`.
     pub(crate) fn rows_of_notes(&self) -> u32 {
-        self.guides().rows() + u32::from(self.keeps_layers)
+        self.guides().rows() + u32::from(self.sorts())
     }
 
     /// See [`Kept::buffers`].
@@ -603,7 +648,13 @@ impl Picture {
     /// What is missing in [`Self::film`] because the picture keeps layers. One empty pixel if it
     /// does not.
     pub(crate) fn artwork(&self) -> &wgpu::Buffer {
-        &self.artwork
+        &self.sorted.artwork
+    }
+
+    /// How much of each pixel the things cover that it remembers. One empty pixel if the picture
+    /// does not keep masks.
+    pub(crate) fn shares(&self) -> &wgpu::Buffer {
+        &self.sorted.shares
     }
 
     pub(crate) fn first_hits(&self) -> &wgpu::Buffer {
@@ -660,8 +711,8 @@ impl Picture {
     pub fn read_color(&self) -> Result<Vec<Vec3>, Error> {
         let color = |pixel: &Exposed| pixel.mean().xyz();
         let mut colors: Vec<Vec3> = self.read_film(&self.film)?.iter().map(color).collect();
-        if self.keeps_layers {
-            for (color, artwork) in colors.iter_mut().zip(self.read_film(&self.artwork)?) {
+        if self.keeps_layers() {
+            for (color, artwork) in colors.iter_mut().zip(self.read_film(self.artwork())?) {
                 *color += artwork.mean().xyz();
             }
         }
@@ -676,7 +727,7 @@ impl Picture {
     /// If the picture does not [keep layers](Self::keep_layers).
     pub fn read_layer(&self, layer: Layer) -> Result<Vec<Vec4>, Error> {
         self.expect_layers();
-        let artwork = self.read_film(&self.artwork)?;
+        let artwork = self.read_film(self.artwork())?;
         Ok(match layer {
             Layer::Artwork => artwork.iter().map(Exposed::mean).collect(),
             Layer::Scene => (self.read_film(&self.film)?.iter().zip(&artwork))
@@ -698,6 +749,28 @@ impl Picture {
     pub fn read_alpha(&self) -> Result<Vec<f32>, Error> {
         let alpha = |pixel: &Exposed| pixel.mean().w;
         Ok(self.read_film(&self.film)?.iter().map(alpha).collect())
+    }
+
+    /// How much of every pixel `things` cover, from zero to one, as far as the camera sees them.
+    /// It sees through what is only partly there, but glass covers what is behind it. Waits for
+    /// the card.
+    ///
+    /// If the picture has no [smooth masks](Self::has_smooth_masks), that is one where the middle
+    /// of a pixel shows one of them, and zero everywhere else.
+    pub fn read_mask(&self, things: &[Seen]) -> Result<Vec<f32>, Error> {
+        let wanted = serials_of(things);
+        let is_wanted = |seen: Seen| wanted.binary_search(&seen.name().serial).is_ok();
+        let hits = self.read_first_hits()?.into_iter();
+        let mut mask: Vec<f32> = hits
+            .map(|hit| f32::from(hit.seen.is_some_and(is_wanted)))
+            .collect();
+        if self.has_smooth_masks() {
+            let shares: Vec<Share> = self.read(self.shares(), 0..self.shares().size())?;
+            for (covered, shares) in mask.iter_mut().zip(shares.chunks(SHARES)) {
+                *covered = covered_by(&wanted, shares).unwrap_or(*covered);
+            }
+        }
+        Ok(mask)
     }
 
     fn read_film(&self, film: &wgpu::Buffer) -> Result<Vec<Exposed>, Error> {

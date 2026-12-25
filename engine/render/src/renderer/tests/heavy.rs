@@ -69,6 +69,7 @@ fn what_is_too_much_comes_in_smaller_pieces() {
         .new_picture(AT_THE_SKY.size, AT_THE_SKY.camera())
         .unwrap();
     picture.keep_layers(true).unwrap();
+    picture.keep_masks(true).unwrap();
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
 
     picture.set_camera(AT_THE_SQUARE.camera());
@@ -107,6 +108,9 @@ fn what_is_too_much_comes_in_smaller_pieces() {
         // Nothing is missing, and nothing is there twice.
         assert!(film.iter().all(|pixel| u32::from(pixel.samples) == SAMPLES));
     }
+    let square = picture.read_first_hits().unwrap()[0].seen.unwrap();
+    let mask = picture.read_mask(&[square]).unwrap();
+    assert!(mask.iter().all(|mask| *mask == 1.0));
 }
 
 /// A pass ends with its slowest thread. So that one counts, whichever it is.

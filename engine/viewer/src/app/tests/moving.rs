@@ -4,12 +4,14 @@ use super::*;
 use crate::testing::PICTURE;
 use crate::theme::SELECTED;
 
-/// How many pixels of the picture have the color of the line around what is selected.
+/// How many pixels of the picture belong to the line around what is selected. Once it is smooth,
+/// only a third of them have its color, and the others are mixed with what is next to it. But they
+/// are still closer to it than anything else in these pictures.
 fn line(window: &TestWindow) -> usize {
     let [red, green, blue, _] = SELECTED.to_array();
     let is_line = |pixel: &[u8; 3]| {
         let off = pixel.iter().zip([red, green, blue]);
-        off.map(|(a, b)| a.abs_diff(b)).max() < Some(20)
+        off.map(|(a, b)| a.abs_diff(b)).max() < Some(60)
     };
     let pixels = window.target.read();
     let rows = pixels.chunks(SIZE.x as usize);
