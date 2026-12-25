@@ -30,4 +30,5 @@ pub use known::{Deviation, Known, KnownNumbers, compare_with_known};
 pub use live::{Closeness, FirstSeconds, Glance, Live, WorstObject, watch};
 pub use ours::{OurDrawing, Ours};
 pub use picture::{Picture, luminance};
+pub use sheet::Answer;
 pub use visible::Spot;

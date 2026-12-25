@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use lexopt::prelude::*;
 use n3_compare::{
-    Angle, Cycles, Error, Goals, How, Look, Note, OurError, Ours, Picture, Request, View, compare,
-    compare_with_known, watch,
+    Angle, Answer, Cycles, Error, Goals, How, Look, Note, OurError, Ours, Picture, Request,
+    Verdict, View, compare, compare_with_known, watch,
 };
 
 const HELP: &str = "\
@@ -36,19 +36,24 @@ For a drawing:
   --seed NUMBER              other random numbers (0)
   --artist                   Blender's usual settings instead of exact ones
   --draft                    EEVEE, Blender's fast renderer, instead of Cycles
+
+It ends with 0 when a sheet is content, with 1 when something is off or cannot be told, and
+with 2 when it could not do what you asked for.
 ";
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
         Err(why) => {
             eprintln!("{why}");
-            ExitCode::FAILURE
+            ExitCode::from(2)
         }
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// Whether the sheet is content, if there is one.
+fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let mut arguments = lexopt::Parser::from_env();
     let (mut command, mut scene) = (None, None);
     let mut request = Request::new(PathBuf::new());
@@ -73,7 +78,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Long("draft") => look = Look::Draft,
             Long("help") | Short('h') => {
                 print!("{HELP}");
-                return Ok(());
+                return Ok(true);
             }
             Value(word) if command.is_none() => command = Some(word.string()?),
             Value(path) if scene.is_none() => scene = Some(PathBuf::from(path)),
@@ -107,20 +112,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         leaves_out = drawing.leaves_out;
         Ok(drawing.picture)
     };
-    match command.as_str() {
+    let Answer {
+        verdict,
+        headline,
+        reasons,
+    } = match command.as_str() {
         "sheet" => {
             let many = reference_samples.unwrap_or(view.samples * 8);
             let mut comparison = compare(&cycles, &view, many, Goals::FINISHED, ours)?;
             comparison.numbers.ours_leaves_out = leaves_out;
             comparison.write(&out)?;
-            println!("{}", out.join("sheet.png").display());
+            comparison.answer()
         }
         "known" => {
             let value = value.ok_or("say what every pixel must be, like --value 0.5")?;
             let mut known = compare_with_known(&cycles, &view, value, Goals::FINISHED, ours)?;
             known.numbers.ours_leaves_out = leaves_out;
             known.write(&out)?;
-            println!("{}", out.join("sheet.png").display());
+            known.answer()
         }
         "live" => {
             let to = to.ok_or("say where everything goes, like --to 24")?;
@@ -131,15 +140,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut ours = Ours::open().map_err(Error::Ours)?;
             let live = watch(&mut ours, &view, to)?;
             live.write(&draft, &out)?;
-            println!("{}", out.join("sheet.png").display());
+            live.answer()
         }
         "draw" => {
             let drawing = cycles.draw(&view, How::new(look, seed))?;
             println!("{}", drawing.folder.display());
+            return Ok(true);
         }
         other => return Err(format!("{other} is nothing this can do; --help explains").into()),
+    };
+    println!("{}", out.join("sheet.png").display());
+    eprintln!("{headline}");
+    for reason in reasons {
+        eprintln!("{reason}");
     }
-    Ok(())
+    Ok(verdict == Verdict::Good)
 }
 
 fn size(text: &str) -> Result<[u32; 2], String> {

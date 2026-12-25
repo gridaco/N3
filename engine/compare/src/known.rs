@@ -168,7 +168,7 @@ impl KnownNumbers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Kind;
     use crate::testing::{Noise, drawing};
@@ -201,7 +201,7 @@ mod tests {
         )
     }
 
-    fn measured(scatter: f64, light: [f64; 2], theirs: [f64; 2]) -> Known {
+    pub fn measured(scatter: f64, light: [f64; 2], theirs: [f64; 2]) -> Known {
         let (ours, theirs) = (balls(1, scatter, light), balls(2, scatter, theirs));
         let view = View::made_up([120, 60]);
         measure(&view, 0.5, Goals::FINISHED, ours.picture, theirs)

@@ -22,7 +22,7 @@ use crate::brightness::{Measured, Ratio, Verdict};
 use crate::compare::{close_up, close_up_corner};
 use crate::noise::NOISIER;
 use crate::visible::SPOT;
-use crate::{Comparison, Drawing, Error, Kind, Note, names};
+use crate::{Comparison, Drawing, Error, Kind, Note, Numbers, names};
 
 /// Width of a large picture. Two stand side by side.
 const LARGE: u32 = 960;
@@ -45,6 +45,17 @@ const HEADING: page::Style = bold(38.0);
 const LABEL: page::Style = bold(27.0);
 const TEXT: page::Style = plain(25.0, INK);
 const NOTE: page::Style = plain(23.0, GRAY);
+
+/// What a sheet says first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// [`Good`](Verdict::Good) when everything is as it must be and nothing is left open.
+    pub verdict: Verdict,
+    /// The same in one sentence.
+    pub headline: String,
+    /// One sentence for each, the most important ones first.
+    pub reasons: Vec<String>,
+}
 
 pub(crate) fn write(comparison: &Comparison, path: &Path) -> Result<(), Error> {
     let mut page = Page::new();
@@ -126,8 +137,7 @@ fn head(page: &mut Page, comparison: &Comparison, names: &Names) {
         grouped(numbers.samples),
     );
     title(page, &numbers.scene, &about);
-    let (verdict, headline) = headline(comparison);
-    verdict_box(page, verdict, &headline, findings(comparison, names));
+    verdict_box(page, answer(comparison, names));
 }
 
 fn title(page: &mut Page, scene: &str, about: &str) {
@@ -137,9 +147,24 @@ fn title(page: &mut Page, scene: &str, about: &str) {
     page.y += 118.0;
 }
 
+impl Comparison {
+    /// Whether ours matches Cycles, as the sheet says it.
+    pub fn answer(&self) -> Answer {
+        answer(self, &Names::new(&self.reference))
+    }
+}
+
+fn answer(comparison: &Comparison, names: &Names) -> Answer {
+    let (verdict, headline) = headline(&comparison.numbers);
+    Answer {
+        verdict,
+        headline,
+        reasons: findings(comparison, names, verdict),
+    }
+}
+
 /// The answer in one sentence.
-fn headline(comparison: &Comparison) -> (Verdict, String) {
-    let numbers = &comparison.numbers;
+fn headline(numbers: &Numbers) -> (Verdict, String) {
     let objects = |verdict| {
         numbers
             .objects
@@ -158,9 +183,11 @@ fn headline(comparison: &Comparison) -> (Verdict, String) {
             "The picture does not match Cycles yet.".into(),
         );
     }
-    let unclear = objects(Verdict::Unclear);
-    if unclear > 0 || numbers.light.verdict == Verdict::Unclear {
-        return (Verdict::Unclear, unsure(unclear));
+    if is_too_noisy(numbers) {
+        return (Verdict::Unclear, unsure(objects(Verdict::Unclear)));
+    }
+    if !(numbers.ours_leaves_out.is_empty() && numbers.cycles_leaves_out.is_empty()) {
+        return (Verdict::Unclear, NOT_ALL_COMPARED.into());
     }
     let says = match numbers.visible.verdict {
         Verdict::Good => "The picture matches Cycles.",
@@ -168,6 +195,16 @@ fn headline(comparison: &Comparison) -> (Verdict, String) {
     };
     (Verdict::Good, says.into())
 }
+
+/// Whether noise hides if something is off.
+fn is_too_noisy(numbers: &Numbers) -> bool {
+    let mut verdicts = numbers.objects.iter().map(|m| m.verdict);
+    numbers.light.verdict == Verdict::Unclear || verdicts.any(|v| v == Verdict::Unclear)
+}
+
+/// The answer when every number is good, but the numbers are not about everything.
+const NOT_ALL_COMPARED: &str =
+    "No mistake was found, but not everything in this scene could be compared.";
 
 /// The answer when nothing is off, but not everything is sure.
 fn unsure(objects: usize) -> String {
@@ -182,14 +219,17 @@ fn unsure(objects: usize) -> String {
 /// What helps then.
 const MORE_SAMPLES: &str = "More samples for each pixel would tell.";
 
-/// Everything that is off, one sentence each.
-fn findings(comparison: &Comparison, names: &Names) -> Vec<String> {
+/// Everything that is off or open, one sentence each.
+fn findings(comparison: &Comparison, names: &Names, verdict: Verdict) -> Vec<String> {
     let numbers = &comparison.numbers;
-    let (verdict, _) = headline(comparison);
+    // First, because it may explain the rest.
     let mut found: Vec<String> = Vec::new();
-    if verdict != Verdict::Good {
-        // First, because it may explain the rest.
-        found.extend(incomplete(&comparison.name, &numbers.ours_leaves_out));
+    found.extend(incomplete(&comparison.name, &numbers.ours_leaves_out));
+    if !numbers.cycles_leaves_out.is_empty() {
+        found.push(
+            "Cycles does not draw everything as the scene has it. The end of this page lists it."
+                .into(),
+        );
     }
     for object in numbers.objects.iter().filter(|m| m.verdict == Verdict::Off) {
         let side = if object.ours.off() > 0.0 {
@@ -241,7 +281,7 @@ fn findings(comparison: &Comparison, names: &Names) -> Vec<String> {
     if numbers.visible.verdict == Verdict::Off {
         found.push("The picture as a whole looks more different than chance explains.".into());
     }
-    if verdict == Verdict::Unclear {
+    if verdict == Verdict::Unclear && is_too_noisy(numbers) {
         found.push(MORE_SAMPLES.into());
     }
     if numbers.times_as_noisy > NOISIER && verdict != Verdict::Good {
@@ -263,7 +303,12 @@ fn incomplete(name: &str, left_out: &[Note]) -> Option<String> {
 }
 
 /// The answer and its reasons, as many as a person reads before the pictures.
-fn verdict_box(page: &mut Page, verdict: Verdict, headline: &str, mut lines: Vec<String>) {
+fn verdict_box(page: &mut Page, answer: Answer) {
+    let Answer {
+        verdict,
+        headline,
+        reasons: mut lines,
+    } = answer;
     let more = lines.len().saturating_sub(MOST_REASONS);
     if more > 0 {
         lines.truncate(MOST_REASONS);
@@ -278,7 +323,7 @@ fn verdict_box(page: &mut Page, verdict: Verdict, headline: &str, mut lines: Vec
         page::PAPER.toward(color, 0.1),
     );
     mark(page, MARGIN + 40.0, top + 37.0, 19.0, verdict);
-    page.text(MARGIN + 76.0, top + 48.0, headline, bold(33.0));
+    page.text(MARGIN + 76.0, top + 48.0, &headline, bold(33.0));
     for (i, line) in lines.iter().enumerate() {
         page.text(MARGIN + 76.0, top + 92.0 + i as f32 * 36.0, line, TEXT);
     }
@@ -931,6 +976,49 @@ fn grouped(number: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::compared;
+
+    fn note(text: &str, path: &str) -> Note {
+        Note {
+            text: text.to_owned(),
+            paths: vec![path.to_owned()],
+        }
+    }
+
+    #[test]
+    fn a_sheet_is_content_only_when_nothing_is_wrong_or_left_open() {
+        use Verdict::{Good, Off, Unclear};
+        /// One thing that is wrong while everything else is good.
+        type Flaw = fn(&mut Numbers);
+        fn the_box(numbers: &mut Numbers) -> &mut Measured {
+            let mut objects = numbers.objects.iter_mut();
+            objects.find(|o| o.path.as_deref() == Some("/Box")).unwrap()
+        }
+        fn curves() -> Vec<Note> {
+            vec![note("Curves are not drawn.", "/Hair")]
+        }
+        let flaws: [(Flaw, Verdict, &str); 9] = [
+            (|n| the_box(n).verdict = Off, Off, "Box is"),
+            (|n| n.spots[2].verdict = Off, Off, "Something looks"),
+            (|n| n.light.verdict = Off, Off, "Everything together is"),
+            (|n| n.visible.verdict = Off, Off, "The picture as a whole"),
+            (|n| the_box(n).verdict = Unclear, Unclear, "More samples"),
+            (|n| n.light.verdict = Unclear, Unclear, "More samples"),
+            (|n| n.ours_leaves_out = curves(), Unclear, "Ours cannot"),
+            (|n| n.cycles_leaves_out = curves(), Unclear, "Cycles does"),
+            (|n| n.times_as_noisy = 2.0, Good, ""),
+        ];
+        for (i, (make, verdict, reason)) in flaws.into_iter().enumerate() {
+            let mut comparison = compared(0.1, 220.0);
+            assert_eq!(comparison.answer().verdict, Good);
+            assert_eq!(comparison.answer().reasons, [""; 0]);
+            make(&mut comparison.numbers);
+            let answer = comparison.answer();
+            assert_eq!(answer.verdict, verdict, "flaw {i}: {answer:?}");
+            let first = answer.reasons.first().map_or("", String::as_str);
+            assert!(first.starts_with(reason), "flaw {i}: {answer:?}");
+        }
+    }
 
     #[test]
     fn numbers_read_well() {
@@ -951,10 +1039,6 @@ mod tests {
 
     #[test]
     fn what_ours_leaves_out_gets_one_line_for_each_kind() {
-        let note = |text: &str, path: &str| Note {
-            text: text.to_owned(),
-            paths: vec![path.to_owned()],
-        };
         let color = "It is a material. Shapes have their own color instead.";
         let mut notes = vec![
             note("It is a `points`.", "/Room/Dust"),

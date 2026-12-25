@@ -5,12 +5,12 @@ use std::path::Path;
 use super::page::{Color, INK, MARGIN, Page, WIDTH};
 use super::raster::Raster;
 use super::{
-    HEADING, LABEL, Line, NOTE, Names, bullets, cannot_show, grouped, in_words, incomplete,
+    Answer, HEADING, LABEL, Line, NOTE, Names, bullets, cannot_show, grouped, in_words, incomplete,
     percent, percent_near, signed_near, table, title, too, verdict_box,
 };
-use crate::brightness::Verdict;
+use crate::brightness::{Measured, Ratio, Verdict};
 use crate::compare::{Goals, close_up_corner};
-use crate::live::{Closeness, FirstSeconds, Glance, Live, PICTURES_A_SECOND, closeness};
+use crate::live::{Closeness, FirstSeconds, Glance, Live, PICTURES_A_SECOND, closeness, objects};
 use crate::{Drawing, Error, Picture};
 
 /// Between two pictures that stand side by side.
@@ -25,14 +25,7 @@ pub(crate) fn write_live(live: &Live, draft: &Drawing, path: &Path) -> Result<()
         grouped(live.samples),
     );
     title(&mut page, &live.scene, &about);
-    let missed = missed(live, &names);
-    let (verdict, headline) = match missed.is_empty() {
-        true => (Verdict::Good, "It keeps up with somebody who works in it."),
-        false => (Verdict::Off, "It does not keep up yet."),
-    };
-    let incomplete = incomplete("Ours", &live.leaves_out);
-    let lines = incomplete.into_iter().chain(missed).collect();
-    verdict_box(&mut page, verdict, headline, lines);
+    verdict_box(&mut page, answer(live, &names));
 
     let goals = Goals::AFTER_A_SECOND;
     let draft_is = closeness(&draft.picture, &live.finished, live.exposure, goals);
@@ -86,7 +79,9 @@ pub(crate) fn write_live(live: &Live, draft: &Drawing, path: &Path) -> Result<()
     page.text(MARGIN, page.y + 30.0, "The numbers", HEADING);
     page.y += 84.0;
     let head = ["Ours", "Goal", "EEVEE, finished"];
-    table(&mut page, head, &numbers(live, &draft_is, &names));
+    let draft_objects = objects(&draft.picture, &live.finished, live.exposure, goals);
+    let draft_is = (&draft_is, &draft_objects[..]);
+    table(&mut page, head, &numbers(live, draft_is, &names));
     page.y += 44.0;
     page.text(MARGIN, page.y + 30.0, "What this page leaves out", HEADING);
     page.y += 66.0;
@@ -97,6 +92,27 @@ pub(crate) fn write_live(live: &Live, draft: &Drawing, path: &Path) -> Result<()
     ];
     bullets(&mut page, limits.iter().map(|limit| (*limit).to_owned()));
     page.save(path)
+}
+
+impl Live {
+    /// Whether the window keeps up, as the sheet says it.
+    pub fn answer(&self) -> Answer {
+        answer(self, &Names::new(&self.finished))
+    }
+}
+
+fn answer(live: &Live, names: &Names) -> Answer {
+    let missed = missed(live, names);
+    let (verdict, headline) = match missed.is_empty() {
+        true => (Verdict::Good, "It keeps up with somebody who works in it."),
+        false => (Verdict::Off, "It does not keep up yet."),
+    };
+    let incomplete = incomplete("Ours", &live.leaves_out);
+    Answer {
+        verdict,
+        headline: headline.to_owned(),
+        reasons: incomplete.into_iter().chain(missed).collect(),
+    }
 }
 
 /// One of several pictures side by side.
@@ -225,7 +241,9 @@ fn missed(live: &Live, names: &Names) -> Vec<String> {
     missed
 }
 
-fn numbers(live: &Live, draft: &Closeness, names: &Names) -> Vec<Line> {
+/// `draft` is what a faster renderer reaches one second after a change: how close it is, and
+/// how bright its objects are.
+fn numbers(live: &Live, draft: (&Closeness, &[Measured]), names: &Names) -> Vec<Line> {
     let judged = |is_good: bool, off: &'static str| {
         let verdict = if is_good { Verdict::Good } else { Verdict::Off };
         Some(in_words(verdict, off))
@@ -257,7 +275,7 @@ fn numbers(live: &Live, draft: &Closeness, names: &Names) -> Vec<Line> {
             [
                 format!("{:.3}", ours.visible),
                 format!("{} or less", goals.visible),
-                draft.map_or_else(none, |draft| format!("{:.3}", draft.visible)),
+                draft.map_or_else(none, |(is, _)| format!("{:.3}", is.visible)),
             ],
             judged(ours.visible <= goals.visible, "too much"),
         ));
@@ -265,17 +283,19 @@ fn numbers(live: &Live, draft: &Closeness, names: &Names) -> Vec<Line> {
             continue;
         };
         let goal = goals.brightness.matte;
-        let worst = |closeness: &Closeness| {
-            let object = closeness.worst_object.as_ref();
-            object.map_or_else(none, |o| signed_near(o.brightness.off(), goal))
+        let off = |brightness: Ratio| signed_near(brightness.off(), goal);
+        // The line names one object, so this is not the worst one of the other renderer.
+        let same = |(_, objects): (_, &[Measured])| {
+            let same = objects.iter().find(|other| other.path == object.path);
+            same.map(|same| off(same.ours))
         };
         lines.push((
             when,
             format!("worst object: {}", names.of(object.path.as_deref())),
             [
-                worst(ours),
+                off(object.brightness),
                 format!("within {}", percent(goal)),
-                draft.map_or_else(none, worst),
+                draft.and_then(same).unwrap_or_default(),
             ],
             Some(in_words(object.verdict, too(object.brightness))),
         ));
@@ -291,4 +311,99 @@ fn numbers(live: &Live, draft: &Closeness, names: &Names) -> Vec<Line> {
 
 fn milliseconds(seconds: f64) -> String {
     format!("{} ms", grouped((seconds * 1000.0).round() as u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Kind;
+    use crate::testing::drawing;
+
+    const SIZE: [u32; 2] = [64, 48];
+
+    /// A ball on the left and a wall on the right, as bright as this.
+    fn picture(ball: f32, wall: f32) -> Picture {
+        let pixels = (0..64 * 48).map(|i| [if i % 64 < 32 { ball } else { wall }; 3]);
+        Picture::new(SIZE, pixels.collect()).unwrap()
+    }
+
+    fn finished() -> Drawing {
+        let shown = (0..64 * 48).map(|i| if i % 64 < 32 { 1 } else { 2 });
+        let kinds = [("/Ball", Kind::Matte), ("/Wall", Kind::Matte)];
+        drawing(picture(0.5, 0.3), shown.collect(), &kinds)
+    }
+
+    /// `pictures` are what the window shows after a second and on the way.
+    fn live(pictures_a_second: f64, pictures: [Picture; 2]) -> Live {
+        let states = [Goals::AFTER_A_SECOND, Goals::ON_THE_MOVE].into_iter();
+        let glance = |(goals, picture): (Goals, Picture)| Glance {
+            seconds: 1.0,
+            samples: 4,
+            drawn: SIZE,
+            closeness: closeness(&picture, &finished(), 1.0, goals),
+            picture,
+        };
+        let mut glances = states.zip(pictures).map(glance);
+        let seconds = |glances| FirstSeconds {
+            until_first_picture: 0.02,
+            glances,
+        };
+        Live {
+            scene: "made-up".into(),
+            camera: "/Camera".into(),
+            size: SIZE,
+            bounces: 16,
+            frames: [1.0, 24.0],
+            samples: 1024,
+            exposure: 1.0,
+            seconds_to_open: 0.1,
+            opened: seconds(Vec::new()),
+            moved: seconds(glances.next().into_iter().collect()),
+            on_the_way: glances.next().unwrap(),
+            pictures_a_second,
+            leaves_out: Vec::new(),
+            finished: finished(),
+            finished_on_the_way: finished().picture,
+        }
+    }
+
+    #[test]
+    fn a_window_keeps_up_only_when_it_reaches_every_goal() {
+        let right = || picture(0.5, 0.3);
+        assert_eq!(
+            live(60.0, [right(), right()]).answer().verdict,
+            Verdict::Good
+        );
+        for (live, reason) in [
+            (live(10.0, [right(), right()]), "While things move, only 10"),
+            (
+                live(60.0, [picture(0.47, 0.3), right()]),
+                "One second after a change, Ball is 6%",
+            ),
+            (
+                live(60.0, [right(), picture(0.5, 0.26)]),
+                "While things move, Wall is 13%",
+            ),
+        ] {
+            let answer = live.answer();
+            assert_eq!(answer.verdict, Verdict::Off, "{answer:?}");
+            let mut reasons = answer.reasons.iter();
+            assert!(reasons.any(|text| text.starts_with(reason)), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn both_renderers_are_asked_about_the_same_object() {
+        let live = live(60.0, [picture(0.4, 0.3), picture(0.5, 0.3)]);
+        let goals = Goals::AFTER_A_SECOND;
+        // Its worst object is the wall.
+        let draft = picture(0.51, 0.2);
+        let close = closeness(&draft, &live.finished, 1.0, goals);
+        let objects = objects(&draft, &live.finished, 1.0, goals);
+        let lines = numbers(&live, (&close, &objects), &Names::new(&live.finished));
+        let mut lines = lines.iter();
+        let line = lines.find(|(_, about, ..)| about == "worst object: Ball");
+        let (_, _, [ours, _, draft], _) = line.expect("the ball is too dark");
+        assert_eq!((ours.as_str(), draft.as_str()), ("−20%", "+2%"));
+    }
 }

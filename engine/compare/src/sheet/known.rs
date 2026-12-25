@@ -5,8 +5,9 @@ use std::path::Path;
 use super::page::{BLUE, Color, MARGIN, Page, RED, WASH};
 use super::raster::Raster;
 use super::{
-    DOT, LARGE, MORE_SAMPLES, Names, grouped, in_words, incomplete, not_compared, objects, percent,
-    percent_near, row, scale_bar, signed, signed_near, table, title, unsure, verdict_box,
+    Answer, DOT, LARGE, MORE_SAMPLES, NOT_ALL_COMPARED, Names, grouped, in_words, incomplete,
+    not_compared, objects, percent, percent_near, row, scale_bar, signed, signed_near, table,
+    title, unsure, verdict_box,
 };
 use crate::brightness::Verdict;
 use crate::known::{Deviation, deviations};
@@ -23,8 +24,7 @@ pub(crate) fn write_known(known: &Known, path: &Path) -> Result<(), Error> {
         numbers.value, numbers.samples,
     );
     title(&mut page, &numbers.scene, &about);
-    let (verdict, headline, lines) = answer(known, &names);
-    verdict_box(&mut page, verdict, &headline, lines);
+    verdict_box(&mut page, answer(known, &names));
     pictures(&mut page, known);
 
     page.y += 24.0;
@@ -81,10 +81,17 @@ pub(crate) fn write_known(known: &Known, path: &Path) -> Result<(), Error> {
     page.save(path)
 }
 
-fn answer(known: &Known, names: &Names) -> (Verdict, String, Vec<String>) {
+impl Known {
+    /// Whether ours is right, as the sheet says it.
+    pub fn answer(&self) -> Answer {
+        answer(self, &Names::new(&self.cycles))
+    }
+}
+
+fn answer(known: &Known, names: &Names) -> Answer {
     let numbers = &known.numbers;
     let with = |verdict| numbers.objects.iter().filter(move |m| m.verdict == verdict);
-    let mut lines: Vec<String> = Vec::new();
+    let mut reasons: Vec<String> = Vec::new();
     for object in with(Verdict::Off) {
         let side = if object.ours.off() > 0.0 {
             "bright"
@@ -92,7 +99,7 @@ fn answer(known: &Known, names: &Names) -> (Verdict, String, Vec<String>) {
             "dark"
         };
         let name = names.of(object.path.as_deref());
-        lines.push(format!(
+        reasons.push(format!(
             "{name} is {} too {side}.",
             percent_near(object.ours.off().abs(), object.goal)
         ));
@@ -103,23 +110,30 @@ fn answer(known: &Known, names: &Names) -> (Verdict, String, Vec<String>) {
         let shows = names
             .around(&known.cycles, numbers.ours.largest_spot_at, SPOT)
             .join(DOT);
-        lines.push(format!(
+        reasons.push(format!(
             "One spot is {} too {side}: {shows}.",
             percent_near(off.abs(), numbers.spot_goal())
         ));
     }
     let unclear = with(Verdict::Unclear).count();
-    let (verdict, headline) = if !lines.is_empty() {
+    let (verdict, headline) = if !reasons.is_empty() {
         (Verdict::Off, "The picture is not right yet.".into())
     } else if unclear > 0 || numbers.spot_verdict() == Verdict::Unclear {
-        lines.push(MORE_SAMPLES.into());
+        reasons.push(MORE_SAMPLES.into());
         (Verdict::Unclear, unsure(unclear))
+    } else if !numbers.ours_leaves_out.is_empty() {
+        // Something that must vanish is also not to be seen when nobody draws it.
+        (Verdict::Unclear, NOT_ALL_COMPARED.into())
     } else {
-        return (Verdict::Good, "The picture is right.".into(), lines);
+        (Verdict::Good, "The picture is right.".into())
     };
     // First, because it may explain the rest.
-    lines.splice(0..0, incomplete(&known.name, &numbers.ours_leaves_out));
-    (verdict, headline, lines)
+    reasons.splice(0..0, incomplete(&known.name, &numbers.ours_leaves_out));
+    Answer {
+        verdict,
+        headline,
+        reasons,
+    }
 }
 
 fn pictures(page: &mut Page, known: &Known) {
@@ -188,6 +202,28 @@ fn deviation_color(share: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Something that must vanish is also not to be seen when nobody draws it.
+    #[test]
+    fn a_picture_is_right_only_when_everything_is_in_it() {
+        let mut known = crate::known::tests::measured(0.02, [1.0, 1.0], [1.0, 1.0]);
+        assert_eq!(known.answer().verdict, Verdict::Good);
+        // Cycles is measured as well here, and not believed.
+        known.numbers.cycles_leaves_out = vec![crate::Note {
+            text: "Curves are not drawn.".into(),
+            paths: vec!["/Hair".into()],
+        }];
+        assert_eq!(known.answer().verdict, Verdict::Good);
+        known.numbers.ours_leaves_out = known.numbers.cycles_leaves_out.clone();
+        let answer = known.answer();
+        assert_eq!(answer.verdict, Verdict::Unclear);
+        assert!(answer.reasons[0].starts_with("Ours cannot"), "{answer:?}");
+
+        let known = crate::known::tests::measured(0.02, [1.0, 0.95], [1.0, 0.94]);
+        let answer = known.answer();
+        assert_eq!(answer.verdict, Verdict::Off);
+        assert!(answer.reasons[0].starts_with("Coated is"), "{answer:?}");
+    }
 
     #[test]
     fn too_dark_stays_blue_at_every_size() {

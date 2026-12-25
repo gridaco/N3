@@ -13,7 +13,7 @@ use glam::UVec2;
 use n3_render::Seen;
 use serde::Serialize;
 
-use crate::brightness::{self, Ratio, Verdict};
+use crate::brightness::{self, Measured, Ratio, Verdict};
 use crate::compare::{Goals, write_json};
 use crate::ours::{OpenScene, patiently};
 use crate::window::{Photo, Window};
@@ -353,27 +353,39 @@ pub(crate) fn closeness(
     let difference = visible::difference(&right, &shown, size);
     let spots = visible::spots(&difference.map, size[0] as usize);
     let worst_spot = spots.max_by(|(_, a), (_, b)| a.total_cmp(b));
-    // Nothing excuses a difference here, because the finished picture is the truth.
-    let objects = brightness::by_object(
-        picture,
-        finished,
-        &finished.picture,
-        exposure,
-        goals.brightness,
-        true,
-    );
-    let judged = objects
+    let worst_object = objects(picture, finished, exposure, goals)
         .into_iter()
-        .find(|o| o.verdict != Verdict::NotJudged);
+        .next();
     Closeness {
         visible: difference.mean,
         worst_spot: worst_spot.map_or([0, 0], |(corner, _)| corner),
-        worst_object: judged.map(|object| WorstObject {
+        worst_object: worst_object.map(|object| WorstObject {
             path: object.path,
             brightness: object.ours,
             verdict: object.verdict,
         }),
     }
+}
+
+/// Every object that is large enough to tell how bright it is, the worst first.
+pub(crate) fn objects(
+    picture: &Picture,
+    finished: &Drawing,
+    exposure: f64,
+    goals: Goals,
+) -> Vec<Measured> {
+    // Nothing excuses a difference here, because the finished picture is the truth.
+    let known = true;
+    let mut objects = brightness::by_object(
+        picture,
+        finished,
+        &finished.picture,
+        exposure,
+        goals.brightness,
+        known,
+    );
+    objects.retain(|object| object.verdict != Verdict::NotJudged);
+    objects
 }
 
 #[cfg(test)]

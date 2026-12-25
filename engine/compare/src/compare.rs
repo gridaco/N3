@@ -317,55 +317,7 @@ pub(crate) fn write_json(name: &str, numbers: &impl Serialize, folder: &Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Noise, drawing};
-    use crate::{Kind, View};
-
-    const SIZE: [usize; 2] = [320, 200];
-
-    /// A gray wall with a dark box and a bright ball in front, noisy like a real picture.
-    fn scene(seed: u64, scatter: f64, box_light: f64, ball_at: f64) -> (Picture, Vec<u32>) {
-        let mut noise = Noise::new(seed);
-        let pixels = (0..SIZE[0] * SIZE[1]).map(|i| {
-            let (x, y) = ((i % SIZE[0]) as f64, (i / SIZE[0]) as f64);
-            let (light, number) = if (x - ball_at).hypot(y - 100.0) < 40.0 {
-                (0.6, 2)
-            } else if (40.0..110.0).contains(&x) && (60.0..150.0).contains(&y) {
-                (box_light, 1)
-            } else {
-                (0.3, 3)
-            };
-            // Many samples: single pixels scatter a little and evenly.
-            let sum: f64 = (0..16).map(|_| noise.around_one(scatter * 4.0)).sum();
-            ([(light * sum / 16.0) as f32; 3], number)
-        });
-        let (colors, shown): (Vec<_>, Vec<_>) = pixels.unzip();
-        let size = SIZE.map(|side| side as u32);
-        (Picture::new(size, colors).unwrap(), shown)
-    }
-
-    fn compared(box_light: f64, ball_at: f64) -> Comparison {
-        compared_with_noise(box_light, ball_at, 0.05)
-    }
-
-    fn compared_with_noise(box_light: f64, ball_at: f64, ours: f64) -> Comparison {
-        let objects = [
-            ("/Box", Kind::Matte),
-            ("/Ball", Kind::Matte),
-            ("/Wall", Kind::Matte),
-        ];
-        let drawn = |seed, scatter| {
-            let (picture, shown) = scene(seed, scatter, 0.1, 220.0);
-            drawing(picture, shown, &objects)
-        };
-        let drawings = Drawings {
-            reference: drawn(1, 0.02),
-            again: drawn(2, 0.05),
-            artist: drawn(1, 0.0),
-        };
-        let (ours, _) = scene(3, ours, box_light, ball_at);
-        let view = View::made_up(SIZE.map(|side| side as u32));
-        measure(&view, 2048, Goals::FINISHED, ours, drawings)
-    }
+    use crate::testing::{compared, compared_with_noise};
 
     fn verdicts(comparison: &Comparison) -> Vec<(&str, Verdict)> {
         let objects = comparison.numbers.objects.iter();
