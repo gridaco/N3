@@ -20,21 +20,36 @@ fn read_texture(index: u32, place: vec2f, beyond: vec2u, otherwise: vec4f) -> ve
     let share = at - low;
     // Far from here there are no fractions left anyway.
     let first = vec2i(clamp(low, vec2f(-1e9), vec2f(1e9)));
-    let above = mix(pixel_of_texture(index, first, size, beyond, otherwise), pixel_of_texture(index, first + vec2i(1, 0), size, beyond, otherwise), share.x);
-    let below = mix(pixel_of_texture(index, first + vec2i(0, 1), size, beyond, otherwise), pixel_of_texture(index, first + 1, size, beyond, otherwise), share.x);
+    let columns = back_inside(first.x, size.x, beyond.x);
+    let rows = back_inside(first.y, size.y, beyond.y);
+    let above = mix(
+        pixel_of_texture(index, vec2i(columns[0], rows[0]), otherwise),
+        pixel_of_texture(index, vec2i(columns[1], rows[0]), otherwise),
+        share.x,
+    );
+    let below = mix(
+        pixel_of_texture(index, vec2i(columns[0], rows[1]), otherwise),
+        pixel_of_texture(index, vec2i(columns[1], rows[1]), otherwise),
+        share.x,
+    );
     return mix(above, below, share.y);
 }
 
-fn pixel_of_texture(index: u32, at: vec2i, size: vec2i, beyond: vec2u, otherwise: vec4f) -> vec4f {
-    let found = vec2i(back_inside(at.x, size.x, beyond.x), back_inside(at.y, size.y, beyond.y));
-    if any(found < vec2i(0)) {
+fn pixel_of_texture(index: u32, at: vec2i, otherwise: vec4f) -> vec4f {
+    if any(at < vec2i(0)) {
         return otherwise;
     }
-    return textureLoad(textures[index], found, 0);
+    return textureLoad(textures[index], at, 0);
 }
 
-// Which pixel of a row stands for one that may lie beyond its ends. Negative: none does.
-fn back_inside(at: i32, count: i32, beyond: u32) -> i32 {
+// Which pixels of a row stand for this one and the next, where they lie beyond its ends.
+// Negative: none does.
+fn back_inside(first: i32, count: i32, beyond: u32) -> vec2i {
+    let at = vec2i(first, first + 1);
+    // Nearly always. The card takes long to divide whole numbers.
+    if first >= 0 && at[1] < count {
+        return at;
+    }
     switch beyond {
         case BEYOND_REPEAT: {
             return (at % count + count) % count;
@@ -44,10 +59,10 @@ fn back_inside(at: i32, count: i32, beyond: u32) -> i32 {
             return min(twice, 2 * count - 1 - twice);
         }
         case BEYOND_CLAMP: {
-            return clamp(at, 0, count - 1);
+            return clamp(at, vec2i(0), vec2i(count - 1));
         }
         default: {
-            return select(at, -1, at >= count);
+            return select(at, vec2i(-1), at >= vec2i(count));
         }
     }
 }

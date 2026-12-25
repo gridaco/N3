@@ -518,8 +518,8 @@ fn networks_with_mistakes_are_refused() {
             network.set(Setting::BaseColor, sum);
         }
     };
-    assert_eq!(refusal(&shares(31)), None);
-    assert_eq!(refusal(&shares(32)), Some(SceneError::NetworkTooLarge));
+    assert_eq!(refusal(&shares(15)), None);
+    assert_eq!(refusal(&shares(16)), Some(SceneError::NetworkTooLarge));
     // Nobody asks for these numbers, so they take no room.
     let unused = |network: &mut Network| {
         (0..1000).for_each(|_| _ = network.add(Step::value(1.0)));

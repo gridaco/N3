@@ -1,8 +1,8 @@
 //! Writes the steps of a network down for the card.
 //!
-//! The card has room for a few results at a time. So the steps come in an order in which few of
-//! them have to wait, and when there are too many all the same, those that can be made again do not
-//! wait.
+//! The card has room for a few results at a time, and always the same room: with more of it, every
+//! material would take longer. So the steps come in an order in which few results have to wait,
+//! and when there are too many all the same, those that can be made again do not wait.
 
 use std::cmp::Reverse;
 
@@ -10,7 +10,7 @@ use super::{Network, Setting, Step, Wire};
 use crate::SceneError;
 
 /// Matches `PLACES` in `network.wgsl`.
-const PLACES: usize = 32;
+const PLACES: usize = 16;
 
 /// More rows would keep the card busy for too long at once.
 const MOST_ROWS: usize = 512;

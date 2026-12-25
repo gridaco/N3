@@ -11,8 +11,9 @@
 //   y: the places of c and d, 8 bits each, then a small number in 16 bits
 //   z: a larger number
 
-// So many results are kept at a time.
-const PLACES = 32u;
+// So many results are kept at a time. With twice as many, all materials would take longer, also
+// those that need two.
+const PLACES = 16u;
 // The host accepts no longer networks.
 const MOST_ROWS = 512u;
 
@@ -73,9 +74,10 @@ fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Loo
         let step = steps[row];
         row++;
         let a = results[(step.x >> 16u) % PLACES];
-        let b = results[(step.x >> 24u) % PLACES];
-        let c = results[step.y % PLACES];
-        let d = results[(step.y >> 8u) % PLACES];
+        // Only where the others are. To look at them takes time, and few steps need them.
+        let b = (step.x >> 24u) % PLACES;
+        let c = step.y % PLACES;
+        let d = (step.y >> 8u) % PLACES;
         let small = step.y >> 16u;
         var result: vec4f;
         switch step.x & 0xffu {
@@ -102,19 +104,19 @@ fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Loo
                 row++;
             }
             case STEP_BEND: {
-                result = vec4f(bent_normal(surface, a.xyz, b), 1.0);
+                result = vec4f(bent_normal(surface, a.xyz, results[b]), 1.0);
             }
             case STEP_MIX: {
-                result = mix(a, b, c);
+                result = mix(a, results[b], results[c]);
             }
             case STEP_CHOOSE: {
-                result = select(d, c, a > b);
+                result = select(results[d], results[c], a > results[b]);
             }
             case STEP_PICK: {
                 result = vec4f(a[small & 3u], a[(small >> 2u) & 3u], a[(small >> 4u) & 3u], a[(small >> 6u) & 3u]);
             }
             case STEP_COMBINE: {
-                result = vec4f(a.x, b.x, c.x, d.x);
+                result = vec4f(a.x, results[b].x, results[c].x, results[d].x);
             }
             case STEP_TRANSFORM: {
                 let v = vec4f(a.xyz, 1.0);
@@ -122,7 +124,7 @@ fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Loo
                 row += 3u;
             }
             case STEP_NOISE: {
-                result = vec4f(fractal_noise(a.xyz, small, b.x, c.x));
+                result = vec4f(fractal_noise(a.xyz, small, results[b].x, results[c].x));
             }
             case STEP_TO_WORLD: {
                 let to_world = objects[surface.object].to_world;
@@ -132,7 +134,7 @@ fn run_network(first: u32, count: u32, surface: Surface, look: ptr<function, Loo
                 if (step.x & 0xffu) < STEP_ADD {
                     result = of_one(step.x & 0xffu, a);
                 } else {
-                    result = of_two(step.x & 0xffu, a, b);
+                    result = of_two(step.x & 0xffu, a, results[b]);
                 }
             }
         }
