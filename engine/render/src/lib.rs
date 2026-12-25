@@ -22,7 +22,7 @@ pub use live::LivePicture;
 pub use picture::{FirstHit, Guide, Guides, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
-    Beam, Beyond, Binary, Bounds, Layer, Light, LightForm, LightId, Material, MaterialId,
+    Beam, Beyond, Binary, Bounds, Encoding, Layer, Light, LightForm, LightId, Material, MaterialId,
     NamedValues, Network, Object, ObjectId, OpenPbr, Rays, Role, Scene, Setting, Shape, ShapeId,
     Sky, Space, Step, Texture, TextureId, Unary, Values, Wire, tangents,
 };

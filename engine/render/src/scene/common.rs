@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use glam::UVec2;
 
 use super::chances::{Chances, SkyTables};
-use super::texture::Texture;
+use super::texture::{Texture, readable_entry};
 use crate::Error;
 use crate::gpu::{Gpu, storage_entries};
 use crate::openpbr::Tables;
@@ -27,14 +27,8 @@ pub(crate) struct Common {
 impl Common {
     pub fn new(gpu: &Gpu) -> Result<Self, Error> {
         let textures = wgpu::BindGroupLayoutEntry {
-            binding: 9,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
             count: NonZeroU32::new(MOST_TEXTURES),
+            ..readable_entry(9)
         };
         let mut entries = storage_entries(0..9, true);
         entries.push(textures);

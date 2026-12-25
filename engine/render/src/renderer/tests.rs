@@ -10,6 +10,7 @@ use crate::{FirstHit, Material, NamedValues, Object, Projection, Seen, Shape, Sk
 
 mod alpha;
 mod artwork;
+mod borrowed;
 mod camera;
 mod changes;
 mod far;

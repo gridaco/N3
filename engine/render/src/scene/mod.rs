@@ -38,7 +38,7 @@ pub(crate) use light::known;
 use light::tree::{LightTree, Source};
 pub use light::{Beam, Light, LightForm};
 pub(crate) use material::{Demands, Kind, Kinds};
-pub use material::{Material, OpenPbr};
+pub use material::{Encoding, Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
 use role::Roles;
 pub use role::{Layer, Rays, Role};
@@ -333,25 +333,79 @@ impl Scene {
         Ok(TextureId(self.textures.add(Shared::new(view))))
     }
 
+    /// Like [`Self::add_texture`], for one that the caller has made on the same device and may draw
+    /// into, such as the artwork of a 2D program. Nothing is copied: the scene shows what is in it.
+    ///
+    /// It has to be flat, with one layer, one sample for each pixel, a format whose numbers shaders
+    /// can read as fractions, and [`wgpu::TextureUsages::TEXTURE_BINDING`]. Only the first of its
+    /// levels counts. After drawing into it, tell the scene with [`Self::texture_has_changed`].
+    pub fn add_texture_of(&mut self, texture: &wgpu::Texture) -> Result<TextureId, Error> {
+        check_room(&self.textures, 1)?;
+        let view = texture::view_of(&self.gpu, texture)?;
+        self.changed(false);
+        Ok(TextureId(self.textures.add(Shared::new(view))))
+    }
+
     /// Changes the texture for everything that uses it. When this fails, the scene stays as
     /// it was.
     pub fn set_texture(&mut self, id: TextureId, texture: &Texture) -> Result<(), Error> {
-        let shared = self.textures.get_mut(id.0);
-        let shared = shared.ok_or(SceneError::Unknown("texture"))?;
-        shared.thing = texture.upload(&self.gpu)?;
-        let mut used = self.materials.things.iter().any(|(_, shared)| {
+        self.check_texture(id)?;
+        let view = texture.upload(&self.gpu)?;
+        self.replace_texture(id, view);
+        Ok(())
+    }
+
+    /// Like [`Self::set_texture`], for one that the caller has made, see [`Self::add_texture_of`].
+    /// For example after its window has got another size.
+    pub fn set_texture_of(&mut self, id: TextureId, texture: &wgpu::Texture) -> Result<(), Error> {
+        self.check_texture(id)?;
+        let view = texture::view_of(&self.gpu, texture)?;
+        self.replace_texture(id, view);
+        Ok(())
+    }
+
+    fn check_texture(&self, id: TextureId) -> Result<(), SceneError> {
+        let texture = self.textures.get(id.0);
+        texture.map(drop).ok_or(SceneError::Unknown("texture"))
+    }
+
+    fn replace_texture(&mut self, id: TextureId, view: wgpu::TextureView) {
+        let shared = self.textures.get_mut(id.0).expect("it was just there");
+        shared.thing = view;
+        self.changed(false);
+        self.content_changed(id);
+    }
+
+    /// Somebody has drawn into a texture that the scene got with [`Self::add_texture_of`]. Pictures
+    /// that show it start over, and a sky with it finds out again where it is bright.
+    ///
+    /// The commands that draw into it have to be handed in before the scene is drawn the next time.
+    pub fn texture_has_changed(&mut self, id: TextureId) -> Result<(), SceneError> {
+        self.check_texture(id)?;
+        self.content_changed(id);
+        Ok(())
+    }
+
+    fn content_changed(&mut self, id: TextureId) {
+        let used = self.materials.things.iter().any(|(_, shared)| {
             let network = &shared.thing.material.network;
             shared.users > 0 && network.textures().any(|texture| texture == id)
         });
+        if used {
+            // The card reads it where it is, so there is nothing to prepare.
+            self.version = new_version();
+        }
+        let mut is_in_the_sky = false;
         for (_, stored) in self.lights.iter_mut() {
             if stored.light.picture() == Some(id) {
                 stored.forget_sky_tables(&mut self.textures);
-                self.lights_changed = true;
-                used = true;
+                is_in_the_sky = true;
             }
         }
-        self.changed(used);
-        Ok(())
+        if is_in_the_sky {
+            self.lights_changed = true;
+            self.changed(true);
+        }
     }
 
     pub fn remove_texture(&mut self, id: TextureId) -> Result<(), SceneError> {

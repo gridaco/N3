@@ -66,6 +66,8 @@ pub enum SceneError {
     Format(wgpu::TextureFormat),
     #[error("a texture of this size and format has {expected} bytes, but {found} were given")]
     WrongSize { expected: u64, found: u64 },
+    #[error("the scene cannot use this texture: {0}")]
+    WrongTexture(&'static str),
     #[error("a scene has room for {0}")]
     TooMany(&'static str),
     #[error("the scene has no such {0}, or not any more")]

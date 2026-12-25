@@ -1,10 +1,7 @@
-use glam::Vec3;
-#[cfg(test)]
-use glam::Vec4;
+use glam::{Vec3, Vec4};
 
-#[cfg(test)]
-use super::network::Step;
-use super::network::{Network, Setting};
+use super::TextureId;
+use super::network::{Beyond, Binary, Network, Setting, Step, Wire};
 use crate::SceneError;
 use crate::range::all_fit;
 
@@ -47,6 +44,48 @@ impl Material {
             },
             network: Network::default(),
         }
+    }
+
+    /// Shows a drawing from a texture as it is, like [`Self::unlit`], and lets everything shine
+    /// through where it has little or no alpha. White is one nit bright, and
+    /// [`OpenPbr::emission_luminance`] can make it more.
+    ///
+    /// The shape has to say under the name `places` where its corners are on the texture: two
+    /// numbers for each, with (0, 0) for the lower left corner and (1, 1) for the upper right one.
+    ///
+    /// The colors in the texture have to be premultiplied with alpha. This divides by alpha only
+    /// after it has blended the pixels, so what is next to nothing does not get dark edges.
+    ///
+    /// ```no_run
+    /// # use n3_render::{Encoding, Error, Material, Scene, wgpu};
+    /// # fn show(scene: &mut Scene, title: &wgpu::Texture) -> Result<(), Error> {
+    /// // A title that a 2D program has drawn on the same device.
+    /// let title = scene.add_texture_of(title)?;
+    /// let material = scene.add_material(Material::artwork(title, "st", Encoding::Srgb))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn artwork(texture: TextureId, places: &str, encoding: Encoding) -> Self {
+        let mut material = Self::unlit(Vec3::ONE);
+        let network = &mut material.network;
+        let place = network.add(Step::Named {
+            name: places.into(),
+            otherwise: Vec4::ZERO,
+        });
+        let drawn = network.add(Step::Texture {
+            texture,
+            place,
+            beyond: [Beyond::Clamp; 2],
+            otherwise: Vec4::ZERO,
+        });
+        let alpha = network.add(Step::Pick(drawn, [3; 4]));
+        let mut color = network.add(Step::Binary(Binary::Divide, drawn, alpha));
+        if encoding == Encoding::Srgb {
+            color = decoded(network, color);
+        }
+        network.set(Setting::EmissionColor, color);
+        network.set(Setting::GeometryOpacity, alpha);
+        material
     }
 
     /// Matte, in the color that the shape has under this name, or white.
@@ -115,6 +154,35 @@ impl Material {
         }
         self.network.check()
     }
+}
+
+/// What the numbers in a texture with a drawing mean, for [`Material::artwork`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    /// Light. That is what shaders find in textures whose format has `Srgb` in its name, because
+    /// the card decodes them, and mostly in those with floating point numbers.
+    Linear,
+    /// Colors as a screen wants them. Most 2D programs multiply such ones with alpha, so nobody may
+    /// decode them before they are divided by it. The format is `Rgba8Unorm` or `Bgra8Unorm` then,
+    /// without `Srgb`.
+    Srgb,
+}
+
+/// From sRGB to linear light, by the rule of IEC 61966-2-1.
+fn decoded(network: &mut Network, color: Wire) -> Wire {
+    let mut value = |number| network.add(Step::value(number));
+    let [dark, slope, power] = [value(0.04045), value(1.0 / 12.92), value(2.4)];
+    let scaled = |axis: Vec3| (axis / 1.055).extend(0.055 / 1.055);
+    let rows = Vec3::AXES.map(scaled);
+    let shifted = network.add(Step::Transform(color, rows));
+    let bright = network.add(Step::Binary(Binary::Power, shifted, power));
+    let low = network.add(Step::Binary(Binary::Multiply, color, slope));
+    network.add(Step::Choose {
+        this: color,
+        that: dark,
+        then: bright,
+        otherwise: low,
+    })
 }
 
 /// The settings of OpenPBR 1.1.1. Its
