@@ -10,7 +10,7 @@ use glam::{DVec3, UVec2, Vec3, dvec3, vec2, vec3};
 use n3_render::{Beam, LightForm};
 
 use super::*;
-use crate::scene::{Light, Object, Projection};
+use crate::scene::{Light, Object, Projection, Values};
 use crate::testing::{open_text, try_to_open_text};
 
 /// Reads a scene that is written down in a test.
@@ -1009,6 +1009,38 @@ fn instancers_say_what_they_lack() {
         missing(&scene),
         expected.map(|(path, what)| (path.into(), what.into()))
     );
+}
+
+/// A mesh can have `normals` and `primvars:normals`. Then the second ones count.
+#[test]
+fn normals_can_be_there_twice() {
+    let with = |more: &str| {
+        let text = format!(
+            r#"def Mesh "Card"
+            {{
+                uniform token subdivisionScheme = "none"
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                normal3f[] normals = [(0, 0, 1)] ( interpolation = "constant" )
+                {more}
+            }}"#
+        );
+        let scene = read_text("twice", &text);
+        assert_eq!(missing(&scene), []);
+        scene.shapes[0].normals.clone()
+    };
+    assert_eq!(with(""), Some(Values::Everywhere(Vec3::Z)));
+    let each = Some(Values::Points(vec![Vec3::Y, Vec3::X, Vec3::Y]));
+    let vertex = r#"( interpolation = "vertex" )"#;
+    let written_out =
+        format!("normal3f[] primvars:normals = [(0, 1, 0), (1, 0, 0), (0, 1, 0)] {vertex}");
+    assert_eq!(with(&written_out), each);
+    let from_a_list = format!(
+        "normal3f[] primvars:normals = [(0, 1, 0), (1, 0, 0)] {vertex}
+        int[] primvars:normals:indices = [0, 1, 0]"
+    );
+    assert_eq!(with(&from_a_list), each);
 }
 
 #[test]

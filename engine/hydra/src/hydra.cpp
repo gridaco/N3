@@ -43,6 +43,7 @@
 #include <pxr/imaging/hd/primOriginSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/purposeSchema.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneGlobalsSchema.h>
 #include <pxr/imaging/hd/sphereSchema.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -275,23 +276,30 @@ std::unique_ptr<Primvars> Hydra::primvars(rust::Str path, rust::Slice<const rust
 }
 
 Primvars::Primvars(const HdContainerDataSourceHandle &thing, rust::Slice<const rust::Str> names) {
+    const auto &words = *HdPrimvarSchemaTokens;
     const auto given = HdPrimvarsSchema::GetFromParent(thing);
     for (const rust::Str word : names) {
         const TfToken name{std::string(word)};
         const HdPrimvarSchema primvar = given.GetPrimvar(name);
-        const auto values = primvar.GetFlattenedPrimvarValue();
-        if (!values) {
-            continue;
-        }
         Primvar one;
         one.name = name;
         if (!primvar.IsIndexed()) {
+            const auto values = primvar.GetFlattenedPrimvarValue();
+            if (!values) {
+                continue;
+            }
             one.value = values->GetValue(0.0f);
         } else {
-            // Spreading them out takes time, so that waits until somebody wants them.
             one.value = primvar.GetIndexedPrimvarValue()->GetValue(0.0f);
             one.indices = ValueOr(primvar.GetIndices(), VtIntArray());
-            one.spread_out = values;
+            // Spreading them out takes time, so that waits until somebody wants them. OpenUSD
+            // does it, but may only see the values that belong to the indices: a mesh can have
+            // `normals` and `primvars:normals`, and the second ones count. When only these have
+            // indices, the values of the first lie next to them, and OpenUSD would prefer those.
+            const auto &all = primvar.GetContainer();
+            const HdPrimvarSchema with_indices(HdRetainedContainerDataSource::New(
+                words.indexedPrimvarValue, all->Get(words.indexedPrimvarValue), words.indices, all->Get(words.indices)));
+            one.spread_out = with_indices.GetFlattenedPrimvarValue();
         }
         one.spread = ValueOr(primvar.GetInterpolation(), TfToken());
         one.color_space = ValueOr(primvar.GetColorSpace(), TfToken());
