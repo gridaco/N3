@@ -6,7 +6,7 @@ use glam::{DAffine3, DMat3, DVec3};
 
 use super::edits::{Edits, KIND};
 use super::live::{Live, compare};
-use super::{MATERIALS, MOVING, repository, scene_of_the_proof};
+use super::{GRAPHS, MATERIALS, MOVING, repository, scene_of_the_proof};
 use crate::stage::{Error, Stage};
 use crate::target::Plain;
 use crate::testing::Random;
@@ -634,6 +634,96 @@ const CLOTH: &[Idea] = &[(
     ],
 )];
 
+/// A graph with a graph in it, and a node that the file does not have.
+const GRAPH: &[Idea] = &[
+    (
+        "color",
+        &[
+            "color3f inputs:color = (0, 0.5, 1)\ncolor3f inputs:color.connect = None",
+            "color3f inputs:color = (1, 0, 0.5) (\ncolorSpace = \"srgb_rec709_scene\"\n)\ncolor3f inputs:color.connect = None",
+        ],
+    ),
+    (
+        "way out",
+        &[
+            "color3f outputs:out.connect = <Inner.outputs:out>",
+            "color3f outputs:out.connect = <New.outputs:out>",
+            "color3f outputs:out.connect = <Times.outputs:nothing>",
+            "color3f outputs:out.connect = None",
+        ],
+    ),
+];
+
+const TIMES: &[Idea] = &[
+    (
+        "in1",
+        &[
+            "color3f inputs:in1.connect = <../Inner.outputs:out>",
+            "color3f inputs:in1.connect = <../New.outputs:out>",
+            "color3f inputs:in1 = (0.25, 1, 0.5)\ncolor3f inputs:in1.connect = None",
+        ],
+    ),
+    (
+        "in2",
+        &[
+            "color3f inputs:in2.connect = <../New.outputs:out>",
+            "color3f inputs:in2.connect = <../Nowhere.outputs:out>",
+            "color3f inputs:in2 = (1, 0, 1)",
+        ],
+    ),
+    (
+        "id",
+        &[
+            "uniform token info:id = \"ND_add_color3\"",
+            "uniform token info:id = \"ND_subtract_color3\"",
+        ],
+    ),
+    ("active", &["active = false"]),
+];
+
+const COLOR: &[Idea] = &[
+    (
+        "value",
+        &[
+            "color3f inputs:value = (0, 0.5, 1)",
+            "color3f inputs:value = (1, 0.5, 0)",
+            "color3f inputs:value = (1, 0.5, 0) (\ncolorSpace = \"srgb_rec709_scene\"\n)",
+            "color3f inputs:value.timeSamples = { 1: (0, 0, 0), 7: (1, 1, 1) }",
+        ],
+    ),
+    (
+        "id",
+        &[
+            "uniform token info:id = \"ND_constant_color3\"\ncolor3f outputs:out",
+            "uniform token info:id = \"ND_nonsense\"",
+        ],
+    ),
+    (KIND, &["def Shader", "def NodeGraph", "def Xform", "over"]),
+    ("active", &["active = false", "active = true"]),
+];
+
+const ANIMATED_PART: &[Idea] = &[(
+    "indices",
+    &[
+        "int[] indices.timeSamples = { 1: [0], 7: [1] }",
+        "int[] indices.timeSamples = { 2: [], 10: [1, 0] }",
+        "int[] indices = [1]",
+    ],
+)];
+
+/// What counts for everything below.
+const COLOR_SPACE: &[Idea] = &[(
+    "color space",
+    &[
+        "uniform token colorSpace:name = \"lin_ap1_scene\"",
+        "uniform token colorSpace:name = \"srgb_rec709_scene\"",
+        "uniform token colorSpace:name = \"raw\"",
+        "uniform token colorSpace:name = None",
+    ],
+)];
+
+const HIDDEN: &[Idea] = &[("visibility", &["token visibility = \"invisible\""])];
+
 const SETTINGS: &[Idea] = &[
     (
         "resolution",
@@ -672,10 +762,12 @@ fn place(random: &mut Random) -> DAffine3 {
 }
 
 /// A scene, and what else can be said about things in it. Some of these Hydra does not show,
-/// because they are only there to be copied.
+/// because they are only there to be copied, or are parts of a material.
 pub struct Start {
     pub open: fn() -> Stage,
     more: &'static [(&'static str, &'static [Idea])],
+    /// How many of twenty changes are among these.
+    share: usize,
 }
 
 /// Changes things in a scene, always in the same way for the same seed.
@@ -684,6 +776,7 @@ pub struct Changes {
     /// Things in the scene, and what Hydra says they are.
     paths: Vec<(String, String)>,
     more: &'static [(&'static str, &'static [Idea])],
+    share: usize,
     /// What is there can become something else.
     turns_into_others: bool,
     edits: Edits,
@@ -712,6 +805,7 @@ impl Changes {
             random: Random(seed),
             paths,
             more: start.more,
+            share: start.share,
             turns_into_others,
             edits: Edits::default(),
             text: String::new(),
@@ -737,7 +831,7 @@ impl Changes {
                 Err(error) => panic!("{error}"),
             },
             5..7 => self.edits.forget(&path),
-            7..10 if !self.more.is_empty() => {
+            choice if choice < 7 + self.share => {
                 let (path, ideas) = *random.one_of(self.more);
                 self.say(path, ideas);
             }
@@ -834,6 +928,7 @@ pub const COPIES: Start = Start {
             )],
         ),
     ],
+    share: 3,
 };
 
 const LIGHTS: Start = Start {
@@ -847,11 +942,13 @@ const LIGHTS: Start = Start {
         ("/OldDome", LIGHT),
         ("/SceneDome", LIGHT),
     ],
+    share: 3,
 };
 
 const SHAPES: Start = Start {
     open: || Stage::open(scene_of_the_proof("shapes.usda")).unwrap(),
     more: &[],
+    share: 0,
 };
 
 const EVERYTHING_MOVES: Start = Start {
@@ -861,6 +958,7 @@ const EVERYTHING_MOVES: Start = Start {
         ("/Prop/Cube", SOLID),
         ("/World/Swarm", INSTANCER),
     ],
+    share: 3,
 };
 
 const VARIANTS: Start = Start {
@@ -880,11 +978,13 @@ const VARIANTS: Start = Start {
             ],
         )],
     )],
+    share: 3,
 };
 
 pub const ROOM: Start = Start {
     open: || Stage::open(repository("fixtures/usd/n3/room.usda")).unwrap(),
     more: &[("/Shared/Box", ANYTHING), ("/Shared/Box/Mesh", MESH)],
+    share: 3,
 };
 
 /// Everything has a material, and all of them change.
@@ -924,6 +1024,35 @@ pub const LOOKS: Start = Start {
         ("/Room/Napkins/Square", VALUES),
         ("/Room/Napkins/Bead", BINDING),
     ],
+    share: 3,
+};
+
+const GRAPHS_AND_PARTS: Start = Start {
+    open: || Stage::open(GRAPHS).unwrap(),
+    more: &[
+        ("/World/Looks/Paint", GRAPH),
+        ("/World/Looks/Paint", MATERIAL),
+        ("/World/Looks/Paint/Outer", GRAPH),
+        ("/World/Looks/Paint/Outer/Times", TIMES),
+        ("/World/Looks/Paint/Outer/New", COLOR),
+        ("/World/Looks/Paint/Outer/New", COLOR),
+        ("/World/Looks/Paint/Outer/Inner", COLOR),
+        ("/World/Looks/Paint/Outer/Inner/Color", COLOR),
+        ("/World/Looks/Glaze/Tint", ANYTHING),
+        ("/Shared/Tint/Times", TIMES),
+        ("/Shared/Tint/Color", COLOR),
+        ("/Shared/Stool/Varnish/Pattern/Color", COLOR),
+        ("/Shared/Stool/Seat/Part", ANIMATED_PART),
+        ("/World/Table/Left", ANIMATED_PART),
+        ("/World/Table/Left", PART),
+        ("/World", COLOR_SPACE),
+        ("/World/Looks", COLOR_SPACE),
+        ("/World/Looks/Paint", COLOR_SPACE),
+        ("/World/Looks/Paint/Outer", COLOR_SPACE),
+        ("/World/Sky", LIGHT),
+        ("/World/Sky", HIDDEN),
+    ],
+    share: 11,
 };
 
 #[test]
@@ -956,6 +1085,11 @@ fn materials() {
     run(&LOOKS, 7, 300);
 }
 
+#[test]
+fn node_graphs_and_animated_parts() {
+    run(&GRAPHS_AND_PARTS, 8, 300);
+}
+
 /// Many more rows than anybody wants to wait for each time:
 /// `N3_TEST_SEEDS=100..200 cargo test -p n3-hydra --release -- --ignored many_rows`
 #[test]
@@ -963,6 +1097,7 @@ fn materials() {
 fn many_rows() {
     let all = [
         &LOOKS,
+        &GRAPHS_AND_PARTS,
         &COPIES,
         &LIGHTS,
         &SHAPES,
