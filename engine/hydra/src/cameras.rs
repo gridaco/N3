@@ -228,13 +228,19 @@ mod tests {
     fn the_window_is_the_aperture_by_the_focal_length() {
         let place =
             DAffine3::from_rotation_translation(DQuat::from_rotation_y(1.0), dvec3(1.0, 2.0, 3.0));
-        let mut lens = lens();
-        lens.horizontal_offset = 0.01;
+        // To the right and up, and with two stops more light.
+        let lens = bridge::Camera {
+            horizontal_offset: 0.01,
+            vertical_offset: 0.005,
+            exposure: 4.0,
+            ..lens()
+        };
         let seen = camera("/Camera".into(), &lens, place).unwrap();
         assert!(seen.to_world.abs_diff_eq(place, 1e-12));
-        assert!(seen.window_low.abs_diff_eq(vec2(0.2 - 0.36, -0.24), 1e-6));
-        assert!(seen.window_high.abs_diff_eq(vec2(0.2 + 0.36, 0.24), 1e-6));
-        assert_eq!((seen.near, seen.far), (0.1, 100.0));
+        let (low, high) = (vec2(0.2 - 0.36, 0.1 - 0.24), vec2(0.2 + 0.36, 0.1 + 0.24));
+        assert!(seen.window_low.abs_diff_eq(low, 1e-6));
+        assert!(seen.window_high.abs_diff_eq(high, 1e-6));
+        assert_eq!((seen.near, seen.far, seen.exposure), (0.1, 100.0, 4.0));
     }
 
     #[test]
