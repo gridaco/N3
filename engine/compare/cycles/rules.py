@@ -149,3 +149,26 @@ def glass_color(color):
     Blender takes the root of its own, so that light has the color once it went in and out again.
     """
     return tuple(channel**2 for channel in color)
+
+
+def brushed(amount):
+    """Blender's number for how brushed a surface is, and the factor for its roughness, from OpenPBR's number.
+
+    One way the shine is 1 - `amount` times as wide as the other way, and OpenPBR keeps the mean of the squares of both widths.
+    In Blender that ratio is 1 - 0.9 times its own number, and it keeps the product. A width is the square of a roughness.
+    """
+    ratio = 1 - amount
+    return min(amount / 0.9, 1.0), (2 * ratio / (1 + ratio**2)) ** 0.25
+
+
+def glass_filling(color, depth, cloud):
+    """What a meter of glass absorbs and what it scatters, per color, by OpenPBR's rule: `color` is left of white light after
+    `depth` meters on a straight line, and `cloud` says how much is scattered on such a way.
+
+    Where more is scattered than is lost altogether, all colors get as much more absorption as it takes to have none below
+    zero. Black would need endless absorption, so nothing gets darker than a thousandth.
+    """
+    scattered = tuple(c / depth for c in cloud)
+    absorbed = tuple(-math.log(max(c, 1e-3)) / depth - s for c, s in zip(color, scattered))
+    missing = min(0, *absorbed)
+    return tuple(a - missing for a in absorbed), scattered

@@ -1,0 +1,322 @@
+#usda 1.0
+(
+    defaultPrim = "Looks"
+    doc = """Nine things with looks that the ball chart leaves out. Rows from the top: fuzz, thin films and a thin pane, brushed
+metal and glass that splits light into its colors.
+
+Look for: a bright rim on the first three. Colors that change toward the edge on the oily ball and on the steel.
+A ball like a bubble of tinted glass, which does not bend what is behind it. Shines on the two bent sheets that are
+stretched across the strokes: the first is brushed around the bend, the second along it. Colored edges in the last ball."""
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "Looks"
+{
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 0.5
+        float horizontalAperture = 0.2025
+        float verticalAperture = 0.2025
+        double3 xformOp:translate = (0, 0, 9)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        asset inputs:texture:file = @../skies/studio_small_09_1k.hdr@
+    }
+
+    def "Wall" (
+        references = @./shapes.usda@</Card>
+    )
+    {
+        color3f[] primvars:displayColor = [(0.18, 0.18, 0.18)] (
+            interpolation = "constant"
+        )
+        float3 xformOp:scale = (30, 20, 1)
+        double3 xformOp:translate = (0, 0, -1.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Sphere "Velvet" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (-1.1, 1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.02, 0.02, 0.02)
+                float inputs:fuzz_roughness = 0.3
+                float inputs:fuzz_weight = 1
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def Sphere "Felt" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (0, 1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.02, 0.02, 0.02)
+                float inputs:fuzz_roughness = 0.8
+                float inputs:fuzz_weight = 1
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def Sphere "Peach" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (1.1, 1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.7, 0.15, 0.08)
+                color3f inputs:fuzz_color = (0.3, 0.5, 1)
+                float inputs:fuzz_roughness = 0.5
+                float inputs:fuzz_weight = 0.5
+                float inputs:specular_roughness = 0.4
+                token outputs:out
+            }
+        }
+    }
+
+    def Sphere "OilOnTar" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (-1.1, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.01, 0.01, 0.01)
+                float inputs:specular_roughness = 0.1
+                float inputs:thin_film_ior = 1.35
+                float inputs:thin_film_thickness = 0.4
+                float inputs:thin_film_weight = 1
+                token outputs:out
+            }
+        }
+    }
+
+    def Sphere "HeatedSteel" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.6, 0.57, 0.54)
+                float inputs:base_metalness = 1
+                float inputs:specular_roughness = 0.25
+                float inputs:thin_film_ior = 2
+                float inputs:thin_film_thickness = 0.25
+                float inputs:thin_film_weight = 1
+                token outputs:out
+            }
+        }
+    }
+
+    def Sphere "Pane" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (1.1, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                bool inputs:geometry_thin_walled = true
+                float inputs:specular_roughness = 0
+                color3f inputs:transmission_color = (0.6, 0.85, 0.95)
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+
+    def Xform "BrushedAcross" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = </BentAround>
+    )
+    {
+        rel material:binding = <Look>
+        double3 xformOp:translate = (-1.1, -1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.8, 0.8, 0.82)
+                float inputs:base_metalness = 1
+                float inputs:specular_roughness = 0.4
+                float inputs:specular_roughness_anisotropy = 0.8
+                token outputs:out
+            }
+        }
+    }
+
+    def Xform "BrushedUp" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        references = </BentAlong>
+    )
+    {
+        rel material:binding = <Look>
+        double3 xformOp:translate = (0, -1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.8, 0.8, 0.82)
+                float inputs:base_metalness = 1
+                float inputs:specular_roughness = 0.4
+                float inputs:specular_roughness_anisotropy = 0.8
+                token outputs:out
+            }
+        }
+    }
+
+    def Sphere "Prism" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = <Look>
+        double radius = 0.45
+        double3 xformOp:translate = (1.1, -1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Look"
+        {
+            token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+            def Shader "OpenPBR"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.6
+                float inputs:specular_roughness = 0
+                float inputs:transmission_dispersion_abbe_number = 10
+                float inputs:transmission_dispersion_scale = 1
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+}
+
+class Xform "BentAround" (
+    doc = """Half a pipe. Its pictures run around the bend."""
+)
+{
+    def Mesh "Sheet"
+    {
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 2, 3, 1, 2, 4, 5, 3, 4, 6, 7, 5, 6, 8, 9, 7, 8, 10, 11, 9, 10, 12, 13, 11, 12, 14, 15, 13, 14, 16, 17, 15, 16, 18, 19, 17, 18, 20, 21, 19, 20, 22, 23, 21, 22, 24, 25, 23, 24, 26, 27, 25, 26, 28, 29, 27, 28, 30, 31, 29, 30, 32, 33, 31, 32, 34, 35, 33, 34, 36, 37, 35, 36, 38, 39, 37, 38, 40, 41, 39, 40, 42, 43, 41, 42, 44, 45, 43, 44, 46, 47, 45, 46, 48, 49, 47]
+        point3f[] points = [(-0.44446, -0.45, -0.1296), (-0.44446, 0.45, -0.1296), (-0.4331, -0.45, -0.07785), (-0.4331, 0.45, -0.07785), (-0.41575, -0.45, -0.02779), (-0.41575, 0.45, -0.02779), (-0.39262, -0.45, 0.01988), (-0.39262, 0.45, 0.01988), (-0.36406, -0.45, 0.0645), (-0.36406, 0.45, 0.0645), (-0.33045, -0.45, 0.10546), (-0.33045, 0.45, 0.10546), (-0.29225, -0.45, 0.14218), (-0.29225, 0.45, 0.14218), (-0.25001, -0.45, 0.17416), (-0.25001, 0.45, 0.17416), (-0.2043, -0.45, 0.20095), (-0.2043, 0.45, 0.20095), (-0.15575, -0.45, 0.22219), (-0.15575, 0.45, 0.22219), (-0.10505, -0.45, 0.23757), (-0.10505, 0.45, 0.23757), (-0.05289, -0.45, 0.24688), (-0.05289, 0.45, 0.24688), (0, -0.45, 0.25), (0, 0.45, 0.25), (0.05289, -0.45, 0.24688), (0.05289, 0.45, 0.24688), (0.10505, -0.45, 0.23757), (0.10505, 0.45, 0.23757), (0.15575, -0.45, 0.22219), (0.15575, 0.45, 0.22219), (0.2043, -0.45, 0.20095), (0.2043, 0.45, 0.20095), (0.25001, -0.45, 0.17416), (0.25001, 0.45, 0.17416), (0.29225, -0.45, 0.14218), (0.29225, 0.45, 0.14218), (0.33045, -0.45, 0.10546), (0.33045, 0.45, 0.10546), (0.36406, -0.45, 0.0645), (0.36406, 0.45, 0.0645), (0.39262, -0.45, 0.01988), (0.39262, 0.45, 0.01988), (0.41575, -0.45, -0.02779), (0.41575, 0.45, -0.02779), (0.4331, -0.45, -0.07785), (0.4331, 0.45, -0.07785), (0.44446, -0.45, -0.1296), (0.44446, 0.45, -0.1296)]
+        normal3f[] normals = [(-0.98769, 0, 0.15643), (-0.98769, 0, 0.15643), (-0.96246, 0, 0.27144), (-0.96246, 0, 0.27144), (-0.92388, 0, 0.38268), (-0.92388, 0, 0.38268), (-0.8725, 0, 0.48862), (-0.8725, 0, 0.48862), (-0.80902, 0, 0.58779), (-0.80902, 0, 0.58779), (-0.73432, 0, 0.6788), (-0.73432, 0, 0.6788), (-0.64945, 0, 0.76041), (-0.64945, 0, 0.76041), (-0.55557, 0, 0.83147), (-0.55557, 0, 0.83147), (-0.45399, 0, 0.89101), (-0.45399, 0, 0.89101), (-0.34612, 0, 0.93819), (-0.34612, 0, 0.93819), (-0.23345, 0, 0.97237), (-0.23345, 0, 0.97237), (-0.11754, 0, 0.99307), (-0.11754, 0, 0.99307), (0, 0, 1), (0, 0, 1), (0.11754, 0, 0.99307), (0.11754, 0, 0.99307), (0.23345, 0, 0.97237), (0.23345, 0, 0.97237), (0.34612, 0, 0.93819), (0.34612, 0, 0.93819), (0.45399, 0, 0.89101), (0.45399, 0, 0.89101), (0.55557, 0, 0.83147), (0.55557, 0, 0.83147), (0.64945, 0, 0.76041), (0.64945, 0, 0.76041), (0.73432, 0, 0.6788), (0.73432, 0, 0.6788), (0.80902, 0, 0.58779), (0.80902, 0, 0.58779), (0.8725, 0, 0.48862), (0.8725, 0, 0.48862), (0.92388, 0, 0.38268), (0.92388, 0, 0.38268), (0.96246, 0, 0.27144), (0.96246, 0, 0.27144), (0.98769, 0, 0.15643), (0.98769, 0, 0.15643)] (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (0, 1), (0.04167, 0), (0.04167, 1), (0.08333, 0), (0.08333, 1), (0.125, 0), (0.125, 1), (0.16667, 0), (0.16667, 1), (0.20833, 0), (0.20833, 1), (0.25, 0), (0.25, 1), (0.29167, 0), (0.29167, 1), (0.33333, 0), (0.33333, 1), (0.375, 0), (0.375, 1), (0.41667, 0), (0.41667, 1), (0.45833, 0), (0.45833, 1), (0.5, 0), (0.5, 1), (0.54167, 0), (0.54167, 1), (0.58333, 0), (0.58333, 1), (0.625, 0), (0.625, 1), (0.66667, 0), (0.66667, 1), (0.70833, 0), (0.70833, 1), (0.75, 0), (0.75, 1), (0.79167, 0), (0.79167, 1), (0.83333, 0), (0.83333, 1), (0.875, 0), (0.875, 1), (0.91667, 0), (0.91667, 1), (0.95833, 0), (0.95833, 1), (1, 0), (1, 1)] (
+            interpolation = "vertex"
+        )
+    }
+}
+
+class Xform "BentAlong" (
+    doc = """Half a pipe. Its pictures run along it, from the bottom to the top."""
+)
+{
+    def Mesh "Sheet"
+    {
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 2, 3, 1, 2, 4, 5, 3, 4, 6, 7, 5, 6, 8, 9, 7, 8, 10, 11, 9, 10, 12, 13, 11, 12, 14, 15, 13, 14, 16, 17, 15, 16, 18, 19, 17, 18, 20, 21, 19, 20, 22, 23, 21, 22, 24, 25, 23, 24, 26, 27, 25, 26, 28, 29, 27, 28, 30, 31, 29, 30, 32, 33, 31, 32, 34, 35, 33, 34, 36, 37, 35, 36, 38, 39, 37, 38, 40, 41, 39, 40, 42, 43, 41, 42, 44, 45, 43, 44, 46, 47, 45, 46, 48, 49, 47]
+        point3f[] points = [(-0.44446, -0.45, -0.1296), (-0.44446, 0.45, -0.1296), (-0.4331, -0.45, -0.07785), (-0.4331, 0.45, -0.07785), (-0.41575, -0.45, -0.02779), (-0.41575, 0.45, -0.02779), (-0.39262, -0.45, 0.01988), (-0.39262, 0.45, 0.01988), (-0.36406, -0.45, 0.0645), (-0.36406, 0.45, 0.0645), (-0.33045, -0.45, 0.10546), (-0.33045, 0.45, 0.10546), (-0.29225, -0.45, 0.14218), (-0.29225, 0.45, 0.14218), (-0.25001, -0.45, 0.17416), (-0.25001, 0.45, 0.17416), (-0.2043, -0.45, 0.20095), (-0.2043, 0.45, 0.20095), (-0.15575, -0.45, 0.22219), (-0.15575, 0.45, 0.22219), (-0.10505, -0.45, 0.23757), (-0.10505, 0.45, 0.23757), (-0.05289, -0.45, 0.24688), (-0.05289, 0.45, 0.24688), (0, -0.45, 0.25), (0, 0.45, 0.25), (0.05289, -0.45, 0.24688), (0.05289, 0.45, 0.24688), (0.10505, -0.45, 0.23757), (0.10505, 0.45, 0.23757), (0.15575, -0.45, 0.22219), (0.15575, 0.45, 0.22219), (0.2043, -0.45, 0.20095), (0.2043, 0.45, 0.20095), (0.25001, -0.45, 0.17416), (0.25001, 0.45, 0.17416), (0.29225, -0.45, 0.14218), (0.29225, 0.45, 0.14218), (0.33045, -0.45, 0.10546), (0.33045, 0.45, 0.10546), (0.36406, -0.45, 0.0645), (0.36406, 0.45, 0.0645), (0.39262, -0.45, 0.01988), (0.39262, 0.45, 0.01988), (0.41575, -0.45, -0.02779), (0.41575, 0.45, -0.02779), (0.4331, -0.45, -0.07785), (0.4331, 0.45, -0.07785), (0.44446, -0.45, -0.1296), (0.44446, 0.45, -0.1296)]
+        normal3f[] normals = [(-0.98769, 0, 0.15643), (-0.98769, 0, 0.15643), (-0.96246, 0, 0.27144), (-0.96246, 0, 0.27144), (-0.92388, 0, 0.38268), (-0.92388, 0, 0.38268), (-0.8725, 0, 0.48862), (-0.8725, 0, 0.48862), (-0.80902, 0, 0.58779), (-0.80902, 0, 0.58779), (-0.73432, 0, 0.6788), (-0.73432, 0, 0.6788), (-0.64945, 0, 0.76041), (-0.64945, 0, 0.76041), (-0.55557, 0, 0.83147), (-0.55557, 0, 0.83147), (-0.45399, 0, 0.89101), (-0.45399, 0, 0.89101), (-0.34612, 0, 0.93819), (-0.34612, 0, 0.93819), (-0.23345, 0, 0.97237), (-0.23345, 0, 0.97237), (-0.11754, 0, 0.99307), (-0.11754, 0, 0.99307), (0, 0, 1), (0, 0, 1), (0.11754, 0, 0.99307), (0.11754, 0, 0.99307), (0.23345, 0, 0.97237), (0.23345, 0, 0.97237), (0.34612, 0, 0.93819), (0.34612, 0, 0.93819), (0.45399, 0, 0.89101), (0.45399, 0, 0.89101), (0.55557, 0, 0.83147), (0.55557, 0, 0.83147), (0.64945, 0, 0.76041), (0.64945, 0, 0.76041), (0.73432, 0, 0.6788), (0.73432, 0, 0.6788), (0.80902, 0, 0.58779), (0.80902, 0, 0.58779), (0.8725, 0, 0.48862), (0.8725, 0, 0.48862), (0.92388, 0, 0.38268), (0.92388, 0, 0.38268), (0.96246, 0, 0.27144), (0.96246, 0, 0.27144), (0.98769, 0, 0.15643), (0.98769, 0, 0.15643)] (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, -0.04167), (1, -0.04167), (0, -0.08333), (1, -0.08333), (0, -0.125), (1, -0.125), (0, -0.16667), (1, -0.16667), (0, -0.20833), (1, -0.20833), (0, -0.25), (1, -0.25), (0, -0.29167), (1, -0.29167), (0, -0.33333), (1, -0.33333), (0, -0.375), (1, -0.375), (0, -0.41667), (1, -0.41667), (0, -0.45833), (1, -0.45833), (0, -0.5), (1, -0.5), (0, -0.54167), (1, -0.54167), (0, -0.58333), (1, -0.58333), (0, -0.625), (1, -0.625), (0, -0.66667), (1, -0.66667), (0, -0.70833), (1, -0.70833), (0, -0.75), (1, -0.75), (0, -0.79167), (1, -0.79167), (0, -0.83333), (1, -0.83333), (0, -0.875), (1, -0.875), (0, -0.91667), (1, -0.91667), (0, -0.95833), (1, -0.95833), (0, -1), (1, -1)] (
+            interpolation = "vertex"
+        )
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </Looks/Camera>
+        uniform int2 resolution = (640, 640)
+    }
+}

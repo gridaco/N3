@@ -155,6 +155,22 @@ class Glass(Close):
         given = rules.glass_color((0.5, 1, 0))
         self.close(tuple(math.sqrt(channel) for channel in given), (0.5, 1, 0))
 
+    def test_a_brushed_surface_shines_as_wide_both_ways_as_openpbr_has_it(self):
+        self.close(rules.brushed(0), (0, 1))
+        # Half as wide one way, and a mean of the squares of one: the roots of 1.6 and 0.4.
+        amount, wider = rules.brushed(0.5)
+        stretched = math.sqrt(1 - 0.9 * amount)  # by Blender's rule
+        self.close((wider**2 / stretched, wider**2 * stretched), (1.264911064, 0.632455532))
+
+    def test_what_is_in_glass(self):
+        absorbed, scattered = rules.glass_filling((0.5, 0.8, 1), 2, (0.2, 0, 0))
+        self.close(scattered, (0.1, 0, 0))
+        self.close(absorbed, (0.246573590, 0.111571776, 0))  # half of 0.693147181 without 0.1, and half of 0.223143551
+        # More is scattered than lost altogether. So all colors lose more, and none gets light out of nothing.
+        absorbed, scattered = rules.glass_filling((1, 1, 0.5), 1, (0.3, 0, 0))
+        self.close(scattered, (0.3, 0, 0))
+        self.close(absorbed, (0, 0.3, 0.993147181))
+
 
 if __name__ == "__main__":
     unittest.main()

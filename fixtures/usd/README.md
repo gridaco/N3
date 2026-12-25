@@ -28,6 +28,7 @@ text, and `/Render/Settings` names its camera and size. One unit is one meter.
 | [Ball chart](n3/ball-chart.usda)                  | Plastic, metal and coat, from mirror to matte           | It matches Cycles                                                   |
 | [Ball chart, OpenPBR](n3/ball-chart-openpbr.usda) | The same materials through MaterialX                    | It matches the ball chart                                           |
 | [Ball chart, white](n3/ball-chart-white.usda)     | Rough surfaces keep their light                         | Every pixel is 0.5                                                  |
+| [Rare looks](n3/rare-looks.usda)                  | Velvet, skin, films of oil, brushed metal, a prism      | It matches Cycles                                                   |
 | [Artwork](n3/artwork.usda)                        | Lit, unlit and see-through flat pictures in a 3D scene  | The unlit poster keeps its exact colors and the rest matches Cycles |
 | [Many lights](n3/many-lights.usda)                | A hundred lights that are mostly hidden                 | Its noise fades as fast as in Cycles                                |
 | [Rooms](n3/rooms.usda)                            | Three hundred lamps, and walls that hide most of them   | Its noise fades as fast as in Cycles                                |
@@ -38,8 +39,9 @@ text, and `/Render/Settings` names its camera and size. One unit is one meter.
 | [Chess set](n3/chess-set.usda)                    | A product picture with full materials; needs a download | It matches Cycles                                                   |
 | [A million shapes](n3/million.usda)               | Copies of copies of copies                              | Every block is complete; time and memory are measured               |
 
-Cycles itself loses up to 3% of the light on rough coats and 1.6% in half-frosted
-glass. The white charts are therefore judged by their known answer, not by Cycles.
+Cycles itself loses up to 3% of the light on rough coats, 1.6% in half-frosted
+glass, and more on metal that is rough and brushed. The white charts are therefore
+judged by their known answer, not by Cycles.
 
 [`shapes.usda`](n3/shapes.usda) holds the ball, box and card the scenes share. The
 scenes, shapes and pictures in `n3/` were made for N3 and use its MIT license.

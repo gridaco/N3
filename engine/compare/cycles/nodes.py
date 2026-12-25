@@ -43,6 +43,29 @@ class Nodes:
             self.put((value,) * 3 if isinstance(value, (int, float)) else value, socket)
         return node.outputs["Value" if operation == "DOT_PRODUCT" else "Vector"]
 
+    def scaled(self, color, weight):
+        if is_socket(color) or is_socket(weight):
+            return self.vector("MULTIPLY", color, self.join(weight, weight, weight) if is_socket(weight) else weight)
+        return tuple(channel * weight for channel in color)
+
+    def mixed(self, amount, under, over):
+        """`over` where `amount` is 1, `under` where it is 0. Both are colors."""
+        if is_socket(amount):
+            return self.vector("ADD", self.scaled(under, self.math("SUBTRACT", 1.0, amount)), self.scaled(over, amount))
+        if amount == 1:
+            return over
+        if is_socket(under) or is_socket(over):
+            return self.vector("ADD", self.scaled(under, 1 - amount), self.scaled(over, amount))
+        return tuple(u + (o - u) * amount for u, o in zip(under, over))
+
+    def part(self, value, index):
+        """One of three numbers."""
+        if not is_socket(value):
+            return value[index]
+        parts = self.add("SeparateXYZ")
+        self.put(value, parts.inputs[0])
+        return parts.outputs[index]
+
     def join(self, *channels):
         node = self.add("CombineXYZ")
         for value, socket in zip(channels, node.inputs):

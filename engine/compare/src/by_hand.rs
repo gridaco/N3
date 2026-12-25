@@ -152,11 +152,17 @@ fn check_smooth(draw: Draw) {
 }
 
 /// Glass takes its share of the light at each surface. Pictures mean light, or colors for
-/// screens. And a coat takes away the shine of what bends light as much as it does.
+/// screens. A coat takes away the shine of what bends light as much as it does. A color may
+/// come out of many steps, worked out by hand from their definitions. And copies may have
+/// their own.
 fn check_materials(draw: Draw) {
     let (sheet, block) = ([0.5, 0.8, 1.0], [0.25, 0.64, 1.0]);
     let (light, screen) = ([0.7922, 0.1882, 0.0118], [0.5906, 0.0296, 0.0009]);
-    let expected = [sheet, block, light, screen, [0.04; 3]];
+    let worked = [0.6885, 0.1793, 1.246];
+    let copies = [[0.8, 0.1, 0.3], [0.2, 0.6, 0.4]];
+    let expected = [
+        sheet, block, light, screen, [0.04; 3], worked, copies[0], copies[1],
+    ];
     check_squares(draw, "materials.usda", 4, expected);
 }
 

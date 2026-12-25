@@ -159,14 +159,14 @@ def Xform "Scene"
         uniform token model:drawMode = "bounds"
     }
 
-    def PointInstancer "EachItsColor"
+    def PointInstancer "EachItsWarmth"
     {
         int[] protoIndices = [0, 0]
         point3f[] positions = [(0, 0, 0), (1, 0, 0)]
-        color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] (
+        float[] primvars:warmth = [0.25, 0.75] (
             interpolation = "vertex"
         )
-        rel prototypes = </Scene/EachItsColor/Lamp>
+        rel prototypes = </Scene/EachItsWarmth/Lamp>
 
         def SphereLight "Lamp"
         {

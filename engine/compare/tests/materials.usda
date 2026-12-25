@@ -1,7 +1,7 @@
 #usda 1.0
 (
     defaultPrim = "Scene"
-    doc = """Five squares, each for a rule about materials that is easy to get wrong. The sky is white, so every square shows its own
+    doc = """Eight squares, each for a rule about materials that is easy to get wrong. The sky is white, so every square shows its own
 color. For by_hand.rs."""
     metersPerUnit = 1
     upAxis = "Y"
@@ -9,14 +9,14 @@ color. For by_hand.rs."""
 
 def Xform "Scene"
 {
-    # It shows 10 by 2 meters.
+    # It shows 16 by 2 meters.
     def Camera "Camera"
     {
         token projection = "orthographic"
-        float horizontalAperture = 100
+        float horizontalAperture = 160
         float verticalAperture = 20
         float2 clippingRange = (1, 100)
-        double3 xformOp:translate = (0, 0, 10)
+        double3 xformOp:translate = (3, 0, 10)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
@@ -91,6 +91,37 @@ def Xform "Scene"
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
+    # Its color comes out of a dozen steps, one after the other. In its middle it is (0.5, 0.25, 2) in its own units.
+    def Mesh "Steps" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </Scene/Worked>
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, -0.25, 2), (1, -0.25, 2), (1, 0.75, 2), (0, 0.75, 2)]
+        double3 xformOp:translate = (5.5, -0.25, -2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    # Each copy brings its own color.
+    def PointInstancer "Colors"
+    {
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(8, 0, 0), (10, 0, 0)]
+        color3f[] primvars:displayColor = [(0.8, 0.1, 0.3), (0.2, 0.6, 0.4)] (
+            interpolation = "vertex"
+        )
+        rel prototypes = </Scene/Colors/Plain>
+
+        def Xform "Plain" (
+            references = </Square>
+        )
+        {
+        }
+    }
+
     # It bends no light and has no shine, so that there is nothing but its color.
     def Material "Glass"
     {
@@ -122,6 +153,121 @@ def Xform "Scene"
             float inputs:specular_ior = 1.5
             float inputs:specular_roughness = 0
             token outputs:out
+        }
+    }
+
+    def Material "Worked"
+    {
+        token outputs:mtlx:surface.connect = <Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_surface_unlit"
+            color3f inputs:emission_color.connect = <../Color.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "Place"
+        {
+            uniform token info:id = "ND_position_vector3"
+            float3 outputs:out
+        }
+
+        def Shader "Finer"
+        {
+            uniform token info:id = "ND_multiply_vector3FA"
+            float3 inputs:in1.connect = <../Place.outputs:out>
+            float inputs:in2 = 1.3
+            float3 outputs:out
+        }
+
+        def Shader "Pattern"
+        {
+            uniform token info:id = "ND_fractal3d_float"
+            float inputs:amplitude = 0.75
+            float inputs:diminish = 0.5
+            float inputs:lacunarity = 2
+            int inputs:octaves = 2
+            float3 inputs:position.connect = <../Finer.outputs:out>
+            float outputs:out
+        }
+
+        def Shader "Slant"
+        {
+            uniform token info:id = "ND_dotproduct_vector3"
+            float3 inputs:in1.connect = <../Place.outputs:out>
+            float3 inputs:in2 = (1, 0.5, -0.25)
+            float outputs:out
+        }
+
+        def Shader "Bent"
+        {
+            uniform token info:id = "ND_add_float"
+            float inputs:in1.connect = <../Slant.outputs:out>
+            float inputs:in2.connect = <../Pattern.outputs:out>
+            float outputs:out
+        }
+
+        def Shader "Wave"
+        {
+            uniform token info:id = "ND_sin_float"
+            float inputs:in.connect = <../Bent.outputs:out>
+            float outputs:out
+        }
+
+        def Shader "Across"
+        {
+            uniform token info:id = "ND_extract_vector3"
+            float3 inputs:in.connect = <../Place.outputs:out>
+            int inputs:index = 0
+            float outputs:out
+        }
+
+        def Shader "Lower"
+        {
+            uniform token info:id = "ND_multiply_float"
+            float inputs:in1.connect = <../Wave.outputs:out>
+            float inputs:in2.connect = <../Across.outputs:out>
+            float outputs:out
+        }
+
+        def Shader "Higher"
+        {
+            uniform token info:id = "ND_add_float"
+            float inputs:in1.connect = <../Lower.outputs:out>
+            float inputs:in2 = 0.5
+            float outputs:out
+        }
+
+        def Shader "Share"
+        {
+            uniform token info:id = "ND_power_float"
+            float inputs:in1.connect = <../Higher.outputs:out>
+            float inputs:in2 = 2
+            float outputs:out
+        }
+
+        def Shader "Below"
+        {
+            uniform token info:id = "ND_convert_vector3_color3"
+            float3 inputs:in.connect = <../Place.outputs:out>
+            color3f outputs:out
+        }
+
+        def Shader "Above"
+        {
+            uniform token info:id = "ND_constant_color3"
+            color3f inputs:value = (0.9, 0.1, 0.4)
+            color3f outputs:out
+        }
+
+        def Shader "Color"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:bg.connect = <../Below.outputs:out>
+            color3f inputs:fg.connect = <../Above.outputs:out>
+            float inputs:mix.connect = <../Share.outputs:out>
+            color3f outputs:out
         }
     }
 }

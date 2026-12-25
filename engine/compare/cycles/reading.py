@@ -129,16 +129,19 @@ def purpose_above(prim):
     return "default"
 
 
-def color_of_copies(scene, prim, group):
-    """The one color that an instancer gives to all its copies. The closest one wins, as with everything that USD passes
+def colors_of_copies(scene, prim, group, count):
+    """The color that an instancer gives to each of its copies. The closest one wins, as with everything that USD passes
     down, so a shape uses it only when neither it nor anything around it has a color."""
     own = UsdGeom.PrimvarsAPI(prim).FindPrimvarWithInheritance("displayColor")
     if not own.HasValue():
-        return group.color
-    colors = own.ComputeFlattened(scene.time)
-    if own.GetInterpolation() != UsdGeom.Tokens.constant or not colors:
-        return None
-    return tuple(scene.linear(own.GetAttr(), colors)[0])
+        return [group.color] * count
+    colors = own.ComputeFlattened(scene.time) or ()
+    one_for_all = own.GetInterpolation() == UsdGeom.Tokens.constant
+    if len(colors) != (1 if one_for_all else count):
+        scene.note("Colors of copies whose number does not fit are left out.", prim)
+        return [None] * count
+    colors = [tuple(color) for color in scene.linear(own.GetAttr(), colors)]
+    return colors * count if one_for_all else colors
 
 
 def show_copies(scene, prim, place, group):
@@ -148,14 +151,19 @@ def show_copies(scene, prim, place, group):
     )
     shown = instancer.ComputeMaskAtTime(scene.time)
     which = scene.value(prim, "protoIndices", ())
-    color = color_of_copies(scene, prim, group)
+    colors = colors_of_copies(scene, prim, group, len(transforms))
     for own in UsdGeom.PrimvarsAPI(prim).GetPrimvarsWithAuthoredValues():
-        if own.GetInterpolation() != UsdGeom.Tokens.constant:
-            scene.note("Copies that each bring their own color or other values all look like the original.", prim)
-    for position, path in enumerate(instancer.GetPrototypesRel().GetForwardedTargets()):
-        indices = [i for i in range(len(transforms)) if which[i] == position and (len(shown) == 0 or shown[i])]
-        if not indices:
+        if own.GetInterpolation() != UsdGeom.Tokens.constant and own.GetPrimvarName() != "displayColor":
+            scene.note("Values that each copy brings for itself are left out, except for colors.", prim)
+    alike = {}  # copies of the same original in the same color share one Blender collection
+    for i in range(len(transforms)):
+        if len(shown) == 0 or shown[i]:
+            alike.setdefault((which[i], colors[i]), []).append(i)
+    originals = instancer.GetPrototypesRel().GetForwardedTargets()
+    for (position, color), indices in alike.items():
+        if not 0 <= position < len(originals):
             continue
+        path = originals[position]
         places = [place @ matrix(transforms[i]) for i in indices]
         original = scene.stage.GetPrimAtPath(path)
         shared = original.GetPrimInPrototype() if original.IsInstanceProxy() else original

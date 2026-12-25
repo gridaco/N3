@@ -10,11 +10,10 @@ import tempfile
 from typing import NamedTuple
 
 import bpy
-import numpy as np
 import OpenImageIO
 from pxr import Ar, Gf, Sdf, Sdr, UsdShade
 
-from . import rules
+from . import rules, steps
 from .nodes import Nodes, is_socket
 
 # Two families of layered materials that mean the same things by different names.
@@ -23,7 +22,12 @@ OPENPBR = {
     "metal": "base_metalness", "shine": "specular_weight", "shine color": "specular_color",
     "roughness": "specular_roughness", "refraction": "specular_ior",
     "glass": "transmission_weight", "glass color": "transmission_color", "glass depth": "transmission_depth",
-    "inside": "subsurface_weight", "inside color": "subsurface_color",
+    "cloud": "transmission_scatter", "cloud lean": "transmission_scatter_anisotropy", "thin": "geometry_thin_walled",
+    "rainbow": "transmission_dispersion_abbe_number", "rainbow share": "transmission_dispersion_scale",
+    "inside": "subsurface_weight", "inside color": "subsurface_color", "inside lean": "subsurface_scatter_anisotropy",
+    "reach": "subsurface_radius", "reach ratio": "subsurface_radius_scale",
+    "fuzz": "fuzz_weight", "fuzz color": "fuzz_color", "fuzz roughness": "fuzz_roughness", "film share": "thin_film_weight",
+    "brushed": "specular_roughness_anisotropy", "film": "thin_film_thickness", "film refraction": "thin_film_ior",
     "coat": "coat_weight", "coat color": "coat_color", "coat roughness": "coat_roughness", "coat refraction": "coat_ior",
     "glow": "emission_luminance", "glow color": "emission_color",
     "solid": "geometry_opacity", "normal": "geometry_normal",
@@ -33,7 +37,12 @@ STANDARD = {
     "metal": "metalness", "shine": "specular", "shine color": "specular_color",
     "roughness": "specular_roughness", "refraction": "specular_IOR",
     "glass": "transmission", "glass color": "transmission_color", "glass depth": "transmission_depth",
-    "inside": "subsurface", "inside color": "subsurface_color",
+    "cloud": "transmission_scatter", "cloud lean": "transmission_scatter_anisotropy", "thin": "thin_walled",
+    "rainbow": "transmission_dispersion",
+    "inside": "subsurface", "inside color": "subsurface_color", "inside lean": "subsurface_anisotropy",
+    "reach": "subsurface_scale", "reach ratio": "subsurface_radius",
+    "fuzz": "sheen", "fuzz color": "sheen_color", "fuzz roughness": "sheen_roughness",
+    "brushed": "specular_anisotropy", "film": "thin_film_thickness", "film refraction": "thin_film_IOR",
     "coat": "coat", "coat color": "coat_color", "coat roughness": "coat_roughness", "coat refraction": "coat_IOR",
     "glow": "emission", "glow color": "emission_color",
     "solid": "opacity", "normal": "normal",
@@ -189,9 +198,12 @@ class Network(Nodes):
         inside, glass = value("inside"), value("glass")
         if is_socket(inside) or inside > 0:  # Cycles has one color for the matte part and for the light scattered inside
             color = self.mixed(inside, color, value("inside color"))
-        depth, tint = value("glass depth"), value("glass color")
+        thin = bool(value("thin"))
+        depth, tint = 0 if thin else value("glass depth"), value("glass color")
         clear = is_socket(glass) or glass > 0
-        if clear:  # colored by the way through it, or, without a depth, by each of its surfaces
+        if clear and thin:  # colored once by the whole pane
+            color = tint
+        elif clear:  # colored by the way through it, or, without a depth, by each of its surfaces
             color = (1, 1, 1) if depth > 0 else self.vector("MULTIPLY", tint, tint) if is_socket(tint) else rules.glass_color(tint)
         coat = value("coat")
         refraction = value("refraction")
@@ -199,28 +211,63 @@ class Network(Nodes):
             refraction = self.refraction_below(coat, value("coat refraction"), refraction)
             if self.value(shader, "coat_darkening") != 0:
                 self.scene.note("The darkening under a clear coat is left out.", shader.GetPrim())
-        radius, reach = (1, 1, 1), 1.0
-        if is_socket(inside) or inside > 0:
-            radius, reach = self.reach(shader, names)
         solid = value("solid")
         if isinstance(solid, Gf.Vec3f):  # Standard Surface can be see-through per color, Blender cannot
             solid = sum(solid) / 3
         shine = value("shine")
+        roughness, brushed, along = self.brushed(shader, names)
+        film = self.film(shader, names)
+        rainbow, number = self.rainbow(shader, names) if clear and not thin else (0.0, None)
         self.finish(
             self.principled(
                 Base_Color=color, Diffuse_Roughness=value("matte roughness"), Metallic=value("metal"),
-                Roughness=value("roughness"), IOR=refraction, Alpha=solid,
+                Roughness=roughness, IOR=refraction, Alpha=solid, Anisotropic=brushed, Tangent=along,
                 Specular_IOR_Level=self.math("MULTIPLY", shine, 0.5) if is_socket(shine) else shine / 2,
                 Specular_Tint=value("shine color"), Transmission_Weight=glass,
-                Subsurface_Weight=inside, Subsurface_Radius=radius, Subsurface_Scale=reach,
+                Subsurface_Weight=inside, Subsurface_Radius=value("reach ratio"),
+                Subsurface_Scale=self.math("MULTIPLY", value("reach"), self.scene.meters),
+                Subsurface_Anisotropy=value("inside lean"), Thin_Wall=thin,
+                Sheen_Weight=value("fuzz"), Sheen_Tint=value("fuzz color"), Sheen_Roughness=value("fuzz roughness"),
+                Thin_Film_Thickness=film, Thin_Film_IOR=value("film refraction") if film else None,
+                Transmission_Dispersion_Scale=rainbow, Transmission_Dispersion_Abbe_Number=number,
                 Coat_Weight=coat, Coat_Roughness=value("coat roughness"), Coat_IOR=value("coat refraction"),
                 Coat_Tint=value("coat color"), Emission_Color=value("glow color"), Emission_Strength=value("glow"),
                 Normal=value("normal"),
             ),  # fmt: skip
-            self.absorption(tint, depth) if clear and depth > 0 else None,
+            self.filling(tint, depth, value("cloud"), value("cloud lean")) if clear and depth > 0 else None,
         )
-        plain = value("metal") == 0 and coat == 0 and (shine == 0 or value("refraction") == 1)
+        self.read[shader.GetPath()][1].update(names.values())  # whatever has no effect here was not forgotten
+        plain = value("metal") == 0 and coat == 0 and value("fuzz") == 0 and (shine == 0 or value("refraction") == 1)
         return solid, "glass" if clear else "matte" if plain else "shiny"
+
+    def brushed(self, shader, names):
+        """The roughness, how much of it lies across the brush strokes, and which way they do not run."""
+        roughness, brushed = (self.value(shader, names[name]) for name in ("roughness", "brushed"))
+        if brushed == 0:
+            return roughness, None, None
+        if is_socket(brushed):
+            self.scene.note("A picture that says how brushed a surface is, is left out.", shader.GetPrim())
+            return roughness, None, None
+        amount, wider = rules.brushed(brushed)
+        if names is OPENPBR:
+            roughness = self.math("MULTIPLY", roughness, wider)
+        return roughness, amount, self.add("Tangent", direction_type="UV_MAP", uv_map="st").outputs[0]
+
+    def film(self, shader, names):
+        """The thickness of a thin film in nanometers."""
+        thickness = self.value(shader, names["film"])
+        if names is not OPENPBR:
+            return thickness
+        there = self.value(shader, names["film share"])
+        if there not in (0, 1):
+            self.scene.note("A thin film that covers a part of a surface is there as a whole.", shader.GetPrim())
+        return self.math("MULTIPLY", thickness, 1000.0) if there != 0 else 0
+
+    def rainbow(self, shader, names):
+        """How much glass splits light into its colors, and its Abbe number. Zero stands for glass that does not."""
+        number = self.value(shader, names["rainbow"])
+        share = self.value(shader, names["rainbow share"]) if names is OPENPBR else 1.0
+        return share if number > 0 else 0.0, number
 
     def refraction_below(self, coat, coat_refraction, refraction):
         """The index of refraction to give Blender for what lies below a coat. Blender counts it from the air, OpenPBR from
@@ -229,20 +276,14 @@ class Network(Nodes):
         ratio = self.math("DIVIDE", refraction, above)
         return self.math("MAXIMUM", ratio, self.math("DIVIDE", 1.0, ratio))  # both reflect the same
 
-    def reach(self, shader, names):
-        """How far light travels inside a material, as a ratio per color and a length in meters."""
-        if names is OPENPBR:
-            ratio, length = self.value(shader, "subsurface_radius_scale"), self.value(shader, "subsurface_radius")
-        else:
-            ratio, length = self.value(shader, "subsurface_radius"), self.value(shader, "subsurface_scale")
-        return ratio, length * self.scene.meters
-
-    def absorption(self, tint, depth):
-        """Colored glass: white light has the color `tint` after a way of `depth`, in scene units."""
-        loss = -np.log(np.array(tint, float)) / (depth * self.scene.meters)
-        node = self.add("VolumeAbsorption")
-        self.put(tuple(1 - loss / loss.max()), node.inputs["Color"])
-        node.inputs["Density"].default_value = loss.max()
+    def filling(self, tint, depth, cloud, lean):
+        """Colored and cloudy glass. After a way of `depth`, in scene units, what is left of white light has the color `tint`,
+        and `cloud` says how often light turned on that way."""
+        absorbed, scattered = rules.glass_filling(tint, depth * self.scene.meters, cloud)
+        node = self.add("VolumeCoefficients", phase="HENYEY_GREENSTEIN")
+        self.put(absorbed, node.inputs["Absorption Coefficients"])
+        self.put(scattered, node.inputs["Scatter Coefficients"])
+        node.inputs["Anisotropy"].default_value = lean
         return node.outputs[0]
 
     def unlit(self, shader):
@@ -275,20 +316,6 @@ class Network(Nodes):
         if isinstance(found, Gf.Vec3f) and "color" in str(made[0].GetTypeName()):
             found = Gf.Vec3f(*self.scene.linear(made[0], [found])[0])
         return default if found is None else found
-
-    def scaled(self, color, weight):
-        if is_socket(color) or is_socket(weight):
-            return self.vector("MULTIPLY", color, self.join(weight, weight, weight) if is_socket(weight) else weight)
-        return tuple(channel * weight for channel in color)
-
-    def mixed(self, amount, under, over):
-        if is_socket(amount):
-            return self.vector("ADD", self.scaled(under, self.math("SUBTRACT", 1.0, amount)), self.scaled(over, amount))
-        if amount == 1:
-            return over
-        if is_socket(under) or is_socket(over):
-            return self.vector("ADD", self.scaled(under, 1 - amount), self.scaled(over, amount))
-        return tuple(u + (o - u) * amount for u, o in zip(under, over))
 
     def report_unread(self):
         """Note the settings that the scene changes and nothing looked at."""
@@ -328,6 +355,9 @@ class Network(Nodes):
             name = str(value("varname"))
             self.fallbacks[name] = tuple(value("fallback"))
             return self.add("Attribute", attribute_name=name).outputs["Color"]
+        found = steps.step(self, kind, value)
+        if found is not None:
+            return found
         words = kind.removeprefix("ND_").replace("_", " ") if kind else "unknown"
         self.scene.note(f"Material steps of the kind “{words}” are left out.", shader.GetPrim())
         return None

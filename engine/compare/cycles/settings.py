@@ -15,7 +15,7 @@ def fair(samples, seed, bounces, pixel_filter):
     cycles.max_bounces = bounces
     cycles.diffuse_bounces = cycles.glossy_bounces = cycles.transmission_bounces = bounces
     cycles.transparent_max_bounces = 64  # cut-outs in front of each other are no bounces
-    cycles.volume_bounces = 0
+    cycles.volume_bounces = bounces
     cycles.caustics_reflective = cycles.caustics_refractive = True
 
 
