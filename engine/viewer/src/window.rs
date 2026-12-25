@@ -116,7 +116,10 @@ impl OpenWindow {
         let window = events.create_window(looks);
         let window = Arc::new(window.map_err(|error| Error::Window(error.to_string()))?);
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            flags: Needs::flags(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
         let surface = instance.create_surface(window.clone());
         let surface = surface.map_err(|error| Error::Window(error.to_string()))?;
         let (adapter, device, queue) = pollster::block_on(card(&instance, &surface))?;

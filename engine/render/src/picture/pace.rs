@@ -16,6 +16,9 @@ pub(crate) const FULL_LOAD: Duration = LONGEST_SLICE.saturating_mul(2);
 
 /// More would only cost memory: a card is fully busy long before.
 pub(super) const MOST_PATHS: u32 = 1 << 19;
+/// Every device can start 65,535 groups at once. The card itself says how many it needs, and hosts
+/// may leave out wgpu's check of that. See `Needs::flags`.
+const _: () = assert!(MOST_PATHS.div_ceil(ONE_GROUP) <= 65_535);
 
 /// Smaller slices are hardly faster: most of their time goes into starting the programs.
 const FEWEST_PATHS: u32 = 1 << 10;

@@ -43,4 +43,15 @@ impl Needs {
         }
         Self { features, limits }
     }
+
+    /// For [`wgpu::InstanceDescriptor::flags`]: wgpu's usual ones, without its check of indirect
+    /// dispatches.
+    ///
+    /// Before each of them that check starts a small program of its own, which costs up to 3 ms
+    /// for each picture on the move when a scene has thousands of textures. The renderer never
+    /// asks for more than every device can do. A host that has indirect calls of its own may want
+    /// to keep the check.
+    pub fn flags() -> wgpu::InstanceFlags {
+        wgpu::InstanceFlags::default().difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
+    }
 }

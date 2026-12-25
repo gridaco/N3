@@ -28,7 +28,10 @@ pub struct OurDrawing {
 impl Ours {
     pub fn open() -> Result<Self, OurError> {
         let search = RaySearch::default();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            flags: Needs::flags(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
