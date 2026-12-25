@@ -1,0 +1,21 @@
+[package]
+name = "n3-denoise"
+description = "Takes the noise out of pictures that a path tracer has not finished yet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libloading.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-metal.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
+lexopt.workspace = true

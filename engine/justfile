@@ -10,10 +10,11 @@ export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", source_directory() / "target"
 default:
     @just --list
 
-# Build OpenUSD and fetch Blender into ../.cache/engine. Takes about 20 minutes, once.
+# Build OpenUSD, fetch Blender and Open Image Denoise into ../.cache/engine. Takes about 20 minutes, once.
 setup:
     python3 hydra/openusd.py
     python3 compare/get_blender.py
+    python3 denoise/get_intel.py
 
 # Show a USD file in a window.
 view *file:

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["compare", "hydra", "render", "viewer"]
+members = ["compare", "denoise", "hydra", "render", "viewer"]
 
 [workspace.package]
 version = "0.0.0"
@@ -25,7 +25,11 @@ exr = "=1.74.3"
 glam = { version = "=0.34.4", features = ["bytemuck"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 lexopt = "=0.3.2"
+libloading = "=0.9.1"
 nv-flip = "=0.2.0"
+objc2 = "=0.6.5"
+objc2-foundation = "=0.3.2"
+objc2-metal = "=0.3.2"
 pollster = "=1.0.3"
 rfd = "=0.18.0"
 serde = { version = "=1.0.230", features = ["derive"] }

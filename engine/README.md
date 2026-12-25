@@ -44,7 +44,7 @@ You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https:
 [`just`](https://just.systems). From the root of the repository:
 
 ```sh
-just engine setup                                      # builds OpenUSD, gets Blender; once
+just engine setup                                      # builds OpenUSD, gets the rest; once
 just engine view fixtures/usd/n3/room.usda             # opens a window
 just engine compare sheet fixtures/usd/n3/room.usda    # draws it with Cycles too
 ```

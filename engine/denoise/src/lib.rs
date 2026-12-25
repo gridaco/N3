@@ -1,0 +1,18 @@
+//! Takes the noise out of pictures that a path tracer has not finished yet.
+//!
+//! [`Still`] is for a picture that stands still.
+//!
+//! It works on Macs with Apple silicon only, with the caller's `wgpu` device.
+
+mod error;
+mod layer;
+mod metal;
+mod still;
+#[cfg(test)]
+mod testing;
+
+pub use error::Error;
+pub use layer::Layer;
+pub use still::{Quality, Still};
+// Their types are part of this interface, so callers need exactly these versions.
+pub use wgpu;
