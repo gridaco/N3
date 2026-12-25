@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use glam::{DAffine3, Vec3, Vec4};
 use n3_render::Error;
@@ -25,9 +25,6 @@ pub struct Materials<T: Target> {
     refused: HashMap<T::Material, String>,
     /// Skies use them too.
     pub pictures: Pictures<T>,
-    /// The nodes of MaterialX. Reading them takes a moment, so that waits until a material
-    /// has one.
-    library: Option<Result<Rc<Library>, String>>,
     surroundings: Surroundings,
     /// Nobody needs these any more, but until the end of an update things may still have them.
     retired: Vec<T::Material>,
@@ -69,7 +66,6 @@ impl<T: Target> Materials<T> {
             made: Shared::default(),
             refused: HashMap::new(),
             pictures: Pictures::default(),
-            library: None,
             surroundings: Surroundings {
                 axes: Axes::new(to_ours),
                 meters: meters as f32,
@@ -280,15 +276,16 @@ impl<T: Target> Materials<T> {
         }
         for network in networks {
             let (network, mut missing) = networks::read(network);
-            let library = match self.library_for(&network) {
-                Ok(library) => library,
+            let without = Library::default();
+            let library = match library_for(&network) {
+                Ok(library) => library.unwrap_or(&without),
                 Err(why) => {
                     known.missing.push(why);
                     continue;
                 }
             };
             let mut finder = Finder::new(&mut self.pictures, target);
-            let (look, more) = look(&network, &library, &mut finder, &self.surroundings);
+            let (look, more) = look(&network, library, &mut finder, &self.surroundings);
             if let Some(error) = finder.failed {
                 return Err(error);
             }
@@ -304,22 +301,6 @@ impl<T: Target> Materials<T> {
             }
         }
         Ok(known)
-    }
-
-    /// Nodes from other places than MaterialX need no library.
-    fn library_for(&mut self, network: &Network) -> Result<Rc<Library>, String> {
-        let is_materialx = |node: &Node| node.identifier.starts_with("ND_");
-        if !network.nodes.iter().any(is_materialx) {
-            return Ok(Rc::default());
-        }
-        let library = self.library.get_or_insert_with(|| {
-            let folders = bridge::materialx_folders().map_err(|error| error.to_string())?;
-            let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
-            Ok(Rc::new(Library::read(&folders)?))
-        });
-        library.clone().map_err(|why| {
-            format!("It needs the library of MaterialX, which cannot be read: {why}.")
-        })
     }
 
     /// The material for things that only have a color. Without one, it is the shape's own.
@@ -435,6 +416,27 @@ impl<T: Target> Known<T> {
     fn wants(&self) -> Option<Rc<Wants>> {
         self.look.is_some().then(|| self.wants.clone())
     }
+}
+
+/// The nodes of MaterialX, for a material that has some of them.
+fn library_for(network: &Network) -> Result<Option<&'static Library>, String> {
+    // Reading them takes a moment, so that waits until somebody needs them. They are the same
+    // for all files.
+    static LIBRARY: OnceLock<Result<Library, String>> = OnceLock::new();
+
+    let is_materialx = |node: &Node| node.identifier.starts_with("ND_");
+    if !network.nodes.iter().any(is_materialx) {
+        return Ok(None);
+    }
+    let library = LIBRARY.get_or_init(|| {
+        let folders = bridge::materialx_folders().map_err(|error| error.to_string())?;
+        let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
+        Library::read(&folders)
+    });
+    library
+        .as_ref()
+        .map(Some)
+        .map_err(|why| format!("It needs the library of MaterialX, which cannot be read: {why}."))
 }
 
 pub fn bits(color: Vec3) -> [u32; 3] {
