@@ -90,7 +90,8 @@ pub(crate) fn write_live(live: &Live, draft: &Drawing, path: &Path) -> Result<()
         "How close the finished pictures are to Cycles. The sheet that compares the scene with Cycles shows that.",
         "What else the computer had to do. When other programs are busy, everything here takes longer.",
     ];
-    bullets(&mut page, limits.iter().map(|limit| (*limit).to_owned()));
+    let limits = limits.map(str::to_owned).into_iter();
+    bullets(&mut page, live.keeps_noise.iter().cloned().chain(limits));
     page.save(path)
 }
 
@@ -107,11 +108,15 @@ fn answer(live: &Live, names: &Names) -> Answer {
         true => (Verdict::Good, "It keeps up with somebody who works in it."),
         false => (Verdict::Off, "It does not keep up yet."),
     };
-    let incomplete = incomplete("Ours", &live.leaves_out);
+    let mut reasons = Vec::from_iter(incomplete("Ours", &live.leaves_out));
+    if !live.keeps_noise.is_empty() {
+        reasons.push("Some pictures keep their noise. The end of this page says why.".to_owned());
+    }
+    reasons.extend(missed);
     Answer {
         verdict,
         headline: headline.to_owned(),
-        reasons: incomplete.into_iter().chain(missed).collect(),
+        reasons,
     }
 }
 
@@ -362,6 +367,7 @@ mod tests {
             on_the_way: glances.next().unwrap(),
             pictures_a_second,
             leaves_out: Vec::new(),
+            keeps_noise: Vec::new(),
             finished: finished(),
             finished_on_the_way: finished().picture,
         }
@@ -390,6 +396,16 @@ mod tests {
             let mut reasons = answer.reasons.iter();
             assert!(reasons.any(|text| text.starts_with(reason)), "{answer:?}");
         }
+    }
+
+    #[test]
+    fn noise_that_stays_is_no_secret() {
+        let mut live = live(60.0, [picture(0.5, 0.3), picture(0.5, 0.3)]);
+        assert_eq!(live.answer().reasons, [""; 0]);
+        live.keeps_noise = vec!["Pictures in motion keep their noise.".to_owned()];
+        let answer = live.answer();
+        assert_eq!(answer.verdict, Verdict::Good);
+        assert!(answer.reasons[0].contains("keep their noise"), "{answer:?}");
     }
 
     #[test]

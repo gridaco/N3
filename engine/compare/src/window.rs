@@ -5,7 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glam::UVec2;
-use n3_render::{Camera, LivePicture, Scene};
+use n3_live::CleanPicture;
+use n3_render::{Camera, Scene};
 use wgpu::util::DeviceExt;
 
 use crate::{OurError, Ours, Picture};
@@ -22,7 +23,7 @@ const PIXEL: u32 = 16;
 const SEAL: u32 = 4;
 
 pub struct Window {
-    live: LivePicture,
+    clean: CleanPicture,
     screen: wgpu::Texture,
     /// When the screen shows the next picture.
     next: Instant,
@@ -38,7 +39,7 @@ pub struct Photo {
     seal: u32,
     /// For each pixel. None when it shows what was there before the last change.
     pub samples: u32,
-    /// The size it was drawn at. While things move it is painted larger than that.
+    /// The size it was drawn at. While things move, that is smaller than the window.
     pub drawn: UVec2,
 }
 
@@ -58,21 +59,26 @@ impl Window {
         let mut live = ours.renderer.new_live_picture(size, camera)?;
         live.set_bounces(bounces);
         Ok(Self {
-            live,
+            clean: CleanPicture::new(&ours.device, &ours.queue, live, &CleanPicture::intel())?,
             screen,
             next: Instant::now(),
         })
     }
 
-    /// See [`LivePicture::is_ready_for_changes`].
+    /// See [`n3_render::LivePicture::is_ready_for_changes`].
     pub fn is_ready_for_changes(&self) -> bool {
-        self.live.is_ready_for_changes()
+        self.clean.live().is_ready_for_changes()
+    }
+
+    /// See [`CleanPicture::problems`].
+    pub fn problems(&self) -> Vec<String> {
+        self.clean.problems().collect()
     }
 
     /// Whether the last frame showed what it was asked for, and not what was there before.
     /// Waits until the card has painted it.
     pub fn is_up_to_date(&self) -> Result<bool, OurError> {
-        let Some(best) = self.live.best() else {
+        let Some(best) = self.clean.live().best() else {
             return Ok(false);
         };
         match best.read_first_hit(UVec2::ZERO) {
@@ -91,15 +97,14 @@ impl Window {
         scene: &mut Scene,
         camera: Camera,
     ) -> Result<(), OurError> {
-        self.live.set_camera(camera);
-        let budget = self.live.usual_budget(scene);
-        self.live.advance(&mut ours.renderer, scene, budget)?;
-        if let Some(best) = self.live.best() {
-            let mut encoder = ours.device.create_command_encoder(&Default::default());
-            let screen = self.screen.create_view(&Default::default());
-            ours.renderer.paint(best, &mut encoder, &screen, FORMAT);
-            ours.queue.submit([encoder.finish()]);
-        }
+        self.clean.live_mut().set_camera(camera);
+        let budget = self.clean.live().usual_budget(scene);
+        self.clean.advance(&mut ours.renderer, scene, budget)?;
+        let mut encoder = ours.device.create_command_encoder(&Default::default());
+        let screen = self.screen.create_view(&Default::default());
+        self.clean
+            .paint(&mut ours.renderer, &mut encoder, &screen, FORMAT);
+        ours.queue.submit([encoder.finish()]);
         // Who comes late for one picture of the screen has to wait for the one after it.
         let now = Instant::now();
         while self.next <= now {
@@ -111,10 +116,9 @@ impl Window {
 
     /// Keeps what the window shows. The card copies it and nobody waits for that, so the
     /// window goes on as if nothing had happened.
-    pub fn photo(&self, ours: &mut Ours) -> Photo {
+    pub fn photo(&mut self, ours: &mut Ours) -> Photo {
         static LAST: AtomicU32 = AtomicU32::new(0);
-        let best = self.live.best();
-        let size = self.live.size();
+        let size = self.clean.live().size();
         let bytes_per_row = (size.x * PIXEL).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let end = u64::from(bytes_per_row) * u64::from(size.y);
         let buffer = ours.device.create_buffer(&wgpu::BufferDescriptor {
@@ -133,11 +137,10 @@ impl Window {
                 usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
             });
         let mut encoder = ours.device.create_command_encoder(&Default::default());
-        if let Some(best) = best {
-            // The last frame did the same, but the card may have lost that one alone.
-            let screen = self.screen.create_view(&Default::default());
-            ours.renderer.paint(best, &mut encoder, &screen, FORMAT);
-        }
+        // The last frame did the same, but the card may have lost that one alone.
+        let screen = self.screen.create_view(&Default::default());
+        self.clean
+            .paint(&mut ours.renderer, &mut encoder, &screen, FORMAT);
         encoder.copy_texture_to_buffer(
             self.screen.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -152,6 +155,7 @@ impl Window {
         );
         encoder.copy_buffer_to_buffer(&sealed, 0, &buffer, end, u64::from(SEAL));
         ours.queue.submit([encoder.finish()]);
+        let best = self.clean.live().best();
         Photo {
             device: ours.device.clone(),
             size,

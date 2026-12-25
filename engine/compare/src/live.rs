@@ -54,6 +54,8 @@ pub struct Live {
     pub moved: FirstSeconds,
     /// What our pictures do not show, or not as the scene has it.
     pub leaves_out: Vec<Note>,
+    /// Why some pictures of the window keep their noise, if they do. Each is a sentence.
+    pub keeps_noise: Vec<String>,
     /// In the last place.
     #[serde(skip)]
     pub(crate) finished: Drawing,
@@ -76,7 +78,7 @@ pub struct Glance {
     pub seconds: f64,
     /// For each pixel. None while the window still shows what was there before.
     pub samples: u32,
-    /// The size it was drawn at. While things move it is painted larger than that.
+    /// The size it was drawn at. While things move, that is smaller than the window.
     pub drawn: [u32; 2],
     #[serde(flatten)]
     pub closeness: Closeness,
@@ -204,6 +206,7 @@ impl<'a> Watcher<'a> {
             on_the_way: glance,
             moved,
             leaves_out: self.scene.leaves_out(),
+            keeps_noise: self.window.problems(),
             finished,
             finished_on_the_way: halfway.picture,
         })
