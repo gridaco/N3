@@ -368,7 +368,8 @@ impl App {
         if moves || !canvas.is_finished() {
             canvas.draw(&mut self.renderer, &mut world.scene, asked.0)?;
         }
-        if !canvas.shows(&asked.0) {
+        let has_questions = self.next_exposure.is_some() || self.needs_distance;
+        if !has_questions || !canvas.shows(&asked.0) || !canvas.is_drawn()? {
             return Ok(());
         }
         if let Some(exposure) = self.next_exposure {

@@ -111,6 +111,12 @@ impl Canvas {
         best.is_some_and(|picture| picture.camera() == camera)
     }
 
+    /// Whether the card has painted all of the picture. In a heavy scene it may have given up a
+    /// part, which comes a little later then. Waits for the card.
+    pub fn is_drawn(&self) -> Result<bool, Error> {
+        Ok(self.first_hit(DVec2::ZERO)?.is_some())
+    }
+
     /// Whether the picture has all its pixels. It gets them last, so it also shows the latest
     /// state of everything.
     #[cfg(test)]
