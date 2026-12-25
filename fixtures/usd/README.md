@@ -30,6 +30,8 @@ text, and `/Render/Settings` names its camera and size. One unit is one meter.
 | [Ball chart, white](n3/ball-chart-white.usda)     | Rough surfaces keep their light                         | Every pixel is 0.5                                                  |
 | [Artwork](n3/artwork.usda)                        | Lit, unlit and see-through flat pictures in a 3D scene  | The unlit poster keeps its exact colors and the rest matches Cycles |
 | [Many lights](n3/many-lights.usda)                | A hundred lights that are mostly hidden                 | Its noise fades as fast as in Cycles                                |
+| [Rooms](n3/rooms.usda)                            | Three hundred lamps, and walls that hide most of them   | Its noise fades as fast as in Cycles                                |
+| [Neon](n3/neon.usda)                              | Nothing gives light but meshes that glow                | Its noise fades as fast as in Cycles                                |
 | [Glass](n3/glass.usda)                            | Clear, frosted, colored and thin glass                  | It matches Cycles                                                   |
 | [Glass, white](n3/glass-white.usda)               | Glass keeps its light                                   | Every pixel is 0.5                                                  |
 | [Lens blur](n3/lens-blur.usda)                    | Depth of field                                          | The discs have the sizes given in the file                          |

@@ -15,7 +15,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 ## What it can do
 
 - **Light.** It bounces from surface to surface, as often as you like. Lamps are rectangles,
-  disks, balls, tubes, suns and whole skies with a picture, and they can shine in a beam.
+  disks, balls, tubes, suns and whole skies with a picture, and they can shine in a beam. Things
+  can glow, too. There may be thousands of both: surfaces ask those that matter most to them.
 - **Materials.** Metal, plastic, glass, coats and cloth, as [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/)
   describes them, with textures, patterns, fine relief and holes.
 - **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
