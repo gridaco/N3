@@ -70,6 +70,11 @@ impl Window {
         self.clean.live().is_ready_for_changes()
     }
 
+    /// See [`CleanPicture::show_noise`].
+    pub fn show_noise(&mut self, yes: bool) {
+        self.clean.show_noise(yes);
+    }
+
     /// See [`CleanPicture::problems`].
     pub fn problems(&self) -> Vec<String> {
         self.clean.problems().collect()
@@ -181,6 +186,18 @@ impl Photo {
     pub fn develop(self, exposure: f32) -> Result<Picture, OurError> {
         self.buffer.map_async(wgpu::MapMode::Read, .., |_| {});
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        self.read(exposure)
+    }
+
+    /// Passes the photo on as soon as the card has taken it. Nobody waits for that, but the window
+    /// has to go on, or the card is not asked.
+    pub fn when_taken(self, then: impl FnOnce(Self) + Send + 'static) {
+        let buffer = self.buffer.clone();
+        buffer.map_async(wgpu::MapMode::Read, .., |_| then(self));
+    }
+
+    /// What it shows, multiplied with the camera's exposure. The card must have taken it.
+    pub fn read(&self, exposure: f32) -> Result<Picture, OurError> {
         let bytes = self.buffer.get_mapped_range(..)?;
         let (bytes, seal) = bytes.split_at(bytes.len() - SEAL as usize);
         if seal != self.seal.to_le_bytes() {

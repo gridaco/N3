@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use lexopt::prelude::*;
 use n3_compare::{
-    Angle, Answer, Cycles, Error, Goals, How, Look, Note, OurError, Ours, Picture, Request,
-    Verdict, View, compare, compare_with_known, watch,
+    Angle, Answer, Cycles, Error, Goals, How, Look, Note, OurError, Ours, Picture, Play, Request,
+    Verdict, View, compare, compare_with_known, play, watch,
 };
 
 const HELP: &str = "\
@@ -17,6 +17,8 @@ Compares our pictures of a USD scene with Cycles.
   n3-compare draw SCENE [options]     Only draw with Cycles, and say where the picture is.
   n3-compare live SCENE --to FRAME    See what a window shows when everything in the scene
                                       moves to where it is at another frame.
+  n3-compare film SCENE --to FRAME    Keep what a window shows while the scene plays, as
+                                      numbered pictures, 30 for each second.
 
 What to draw. The scene decides what is not said:
   --camera PATH              USD path of the camera
@@ -31,6 +33,11 @@ What to draw. The scene decides what is not said:
 For a sheet, also that of a window:
   --out FOLDER               where sheet.png and numbers.json go (.cache/engine/sheets/SCENE)
   --reference-samples NUMBER for the Cycles picture to match (eight times --samples)
+
+For a film:
+  --seconds NUMBER           how long it plays (4), with a second of rest before and after
+  --noise                    keep the noise, to see what is taken out
+  --out FOLDER               where the pictures go (.cache/engine/films/SCENE)
 
 For a drawing:
   --seed NUMBER              other random numbers (0)
@@ -60,6 +67,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let (mut seed, mut look, mut threads) = (0, Look::Fair, 2);
     let (mut reference_samples, mut out) = (None, None);
     let (mut value, mut to, mut samples) = (None, None, None);
+    let (mut seconds, mut shows_noise) = (4.0, false);
     while let Some(argument) = arguments.next()? {
         match argument {
             Long("camera") => request.camera = Some(arguments.value()?.string()?),
@@ -73,6 +81,8 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             Long("reference-samples") => reference_samples = Some(arguments.value()?.parse()?),
             Long("out") => out = Some(PathBuf::from(arguments.value()?)),
             Long("value") => value = Some(arguments.value()?.parse()?),
+            Long("seconds") => seconds = arguments.value()?.parse_with(length)?,
+            Long("noise") => shows_noise = true,
             Long("seed") => seed = arguments.value()?.parse()?,
             Long("artist") => look = Look::Artist,
             Long("draft") => look = Look::Draft,
@@ -89,16 +99,23 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         return Err("say what to do and with which scene; --help explains".into());
     };
     request.scene = scene;
-    if command == "live" {
+    let for_a_window = match &*command {
+        "live" => Some(1024),
+        // Only to find out how bright to show it.
+        "film" => Some(64),
+        _ => None,
+    };
+    if let Some(samples) = for_a_window {
         request.size.get_or_insert([1920, 1080]);
-        request.samples = 1024;
+        request.samples = samples;
     }
     request.samples = samples.unwrap_or(request.samples);
     let mut cycles = Cycles::pinned()?;
     cycles.threads = threads;
     cycles.on_wait = |line| eprintln!("{line}");
     let view = cycles.open(&request)?;
-    let out = out.unwrap_or_else(|| cycles.cache().join("sheets").join(&view.name));
+    let folder = if command == "film" { "films" } else { "sheets" };
+    let out = out.unwrap_or_else(|| cycles.cache().join(folder).join(&view.name));
     let mut leaves_out = Vec::new();
     let ours = |view: &View| -> Result<Picture, OurError> {
         let drawing = Ours::open()?.draw(view)?;
@@ -142,6 +159,23 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             live.write(&draft, &out)?;
             live.answer()
         }
+        "film" => {
+            let last_frame = to.ok_or("say until which frame it plays, like --to 24")?;
+            let mut ours = Ours::open().map_err(Error::Ours)?;
+            let how = Play {
+                last_frame,
+                seconds,
+                shows_noise,
+            };
+            let film = play(&mut ours, &view, how)?;
+            film.write(&out)?;
+            println!("{}", out.display());
+            eprintln!("{:.0} new pictures a second.", film.new_pictures_a_second);
+            for problem in &film.keeps_noise {
+                eprintln!("{problem}");
+            }
+            return Ok(true);
+        }
         "draw" => {
             let drawing = cycles.draw(&view, How::new(look, seed))?;
             println!("{}", drawing.folder.display());
@@ -155,6 +189,13 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         eprintln!("{reason}");
     }
     Ok(verdict == Verdict::Good)
+}
+
+/// The pictures of a film stay in memory until it ends.
+fn length(text: &str) -> Result<f64, String> {
+    let seconds = text.parse().ok();
+    let seconds = seconds.filter(|seconds| *seconds > 0.0 && *seconds <= 20.0);
+    seconds.ok_or_else(|| "a film plays for up to 20 seconds".to_owned())
 }
 
 fn size(text: &str) -> Result<[u32; 2], String> {

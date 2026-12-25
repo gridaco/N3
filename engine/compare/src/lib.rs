@@ -4,7 +4,8 @@
 //! draws the reference. Then it draws again what it drew with other random numbers: that
 //! difference is the floor, and nobody can be asked to be closer.
 //!
-//! [`watch`] looks at the other half of the question: how soon a window gets that close.
+//! [`watch`] looks at the other half of the question: how soon a window gets that close. And
+//! [`play`] keeps what it shows, for people to look at.
 
 mod brightness;
 #[cfg(test)]
@@ -29,7 +30,7 @@ pub use compare::{Comparison, Goals, JudgedSpot, Light, Numbers, OurError, Whole
 pub use cycles::{Angle, Cycles, Drawing, Filter, How, Kind, Look, Note, Object, Request, View};
 pub use error::Error;
 pub use known::{Deviation, Known, KnownNumbers, compare_with_known};
-pub use live::{Closeness, FirstSeconds, Glance, Live, WorstObject, watch};
+pub use live::{Closeness, Film, FirstSeconds, Glance, Live, Play, WorstObject, play, watch};
 pub use ours::{OurDrawing, Ours};
 pub use picture::{Picture, luminance};
 pub use sheet::Answer;

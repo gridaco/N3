@@ -4,6 +4,8 @@
 //! The pictures are compared with our own finished ones. How close those are to Cycles is
 //! a question for [`compare`](crate::compare()).
 
+mod play;
+
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,8 @@ use crate::compare::{Goals, write_json};
 use crate::ours::{OpenScene, patiently};
 use crate::window::{Photo, Window};
 use crate::{Drawing, Error, Kind, Note, Object, OurError, Ours, Picture, View, sheet, visible};
+
+pub use play::{Film, Play, play};
 
 /// When to look at the window, in seconds after a change.
 const MOMENTS: [f64; 5] = [0.1, 0.5, 1.0, 2.0, 10.0];
