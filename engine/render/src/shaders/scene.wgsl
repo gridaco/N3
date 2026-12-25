@@ -75,12 +75,13 @@ struct Light {
     // The light's name, in two parts.
     index: u32,
     serial: u32,
-    // Of a dome, in the list of textures: its picture, and which directions to choose.
+    // Of a dome, in the list of textures: its picture, how much light comes from each direction,
+    // and how much of it surfaces want.
     picture: u32,
     chances: u32,
+    facings: u32,
     // Its node in the tree of all lights.
     leaf: u32,
-    padding: u32,
 }
 
 // Forms.

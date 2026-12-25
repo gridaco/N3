@@ -4,6 +4,8 @@
 // The answer is a texture. Its first level is a grid of cells that covers the picture, and
 // every pixel has the weights of four of them. A pixel of the next level has the sums of four
 // pixels, and so on, up to a single one. `dome.wgsl` goes the way back down.
+//
+// A second texture has the tables of `facings.wgsl`. They are made from the first one.
 
 struct Strip {
     // Where to begin. Large pictures are worked on in several short strips.
@@ -72,6 +74,68 @@ fn share_before(place: f32) -> f32 {
     let at = clamp(place, -1.0, 1.0);
     let rest = 1.0 - abs(at);
     return select(1.0 - 0.5 * rest * rest, 0.5 * rest * rest, at < 0.0);
+}
+
+// How much light the parts of the sky in each pixel of a table give to its surfaces.
+var<workgroup> gives: array<f32, 2u * TABLE * TABLE>;
+
+// Each group makes one of the tables for surfaces.
+@compute @workgroup_size(16, 8)
+fn weigh_for_surfaces(
+    @builtin(workgroup_id) table: vec3u,
+    @builtin(local_invocation_id) id: vec3u,
+    @builtin(local_invocation_index) index: u32,
+) {
+    let facing = facing_of(table.xy);
+    let is_open = table.y >= FACINGS;
+    gives[index] = dot(light_of_four(2u * id.xy, facing, is_open, 0.0), vec4f(1.0));
+    workgroupBarrier();
+    // Everything that a surface could see together, times its cosine, is PI, or twice as much.
+    let rows = f32(2u * textureDimensions(source).y);
+    let mean = all_that_is_given() * select(PI, 0.5 * PI, is_open) / (rows * rows);
+    let weights = light_of_four(2u * id.xy, facing, is_open, LEFT_TO_SURFACES * mean);
+    workgroupBarrier();
+    gives[index] = dot(weights, vec4f(1.0));
+    workgroupBarrier();
+    let sum = all_that_is_given();
+    textureStore(level, corner_of(table.xy, 0u) + id.xy, select(vec4f(0.0), weights / sum, sum > 0.0));
+}
+
+// A surface also looks in a direction of its own choice, and the light from there counts, too.
+// That finds everything well that is not much brighter than the rest. So these tables leave it
+// to the surface what is darker than this share of the mean, and as much of all that is
+// brighter. After Karlík and others, "MIS Compensation" (2019). They leave twice as much, which
+// is the best without anything in the way. With something there, less is better.
+const LEFT_TO_SURFACES = 0.25;
+
+fn all_that_is_given() -> f32 {
+    var sum = 0.0;
+    for (var i = 0u; i < 2u * TABLE * TABLE; i++) {
+        sum += gives[i];
+    }
+    return sum;
+}
+
+// How much light surfaces get from four parts of the sky that are next to each other, without
+// what is not brighter than `enough`.
+fn light_of_four(first: vec2u, facing: vec3f, is_open: bool, enough: f32) -> vec4f {
+    let rows = 2u * textureDimensions(source).y;
+    // Along each side of a part. They are the weights of the level before.
+    let cells = rows / (2u * TABLE);
+    var light: vec4f;
+    for (var i = 0u; i < 4u; i++) {
+        let part = first + vec2u(i & 1u, i >> 1u);
+        for (var j = 0u; j < cells * cells; j++) {
+            let cell = cells * part + vec2u(j % cells, j / cells);
+            let weight = textureLoad(source, cell / 2u, 0)[(cell.x & 1u) + 2u * (cell.y & 1u)];
+            // From the left edge of the picture, and from its upper one.
+            let angle = PI * (vec2f(cell) + 0.5) / f32(rows);
+            let wide = sin(angle.y);
+            let cosine = dot(vec3f(wide * sin(angle.x), cos(angle.y), -wide * cos(angle.x)), facing);
+            light[i] += max(weight - enough * wide, 0.0) * select(max(cosine, 0.0), abs(cosine), is_open);
+        }
+    }
+    return light;
 }
 
 @compute @workgroup_size(8, 8)

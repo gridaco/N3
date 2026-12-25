@@ -27,6 +27,7 @@ use crate::trace::{Placement, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
 pub use bounds::Bounds;
+use chances::SkyTables;
 pub(crate) use common::{Common, MOST_TEXTURES};
 pub(crate) use geometry::{Geometry, Stored};
 use light::MOST_LIGHTS;
@@ -56,6 +57,7 @@ pub(crate) const TABLES_SHADER: &str = concat!(
 /// [`TABLES_SHADER`], in a module that starts with [`ENABLE_TEXTURES`]. It also needs
 /// [`LOOK_SHADER`] or [`HOLES_SHADER`], which say what the network is asked for.
 pub(crate) const SURFACE_SHADER: &str = concat!(
+    include_str!("../shaders/octahedron.wgsl"),
     include_str!("../shaders/surface.wgsl"),
     include_str!("../shaders/texture.wgsl"),
     include_str!("../shaders/noise.wgsl"),
@@ -185,9 +187,9 @@ struct StoredMaterial {
 #[derive(Debug)]
 struct StoredLight {
     light: Light,
-    /// Of a dome: the table among the textures that says which directions to choose. It is
+    /// Of a dome: the tables among the textures that say which directions to choose. They are
     /// made when somebody looks.
-    chances: Option<Key>,
+    sky_tables: Option<SkyTables<Key>>,
 }
 
 /// How far the camera may move away from the origin before the scene is moved to it.
@@ -298,7 +300,7 @@ impl Scene {
     /// Takes a copy of the texture, for materials to use. When this fails, the scene stays
     /// as it was.
     pub fn add_texture(&mut self, texture: &Texture) -> Result<TextureId, Error> {
-        check_room(&self.textures)?;
+        check_room(&self.textures, 1)?;
         let view = texture.upload(&self.gpu)?;
         self.changed(false);
         Ok(TextureId(self.textures.add(Shared::new(view))))
@@ -316,7 +318,7 @@ impl Scene {
         });
         for (_, stored) in self.lights.iter_mut() {
             if stored.light.picture() == Some(id) {
-                stored.forget_chances(&mut self.textures);
+                stored.forget_sky_tables(&mut self.textures);
                 self.lights_changed = true;
                 used = true;
             }
@@ -463,7 +465,7 @@ impl Scene {
         self.count_light(&light, 1);
         let stored = StoredLight {
             light,
-            chances: None,
+            sky_tables: None,
         };
         self.lights_changed = true;
         self.changed(true);
@@ -479,7 +481,7 @@ impl Scene {
             let stored = self.lights.get_mut(id.0).expect("it was just there");
             stored.light = light;
             if before.picture() != light.picture() {
-                stored.forget_chances(&mut self.textures);
+                stored.forget_sky_tables(&mut self.textures);
             }
             self.lights_changed = true;
             self.changed(true);
@@ -494,7 +496,7 @@ impl Scene {
     pub fn remove_light(&mut self, id: LightId) -> Result<(), SceneError> {
         let gone = self.lights.remove(id.0);
         let mut stored = gone.ok_or(SceneError::Unknown("light"))?;
-        stored.forget_chances(&mut self.textures);
+        stored.forget_sky_tables(&mut self.textures);
         self.count_light(&stored.light, -1);
         self.lights_changed = true;
         self.changed(true);
@@ -523,12 +525,15 @@ impl Scene {
             let Some(picture) = stored.light.picture() else {
                 continue;
             };
-            if stored.chances.is_none() {
-                check_room(&self.textures)?;
+            if stored.sky_tables.is_none() {
+                check_room(&self.textures, 2)?;
                 let picture = self.textures.get(picture.0);
                 let picture = picture.expect("what a light uses stays in the scene");
-                let chances = self.common.chances_of(&self.gpu, &picture.thing)?;
-                stored.chances = Some(self.textures.add(Shared::new(chances)));
+                let tables = self.common.sky_tables(&self.gpu, &picture.thing)?;
+                stored.sky_tables = Some(SkyTables {
+                    chances: self.textures.add(Shared::new(tables.chances)),
+                    facings: self.textures.add(Shared::new(tables.facings)),
+                });
             }
         }
         Ok(())
@@ -677,7 +682,7 @@ impl Scene {
             self.light_tree = (room, tree.first_far);
             let rows: Vec<_> = (self.lights.iter().zip(&tree.leaves[first_lamp..]))
                 .map(|((key, stored), &leaf)| {
-                    LightRow::new(key, &stored.light, stored.chances, origin).with_leaf(leaf)
+                    LightRow::new(key, &stored.light, stored.sky_tables, origin).with_leaf(leaf)
                 })
                 .collect();
             let rows: &[Piece] = bytemuck::cast_slice(&rows);
@@ -742,16 +747,17 @@ impl Scene {
 }
 
 impl StoredLight {
-    fn forget_chances(&mut self, textures: &mut Slots<Shared<wgpu::TextureView>>) {
-        if let Some(chances) = self.chances.take() {
+    fn forget_sky_tables(&mut self, textures: &mut Slots<Shared<wgpu::TextureView>>) {
+        if let Some(SkyTables { chances, facings }) = self.sky_tables.take() {
             textures.remove(chances);
+            textures.remove(facings);
         }
     }
 }
 
-/// Whether there is room for one more texture.
-fn check_room(textures: &Slots<Shared<wgpu::TextureView>>) -> Result<(), SceneError> {
-    if textures.next_index() >= MOST_TEXTURES {
+/// Whether there is room for so many more textures.
+fn check_room(textures: &Slots<Shared<wgpu::TextureView>>, more: usize) -> Result<(), SceneError> {
+    if textures.len() + more > MOST_TEXTURES as usize {
         return Err(SceneError::TooMany("16,384 textures"));
     }
     Ok(())

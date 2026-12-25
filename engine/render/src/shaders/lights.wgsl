@@ -15,7 +15,8 @@ const NOT_IN_SIGHT = Towards(vec3f(0.0), 0.0, 0.0);
 
 // A direction to the light, by chance. It comes with the density of its directions, which
 // is close to the same for all of them wherever the form allows it.
-fn point_on_light(light: Light, position: vec3f, u: vec2f) -> Towards {
+fn point_on_light(light: Light, receiver: Receiver, u: vec2f) -> Towards {
+    let position = receiver.position;
     switch light.form {
         case DISK: {
             return point_on_disk(light, position, u);
@@ -30,7 +31,7 @@ fn point_on_light(light: Light, position: vec3f, u: vec2f) -> Towards {
             return point_on_sun(light, u);
         }
         case DOME: {
-            return point_on_dome(light, u);
+            return point_on_dome(light, receiver, u);
         }
         default: {
             return point_on_rectangle(light, position, u);
@@ -63,7 +64,8 @@ fn cross_light(light: Light, ray: Ray) -> f32 {
 }
 
 // How likely `point_on_light` is to choose the direction in which a ray crosses the light.
-fn light_density(light: Light, position: vec3f, direction: vec3f, distance: f32) -> f32 {
+fn light_density(light: Light, receiver: Receiver, direction: vec3f, distance: f32) -> f32 {
+    let position = receiver.position;
     switch light.form {
         case DISK: {
             return disk_density(light, direction, distance);
@@ -78,12 +80,25 @@ fn light_density(light: Light, position: vec3f, direction: vec3f, distance: f32)
             return cone_density(light.radius);
         }
         case DOME: {
-            return dome_density(light, direction);
+            return dome_density(light, receiver, direction);
         }
         default: {
             return rectangle_density(light, position, direction, distance);
         }
     }
+}
+
+// How much to trust a sample of a light that was found in one way, when the other could have found
+// it, too. They come with their densities.
+fn trust_in(light: Light, own: f32, other: f32) -> f32 {
+    if light.form != DOME || own <= 0.0 {
+        return trust(own, other);
+    }
+    // The tables of a sky leave to the surface what that finds well by itself, so the two of them
+    // are more equal. Of all powers between one and two, this one is never far from the best, with
+    // skies of many kinds, matte and rough surfaces, and with or without a wall in the way.
+    let ratio = other / own;
+    return 1.0 / (1.0 + ratio * sqrt(ratio));
 }
 
 // How bright a light looks to a ray that arrives on it in this direction. The rules are

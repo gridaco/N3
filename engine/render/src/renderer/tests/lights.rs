@@ -560,28 +560,28 @@ pub(super) enum Way {
 
 /// A renderer that finds light only this way.
 pub(super) fn renderer_that_finds(way: Way, search: RaySearch) -> Renderer {
-    // How often each text is there, and what takes its place when only the chosen light counts or
-    // only what rays meet.
+    // What takes the place of each text when only the chosen light counts or only what rays meet.
     let texts = [
         (
-            2,
+            "ray.light = trust_in(light, density, other) *",
+            ["ray.light =", "ray.light = 0.0 *"],
+        ),
+        (
             "ray.light = trust(density, other) *",
             ["ray.light =", "ray.light = 0.0 *"],
         ),
         (
-            1,
-            "sum += trust(density, other) *",
+            "sum += trust_in(light, density, other) *",
             ["sum += 0.0 *", "sum +="],
         ),
         (
-            1,
             "trusted = trust((*path).density, other);",
             ["trusted = 0.0;", ""],
         ),
     ];
     let mut shade = SOURCES.shade.to_string();
-    for (count, text, [chosen, met]) in texts {
-        assert_eq!(shade.matches(text).count(), count, "{text} is not there");
+    for (text, [chosen, met]) in texts {
+        assert_eq!(shade.matches(text).count(), 1, "{text} is not there");
         match way {
             Way::Both => (),
             Way::Chosen => shade = shade.replace(text, chosen),

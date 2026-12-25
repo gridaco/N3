@@ -17,6 +17,7 @@ pub(crate) const SHADER: &str = concat!(
     include_str!("../shaders/lights.wgsl"),
     include_str!("../shaders/flat_lights.wgsl"),
     include_str!("../shaders/round_lights.wgsl"),
+    include_str!("../shaders/facings.wgsl"),
     include_str!("../shaders/dome.wgsl"),
     include_str!("../shaders/crossed_lights.wgsl"),
 );

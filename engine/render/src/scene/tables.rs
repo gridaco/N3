@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use glam::{DVec3, Vec3};
 
+use super::chances::SkyTables;
 use super::light::cone_size;
 use super::material::Kind;
 use super::{Key, Light, LightForm, OpenPbr};
@@ -88,13 +89,13 @@ pub(super) struct LightRow {
     serial: u32,
     picture: u32,
     chances: u32,
+    facings: u32,
     leaf: u32,
-    padding: u32,
 }
 
 impl LightRow {
-    /// `chances` names the table for a dome.
-    pub fn new(name: Key, light: &Light, chances: Option<Key>, origin: DVec3) -> Self {
+    /// `tables` are those of a dome.
+    pub fn new(name: Key, light: &Light, tables: Option<SkyTables<Key>>, origin: DVec3) -> Self {
         let mut row = Self {
             // The numbers that `lights.wgsl` has for the forms.
             form: match light.form {
@@ -141,7 +142,9 @@ impl LightRow {
                 row.up = to_world.y_axis.normalize().into();
                 row.center = to_world.z_axis.normalize().into();
                 row.picture = picture.0.index;
-                row.chances = chances.map_or(0, |chances| chances.index);
+                if let Some(SkyTables { chances, facings }) = tables {
+                    (row.chances, row.facings) = (chances.index, facings.index);
+                }
             }
         }
         if let Some(beam) = light.beam {

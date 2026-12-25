@@ -204,7 +204,7 @@ fn follow(
     let receiver = receiver_from(leave(surface, surface.facing), asks);
     let pick = light_by_chance(receiver, choice.x);
     if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
-        *to_light = light_from_lamp(surface, look, scattering, pick, place_on_light);
+        *to_light = light_from_lamp(surface, look, scattering, receiver, pick, place_on_light);
     } else if pick.chance > 0.0 && CHOOSES_GLOW {
         let u = roll(dice, first_roll + ROLL_TRIANGLE).x;
         *to_light = light_from_glow(surface, look, scattering, receiver, pick, u, place_on_light, goal);
@@ -299,18 +299,25 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: u32) -> vec3f {
         let light = surroundings.lights[next.row];
         // `light_from_lamp` could have found it as well.
         let chance = chance_of_light(receiver, light.leaf, &way);
-        let other = chance * light_density(light, ray.origin, ray.direction, next.distance);
-        sum += trust(density, other) * radiance_against(light, ray.direction);
+        let other = chance * light_density(light, receiver, ray.direction, next.distance);
+        sum += trust_in(light, density, other) * radiance_against(light, ray.direction);
         next = next_crossing(ray, reach, next.after);
     }
     return sum;
 }
 
 // Light that comes to a surface straight from a lamp that was chosen by chance.
-fn light_from_lamp(surface: Surface, look: Look, scattering: Scattering, pick: Pick, place: vec2f) -> ShadowRay {
+fn light_from_lamp(
+    surface: Surface,
+    look: Look,
+    scattering: Scattering,
+    receiver: Receiver,
+    pick: Pick,
+    place: vec2f,
+) -> ShadowRay {
     var ray: ShadowRay;
     let light = surroundings.lights[pick.what];
-    let towards = point_on_light(light, surface.position, place);
+    let towards = point_on_light(light, receiver, place);
     if towards.density <= 0.0 || !can_go(surface, look, towards.direction) {
         return ray;
     }
@@ -322,15 +329,15 @@ fn light_from_lamp(surface: Surface, look: Look, scattering: Scattering, pick: P
     ray.direction = towards.direction;
     ray.distance = towards.distance;
     if light.form < SUN {
-        // From there, the same point on the light is in a slightly different direction.
-        let way = surface.position - ray.origin + towards.distance * towards.direction;
+        // On the other side of the surface, the same point is in a slightly different direction.
+        let way = receiver.position - ray.origin + towards.distance * towards.direction;
         ray.direction = normalize(way);
         ray.distance = ALMOST_THERE * length(way);
     }
     let density = pick.chance * towards.density;
     // `light_on_the_way` could have found it as well.
     let other = scatter_density(scattering, towards.direction);
-    ray.light = trust(density, other) * arrives / density;
+    ray.light = trust_in(light, density, other) * arrives / density;
     return ray;
 }
 

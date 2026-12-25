@@ -86,16 +86,6 @@ fn direction_from(word: u32) -> vec3f {
     return unfolded(max(vec2f(bitcast<vec2i>(vec2u(word << 16u, word)) >> vec2u(16u)) / 32767.0, vec2f(-1.0)));
 }
 
-// The direction to a point on an octahedron that was unfolded into a square.
-fn unfolded(p: vec2f) -> vec3f {
-    var direction = vec3f(p, 1.0 - abs(p.x) - abs(p.y));
-    if direction.z < 0.0 {
-        let side = select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
-        direction = vec3f((1.0 - abs(p.yx)) * side, direction.z);
-    }
-    return normalize(direction);
-}
-
 // A start for the next ray that is clear of the triangle it leaves, on the side of
 // `direction`.
 fn leave(surface: Surface, direction: vec3f) -> vec3f {

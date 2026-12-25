@@ -1,0 +1,18 @@
+// Directions as places on a square: that is an octahedron, unfolded.
+
+// Where a direction is, from -1 to 1. It can have any length.
+fn flattened(direction: vec3f) -> vec2f {
+    let p = direction.xy / (abs(direction.x) + abs(direction.y) + abs(direction.z));
+    let folded_out = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
+    return select(p, folded_out, direction.z < 0.0);
+}
+
+// The unit direction to a place.
+fn unfolded(p: vec2f) -> vec3f {
+    var direction = vec3f(p, 1.0 - abs(p.x) - abs(p.y));
+    if direction.z < 0.0 {
+        let side = select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
+        direction = vec3f((1.0 - abs(p.yx)) * side, direction.z);
+    }
+    return normalize(direction);
+}

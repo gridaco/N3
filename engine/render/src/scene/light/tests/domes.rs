@@ -1,18 +1,23 @@
 //! Skies with pictures, asked directly on the card.
 
-use glam::{DMat3, dvec2, uvec2};
+use glam::{DMat3, uvec2};
 
 use super::*;
 use crate::scene::light::known::KnownDome;
 
 /// Matches `Question` in the shader below.
-#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Debug, Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct Question {
     direction: Vec3,
+    /// Whether light from behind counts for the surface.
+    is_open: u32,
+    /// Where a surface faces.
+    facing: Vec3,
     padding: u32,
+    /// For a direction of the sky, and for one that the surface chooses.
     u: Vec2,
-    padding_too: Vec2,
+    own: Vec2,
 }
 
 /// Matches `Answer` in the shader below.
@@ -23,28 +28,59 @@ struct Answer {
     color: Vec3,
     /// Of the whole sky.
     mean: f32,
-    /// A direction chosen by the numbers of the question, and what there is to see.
+    /// A direction of the sky, chosen for the surface.
     direction: Vec3,
     density: f32,
-    chosen: Vec3,
+    /// The light from there on the surface, as far as the renderer trusts it.
+    from_sky: Vec3,
     density_again: f32,
+    /// The same for the direction that the surface chooses.
+    from_surface: Vec3,
+    padding: u32,
 }
 
+/// The surface is white and matte. If it is open, it is a sheet that sends half of the light
+/// through.
 const QUESTION: &str = "
-struct Question { direction: vec3f, padding: u32, u: vec2f, padding_too: vec2f }
-struct Answer { color: vec3f, mean: f32, direction: vec3f, density: f32, chosen: vec3f, density_again: f32 }
+struct Question { direction: vec3f, is_open: u32, facing: vec3f, padding: u32, u: vec2f, own: vec2f }
+struct Answer {
+    color: vec3f, mean: f32, direction: vec3f, density: f32,
+    from_sky: vec3f, density_again: f32, from_surface: vec3f, padding: u32,
+}
+
+fn cosine_for(q: Question, direction: vec3f) -> f32 {
+    let cosine = dot(q.facing, direction);
+    return select(max(cosine, 0.0), 0.5 * abs(cosine), q.is_open == 1u);
+}
 
 fn answer(q: Question) -> Answer {
     let light = surroundings.lights[0];
-    let towards = point_on_light(light, vec3f(1.0, 2.0, 3.0), q.u);
+    let receiver = Receiver(vec3f(1.0, 2.0, 3.0), q.facing, q.is_open == 1u);
     var answer: Answer;
     answer.color = radiance_against(light, q.direction);
     answer.mean = mean_of_dome(light);
+
+    let towards = point_on_light(light, receiver, q.u);
     answer.direction = towards.direction;
     answer.density = towards.density;
     if towards.density > 0.0 {
-        answer.chosen = radiance_against(light, towards.direction);
-        answer.density_again = light_density(light, vec3f(0.0), towards.direction, towards.distance);
+        let cosine = cosine_for(q, towards.direction);
+        let trusted = trust_in(light, towards.density, cosine / PI);
+        answer.from_sky = trusted * cosine * radiance_against(light, towards.direction) / towards.density;
+        answer.density_again = light_density(light, receiver, towards.direction, towards.distance);
+    }
+
+    var side = q.facing;
+    var u = q.own;
+    if q.is_open == 1u {
+        side = select(-side, side, u.x < 0.5);
+        u.x = fract(2.0 * u.x);
+    }
+    let direction = on_matte_hemisphere(u, side);
+    let cosine = cosine_for(q, direction);
+    if cosine > 0.0 {
+        let trusted = trust_in(light, cosine / PI, light_density(light, receiver, direction, FARTHEST));
+        answer.from_surface = trusted * PI * radiance_against(light, direction);
     }
     return answer;
 }
@@ -74,16 +110,18 @@ fn all_around(count: u32) -> impl Iterator<Item = Vec3> {
     })
 }
 
-fn ask_dome(scene: &mut Scene, questions: impl Iterator<Item = (Vec3, Vec2)>) -> Vec<Answer> {
-    let questions: Vec<Question> = questions
-        .map(|(direction, u)| Question {
-            direction,
-            padding: 0,
-            u,
-            padding_too: Vec2::ZERO,
-        })
-        .collect();
+fn ask_dome(scene: &mut Scene, questions: impl Iterator<Item = Question>) -> Vec<Answer> {
+    let questions: Vec<Question> = questions.collect();
     ask_about(scene, QUESTION, &questions)
+}
+
+/// What there is to see in a direction.
+fn sight(direction: Vec3) -> Question {
+    Question {
+        direction,
+        facing: Vec3::Y,
+        ..Default::default()
+    }
 }
 
 /// USD: straight up is the upper edge of the picture, its middle is at +Z, and the middle of
@@ -100,7 +138,7 @@ fn a_sky_is_laid_out_like_a_map() {
         // From the last column back to the first one.
         (Vec3::NEG_Z, vec3(1.5, 1.0, 1.0)),
     ];
-    let answers = ask_dome(&mut scene, cases.iter().map(|case| (case.0, Vec2::ZERO)));
+    let answers = ask_dome(&mut scene, cases.iter().map(|case| sight(case.0)));
     for ((direction, right), answer) in cases.into_iter().zip(answers) {
         assert!(
             answer.color.abs_diff_eq(right, 1e-5),
@@ -110,7 +148,7 @@ fn a_sky_is_laid_out_like_a_map() {
     }
     // Right at the poles all columns meet, and each is as good as any other.
     let poles = [(Vec3::Y, 0.0), (Vec3::NEG_Y, 2.0)];
-    let answers = ask_dome(&mut scene, poles.iter().map(|pole| (pole.0, Vec2::ZERO)));
+    let answers = ask_dome(&mut scene, poles.iter().map(|pole| sight(pole.0)));
     for ((direction, row), answer) in poles.into_iter().zip(answers) {
         assert_eq!(answer.color.y, row, "{direction}");
         assert!((0.0..=3.0).contains(&answer.color.x), "{direction}");
@@ -132,7 +170,7 @@ fn a_sky_looks_like_its_picture_from_all_sides() {
             };
             let dome = dome.turned(angle);
             let directions: Vec<Vec3> = all_around(5000).collect();
-            let questions = directions.iter().map(|&direction| (direction, Vec2::ZERO));
+            let questions = directions.iter().copied().map(sight);
             let answers = ask_dome(&mut scene_under(&dome), questions);
             for (direction, answer) in directions.into_iter().zip(answers) {
                 let right = dome.color(direction.as_dvec3());
@@ -143,70 +181,113 @@ fn a_sky_looks_like_its_picture_from_all_sides() {
     }
 }
 
-/// Directions must be spread the way their densities say, and bright ones must be chosen more
-/// often.
+/// Numbers that are spread evenly, but in no grid, because its steps would not fit the cells of
+/// the sun. After Roberts, "The Unreasonable Effectiveness of Quasirandom Sequences" (2018), in
+/// four dimensions.
+fn spread(i: u32) -> (Vec2, Vec2) {
+    // This to the power of five is itself plus one.
+    const STEP: f64 = 1.167_303_978_261_418_7;
+    let along =
+        |power: i32| ((0.5 + f64::from(i) * STEP.powi(-power)).fract() as f32).min(ALMOST_ONE);
+    (vec2(along(1), along(2)), vec2(along(3), along(4)))
+}
+
+/// Surfaces find all light of a sky with one direction of the sky and one of their own. Bright
+/// directions are chosen so much more often that no answer is far from the others.
 #[test]
-fn bright_parts_of_a_sky_are_chosen_more_often() {
+fn surfaces_find_the_light_of_a_sky() {
     let sunny = |size| KnownDome::sunny(size, vec3(2e4, 1e4, 5e3));
     let colorful = KnownDome::colorful;
     let half_black = |x: u32, _| Vec3::splat(f32::from(u8::from(x < 32)));
+    // How much single answers may differ, squared. If all directions were equally likely, the sun
+    // alone would make it 1000. Most when a surface gets its light only from along the horizon,
+    // where a part of the sky is above it on one side and below it on the other.
+    let (even, with_sun) = (0.02, 0.5);
     let cases = [
-        ("one color", KnownDome::new(uvec2(1, 1), |_, _| Vec3::ONE)),
-        ("a small picture", colorful(uvec2(16, 8))),
-        ("an odd one", colorful(uvec2(5, 9))),
-        ("a wide one", colorful(uvec2(90, 7))),
-        ("a sun", sunny(uvec2(64, 32))),
-        ("no power of two", sunny(uvec2(300, 150))),
-        ("more pixels than cells", sunny(uvec2(3000, 1500))),
+        (
+            "one color",
+            even,
+            KnownDome::new(uvec2(1, 1), |_, _| Vec3::ONE),
+        ),
+        ("a small picture", even, colorful(uvec2(16, 8))),
+        ("an odd one", even, colorful(uvec2(5, 9))),
+        ("a wide one", even, colorful(uvec2(90, 7))),
+        ("a sun", with_sun, sunny(uvec2(64, 32))),
+        ("no power of two", with_sun, sunny(uvec2(300, 150))),
+        ("more pixels than cells", with_sun, sunny(uvec2(3000, 1500))),
         (
             "half of it black",
+            0.5,
             KnownDome::new(uvec2(64, 32), half_black),
         ),
     ];
-    for (name, dome) in cases {
+    let surfaces = [
+        (Vec3::Y, false),
+        (vec3(0.3, -0.2, 0.9).normalize(), false),
+        (vec3(-0.6, 0.5, -0.3).normalize(), false),
+        (Vec3::NEG_X, true),
+    ];
+    const COUNT: u32 = 1 << 15;
+    for (name, limit, dome) in cases {
         let dome = dome.turned(2.0);
-        // Spread evenly, but in no grid, because its steps would not fit the cells of the sun.
-        // After Roberts, "The Unreasonable Effectiveness of Quasirandom Sequences" (2018).
-        let step = dvec2(0.754_877_666_246_692_8, 0.569_840_290_998_053_2);
-        let u = |i: u32| (0.5 + f64::from(i) * step).fract().as_vec2();
-        let questions = (0..1 << 17).map(|i| (Vec3::X, u(i).min(Vec2::splat(ALMOST_ONE))));
+        let questions = surfaces.iter().flat_map(|&(facing, is_open)| {
+            (0..COUNT).map(move |i| {
+                let (u, own) = spread(i);
+                Question {
+                    facing,
+                    is_open: is_open.into(),
+                    u,
+                    own,
+                    ..Default::default()
+                }
+            })
+        });
         let answers = ask_dome(&mut scene_under(&dome), questions);
-        let count = answers.len() as f64;
-        let (mut covered, mut sum, mut squares) = (0.0, DVec3::ZERO, 0.0);
-        for answer in &answers {
-            assert!(answer.density > 0.0, "{name}: {answer:?}");
-            let length = answer.direction.length();
-            assert!((length - 1.0).abs() < 1e-5, "{name}: {answer:?}");
-            covered += 1.0 / f64::from(answer.density) / count;
-            let light = answer.chosen.as_dvec3() / f64::from(answer.density);
-            sum += light / count;
-            squares += light.element_sum().powi(2) / count;
-        }
-        let right = dome.sum(|_| 1.0);
-        let off = (sum / right - 1.0).abs().max_element();
-        assert!(off < 2e-3, "{name}: {sum} instead of {right}");
         // Only for a rough idea of how much it gives compared to other lights.
-        let mean = f64::from(answers[0].mean) * 12.0 * PI / right.element_sum();
+        let all = dome.sum(|_| 1.0).element_sum();
+        let mean = f64::from(answers[0].mean) * 12.0 * PI / all;
         assert!((0.9..1.15).contains(&mean), "{name}: {mean} of its mean");
-        // Black parts are never chosen, except where they are blended with others.
-        let right = if name == "half of it black" {
-            0.51
-        } else {
-            1.0
-        };
-        let off = (covered / (4.0 * PI) - right).abs();
-        assert!(off < 0.01, "{name}: {covered} covered");
-        // How much single answers differ, squared. If all directions were equally likely, the
-        // sun alone would make it 1000.
-        let spread = squares / sum.element_sum().powi(2) - 1.0;
-        assert!(spread < 0.3, "{name}: {spread}");
-        let again = |answer: &&Answer| {
-            let off = (answer.density_again / answer.density - 1.0).abs();
-            off > 1e-3
-        };
-        // Right between two cells, rounding decides which of them it is.
-        let differ = answers.iter().filter(again).count();
-        assert!(differ < 20, "{name}: {differ} have two densities");
+
+        for ((facing, is_open), answers) in surfaces.iter().zip(answers.chunks(COUNT as usize)) {
+            let name = format!("{name} on a surface facing {facing}");
+            let (mut sum, mut squares, mut behind) = (DVec3::ZERO, 0.0, 0);
+            for answer in answers {
+                let light = (answer.from_sky + answer.from_surface).as_dvec3();
+                sum += light / f64::from(COUNT);
+                squares += light.element_sum().powi(2) / f64::from(COUNT);
+                if answer.density > 0.0 {
+                    let length = answer.direction.length();
+                    assert!((length - 1.0).abs() < 1e-5, "{name}: {answer:?}");
+                    behind += u32::from(!is_open && answer.direction.dot(*facing) < 0.0);
+                }
+            }
+            let right = dome.sum(|direction| {
+                let cosine = direction.dot(facing.as_dvec3());
+                if *is_open {
+                    0.5 * cosine.abs()
+                } else {
+                    cosine.max(0.0)
+                }
+            });
+            let off = (sum / right - 1.0).abs().max_element();
+            assert!(off < 5e-3, "{name}: {sum} instead of {right}");
+            let spread = squares / sum.element_sum().powi(2) - 1.0;
+            assert!(spread < limit, "{name}: {spread}");
+            // Only from parts of the sky that are on the horizon. That can be where the sun is.
+            let most = if limit == even {
+                COUNT / 100
+            } else {
+                COUNT / 2
+            };
+            assert!(behind < most, "{name}: {behind} behind it");
+            let again = |answer: &&Answer| {
+                let off = (answer.density_again / answer.density - 1.0).abs();
+                answer.density > 0.0 && off > 1e-3
+            };
+            // Right between two cells, rounding decides which of them it is.
+            let differ = answers.iter().filter(again).count();
+            assert!(differ < 10, "{name}: {differ} have two densities");
+        }
     }
 }
 
@@ -214,7 +295,10 @@ fn bright_parts_of_a_sky_are_chosen_more_often() {
 fn a_black_sky_gives_no_light() {
     for color in [Vec3::ZERO, Vec3::NEG_ONE, Vec3::NAN, Vec3::INFINITY] {
         let dome = KnownDome::new(uvec2(4, 2), |_, _| color);
-        let questions = (0..16).map(|i| (Vec3::X, vec2(i as f32 / 16.0, 0.5)));
+        let questions = (0..16).map(|i| Question {
+            u: vec2(i as f32 / 16.0, 0.5),
+            ..sight(Vec3::X)
+        });
         for answer in ask_dome(&mut scene_under(&dome), questions) {
             assert_eq!(answer.density, 0.0, "{color}");
         }
@@ -232,18 +316,15 @@ fn a_sky_follows_its_texture() {
     };
     let id = scene.add_light(light).unwrap();
     let sees = |scene: &mut Scene| {
-        let answers = ask_dome(scene, [(Vec3::Y, Vec2::splat(0.5))].into_iter());
+        let answers = ask_dome(scene, [sight(Vec3::Y)].into_iter());
         (answers[0].color, answers[0].density > 0.0)
     };
     assert_eq!(sees(&mut scene), (Vec3::X, true));
-    assert_eq!(
-        scene.textures.len(),
-        2,
-        "the picture, and what to choose of it"
-    );
+    let textures = scene.textures.len();
+    assert_eq!(textures, 3, "the picture, and what to choose of it");
 
-    // Turning it or making it brighter does not need another table.
-    let chances = |scene: &Scene| scene.lights.get(id.0).unwrap().chances;
+    // Turning it or making it brighter does not need other tables.
+    let chances = |scene: &Scene| scene.lights.get(id.0).unwrap().sky_tables.unwrap().chances;
     let (before, version) = (chances(&scene), scene.version());
     let turned = Light {
         form: LightForm::Dome {
@@ -267,7 +348,7 @@ fn a_sky_follows_its_texture() {
     assert_ne!(scene.version(), version);
     assert_eq!(sees(&mut scene), (2.0 * Vec3::Y, true));
     assert!(chances(&scene) != before);
-    assert_eq!(scene.textures.len(), 2, "the old table is gone");
+    assert_eq!(scene.textures.len(), 3, "the old tables are gone");
 
     let blue = even(Vec3::Z).light(&mut scene);
     scene.set_light(id, blue).unwrap();

@@ -1,14 +1,15 @@
 // Skies with a picture. Their light comes from infinitely far away, like that of a sun.
 //
-// Bright directions have to be chosen more often than dark ones. How often is written in a
-// table with several levels, which `chances.wgsl` makes. On the way from the last level to
-// the first, each step chooses one of four parts of the sky by its weight. After Clarberg and
-// others, "Wavelet Importance Sampling" (2005).
+// A surface should mostly ask the directions that give it much light. So it first chooses one of
+// 512 parts of the sky, for which there is a table for every way to face, and then a direction in
+// this part: the brighter, the more often. Both tables have several levels, which `chances.wgsl`
+// makes. On the way from the last level to the first, each step chooses one of four areas by its
+// weight. After Clarberg and others, "Wavelet Importance Sampling" (2005).
 
 // Where a direction is on the picture: (0, 0) is its upper left corner, and (1, 1) is
 // opposite of it.
 fn place_on_dome(light: Light, direction: vec3f) -> vec2f {
-    let local = vec3f(dot(direction, light.right), dot(direction, light.up), dot(direction, light.center));
+    let local = turned_with(light, direction);
     // Straight up and down, every longitude is right.
     let is_pole = all(local.xz == vec2f(0.0));
     let longitude = select(atan2(local.x, local.z), 0.0, is_pole);
@@ -23,26 +24,37 @@ fn color_of_dome(light: Light, direction: vec3f) -> vec3f {
     return read_texture(light.picture, vec2f(place.x, 1.0 - place.y), AROUND, vec4f(0.0)).rgb;
 }
 
-// More than any table has.
-const MOST_LEVELS = 16u;
+// Which of the tables is for a surface.
+fn table_for(light: Light, receiver: Receiver) -> vec2u {
+    return table_facing(turned_with(light, receiver.facing), receiver.is_open);
+}
 
-fn point_on_dome(light: Light, u: vec2f) -> Towards {
-    let levels = textureNumLevels(textures[light.chances]);
-    var cell = vec2u(0u);
-    var rest = u;
-    for (var i = 1u; i <= min(levels, MOST_LEVELS); i++) {
-        let weights = textureLoad(textures[light.chances], cell, levels - i);
-        let row = choose(weights.x + weights.y, weights.z + weights.w, rest.y);
-        let columns = select(weights.xy, weights.zw, row.which == 1u);
-        let column = choose(columns.x, columns.y, rest.x);
-        cell = 2u * cell + vec2u(column.which, row.which);
-        rest = vec2f(column.rest, row.rest);
+// A direction as the picture knows it: +Y is straight up, and +Z is in the middle.
+fn turned_with(light: Light, direction: vec3f) -> vec3f {
+    return vec3f(dot(direction, light.right), dot(direction, light.up), dot(direction, light.center));
+}
+
+fn point_on_dome(light: Light, receiver: Receiver, u: vec2f) -> Towards {
+    let table = table_for(light, receiver);
+    let halves = corner_of(table, TABLE_LEVELS - 1u);
+    let left = dot(textureLoad(textures[light.facings], halves, TABLE_LEVELS - 1u), vec4f(1.0));
+    let right = dot(textureLoad(textures[light.facings], halves + vec2u(1u, 0u), TABLE_LEVELS - 1u), vec4f(1.0));
+    let half = choose(left, right, u.x);
+    var area = Area(vec2u(half.which, 0u), vec2f(half.rest, u.y));
+    for (var above = TABLE_LEVELS; above > 0u; above--) {
+        let pixel = corner_of(table, above - 1u) + area.cell;
+        area = one_of_four(area, textureLoad(textures[light.facings], pixel, above - 1u));
     }
-    let density = density_of_cell(light, cell);
+    for (var above = level_of_parts(light); above > 0u; above--) {
+        area = one_of_four(area, textureLoad(textures[light.chances], area.cell, above - 1u));
+    }
+    let density = density_of_cell(light, table, area.cell);
     if density <= 0.0 {
         return NOT_IN_SIGHT;
     }
 
+    let cell = area.cell;
+    let rest = area.rest;
     let grid = grid_of(light);
     let longitude = 2.0 * PI * (0.5 - (f32(cell.x) + rest.x) / f32(grid.x));
     // Counted from the closer pole, because small angles have more digits.
@@ -57,10 +69,25 @@ fn point_on_dome(light: Light, u: vec2f) -> Towards {
     return Towards(direction, FARTHEST, density);
 }
 
-fn dome_density(light: Light, direction: vec3f) -> f32 {
+struct Area {
+    // Counted in areas of its size from the upper left corner of the sky.
+    cell: vec2u,
+    // What is left of the random numbers.
+    rest: vec2f,
+}
+
+// One of the four that an area is divided into, by their weights.
+fn one_of_four(area: Area, weights: vec4f) -> Area {
+    let row = choose(weights.x + weights.y, weights.z + weights.w, area.rest.y);
+    let columns = select(weights.xy, weights.zw, row.which == 1u);
+    let column = choose(columns.x, columns.y, area.rest.x);
+    return Area(2u * area.cell + vec2u(column.which, row.which), vec2f(column.rest, row.rest));
+}
+
+fn dome_density(light: Light, receiver: Receiver, direction: vec3f) -> f32 {
     let grid = grid_of(light);
     let cell = min(vec2u(place_on_dome(light, direction) * vec2f(grid)), grid - 1u);
-    return density_of_cell(light, cell);
+    return density_of_cell(light, table_for(light, receiver), cell);
 }
 
 // The mean of all directions and of the three colors.
@@ -78,18 +105,28 @@ fn grid_of(light: Light) -> vec2u {
     return 2u * textureDimensions(textures[light.chances], 0);
 }
 
+// The level that has the weights of the parts of the sky.
+fn level_of_parts(light: Light) -> u32 {
+    return firstTrailingBit(textureDimensions(textures[light.chances], 0).y / TABLE);
+}
+
 // Inside a cell, every direction is equally likely.
-fn density_of_cell(light: Light, cell: vec2u) -> f32 {
-    let last = textureNumLevels(textures[light.chances]) - 1u;
-    let all_weights = dot(textureLoad(textures[light.chances], vec2u(0u), last), vec4f(1.0));
-    if all_weights <= 0.0 {
+fn density_of_cell(light: Light, table: vec2u, cell: vec2u) -> f32 {
+    let level = level_of_parts(light);
+    let part = cell >> vec2u(level);
+    let all_of_part = one_weight(light.chances, vec2u(0u), part, level);
+    if all_of_part <= 0.0 {
         return 0.0;
     }
-    let weights = textureLoad(textures[light.chances], cell / 2u, 0);
-    let weight = weights[(cell.x & 1u) + 2u * (cell.y & 1u)];
+    let chance = one_weight(light.facings, corner_of(table, 0u), part, 0u);
     let grid = grid_of(light);
     let covers = 2.0 * PI / f32(grid.x) * height_of_row(cell.y, grid);
-    return weight / all_weights / covers;
+    return chance * one_weight(light.chances, vec2u(0u), cell, 0u) / all_of_part / covers;
+}
+
+fn one_weight(texture: u32, corner: vec2u, cell: vec2u, level: u32) -> f32 {
+    let weights = textureLoad(textures[texture], corner + cell / 2u, level);
+    return weights[(cell.x & 1u) + 2u * (cell.y & 1u)];
 }
 
 // How much the cosine of the angle to a pole changes from one edge of a row to the other. As

@@ -8,7 +8,8 @@ use super::*;
 use crate::scene::known::KnownDome;
 use crate::{Light, LightForm};
 
-/// However the light of a sky is found, the floor receives the same.
+/// However the light of a sky is found, the floor receives the same. The directions that the sky
+/// chooses are not enough alone: they leave what is darker to the surface.
 #[test]
 fn a_floor_under_a_sky_with_a_picture() {
     let skies = [
@@ -27,7 +28,7 @@ fn a_floor_under_a_sky_with_a_picture() {
         given_back.as_vec3()
     });
     for search in searches() {
-        for (way, limit) in [(Way::Both, 0.002), (Way::Chosen, 0.002), (Way::Met, 0.01)] {
+        for (way, limit) in [(Way::Both, 0.002), (Way::Met, 0.01)] {
             let mut renderer = renderer_that_finds(way, search);
             for (dome, right) in skies.iter().zip(right) {
                 // Those who only wait to meet the sun meet it too rarely.

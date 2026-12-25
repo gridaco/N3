@@ -22,12 +22,8 @@ struct Receiver {
 // What a path has to remember of a surface, together with a position, in 24 bits. So the next ray
 // can ask which lights the surface would have chosen.
 fn packed_receiver(facing: vec3f, is_open: bool) -> u32 {
-    var p = facing.xy / (abs(facing.x) + abs(facing.y) + abs(facing.z));
-    if facing.z < 0.0 {
-        p = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
-    }
     // Upright and level directions stay exactly what they are.
-    let steps = vec2u(round((clamp(p, vec2f(-1.0), vec2f(1.0)) + 1.0) * MIDDLE_STEP));
+    let steps = vec2u(round((clamp(flattened(facing), vec2f(-1.0), vec2f(1.0)) + 1.0) * MIDDLE_STEP));
     return steps.x | (steps.y << 12u) | (u32(is_open) << 23u);
 }
 

@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 
 use glam::UVec2;
 
-use super::chances::Chances;
+use super::chances::{Chances, SkyTables};
 use super::texture::Texture;
 use crate::Error;
 use crate::gpu::{Gpu, storage_entries};
@@ -58,12 +58,12 @@ impl Common {
         })
     }
 
-    /// The table that says which directions to choose of a sky with this picture.
-    pub fn chances_of(
+    /// The tables that say which directions to choose of a sky with this picture.
+    pub fn sky_tables(
         &self,
         gpu: &Gpu,
         picture: &wgpu::TextureView,
-    ) -> Result<wgpu::TextureView, Error> {
+    ) -> Result<SkyTables<wgpu::TextureView>, Error> {
         gpu.checked("the light of the sky", || {
             let chances = self.chances.get_or_init(|| Chances::new(gpu));
             chances.of(gpu, picture)
