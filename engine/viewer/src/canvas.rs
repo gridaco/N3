@@ -91,6 +91,11 @@ impl Canvas {
         self.clean.problems()
     }
 
+    /// See [`CleanPicture::show_noise`].
+    pub fn show_noise(&mut self, yes: bool) {
+        self.clean.show_noise(yes);
+    }
+
     /// Asks for another size, at every frame. While a window is dragged larger, that
     /// changes all the time. So new pictures begin when it was the same twice.
     pub fn fit(&mut self, renderer: &Renderer, size: UVec2) -> Result<(), Error> {

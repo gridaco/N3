@@ -324,6 +324,28 @@ fn pictures_at_rest_get_clean() {
     assert!(left_at_the_end < 0.7 * left, "{left_at_the_end} of {left}");
 }
 
+#[test]
+fn the_noise_can_be_seen() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.frames_until(|clean| samples_of(clean) >= FIRST);
+    let clean = window.colors();
+    window.clean.show_noise(true);
+    window.frame(Duration::from_millis(5));
+    let noisy = window.colors();
+    // The card divides a little differently than the processor.
+    let full = window.clean.live().full().unwrap().read_color().unwrap();
+    assert!(difference(&noisy, &full) < 1e-5);
+    window.clean.show_noise(false);
+    window.frame(Duration::from_millis(5));
+    let shown = [clean, noisy, window.colors()];
+    let right = window.right(camera());
+    let [before, noise, after] = shown.map(|colors| difference(&colors, &right));
+    // While the clean picture was made, the other one has got more samples.
+    assert!(before < 0.6 * noise, "{before} {noise}");
+    assert!(after < 0.6 * noise, "{after} {noise}");
+}
+
 /// Somebody walks along the room.
 #[test]
 fn pictures_in_motion_get_clean() {

@@ -33,6 +33,7 @@ pub struct CleanPicture {
     /// What Intel's got last, if that still matters.
     given: Option<State>,
     shown: Shown,
+    shows_noise: bool,
     blitters: HashMap<wgpu::TextureFormat, TextureBlitter>,
 }
 
@@ -131,6 +132,7 @@ impl CleanPicture {
             quick: None,
             given: None,
             shown: Shown::Noisy { waits: false },
+            shows_noise: false,
             blitters: HashMap::new(),
         };
         clean.prepare()?;
@@ -189,6 +191,12 @@ impl CleanPicture {
         ]
         .into_iter()
         .flatten()
+    }
+
+    /// Whether to paint what the renderer has, with its noise. The noise removers go on, so the
+    /// clean picture is back as soon as somebody asks for it.
+    pub fn show_noise(&mut self, yes: bool) {
+        self.shows_noise = yes;
     }
 
     /// The picture behind what is shown, for everything but its colors.
@@ -345,8 +353,8 @@ impl CleanPicture {
         format: wgpu::TextureFormat,
     ) -> bool {
         let clean = match &self.shown {
-            Shown::Moving(clean) | Shown::Still(clean, _) => clean,
-            Shown::Noisy { .. } => {
+            Shown::Moving(clean) | Shown::Still(clean, _) if !self.shows_noise => clean,
+            _ => {
                 let Some(best) = self.live.best() else {
                     return false;
                 };

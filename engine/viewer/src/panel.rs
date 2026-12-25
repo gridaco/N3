@@ -93,7 +93,13 @@ impl App {
     }
 
     fn picture_settings(&mut self, ui: &mut Ui) {
-        ui.label(title("Picture"));
+        ui.horizontal(|ui| {
+            ui.label(title("Picture"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.checkbox(&mut self.shows_noise, "Show the noise")
+                    .on_hover_text("The picture as it is before its noise is taken out.");
+            });
+        });
         ui.horizontal(|ui| {
             ui.label("Exposure");
             let slider = Slider::new(&mut self.exposure, -10.0..=10.0)

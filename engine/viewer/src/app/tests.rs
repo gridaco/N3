@@ -37,6 +37,14 @@ fn the_window_shows_the_room_beside_the_panel() {
 }
 
 /// The wall behind is evenly gray. Whatever differs between neighbors on it is noise.
+fn noise(window: &TestWindow) -> f32 {
+    let pixels = window.target.read();
+    let wall = (MIDDLE.y - 20..MIDDLE.y + 20)
+        .flat_map(|y| (MIDDLE.x - 20..MIDDLE.x + 20).map(move |x| (y * SIZE.x + x) as usize));
+    let steps = wall.map(|at| f32::from(pixels[at][1].abs_diff(pixels[at + 1][1])));
+    steps.sum::<f32>() / 1600.0
+}
+
 #[test]
 fn the_noise_is_gone_long_before_the_picture_is_finished() {
     let mut window = TestWindow::open(ROOM);
@@ -45,12 +53,16 @@ fn the_noise_is_gone_long_before_the_picture_is_finished() {
     // That many take the noise from 11 to 2.2 all by themselves. The first clean picture comes
     // later on a busy card, and when the noise remover is started for the first time.
     assert!(samples < 200, "too late to say anything: {samples}");
-    let pixels = window.target.read();
-    let wall = (MIDDLE.y - 20..MIDDLE.y + 20)
-        .flat_map(|y| (MIDDLE.x - 20..MIDDLE.x + 20).map(move |x| (y * SIZE.x + x) as usize));
-    let steps = wall.map(|at| f32::from(pixels[at][1].abs_diff(pixels[at + 1][1])));
-    let noise = steps.sum::<f32>() / 1600.0;
-    assert!(noise < 1.5, "{noise} of 255");
+    let left = noise(&window);
+    assert!(left < 1.5, "{left} of 255");
+
+    let show = window.text("Show the noise");
+    window.click(show);
+    let shown = noise(&window);
+    assert!(shown > 1.5 * left, "{shown} {left}");
+    window.click(show);
+    let left = noise(&window);
+    assert!(left < 1.5, "{left} of 255");
 }
 
 #[test]

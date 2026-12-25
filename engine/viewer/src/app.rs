@@ -54,6 +54,8 @@ pub struct App {
     /// The one of the camera that the view has just gone to. It counts from the next picture
     /// that shows this view, or the one before would flash.
     next_exposure: Option<f32>,
+    /// Whether the noise stays in the picture, to see what is taken out.
+    pub(crate) shows_noise: bool,
     pub(crate) selected: Option<Selected>,
     hands: Hands,
     /// What is selected, while a hand has it.
@@ -145,6 +147,7 @@ impl App {
             exposure: 0.0,
             camera_exposure: 0.0,
             next_exposure: None,
+            shows_noise: false,
             selected: None,
             hands: Hands::default(),
             grab: None,
@@ -285,6 +288,7 @@ impl App {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(canvas) = &mut self.canvas {
             let parts = self.selected.as_ref().map(|selected| &selected.parts[..]);
+            canvas.show_noise(self.shows_noise);
             canvas.copy(&mut self.renderer, parts.unwrap_or_default(), &mut encoder);
         }
         let background = theme::BACKGROUND.to_normalized_gamma_f32().map(f64::from);
