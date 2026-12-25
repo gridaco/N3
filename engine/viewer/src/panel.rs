@@ -46,7 +46,7 @@ impl App {
             });
         });
         match &self.problem {
-            Some(Problem::Opening(reason) | Problem::Moving(reason)) => {
+            Some(Problem::Opening(reason)) => {
                 ui.colored_label(ui.visuals().error_fg_color, reason);
             }
             Some(Problem::Drawing(reason)) => {
@@ -143,6 +143,10 @@ impl App {
         if let Some(path) = selected.map(|selected| selected.path.clone()) {
             ui.label(last_part(&path)).on_hover_text(&path);
             self.position(ui, &path);
+            if let Some(reason) = self.moves.refused(&path) {
+                let color = ui.visuals().error_fg_color;
+                ui.colored_label(color, stays(reason));
+            }
         } else {
             ui.weak("Click something to select it.");
         }
@@ -153,7 +157,7 @@ impl App {
         let place = match self.place_of(path) {
             Ok(place) => place,
             Err(reason) => {
-                ui.weak(format!("It cannot be moved: {reason}."));
+                ui.weak(stays(&reason));
                 return;
             }
         };
@@ -216,6 +220,11 @@ impl App {
             }
         });
     }
+}
+
+/// Some reasons are whole sentences.
+fn stays(reason: &str) -> String {
+    format!("It cannot be moved: {}.", reason.trim_end_matches('.'))
 }
 
 /// `/Room/Lamp` is called `Lamp`.

@@ -19,6 +19,8 @@ pub struct Moves {
     undone: Vec<Move>,
     /// Where things have to be that the scene still has elsewhere, by their paths.
     waiting: BTreeMap<String, DAffine3>,
+    /// The path of what the last move could not move, and why.
+    refused: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +34,7 @@ impl Moves {
     /// The thing at `path` is about to leave its place.
     pub fn begin(&mut self, path: &str, from: DAffine3) {
         self.finish();
+        self.refused = None;
         self.now = Some(Move {
             path: path.to_owned(),
             from,
@@ -68,6 +71,22 @@ impl Moves {
             self.waiting.insert(now.path, now.from);
         }
         true
+    }
+
+    /// What is at `path` cannot go where somebody moved it, for this reason. It never left, so
+    /// that move is as if it had never begun.
+    pub fn refuse(&mut self, path: &str, why: String) {
+        let is_it = |last: &mut Move| last.path == path;
+        if self.now.take_if(is_it).is_none() {
+            self.done.pop_if(is_it);
+        }
+        self.refused = Some((path.to_owned(), why));
+    }
+
+    /// Why what is at `path` stayed where it was, until the next move begins.
+    pub fn refused(&self, path: &str) -> Option<&str> {
+        let (known, why) = self.refused.as_ref()?;
+        (known == path).then_some(why)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -172,6 +191,35 @@ mod tests {
         assert!(!moves.can_undo() && !moves.can_redo());
         moves.finish();
         assert!(moves.can_undo() && !moves.can_redo());
+    }
+
+    #[test]
+    fn a_refused_move_leaves_nothing_but_its_reason() {
+        let mut moves = two_moves();
+        // A hand still has it, and then it was typed.
+        for is_done in [false, true] {
+            moves.begin("/C", at(1.0));
+            assert_eq!(moves.refused("/C"), None);
+            moves.put(at(2.0));
+            if is_done {
+                moves.finish();
+            }
+            moves.take();
+            moves.refuse("/C", "It is nailed down.".to_owned());
+            assert_eq!(moves.refused("/C"), Some("It is nailed down."));
+            assert_eq!(moves.refused("/A"), None);
+            // The hand goes on, but nothing hangs on it.
+            moves.put(at(3.0));
+            moves.finish();
+            assert_eq!(moves.take(), waiting([]));
+        }
+        moves.undo();
+        assert_eq!(moves.take(), waiting([("/B", 5.0)]));
+        // Nor does it end what goes on elsewhere.
+        moves.begin("/A", at(2.0));
+        moves.put(at(4.0));
+        moves.refuse("/C", String::new());
+        assert!(moves.cancel());
     }
 
     #[test]

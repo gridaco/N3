@@ -93,8 +93,6 @@ pub struct Selected {
 pub enum Problem {
     /// What was open before still is.
     Opening(String),
-    /// Something stays where it was.
-    Moving(String),
     /// No picture is drawn until somebody asks for it again.
     Drawing(String),
 }
@@ -352,8 +350,7 @@ impl App {
             for (path, place) in self.moves.take() {
                 if let Err(error) = world.place(&path, place) {
                     self.grab = None;
-                    self.moves.cancel();
-                    self.problem = Some(Problem::Moving(error.to_string()));
+                    self.moves.refuse(&path, why_not(error));
                 }
             }
             if world.follow()?
@@ -538,11 +535,7 @@ impl App {
             return Ok(place);
         }
         let world = self.world.as_mut().ok_or("nothing is open")?;
-        world.place_of(path).map_err(|error| match error {
-            // The path is already on the screen.
-            Error::Read(n3_hydra::Error::Place { reason, .. }) => reason,
-            error => error.to_string(),
-        })
+        world.place_of(path).map_err(why_not)
     }
 
     /// Finds the exposure again.
@@ -574,6 +567,14 @@ impl App {
         self.problem = None;
         self.restarts.clear();
         self.canvas = None;
+    }
+}
+
+/// Why something cannot be moved, without its path, which is already on the screen.
+fn why_not(error: Error) -> String {
+    match error {
+        Error::Read(n3_hydra::Error::Place { reason, .. }) => reason,
+        error => error.to_string(),
     }
 }
 
