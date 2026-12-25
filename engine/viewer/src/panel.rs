@@ -123,6 +123,9 @@ impl App {
             .text(RichText::new(text).color(ui.visuals().text_color()));
         ui.add(progress)
             .on_hover_text("The more samples, the less noise.");
+        for problem in self.canvas.iter().flat_map(Canvas::problems) {
+            ui.weak(problem);
+        }
     }
 
     fn selection(&mut self, ui: &mut Ui) {

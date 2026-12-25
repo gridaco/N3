@@ -1,17 +1,18 @@
 //! The picture in the window, from the renderer to the screen.
 
 use glam::{DAffine3, DVec2, UVec2, Vec3};
-use n3_render::{Camera, Error, FirstHit, LivePicture, Projection, Renderer, Scene, Seen};
+use n3_live::CleanPicture;
+use n3_render::{Camera, Error, FirstHit, Projection, Renderer, Scene, Seen};
 use wgpu::util::DeviceExt;
 
 /// With this many samples a picture is finished, and the card can rest.
 pub const ENOUGH: u32 = 1024;
 
-/// A live picture, and a copy of the last whole one it had.
+/// A live picture without noise, and a copy of the last whole one it had.
 #[derive(Debug)]
 pub struct Canvas {
     device: wgpu::Device,
-    live: LivePicture,
+    clean: CleanPicture,
     copy: Option<Copy>,
     /// The size asked for the last time.
     wanted: UVec2,
@@ -65,10 +66,16 @@ impl Copy {
 }
 
 impl Canvas {
-    pub fn new(device: &wgpu::Device, renderer: &Renderer, size: UVec2) -> Result<Self, Error> {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &Renderer,
+        size: UVec2,
+    ) -> Result<Self, Error> {
+        let live = renderer.new_live_picture(size, no_camera())?;
         Ok(Self {
             device: device.clone(),
-            live: renderer.new_live_picture(size, no_camera())?,
+            clean: CleanPicture::new(device, queue, live, &CleanPicture::intel())?,
             copy: None,
             wanted: size,
         })
@@ -76,38 +83,48 @@ impl Canvas {
 
     /// The size of the pictures that are drawn now.
     pub fn size(&self) -> UVec2 {
-        self.live.size()
+        self.clean.live().size()
+    }
+
+    /// See [`CleanPicture::problems`].
+    pub fn problems(&self) -> impl Iterator<Item = String> {
+        self.clean.problems()
     }
 
     /// Asks for another size, at every frame. While a window is dragged larger, that
     /// changes all the time. So new pictures begin when it was the same twice.
     pub fn fit(&mut self, renderer: &Renderer, size: UVec2) -> Result<(), Error> {
-        if self.live.size() != size && self.wanted == size {
-            self.live = renderer.new_live_picture(size, no_camera())?;
+        if self.size() != size && self.wanted == size {
+            let live = renderer.new_live_picture(size, no_camera())?;
+            self.clean.go_on_with(live)?;
         }
         self.wanted = size;
         Ok(())
     }
 
-    /// See [`LivePicture::is_ready_for_changes`].
+    /// See [`n3_render::LivePicture::is_ready_for_changes`].
     pub fn is_ready_for_changes(&self) -> bool {
-        self.live.is_ready_for_changes()
+        self.clean.live().is_ready_for_changes()
     }
 
     /// How many samples each pixel has. Zero while nothing is shown yet.
     pub fn samples(&self) -> u32 {
-        self.live.best().map_or(0, |picture| picture.samples())
+        let best = self.clean.live().best();
+        best.map_or(0, |picture| picture.samples())
     }
 
-    /// Whether the picture has so many samples, and all materials look the way they should.
     pub fn is_finished(&self) -> bool {
-        let best = self.live.best();
-        best.is_some_and(|picture| picture.samples() >= ENOUGH && !picture.is_provisional())
+        self.shows_samples(ENOUGH)
+    }
+
+    /// See [`CleanPicture::is_finished`].
+    pub fn shows_samples(&self, count: u32) -> bool {
+        self.clean.is_finished(count)
     }
 
     /// Whether the picture is one through this camera, not an earlier one.
     pub fn shows(&self, camera: &Camera) -> bool {
-        let best = self.live.best();
+        let best = self.clean.live().best();
         best.is_some_and(|picture| picture.camera() == camera)
     }
 
@@ -121,21 +138,21 @@ impl Canvas {
     /// state of everything.
     #[cfg(test)]
     pub fn is_sharp(&self) -> bool {
-        let best = self.live.best();
-        let size = self.live.size();
+        let best = self.clean.live().best();
+        let size = self.size();
         best.is_some_and(|picture| picture.size() == size && !picture.is_provisional())
     }
 
-    /// See [`LivePicture::advance`].
+    /// See [`CleanPicture::advance`].
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
         scene: &mut Scene,
         camera: Camera,
     ) -> Result<(), Error> {
-        self.live.set_camera(camera);
-        let budget = self.live.usual_budget(scene);
-        self.live.advance(renderer, scene, budget)
+        self.clean.live_mut().set_camera(camera);
+        let budget = self.clean.live().usual_budget(scene);
+        self.clean.advance(renderer, scene, budget)
     }
 
     /// Copies the best picture there is. Without one, the last copy stays.
@@ -145,21 +162,21 @@ impl Canvas {
         selected: &[Seen],
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let Some(picture) = self.live.best() else {
+        let Some(picture) = self.clean.live().best() else {
             return;
         };
-        let size = self.live.size();
+        let size = self.clean.live().size();
         self.copy.take_if(|copy| copy.size != size);
         let device = &self.device;
         let copy = self.copy.get_or_insert_with(|| Copy::new(device, size));
-        renderer.paint(picture, encoder, &copy.color, COLOR);
         renderer.paint_mask(picture, selected, encoder, &copy.selection, SELECTION);
+        self.clean.paint(renderer, encoder, &copy.color, COLOR);
     }
 
     /// What is at a place that goes from (0, 0) in the upper left corner to (1, 1) in the
     /// lower right one. Waits for the card.
     pub fn first_hit(&self, place: DVec2) -> Result<Option<FirstHit>, Error> {
-        let Some(picture) = self.live.best() else {
+        let Some(picture) = self.clean.live().best() else {
             return Ok(None);
         };
         let size = picture.size();
@@ -177,7 +194,7 @@ impl Canvas {
     /// The exposure, in stops, that makes most of what is lit neither dark nor blinding.
     /// Waits for the card. `None` while there is no picture, or a black one.
     pub fn fitting_exposure(&self) -> Result<Option<f32>, Error> {
-        let Some(picture) = self.live.best() else {
+        let Some(picture) = self.clean.live().best() else {
             return Ok(None);
         };
         let Some(colors) = once_drawn(picture.read_color())? else {
@@ -416,7 +433,7 @@ mod tests {
         };
 
         let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 2.0, 2.0);
-        let mut canvas = Canvas::new(device, &renderer, size).unwrap();
+        let mut canvas = Canvas::new(device, queue, &renderer, size).unwrap();
         while !canvas.is_sharp() {
             canvas.draw(&mut renderer, &mut scene, camera).unwrap();
             wait();
@@ -508,7 +525,8 @@ mod tests {
     #[test]
     fn surfaces_decide_the_exposure_and_the_sky_does_not() {
         let (canvas, _) = shown(uvec2(80, 40), 0.0, false);
-        let hits = canvas.live.best().unwrap().read_first_hits().unwrap();
+        let hits = canvas.clean.live().best().unwrap();
+        let hits = hits.read_first_hits().unwrap();
         let (surface, sky) = (hits[20 * 80 + 40], hits[0]);
         // Something very bright above, and a wall below.
         let size = uvec2(80, 80);

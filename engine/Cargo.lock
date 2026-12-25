@@ -1336,6 +1336,7 @@ dependencies = [
  "glam",
  "lexopt",
  "n3-hydra",
+ "n3-live",
  "n3-render",
  "pollster",
  "rfd",

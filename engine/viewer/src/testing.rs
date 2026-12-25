@@ -201,7 +201,7 @@ impl TestWindow {
     /// Frames until the picture shows how everything is now, with this many samples for each
     /// pixel. How many it takes depends on how busy other programs keep the card.
     pub fn settle(&mut self, samples: u32) {
-        let is_there = |canvas: &Canvas| canvas.is_sharp() && canvas.samples() >= samples;
+        let is_there = |canvas: &Canvas| canvas.shows_samples(samples);
         for _ in 0..10_000 {
             self.frame([]);
             if self.app.canvas.as_ref().is_some_and(is_there) {

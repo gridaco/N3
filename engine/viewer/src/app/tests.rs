@@ -36,6 +36,23 @@ fn the_window_shows_the_room_beside_the_panel() {
     assert_eq!(at(SIZE.x - 2, SIZE.y - 2), [BACKGROUND.r(); 3]);
 }
 
+/// The wall behind is evenly gray. Whatever differs between neighbors on it is noise.
+#[test]
+fn the_noise_is_gone_long_before_the_picture_is_finished() {
+    let mut window = TestWindow::open(ROOM);
+    window.settle(8);
+    let samples = window.app.canvas.as_ref().unwrap().samples();
+    // That many take the noise from 11 to 2.2 all by themselves. The first clean picture comes
+    // later on a busy card, and when the noise remover is started for the first time.
+    assert!(samples < 200, "too late to say anything: {samples}");
+    let pixels = window.target.read();
+    let wall = (MIDDLE.y - 20..MIDDLE.y + 20)
+        .flat_map(|y| (MIDDLE.x - 20..MIDDLE.x + 20).map(move |x| (y * SIZE.x + x) as usize));
+    let steps = wall.map(|at| f32::from(pixels[at][1].abs_diff(pixels[at + 1][1])));
+    let noise = steps.sum::<f32>() / 1600.0;
+    assert!(noise < 1.5, "{noise} of 255");
+}
+
 #[test]
 fn a_picture_that_stands_still_gets_sharp_and_then_rests() {
     let mut window = TestWindow::open("n3/white-ball.usda");

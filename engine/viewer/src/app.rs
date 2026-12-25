@@ -342,7 +342,12 @@ impl App {
         }
         let canvas = match &mut self.canvas {
             Some(canvas) => canvas,
-            none => none.insert(Canvas::new(&self.device, &self.renderer, size)?),
+            none => none.insert(Canvas::new(
+                &self.device,
+                &self.queue,
+                &self.renderer,
+                size,
+            )?),
         };
         canvas.fit(&self.renderer, size)?;
         if canvas.is_ready_for_changes() {
