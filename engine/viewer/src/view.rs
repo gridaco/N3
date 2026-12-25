@@ -115,12 +115,23 @@ impl View {
     /// place in the picture to another.
     pub fn slide(&mut self, from: DVec2, to: DVec2, size: UVec2) {
         let by = self.on_window(from, size) - self.on_window(to, size);
-        let reach = match self.camera.projection {
-            Projection::Perspective => self.distance,
-            Projection::Parallel => 1.0,
-        };
+        let reach = self.reach();
         let to_world = &mut self.camera.to_world;
         to_world.translation += to_world.matrix3 * (by * reach).extend(0.0);
+    }
+
+    /// How many meters wide a pixel is at the center's distance.
+    pub fn pixel(&self, size: UVec2) -> f64 {
+        let [left, right] = [0.0, 1.0].map(|x| self.on_window(dvec2(x, 0.5), size).x);
+        (right - left).abs() * self.reach() / f64::from(size.x)
+    }
+
+    /// How many times as large as on the window things are at the center's distance.
+    fn reach(&self) -> f64 {
+        match self.camera.projection {
+            Projection::Perspective => self.distance,
+            Projection::Parallel => 1.0,
+        }
     }
 
     /// Makes what is at the center's distance this many times as large. The point at
@@ -208,6 +219,15 @@ mod tests {
             let held = seen_at(&view, from);
             view.slide(from, to, SIZE);
             assert!(seen_at(&view, to).abs_diff_eq(held, 1e-6), "{view:?}");
+        }
+    }
+
+    #[test]
+    fn it_knows_how_wide_a_pixel_is() {
+        for view in views() {
+            let [left, right] = [0.0, 1.0].map(|x| seen_at(&view, dvec2(x, 0.5)));
+            let width = left.distance(right) / f64::from(SIZE.x);
+            assert!((view.pixel(SIZE) / width - 1.0).abs() < 1e-6, "{view:?}");
         }
     }
 

@@ -549,6 +549,14 @@ impl App {
         world.place_of(path).map_err(why_not)
     }
 
+    /// How many meters something moves for each point that a hand moves on its numbers.
+    /// This is a round number, and about as many as the picture shows there.
+    pub(crate) fn step(&self) -> f64 {
+        let pixel = self.view.pixel(self.size().max(UVec2::ONE));
+        let point = pixel * f64::from(self.context.pixels_per_point());
+        10f64.powi(point.log10().round() as i32)
+    }
+
     /// Finds the exposure again.
     pub(crate) fn fit_exposure(&mut self) {
         let fitting = self.canvas.as_ref().map(Canvas::fitting_exposure);

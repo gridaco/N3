@@ -13,8 +13,8 @@ use crate::world::World;
 
 const WIDTH: f32 = 280.0;
 
-/// Places are shown to the millimeter.
-const DECIMALS: usize = 3;
+/// Places are shown to the millimeter, or finer when a hand moves them in smaller steps.
+const FEWEST_DECIMALS: usize = 3;
 
 impl App {
     pub(crate) fn panel(&mut self, ui: &mut Ui) {
@@ -161,18 +161,20 @@ impl App {
                 return;
             }
         };
+        let step = self.step();
+        let decimals = FEWEST_DECIMALS.max((-step.log10()).round() as usize);
         ui.columns(3, |fields| {
             for (axis, (ui, name)) in fields.iter_mut().zip(["X", "Y", "Z"]).enumerate() {
                 let mut to = place;
                 let field = DragValue::new(&mut to.translation[axis])
                     .prefix(format!("{name} "))
                     .suffix(" m")
-                    .speed(0.01)
-                    .fixed_decimals(DECIMALS)
+                    .speed(step)
+                    .fixed_decimals(decimals)
                     .update_while_editing(false);
                 let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
                 let field = ui.add_sized(size, field);
-                let shown = round_to_decimals(place.translation[axis], DECIMALS);
+                let shown = round_to_decimals(place.translation[axis], decimals);
                 if field.drag_started() {
                     self.moves.begin(path, place);
                 }
