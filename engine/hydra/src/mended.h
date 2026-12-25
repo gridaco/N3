@@ -1,6 +1,7 @@
 // Puts right what OpenUSD 26.11 says about a scene.
 #pragma once
 
+#include <mutex>
 #include <set>
 
 #include <pxr/base/tf/notice.h>
@@ -11,17 +12,21 @@
 namespace n3::hydra {
 
 // Goes right behind the part of OpenUSD that turns a file into a scene, where things still have
-// the paths that they have in the file. Three things are wrong there:
+// the paths that they have in the file. These things are wrong there:
 //
 // - It keeps the list of faces of a part of a mesh open in the file from when it first looked. When
-//   another layer has a list of its own later, nobody hears of it. And it does not say in which
-//   schema the lists are when they change. Behind this, every question gets a new answer, and what
-//   changes has its full name.
+//   another layer has a list of its own later, nobody hears of it. And it says neither in which
+//   schema the lists are when they change, nor that they are animated. Behind this, every question
+//   gets a new answer, and what changes has its full name.
 // - It moves the color space of a `UsdUVTexture` over to the texture's file, and forgets it when the
 //   file is named elsewhere, such as in an input of the material. Behind this, the color space is
 //   also where the file has it.
-// - It says nothing when a material loses an output, and may go on showing what was connected to it.
-//   This tells about it.
+// - It keeps what it has said about the nodes of a material, and mostly forgets the wrong ones when
+//   something changes. It is only right when a shader directly below the material gets other values.
+//   After everything else, such as an output or a node that is gone, or a value in a node graph, this
+//   has the whole material read again.
+// - It says nothing when something hands down another color space than before. This tells everybody
+//   below.
 class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
   public:
     Mended(const pxr::HdSceneIndexBaseRefPtr &scene, const pxr::UsdStageRefPtr &stage);
@@ -29,6 +34,11 @@ class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
 
     // Tells what OpenUSD left out about the changes that it has just told.
     void say_the_rest();
+    // The same for another frame.
+    void say_the_rest_of_a_frame();
+
+    // Somebody looks at the faces of a part. Like OpenUSD, this only tells what somebody has seen.
+    void looks_at_part(const pxr::SdfPath &path) const;
 
     pxr::HdSceneIndexPrim GetPrim(const pxr::SdfPath &path) const override;
     pxr::SdfPathVector GetChildPrimPaths(const pxr::SdfPath &path) const override;
@@ -45,8 +55,15 @@ class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
 
     pxr::UsdStageRefPtr stage_;
     pxr::TfNotice::Key key_;
-    // Those that have come or gone, of all things that have any.
-    std::set<pxr::SdfPath> outputs_;
+    // Things that have come or gone, or something about them has.
+    std::set<pxr::SdfPath> come_or_gone_;
+    // Things of which only values have changed.
+    std::set<pxr::SdfPath> changed_;
+    // Things that hand down another color space.
+    std::set<pxr::SdfPath> recolored_;
+    // Parts with other faces in another frame. OpenUSD asks from several threads.
+    mutable std::set<pxr::SdfPath> animated_parts_;
+    mutable std::mutex lock_;
 };
 
 } // namespace n3::hydra

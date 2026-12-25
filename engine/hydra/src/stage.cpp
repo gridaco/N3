@@ -123,7 +123,10 @@ void Stage::look_for_ids(const UsdNotice::ObjectsChanged &change, const UsdStage
 void Stage::show_frame(double frame) {
     frame_ = UsdTimeCode(frame);
     completed_->set_frame(frame_);
-    try_on_hydra([&] { hydra_->SetTime(frame_); });
+    try_on_hydra([&] {
+        hydra_->SetTime(frame_);
+        mended_->say_the_rest_of_a_frame();
+    });
 }
 
 void Stage::hand_on_changes() {

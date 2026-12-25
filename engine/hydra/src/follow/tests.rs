@@ -3,6 +3,7 @@
 
 mod drawn;
 mod edits;
+mod graphs;
 mod live;
 mod materials;
 mod random;
@@ -17,6 +18,7 @@ use crate::target::Plain;
 use crate::testing::open_text;
 
 const MOVING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/moving.usda");
+const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/graphs.usda");
 const MATERIALS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/follow/tests/materials.usda"

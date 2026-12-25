@@ -7,6 +7,7 @@ const OPENUSD: &str = "../../.cache/engine/openusd/26.11.1";
 fn main() {
     println!("cargo::rerun-if-changed=src/bridge.rs");
     for header in [
+        "around.h",
         "ask.h",
         "completed.h",
         "files.h",
@@ -20,6 +21,7 @@ fn main() {
         println!("cargo::rerun-if-changed=src/{header}");
     }
     let sources = [
+        "around",
         "completed",
         "files",
         "hydra",

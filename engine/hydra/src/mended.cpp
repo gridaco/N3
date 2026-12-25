@@ -10,11 +10,17 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
+#include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/sceneIndexPrimView.h>
 #include <pxr/imaging/hd/systemMessages.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/usd/usd/tokens.h>
+#include <pxr/usd/usdGeom/subset.h>
+#include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
-#include <pxr/usd/usdShade/utils.h>
+
+#include "n3-hydra/src/around.h"
 
 using namespace pxr;
 
@@ -36,16 +42,21 @@ class Part : public HdContainerDataSource {
     }
 
     HdDataSourceBaseHandle Get(const TfToken &name) override {
+        if (mended_ && name == HdGeomSubsetSchema::GetSchemaToken()) {
+            mended_->looks_at_part(path_);
+        }
         const HdContainerDataSourceHandle now = look();
         return now ? now->Get(name) : nullptr;
     }
 
   private:
-    Part(const HdSceneIndexBasePtr &scene, const SdfPath &path) : scene_(scene), path_(path) {}
+    Part(const HdSceneIndexBasePtr &scene, const TfWeakPtr<const Mended> &mended, const SdfPath &path)
+        : scene_(scene), mended_(mended), path_(path) {}
 
     HdContainerDataSourceHandle look() const { return scene_ ? scene_->GetPrim(path_).dataSource : nullptr; }
 
     HdSceneIndexBasePtr scene_;
+    TfWeakPtr<const Mended> mended_;
     SdfPath path_;
 };
 
@@ -147,34 +158,85 @@ Mended::Mended(const HdSceneIndexBaseRefPtr &scene, const UsdStageRefPtr &stage)
 Mended::~Mended() { TfNotice::Revoke(key_); }
 
 void Mended::note(const UsdNotice::ObjectsChanged &notice) {
-    for (const SdfPath &path : notice.GetResyncedPaths()) {
-        if (path.IsPropertyPath() && UsdShadeUtils::GetType(path.GetNameToken()) == UsdShadeAttributeType::Output) {
-            outputs_.insert(path);
+    const auto look = [&](const UsdNotice::ObjectsChanged::PathRange &paths, std::set<SdfPath> &things) {
+        for (const SdfPath &path : paths) {
+            things.insert(path.GetPrimPath());
+            if (path.GetNameToken() == UsdTokens->colorSpaceName) {
+                recolored_.insert(path.GetPrimPath());
+            }
         }
-    }
+    };
+    look(notice.GetResyncedPaths(), come_or_gone_);
+    look(notice.GetChangedInfoOnlyPaths(), changed_);
 }
 
 void Mended::say_the_rest() {
+    const HdSceneIndexBaseRefPtr &scene = _GetInputSceneIndex();
     Observer::DirtiedPrimEntries entries;
-    for (const SdfPath &path : std::exchange(outputs_, {})) {
-        const UsdAttribute output = stage_->GetAttributeAtPath(path);
-        const SdfPath thing = path.GetPrimPath();
-        if (!(output && output.IsAuthored()) &&
-            _GetInputSceneIndex()->GetPrim(thing).primType == HdPrimTypeTokens->material) {
-            entries.push_back({thing, HdMaterialSchema::GetDefaultLocator()});
+    std::set<SdfPath> materials;
+    const auto read_material_again = [&](const UsdPrim &prim) {
+        for (const UsdShadeMaterial &material : MaterialsAround(prim)) {
+            materials.insert(material.GetPath());
+        }
+    };
+    for (const SdfPath &path : std::exchange(recolored_, {})) {
+        if (const UsdPrim prim = stage_->GetPrimAtPath(path)) {
+            // Hydra also describes lights as materials.
+            static const HdDataSourceLocatorSet colors{HdPrimvarsSchema::GetDefaultLocator(),
+                                                       HdMaterialSchema::GetDefaultLocator()};
+            for (const SdfPath &below : HdSceneIndexPrimView(scene, path)) {
+                entries.push_back({below, colors});
+            }
+            read_material_again(prim);
         }
     }
+    for (const SdfPath &path : std::exchange(come_or_gone_, {})) {
+        // What is gone is only missed by what is above it.
+        for (const SdfPath &above : path.GetAncestorsRange()) {
+            if (const UsdPrim prim = stage_->GetPrimAtPath(above)) {
+                read_material_again(prim);
+                break;
+            }
+        }
+    }
+    for (const SdfPath &path : std::exchange(changed_, {})) {
+        const UsdPrim prim = stage_->GetPrimAtPath(path);
+        const bool is_shader = prim && prim.IsA<UsdShadeShader>();
+        const bool is_known = is_shader && prim.GetParent().IsA<UsdShadeMaterial>();
+        if (!is_known && (is_shader || (prim && prim.IsA<UsdShadeNodeGraph>()))) {
+            read_material_again(prim);
+        }
+    }
+    for (const SdfPath &path : materials) {
+        entries.push_back({path, HdMaterialSchema::GetDefaultLocator()});
+    }
     if (!entries.empty()) {
-        // OpenUSD keeps the materials that it has shown, and does not know that these are different.
-        _GetInputSceneIndex()->SystemMessage(HdSystemMessageTokens->dropCaches, nullptr);
+        scene->SystemMessage(HdSystemMessageTokens->dropCaches, nullptr);
         _SendPrimsDirtied(entries);
     }
+}
+
+void Mended::looks_at_part(const SdfPath &path) const {
+    const UsdGeomSubset part(stage_->GetPrimAtPath(path));
+    if (part && part.GetIndicesAttr().ValueMightBeTimeVarying()) {
+        const std::lock_guard<std::mutex> alone(lock_);
+        animated_parts_.insert(path);
+    }
+}
+
+void Mended::say_the_rest_of_a_frame() {
+    Observer::DirtiedPrimEntries entries;
+    // Whoever looks again is noted again.
+    for (const SdfPath &path : std::exchange(animated_parts_, {})) {
+        entries.push_back({path, HdGeomSubsetSchema::GetDefaultLocator()});
+    }
+    _SendPrimsDirtied(entries);
 }
 
 HdSceneIndexPrim Mended::GetPrim(const SdfPath &path) const {
     HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(path);
     if (prim.primType == HdPrimTypeTokens->geomSubset) {
-        prim.dataSource = Part::New(_GetInputSceneIndex(), path);
+        prim.dataSource = Part::New(_GetInputSceneIndex(), TfCreateWeakPtr(this), path);
     } else if (prim.primType == HdPrimTypeTokens->material && prim.dataSource) {
         prim.dataSource = Material::New(prim.dataSource, stage_, path);
     }

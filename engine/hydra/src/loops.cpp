@@ -10,6 +10,8 @@
 #include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
 
+#include "n3-hydra/src/around.h"
+
 using namespace pxr;
 
 namespace n3::hydra {
@@ -84,27 +86,14 @@ void Loops::note(const UsdNotice::ObjectsChanged &notice) {
 bool Loops::is_in_the_way() {
     std::set<SdfPath> seen;
     for (const SdfPath &path : std::exchange(changed_, {})) {
-        std::vector<UsdPrim> starts = {stage_->GetPrimAtPath(path)};
+        const UsdPrim prim = stage_->GetPrimAtPath(path);
         // Something else may have taken it away since then.
-        if (!starts[0] || (!starts[0].IsA<UsdShadeShader>() && !starts[0].IsA<UsdShadeNodeGraph>())) {
+        if (!prim || (!prim.IsA<UsdShadeShader>() && !prim.IsA<UsdShadeNodeGraph>())) {
             continue;
         }
-        while (!starts.empty()) {
-            UsdPrim prim = starts.back();
-            starts.pop_back();
-            // Up to the material that it is a part of.
-            while (prim && seen.insert(prim.GetPath()).second) {
-                if (const UsdShadeMaterial material{prim}) {
-                    if (HasLoop(material)) {
-                        return true;
-                    }
-                    break;
-                }
-                if (prim.IsPrototype()) {
-                    const std::vector<UsdPrim> instances = prim.GetInstances();
-                    starts.insert(starts.end(), instances.begin(), instances.end());
-                }
-                prim = prim.GetParent();
+        for (const UsdShadeMaterial &material : MaterialsAround(prim)) {
+            if (seen.insert(material.GetPath()).second && HasLoop(material)) {
+                return true;
             }
         }
     }
