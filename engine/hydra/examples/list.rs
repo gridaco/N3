@@ -165,7 +165,7 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
     }
     writeln!(
         out,
-        "# camera\tpath\tcenter\tX axis\tY axis\tprojection\tlower left\tupper right\tnear\tfar\texposure"
+        "# camera\tpath\tcenter\tX axis\tY axis\tprojection\tlower left\tupper right\tnear\tfar\texposure\topening\tfocus"
     )?;
     for camera in &scene.cameras {
         let [x, y] = [
@@ -179,12 +179,15 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
             Projection::Perspective => "perspective",
             Projection::Orthographic => "orthographic",
         };
-        let [near, far, exposure] =
-            [camera.near, camera.far, camera.exposure].map(|v| number(v.into()));
+        let (opening, focus) = camera
+            .lens
+            .map_or((0.0, 0.0), |lens| (lens.radius, lens.focus));
+        let ends = [camera.near, camera.far, camera.exposure, opening, focus];
+        let [near, far, exposure, opening, focus] = ends.map(|v| number(v.into()));
         let center = numbers(camera.to_world.translation);
         writeln!(
             out,
-            "camera\t{}\t{center}\t{x}\t{y}\t{projection}\t{low}\t{high}\t{near}\t{far}\t{exposure}",
+            "camera\t{}\t{center}\t{x}\t{y}\t{projection}\t{low}\t{high}\t{near}\t{far}\t{exposure}\t{opening}\t{focus}",
             camera.path
         )?;
     }

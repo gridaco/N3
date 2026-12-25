@@ -421,14 +421,15 @@ class Reader:
     def camera(self, prim, group):
         camera = UsdGeom.Camera(prim)
         lens = camera.GetCamera(self.time)
-        if lens.fStop > 0:
+        window, clip = lens.frustum.window, lens.clippingRange
+        flat = lens.projection == Gf.Camera.Orthographic
+        blurs = lens.fStop > 0 and lens.focusDistance > 0
+        if flat and blurs:
             self.missing(prim, group, "focus")
         if camera.GetShutterCloseAttr().Get(self.time) > camera.GetShutterOpenAttr().Get(self.time):
             self.missing(prim, group, "motion blur")
         if lens.clippingPlanes:
             self.missing(prim, group, "clipping planes")
-        window, clip = lens.frustum.window, lens.clippingRange
-        flat = lens.projection == Gf.Camera.Orthographic
         for name, place in zip(group.names, self.place(prim, group)):
             back = place[2, :3] / np.linalg.norm(place[2, :3])
             up = place[1, :3] - place[1, :3] @ back * back
@@ -437,7 +438,8 @@ class Reader:
             # USD takes the world to the camera by the inverse of its whole transform, so its
             # size counts too. Here two corners of the picture go the other way, to the world.
             low, high = (axes @ (np.array([*corner, -1.0]) @ place[:3, :3]) for corner in (window.min, window.max))
-            deep = np.linalg.norm(place[2, :3])
+            wide, high_up, deep = (abs(axis @ row) for axis, row in zip(axes, place[:3, :3]))
+            opening = lens.focalLength * Gf.Camera.FOCAL_LENGTH_UNIT / lens.fStop if blurs and not flat else 0
             self.line(
                 "camera",
                 name + group.inside(prim.GetPath()),
@@ -450,6 +452,8 @@ class Reader:
                 number(clip.min * deep),
                 number(clip.max * deep),
                 number(camera.ComputeLinearExposureScale(self.time)),
+                number(opening / 2 * np.sqrt(wide * high_up)),
+                number(lens.focusDistance * deep if opening else 0),
             )
 
     def picture(self):

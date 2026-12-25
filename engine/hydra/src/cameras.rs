@@ -118,10 +118,10 @@ pub fn camera(
     let window_high = ((center + half) * stretch).as_vec2();
     let ahead = |length: f32| (f64::from(length) * frame.stretch.z) as f32;
     let (near, far) = (ahead(camera.near), ahead(camera.far));
+    // The opening is round, also when the camera is stretched to one side or mirrored.
+    let wide = (frame.stretch.x * frame.stretch.y).abs().sqrt();
     let lens = Lens {
-        // Its opening is round, also when the camera is stretched to one side.
-        radius: ((frame.stretch.x * frame.stretch.y).sqrt() * f64::from(camera.focal_length)
-            / f64::from(2.0 * camera.f_stop)) as f32,
+        radius: (wide * f64::from(camera.focal_length) / f64::from(2.0 * camera.f_stop)) as f32,
         focus: ahead(camera.focus_distance),
     };
     // Both are zero for a camera that does not say how it blurs.
@@ -131,7 +131,7 @@ pub fn camera(
         && near.is_finite()
         && !far.is_nan()
         && camera.exposure.is_finite()
-        && !(is_lens && lens.radius.is_infinite()))
+        && (!is_lens || lens.radius.is_finite()))
     {
         return Err("Something about it is not a number.");
     }
@@ -351,13 +351,16 @@ mod tests {
 
     #[test]
     fn a_mirrored_camera_swaps_left_and_right() {
-        let seen = camera(
-            "/Camera".into(),
-            &lens(),
-            DAffine3::from_scale(dvec3(-1.0, 1.0, 1.0)),
-        )
-        .unwrap();
+        let lens = bridge::Camera {
+            f_stop: 2.0,
+            focus_distance: 3.0,
+            ..lens()
+        };
+        let mirror = DAffine3::from_scale(dvec3(-1.0, 1.0, 1.0));
+        let seen = camera("/Camera".into(), &lens, mirror).unwrap();
         assert!(seen.window_low.abs_diff_eq(vec2(0.36, -0.24), 1e-6));
         assert!(seen.window_high.abs_diff_eq(vec2(-0.36, 0.24), 1e-6));
+        let same = camera("/Camera".into(), &lens, DAffine3::IDENTITY).unwrap();
+        assert_eq!(seen.lens, same.lens);
     }
 }

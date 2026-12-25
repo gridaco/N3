@@ -166,9 +166,10 @@ class Scene:
         same_words = [w for w in mine.split() if to_number(w) is None] == [w for w in other.split() if to_number(w) is None]
         if len(mine.split()) != len(other.split()) or not same_words or any((a is None) != (b is None) for a, b in pairs):
             return self.differ(path, f"{column}: we have {mine}, not {other}")
-        worst = max(abs(a - b) for a, b in pairs if a is not None)
-        if worst > slack:
-            self.differ(path, f"{column}: we have {mine}, not {other} (off by {worst:.2g}, allowed {slack:.2g})")
+        off = [abs(a - b) for a, b in pairs if a is not None]
+        # What is not a number is not close to anything.
+        if not all(by <= slack for by in off):
+            self.differ(path, f"{column}: we have {mine}, not {other} (off by {max(off):.2g}, allowed {slack:.2g})")
 
     def compare_missing(self, ours, expected, materials):
         """What a thing is missing is said once for all its copies, by the name of one of them.

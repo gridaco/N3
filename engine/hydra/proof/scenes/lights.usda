@@ -85,12 +85,16 @@ class Xform "Lamp"
     def Camera "Camera"
     {
         float focalLength = 35
+        float focusDistance = 4
+        float fStop = 1.4
         float horizontalApertureOffset = 2
         float verticalApertureOffset = -1
     }
 
     def Camera "FlatCamera"
     {
+        float focusDistance = 4
+        float fStop = 1.4
         float horizontalApertureOffset = 2
         token projection = "orthographic"
     }
