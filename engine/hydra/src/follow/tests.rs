@@ -390,6 +390,67 @@ def PointInstancer "Off" (
     check("/Off", &others, &["/Off[1]/Sphere", "/Off[3]/Sphere"]);
 }
 
+/// A collection is somewhere else than what it counts for.
+#[test]
+fn collections_change_what_they_count_for() {
+    let mut live = follow_text(
+        "collections",
+        r#"
+def Material "Paint"
+{
+}
+def Scope "Lists" (
+    prepend apiSchemas = ["CollectionAPI:painted"]
+)
+{
+    rel collection:painted:includes = </Group/Box>
+}
+def Xform "Group" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding:collection:painted = [</Lists.collection:painted>, </Paint>]
+    def Cube "Box"
+    {
+    }
+    def Cube "Other"
+    {
+    }
+}
+def SphereLight "Lamp"
+{
+}
+"#,
+    );
+    let painted = |live: &mut Live, layer: &str| {
+        live.stage.overlay(layer);
+        live.update();
+        let scene = live.scene();
+        let objects = 0..scene.objects.len();
+        let painted = objects.filter(|&index| scene.objects[index].material.is_some());
+        painted
+            .map(|index| scene.object_path(index))
+            .collect::<Vec<_>>()
+    };
+    let other = "over \"Lists\"\n{\nrel collection:painted:includes = </Group/Other>\n}\n";
+    let gone = "over \"Lists\" (\nactive = false\n)\n{\n}\n";
+    assert_eq!(painted(&mut live, ""), ["/Group/Box"]);
+    assert_eq!(painted(&mut live, other), ["/Group/Other"]);
+    assert_eq!(painted(&mut live, gone), [""; 0]);
+    assert_eq!(painted(&mut live, ""), ["/Group/Box"]);
+
+    for link in ["lightLink", "shadowLink"] {
+        let layer = format!("over \"Lamp\"\n{{\nrel collection:{link}:excludes = </Group>\n}}\n");
+        for (layer, is_told) in [(layer.as_str(), true), ("", false)] {
+            live.stage.overlay(layer);
+            live.update();
+            let missing = live.scene().missing;
+            let told = missing.iter().any(|missing| missing.path == "/Lamp");
+            assert_eq!(told, is_told, "{link}");
+        }
+    }
+}
+
 #[test]
 fn hiding_keeps_the_shape() {
     let mut live = follow_text("hidden", SHELF);

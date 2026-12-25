@@ -282,6 +282,13 @@ const LIGHT: &[Idea] = &[
         &["float inputs:shaping:focus = 2\ncolor3f inputs:shaping:focusTint = (1, 0, 0)"],
     ),
     ("texture", &["asset inputs:texture:file = @sky.exr@"]),
+    (
+        "links",
+        &[
+            "rel collection:lightLink:excludes = </World>",
+            "rel collection:shadowLink:excludes = </World>",
+        ],
+    ),
 ];
 
 const CAMERA: &[Idea] = &[

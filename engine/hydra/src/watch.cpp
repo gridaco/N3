@@ -1,5 +1,6 @@
 #include "n3-hydra/src/watch.h"
 
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -107,7 +108,8 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
 }
 
 // Whether this can give other things another material. A file can say that what is in a
-// collection gets a material, and Hydra does not tell those things when the collection changes.
+// collection gets a material, and Hydra does not tell those things when the collection changes,
+// comes or goes.
 bool Rebinds(const HdDataSourceLocatorSet &dirty) {
     static const HdDataSourceLocator collections = HdCollectionsSchema::GetDefaultLocator();
     for (const HdDataSourceLocator &locator : dirty) {
@@ -173,11 +175,38 @@ Changes Watch::changes() {
 
 void Watch::everything(Changes &out) {
     for (const SdfPath &path : HdSceneIndexPrimView(scene_)) {
+        look_for_collections(path);
         out.changed.push_back(Different(path, ALL));
+    }
+    rebound_ = false;
+}
+
+void Watch::look_for_collections(const SdfPath &path) {
+    const auto collections = HdCollectionsSchema::GetFromParent(scene_->GetPrim(path).dataSource);
+    HdDataSourceLocatorSet all;
+    for (const TfToken &name : collections.GetCollectionNames()) {
+        all.insert(CollectionAt(name));
+    }
+    if (Rebinds(all)) {
+        collects_[path] = rebound_ = true;
     }
 }
 
+void Watch::forget_collections(const SdfPath &path) {
+    const auto [from, to] = collects_.FindSubtreeRange(path);
+    rebound_ |= std::any_of(from, to, [](const auto &entry) { return entry.second; });
+    collects_.erase(path);
+}
+
 void Watch::since_last_time(Changes &out) {
+    for (const SdfPath &path : gone_) {
+        forget_collections(path);
+    }
+    for (const auto &[path, topics] : changed_) {
+        if (topics & NEW) {
+            look_for_collections(path);
+        }
+    }
     if (rebound_) {
         rebound_ = false;
         for (const SdfPath &path : HdSceneIndexPrimView(scene_)) {

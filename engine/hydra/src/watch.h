@@ -25,6 +25,8 @@ class Watch : public pxr::HdSceneIndexObserver {
   private:
     void everything(Changes &out);
     void since_last_time(Changes &out);
+    void look_for_collections(const pxr::SdfPath &path);
+    void forget_collections(const pxr::SdfPath &path);
 
     pxr::HdSceneIndexBaseRefPtr scene_;
     // Until somebody asks for the first time, everything is new and nothing needs a note.
@@ -32,6 +34,8 @@ class Watch : public pxr::HdSceneIndexObserver {
     pxr::SdfPathVector gone_;
     // A bit for each question in `Topics` of bridge.rs, and one for what is new.
     pxr::SdfPathTable<unsigned> changed_;
+    // Whether something has collections that can give others a material.
+    pxr::SdfPathTable<bool> collects_;
     // Something else decides now which materials things have.
     bool rebound_ = false;
 };
