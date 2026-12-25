@@ -4,11 +4,11 @@ use glam::Vec3;
 use n3_render::Error;
 
 use crate::bridge;
+use crate::fingerprint::of_shape;
 use crate::follow::Following;
 use crate::pictures::Pixels;
 use crate::scene::{DomeLight, Material, Scene, Shape};
 use crate::stage::Stage;
-use crate::surfaces::fingerprint;
 use crate::target::{self, Light, Placed, Plain, Target};
 
 pub struct Live {
@@ -119,6 +119,7 @@ impl Live {
             .filter(|(_, surface)| surface.shown().next().is_none())
             .map(|(_, surface)| surface.shapes());
         assert!(there(&plain.shapes) <= scene.shapes.len() + unseen.sum::<usize>());
+        assert_eq!(surfaces.remembered_for_nothing(), 0);
     }
 
     pub fn scene(&self) -> Scene {
@@ -153,7 +154,7 @@ pub fn compare(followed: &Scene, read: &Scene) -> Result<(), String> {
 
 /// Everything about a scene, one line for each thing, with all digits.
 fn lines(scene: &Scene) -> Vec<String> {
-    let shape = |shape: &Shape| format!("{:x?} {}", fingerprint(shape), shape.triangles.len());
+    let shape = |shape: &Shape| format!("{:x?} {}", of_shape(shape), shape.triangles.len());
     let shapes: Vec<_> = scene.shapes.iter().map(shape).collect();
     let mut lines: Vec<String> = shapes
         .iter()

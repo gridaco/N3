@@ -29,6 +29,7 @@ mod color;
 mod copies;
 mod difference;
 mod fill;
+mod fingerprint;
 mod follow;
 mod follower;
 mod lamps;

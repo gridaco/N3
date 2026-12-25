@@ -203,6 +203,71 @@ fn a_smooth_mesh_is_smoothed_again_when_its_shape_changes() {
     );
 }
 
+/// Files repeat a mesh on their own, and smoothing every one of them would take most of the
+/// time.
+#[test]
+fn equal_meshes_are_made_once() {
+    let stone = |name: &str, more: &str| {
+        format!(
+            "def Mesh \"{name}\"\n{{
+                int[] faceVertexCounts = [3, 3, 3, 3]
+                int[] faceVertexIndices = [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+                {more}
+            }}\n"
+        )
+    };
+    let over = |name: &str, more: &str| format!("over \"{name}\"\n{{\n{more}\n}}\n");
+    let sharp = "int[] creaseIndices = [0, 1]
+        int[] creaseLengths = [2]
+        float[] creaseSharpnesses = [3]";
+    let all = [stone("A", ""), stone("B", ""), stone("C", sharp)];
+    let mut live = follow_text("stones", &all.concat());
+    let made = |live: &Live| live.following.shown.surfaces.shapes_made;
+    assert_eq!((made(&live), live.scene().shapes.len()), (2, 2));
+
+    let after = |live: &mut Live, text: &str| {
+        let before = made(live);
+        live.stage.overlay(text);
+        let work = live.update();
+        (work.shapes_read, made(live) - before)
+    };
+    // It becomes like C, and then like A again.
+    assert_eq!(after(&mut live, &over("B", sharp)), (1, 0));
+    assert_eq!(after(&mut live, ""), (1, 0));
+    // One goes, and an equal one comes.
+    let gone = "over \"C\" ( active = false )\n{\n}\n";
+    assert_eq!(after(&mut live, &(stone("D", sharp) + gone)), (1, 0));
+    assert_eq!(after(&mut live, ""), (1, 0));
+    // The only one of its kind changes in place, and then nobody has the old shape any more.
+    let larger = "point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 9)]";
+    assert_eq!(after(&mut live, &over("C", larger)), (1, 1));
+    assert_eq!(after(&mut live, ""), (1, 1));
+    // The same, while others before and after it want to be what it was.
+    let larger = over("C", larger);
+    for other in [over("B", sharp), stone("D", sharp)] {
+        let (read, made) = after(&mut live, &(other + &larger));
+        assert!(read == 2 && (1..=2).contains(&made), "{read} {made}");
+        after(&mut live, "");
+    }
+
+    // Whoever is like another one also has the same things missing.
+    let wrong = "int[] creaseIndices = [0, 1]
+        color3f[] primvars:displayColor = [(1, 0, 0)] ( interpolation = \"vertex\" )";
+    let both = over("A", wrong) + &over("B", wrong);
+    assert_eq!(after(&mut live, &both), (2, 1));
+    let missing = live.scene().missing;
+    let of = |path: &str| -> Vec<_> {
+        let its_own = missing.iter().filter(|missing| missing.path == path);
+        its_own.map(|missing| missing.what.as_str()).collect()
+    };
+    let expected = [
+        "It has 1 colors, but needs 4. They are not used.",
+        "The lists of its creases do not fit each other. It is smoothed without them.",
+    ];
+    assert_eq!((of("/A"), of("/B")), (expected.to_vec(), expected.to_vec()));
+}
+
 /// Here OpenUSD tells the instancer only that it has sizes, not that its color is gone. The
 /// book would have the instancer's old one.
 #[test]

@@ -1,5 +1,7 @@
 //! Meshes and solids with their materials and copies, on the way from Hydra to a target.
 
+mod known;
+mod making;
 mod reading;
 
 use std::collections::{HashMap, HashSet};
@@ -11,11 +13,13 @@ use cxx::UniquePtr;
 use glam::{DAffine3, Vec3, Vec4Swizzles};
 use n3_render::Error;
 
-use crate::bridge::{self, Primvars, Topics};
+use self::known::{Known, Memory};
+use crate::bridge::{Primvars, Topics};
 use crate::copies::{Passed, Spot};
+use crate::fingerprint::Print;
 use crate::material::Wants;
 use crate::materials::{Materials, bits};
-use crate::scene::{NamedValues, Shape, Values};
+use crate::scene::Shape;
 use crate::shared::{Shared, remove_all};
 use crate::target::{Placed, Target, if_there, refused};
 use crate::things::Visit;
@@ -26,13 +30,18 @@ pub struct Surfaces<T: Target> {
     all: HashMap<String, Surface<T>>,
     /// Equal shapes are the same one, by their fingerprint. Hydra repeats a prototype for
     /// every instancer that uses it, and files repeat shapes on their own.
-    shapes: Shared<[u64; 2], T::Shape>,
+    shapes: Shared<Print, T::Shape>,
+    /// What has become of meshes. An equal one gets the same shapes without any work.
+    memory: Memory,
     /// Nobody uses these any more, but they may still be in the target.
     retired: Vec<T::Shape>,
     pub materials: Materials<T>,
-    /// How many shapes were read. Nothing takes more time.
+    /// How many times the shapes of something were read, and how many of these times they
+    /// had to be made. Nothing takes more time.
     #[cfg(test)]
     pub shapes_read: usize,
+    #[cfg(test)]
+    pub shapes_made: usize,
 }
 
 /// A mesh or a solid with all its copies.
@@ -43,6 +52,8 @@ pub struct Surface<T: Target> {
     unread: Topics,
     /// What its shapes and its color were made from.
     primvars: Option<UniquePtr<Primvars>>,
+    /// What has become of it. Equal things have the same one.
+    known: Option<Rc<Known>>,
     /// The first one has all faces that belong to no part of the mesh.
     pieces: Vec<Piece<T>>,
     /// The one color of all of it. Without one, its copies may bring theirs.
@@ -88,8 +99,13 @@ enum News {
     Nothing,
     /// The one color of all of it.
     Color(Option<Vec3>),
-    /// All of it: a shape for each piece, or none where there is nothing to see.
-    Everything(Vec<Option<Shape>>, Option<Vec3>),
+    /// All of it.
+    Everything {
+        known: Rc<Known>,
+        /// The shapes that go with it. Empty when they are in the target already.
+        new: Vec<Option<Shape>>,
+        color: Option<Vec3>,
+    },
 }
 
 impl<T: Target> Default for Surface<T> {
@@ -98,6 +114,7 @@ impl<T: Target> Default for Surface<T> {
             spot: None,
             unread: Topics::ALL,
             primvars: None,
+            known: None,
             pieces: Vec::new(),
             color: None,
             shape_missing: Vec::new(),
@@ -113,11 +130,24 @@ impl<T: Target> Surfaces<T> {
         Self {
             all: HashMap::new(),
             shapes: Shared::default(),
+            memory: Memory::default(),
             retired: Vec::new(),
             materials: Materials::new(to_ours, meters),
             #[cfg(test)]
             shapes_read: 0,
+            #[cfg(test)]
+            shapes_made: 0,
         }
+    }
+
+    /// How many meshes it remembers although none is like them any more.
+    #[cfg(test)]
+    pub fn remembered_for_nothing(&self) -> usize {
+        self.memory.unused(
+            self.all
+                .values()
+                .filter_map(|surface| surface.known.as_deref()),
+        )
     }
 
     pub fn get(&self, path: &str) -> Option<&Surface<T>> {
@@ -161,11 +191,15 @@ impl<T: Target> Surfaces<T> {
                 faces: false,
                 ..
             } => News::Nothing,
-            about => surface.read(visit, about),
+            about => {
+                let is_there = |shape: &Print| self.shapes.find(shape).is_some();
+                surface.read(visit, about, &|from| self.memory.find(from, is_there))
+            }
         };
         #[cfg(test)]
-        if let News::Everything(..) = news {
+        if let News::Everything { new, .. } = &news {
             self.shapes_read += 1;
+            self.shapes_made += usize::from(!new.is_empty());
         }
         self.send(surface, news, visit, &mut tell, target)
     }
@@ -233,17 +267,29 @@ impl<T: Target> Surfaces<T> {
         match news {
             News::Nothing => {}
             News::Color(color) => self.set_color(surface, color, tell, target)?,
-            News::Everything(shapes, color) => {
+            News::Everything { known, new, color } => {
                 let missing = &mut surface.shape_missing;
-                for ((piece, shape), tell) in surface.pieces.iter_mut().zip(shapes).zip(&mut *tell)
-                {
-                    let named = shape.as_ref().and_then(|shape| shape.named(DISPLAY_COLOR));
-                    let has_colors = piece.wants.is_none() && named.is_some();
+                let mut new = new.into_iter();
+                let pieces = surface.pieces.iter_mut().zip(&known.shapes);
+                for ((piece, shape), tell) in pieces.zip(&mut *tell) {
+                    let new = new.next().flatten();
+                    let has = |name: &str| {
+                        let mut names = shape.iter().flat_map(|(_, names)| names);
+                        names.any(|has| **has == *name)
+                    };
+                    let has_colors = piece.wants.is_none() && has(DISPLAY_COLOR);
                     *tell |= mem::replace(&mut piece.has_colors, has_colors) != has_colors;
-                    let lacks = piece.lacks(shape.as_ref());
+                    let wants = piece.wants.iter().filter(|_| shape.is_some());
+                    let lacks = wants.flat_map(|wants| &wants.values);
+                    let lacks: Vec<_> = lacks.filter(|name| !has(name)).cloned().collect();
                     *tell |= lacks != piece.lacks;
                     piece.lacks = lacks;
-                    *tell |= self.set_shape(piece, shape, missing, target)?;
+                    let key = shape.as_ref().map(|(key, _)| *key);
+                    *tell |= self.set_shape(piece, key, new, missing, target)?;
+                }
+                self.memory.add(&known);
+                if let Some(old) = surface.known.replace(known) {
+                    self.memory.give_up(old);
                 }
                 self.set_color(surface, color, tell, target)?;
             }
@@ -284,28 +330,31 @@ impl<T: Target> Surfaces<T> {
         Ok(())
     }
 
-    /// Says whether the copies have to be told.
+    /// Gives a piece the shape with this fingerprint. `new` has to be there when the target
+    /// does not have it yet. Says whether the copies have to be told.
     fn set_shape(
         &mut self,
         piece: &mut Piece<T>,
-        shape: Option<Shape>,
+        key: Option<Print>,
+        new: Option<Shape>,
         missing: &mut Vec<String>,
         target: &mut T,
     ) -> Result<bool, Error> {
         let old = piece.shape;
-        let new = match shape {
+        let new = match key {
             None => None,
-            Some(shape) => {
-                let key = fingerprint(&shape);
-                let alone = old.filter(|&old| self.shapes.users(old) == 1);
+            Some(key) => {
                 let answer = if let Some(known) = self.shapes.find(&key) {
                     Ok(known)
-                } else if let Some(old) = alone {
-                    let answer = refused(target.set_shape(old, shape).map(|()| old))?;
-                    answer.inspect(|_| self.shapes.rename(old, key))
                 } else {
-                    let answer = refused(target.add_shape(shape))?;
-                    answer.inspect(|&new| self.shapes.add(key, new))
+                    let new = new.expect("only what the target has is not made again");
+                    if let Some(old) = old.filter(|&old| self.shapes.users(old) == 1) {
+                        let answer = refused(target.set_shape(old, new).map(|()| old))?;
+                        answer.inspect(|_| self.shapes.rename(old, key))
+                    } else {
+                        let answer = refused(target.add_shape(new))?;
+                        answer.inspect(|&new| self.shapes.add(key, new))
+                    }
                 };
                 answer.map_err(|why| missing.push(why)).ok()
             }
@@ -469,12 +518,16 @@ impl<T: Target> Surfaces<T> {
                 self.shapes.release(shape);
             }
         }
+        if let Some(known) = surface.known {
+            self.memory.give_up(known);
+        }
         Ok(())
     }
 
     /// Takes away the shapes and materials that nobody uses any more. This comes last,
     /// because the next thing may want what the one before has just given up.
     pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
+        self.memory.sweep();
         self.retired.extend(self.shapes.take_unused());
         remove_all(&mut self.retired, |shape| target.remove_shape(shape))?;
         self.materials.sweep(target)
@@ -503,17 +556,6 @@ impl<T: Target> Piece<T> {
             has_colors: false,
             copies: (0..copies).map(|_| Copy::Hidden).collect(),
         }
-    }
-
-    fn lacks(&self, shape: Option<&Shape>) -> Vec<Arc<str>> {
-        let (Some(wants), Some(shape)) = (&self.wants, shape) else {
-            return Vec::new();
-        };
-        let values = wants.values.iter();
-        values
-            .filter(|name| shape.named(name).is_none())
-            .cloned()
-            .collect()
     }
 
     fn has_material(&self) -> bool {
@@ -619,91 +661,5 @@ impl<T: Target> Surface<T> {
         let seen = self.pieces.iter().filter(|piece| piece.shape.is_some());
         seen.map(|piece| piece.material.as_str())
             .filter(|material| !material.is_empty())
-    }
-}
-
-/// Two numbers that only equal shapes share. By chance, others would do so once in more
-/// shapes than all computers can hold.
-pub fn fingerprint(shape: &Shape) -> [u64; 2] {
-    let mut print = Fingerprint([0, 1]);
-    print.add(0, bytemuck::cast_slice(&shape.points));
-    print.add(0, bytemuck::cast_slice(&shape.triangles));
-    match &shape.normals {
-        None => print.add(0, &[]),
-        Some(normals) => print.add_values(normals),
-    }
-    for (name, values) in &shape.named {
-        print.add(0, name.as_bytes());
-        match values {
-            NamedValues::One(values) => print.add_values(values),
-            NamedValues::Two(values) => print.add_values(values),
-            NamedValues::Three(values) => print.add_values(values),
-            NamedValues::Four(values) => print.add_values(values),
-        }
-    }
-    print.0
-}
-
-struct Fingerprint([u64; 2]);
-
-impl Fingerprint {
-    fn add(&mut self, kind: u64, bytes: &[u8]) {
-        let head = [kind, bytes.len() as u64];
-        self.0 = bridge::fingerprint(bytemuck::bytes_of(&head), self.0);
-        self.0 = bridge::fingerprint(bytes, self.0);
-    }
-
-    fn add_values<T: bytemuck::NoUninit>(&mut self, values: &Values<T>) {
-        match values {
-            Values::Everywhere(value) => self.add(1, bytemuck::bytes_of(value)),
-            Values::Triangles(values) => self.add(2, bytemuck::cast_slice(values)),
-            Values::Points(values) => self.add(3, bytemuck::cast_slice(values)),
-            Values::Corners(values) => self.add(4, bytemuck::cast_slice(values.as_flattened())),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use glam::Vec4;
-
-    use super::*;
-
-    #[test]
-    fn different_shapes_have_different_fingerprints() {
-        let shape = Shape {
-            points: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
-            triangles: vec![[0, 1, 2]],
-            normals: None,
-            named: Vec::new(),
-        };
-        let with = |change: &dyn Fn(&mut Shape)| {
-            let mut shape = shape.clone();
-            change(&mut shape);
-            fingerprint(&shape)
-        };
-        let named = |name: &str, values: NamedValues| {
-            with(&|shape| shape.named.push((name.into(), values.clone())))
-        };
-        assert_eq!(fingerprint(&shape), with(&|_| ()));
-        let each = || vec![Vec3::Z; 3];
-        let prints = [
-            fingerprint(&shape),
-            with(&|shape| shape.points[1].x = 2.0),
-            with(&|shape| shape.points.push(Vec3::Z)),
-            with(&|shape| shape.triangles[0] = [0, 2, 1]),
-            with(&|shape| shape.normals = Some(Values::Points(each()))),
-            named("a", NamedValues::Three(Values::Points(each()))),
-            named("b", NamedValues::Three(Values::Points(each()))),
-            named("a", NamedValues::Three(Values::Triangles(each()))),
-            named("a", NamedValues::Three(Values::Corners(vec![[Vec3::Z; 3]]))),
-            named("a", NamedValues::Three(Values::Everywhere(Vec3::Z))),
-            named("a", NamedValues::Four(Values::Everywhere(Vec4::Z))),
-        ];
-        for half in [0, 1] {
-            let mut halves = prints.map(|print| print[half]);
-            halves.sort_unstable();
-            assert!(halves.windows(2).all(|pair| pair[0] != pair[1]));
-        }
     }
 }
