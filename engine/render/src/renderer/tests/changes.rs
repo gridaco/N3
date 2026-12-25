@@ -2,10 +2,80 @@
 
 use std::collections::HashSet;
 
+use super::floor::{floor, floor_shot};
 use super::lights::seen;
-use super::materials::add;
+use super::materials::{add, made_of};
 use super::*;
-use crate::{LightForm, ShapeId};
+use crate::{LightForm, ObjectId, OpenPbr};
+
+/// A picture of a scene, and an object in it that can be changed.
+struct Stage {
+    scene: Scene,
+    picture: Picture,
+    object: ObjectId,
+}
+
+impl Stage {
+    fn object(&self) -> Object {
+        *self.scene.object(self.object).unwrap()
+    }
+
+    /// The colors and how far away everything is. What it is called differs between scenes.
+    fn draw(&mut self, renderer: &mut Renderer) -> (Vec<Vec3>, Vec<f32>) {
+        let Self { scene, picture, .. } = self;
+        renderer.finish(scene, picture, 4).unwrap();
+        let hits = picture.read_first_hits().unwrap();
+        let depths = hits.iter().map(|hit| hit.depth).collect();
+        (picture.read_color().unwrap(), depths)
+    }
+
+    fn make_round(&mut self) {
+        let (points, triangles) = ball(16);
+        let round = Shape {
+            points: &points,
+            triangles: &triangles,
+            normals: None,
+            named: &[],
+        };
+        self.scene.set_shape(self.object().shape, &round).unwrap();
+    }
+
+    fn paint(&mut self, material: Material) {
+        let id = self.object().material;
+        self.scene.set_material(id, material).unwrap();
+    }
+}
+
+/// What is new after it, and how that comes about.
+type Change = (&'static str, fn(&mut Stage));
+
+/// After every change, a picture is exactly like one that is drawn for the first time.
+fn check(open: fn(&Renderer) -> Stage, changes: &[Change]) {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut stage = open(&renderer);
+    let mut editions = HashSet::from([stage.picture.edition()]);
+    let mut before = stage.draw(&mut renderer);
+    for (last, (what, change)) in changes.iter().enumerate() {
+        change(&mut stage);
+        let changed = stage.draw(&mut renderer);
+        assert!(changed != before, "the new {what} does not show");
+        assert!(editions.insert(stage.picture.edition()), "{what}");
+
+        let mut other = open(&renderer);
+        for (_, change) in &changes[..=last] {
+            change(&mut other);
+        }
+        let fresh = other.draw(&mut renderer);
+        assert!(changed == fresh, "the new {what} shows more than itself");
+        let Stage { scene, picture, .. } = &mut other;
+        let edition = picture.edition();
+        assert!(editions.insert(edition), "{what}");
+        // It only gets better.
+        renderer.finish(scene, picture, 5).unwrap();
+        assert_eq!(picture.edition(), edition);
+        before = changed;
+    }
+}
 
 /// In a yard four kilometers wide, `x` meters off its middle.
 fn camera(x: f64) -> Camera {
@@ -14,15 +84,14 @@ fn camera(x: f64) -> Camera {
 }
 
 /// The yard has walls, a lamp and no roof. Nothing is drawn yet.
-fn open(renderer: &Renderer) -> (Scene, ShapeId, Picture) {
+fn yard(renderer: &Renderer) -> Stage {
     let mut yard = cube();
     let lid = yard.1.len() - 2;
     yard.1.truncate(lid);
     let to_world = DAffine3::from_scale(DVec3::splat(4000.0));
     let mut scene = renderer.new_scene().unwrap();
     let gray = Material::matte(Vec3::splat(0.5));
-    let walls = add(&mut scene, &yard, gray, to_world);
-    let walls = scene.object(walls).unwrap().shape;
+    let object = add(&mut scene, &yard, gray, to_world);
     let lamp = seen(
         LightForm::Rectangle {
             center: dvec3(0.0, 1000.0, -500.0),
@@ -33,65 +102,95 @@ fn open(renderer: &Renderer) -> (Scene, ShapeId, Picture) {
     );
     scene.add_light(lamp).unwrap();
     let picture = renderer.new_picture(uvec2(16, 16), camera(-1000.0));
-    (scene, walls, picture.unwrap())
+    Stage {
+        scene,
+        picture: picture.unwrap(),
+        object,
+    }
 }
 
-/// The colors and how far away everything is. What it is called differs between scenes.
-fn draw(
-    renderer: &mut Renderer,
-    scene: &mut Scene,
-    picture: &mut Picture,
-) -> (Vec<Vec3>, Vec<f32>) {
-    renderer.finish(scene, picture, 4).unwrap();
-    let hits = picture.read_first_hits().unwrap();
-    let depths = hits.iter().map(|hit| hit.depth).collect();
-    (picture.read_color().unwrap(), depths)
-}
-
-/// After every change, a picture is exactly like one that is drawn for the first time. The
-/// camera goes so far that the card has to count from another place.
+/// The camera goes so far that the card has to count from another place.
 #[test]
 fn what_was_drawn_before_a_change_leaves_no_trace() {
-    type Change = fn(&mut Scene, ShapeId, &mut Picture);
-    let changes: [(&str, Change); 5] = [
-        ("camera", |_, _, picture| picture.set_camera(camera(1000.0))),
-        ("bounces", |_, _, picture| picture.set_bounces(0)),
-        ("seed", |_, _, picture| picture.set_seed(1)),
-        ("sky", |scene, _, _| {
-            scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    let changes: [Change; 5] = [
+        ("camera", |stage| stage.picture.set_camera(camera(1000.0))),
+        ("bounces", |stage| stage.picture.set_bounces(0)),
+        ("seed", |stage| stage.picture.set_seed(1)),
+        ("sky", |stage| {
+            stage.scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         }),
-        ("shape", |scene, walls, _| {
-            let (points, triangles) = ball(16);
-            let round = Shape {
-                points: &points,
-                triangles: &triangles,
-                normals: None,
-                named: &[],
+        ("shape", Stage::make_round),
+    ];
+    check(yard, &changes);
+}
+
+fn beside(x: f64) -> DAffine3 {
+    DAffine3::from_translation(dvec3(x, 0.8, 0.0))
+}
+
+/// A box above a floor. Nothing gives any light yet.
+fn box_in_the_dark(renderer: &Renderer) -> Stage {
+    let shot = Shot {
+        size: uvec2(48, 32),
+        ..floor_shot()
+    };
+    let mut scene = scene_with(renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+    let gray = Material::matte(Vec3::splat(0.5));
+    let object = add(&mut scene, &cube(), gray, beside(0.5));
+    let picture = renderer.new_picture(shot.size, shot.camera());
+    Stage {
+        scene,
+        picture: picture.unwrap(),
+        object,
+    }
+}
+
+fn glowing(color: Vec3, opacity: f32) -> Material {
+    made_of(OpenPbr {
+        emission_luminance: 1.0,
+        emission_color: color,
+        geometry_opacity: opacity,
+        ..Default::default()
+    })
+}
+
+/// The card has a tree over all things that give light, and one over the triangles of each shape
+/// that glows. Both have to follow. The lamp is there first, so that every change of what glows
+/// also changes how often it is chosen.
+#[test]
+fn what_glowed_before_a_change_leaves_no_trace() {
+    let changes: [Change; 10] = [
+        ("lamp", |stage| {
+            let lamp = LightForm::Ball {
+                center: dvec3(0.0, 2.0, 0.0),
+                radius: 0.1,
             };
-            scene.set_shape(walls, &round).unwrap();
+            stage.scene.add_light(seen(lamp, Vec3::ONE)).unwrap();
+        }),
+        ("light", |stage| stage.paint(glowing(Vec3::ONE, 1.0))),
+        ("color", |stage| stage.paint(glowing(Vec3::X, 1.0))),
+        ("place", |stage| {
+            let there = Object {
+                to_world: beside(-0.5),
+                ..stage.object()
+            };
+            stage.scene.set_object(stage.object, there).unwrap();
+        }),
+        ("shape", Stage::make_round),
+        ("copy", |stage| {
+            let copy = Object {
+                to_world: beside(2.0),
+                ..stage.object()
+            };
+            stage.scene.add_object(copy).unwrap();
+        }),
+        ("veil", |stage| stage.paint(glowing(Vec3::X, 0.5))),
+        ("darkness", |stage| stage.paint(glowing(Vec3::ZERO, 1.0))),
+        ("light", |stage| stage.paint(glowing(Vec3::Y, 1.0))),
+        // Only the copy stays.
+        ("gap", |stage| {
+            stage.scene.remove_object(stage.object).unwrap()
         }),
     ];
-    let mut renderer = renderer(RaySearch::Software);
-    let (mut scene, walls, mut picture) = open(&renderer);
-    let mut editions = HashSet::from([picture.edition()]);
-    let mut before = draw(&mut renderer, &mut scene, &mut picture);
-    for (last, (what, change)) in changes.iter().enumerate() {
-        change(&mut scene, walls, &mut picture);
-        let changed = draw(&mut renderer, &mut scene, &mut picture);
-        assert!(changed != before, "the new {what} does not show");
-        assert!(editions.insert(picture.edition()), "{what}");
-
-        let (mut scene, walls, mut picture) = open(&renderer);
-        for (_, change) in &changes[..=last] {
-            change(&mut scene, walls, &mut picture);
-        }
-        let fresh = draw(&mut renderer, &mut scene, &mut picture);
-        assert!(changed == fresh, "the new {what} shows more than itself");
-        let edition = picture.edition();
-        assert!(editions.insert(edition), "{what}");
-        // It only gets better.
-        renderer.finish(&mut scene, &mut picture, 5).unwrap();
-        assert_eq!(picture.edition(), edition);
-        before = changed;
-    }
+    check(box_in_the_dark, &changes);
 }

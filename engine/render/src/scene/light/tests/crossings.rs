@@ -40,7 +40,7 @@ fn answer(q: Question) -> Answer {
     let left = receiver_from(q.origin, packed_receiver(normalize(q.direction), true));
     var all: Answer;
     var way: WayDown;
-    var next = next_crossing(ray, q.reach, 0u);
+    var next = next_crossing(ray, q.reach, surroundings.first_light_node);
     while next.row != NO_LIGHT {
         all.count.x++;
         all.names.x += (next.row + 1u) * 2654435761u;

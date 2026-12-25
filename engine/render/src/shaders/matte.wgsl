@@ -13,7 +13,7 @@ struct Scattering {
 fn scattering_at(surface: Surface, look: Look, matte_normal: vec3f, view: vec3f, carries: vec3f) -> Scattering {
     let settings = look.settings;
     let color = saturate(settings.base_weight) * saturate(settings.base_color);
-    let glow = max(settings.emission_luminance * settings.emission_color, vec3f(0.0));
+    let glow = max(settings.emission_luminance, 0.0) * max(settings.emission_color, vec3f(0.0));
     return Scattering(glow, matte_normal, color);
 }
 

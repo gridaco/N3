@@ -10,3 +10,6 @@ fn goes_through(passage: ptr<function, Passage>, ray: Ray, hit: Hit) -> bool {
 fn chance_of(path: u32) -> f32 {
     return 0.0;
 }
+
+// Whatever glows here is really there.
+fn arrive(passage: ptr<function, Passage>, ray: Ray, goal: Hit) {}

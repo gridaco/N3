@@ -43,7 +43,7 @@ impl Waiting {
         };
         let paths = u64::from(paths);
         let none = wgpu::BufferUsages::empty();
-        let size = (2 + KINDS) * THREE;
+        let size = (3 + KINDS) * THREE;
         let workgroups = buffer("workgroups", size, wgpu::BufferUsages::INDIRECT);
         Self {
             paths: buffer("waiting paths", PATH * paths, none),
@@ -74,10 +74,12 @@ pub(super) enum Visits {
     Once,
     /// Every path of the slice.
     Slice,
-    /// The rays that the paths of this round follow.
+    /// The rays that the paths of this round follow. Threads take one after the other.
     Rays,
-    /// Those from there to the lamps.
+    /// Those from there to the lamps, in the same way.
     ShadowRays,
+    /// The same, but each has a thread of its own.
+    EachShadowRay,
     /// The paths of this round that have met a kind of material.
     Kind(Kind),
 }
@@ -90,7 +92,8 @@ impl Visits {
             Self::Slice => return pass.dispatch_workgroups(slice.div_ceil(64), 1, 1),
             Self::Rays => 0,
             Self::ShadowRays => 1,
-            Self::Kind(kind) => 2 + kind as u64,
+            Self::EachShadowRay => 2,
+            Self::Kind(kind) => 3 + kind as u64,
         };
         pass.dispatch_workgroups_indirect(&waiting.workgroups, place * THREE);
     }

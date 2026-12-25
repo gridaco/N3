@@ -44,8 +44,8 @@ fn balls_on_a_floor(renderer: &Renderer) -> Scene {
     );
     let lamp = LightForm::Rectangle {
         center: dvec3(0.0, 3.0, 1.0),
-        right: Vec3::X,
-        up: Vec3::Z,
+        right: Vec3::Z,
+        up: Vec3::X,
     };
     scene.add_light(unseen(lamp, Vec3::splat(5.0))).unwrap();
     scene.set_sky(Sky::even(Vec3::splat(0.2))).unwrap();
@@ -71,16 +71,37 @@ fn hang_up_a_net(scene: &mut Scene) {
     add(scene, &sheet(), net, place);
 }
 
+/// Puts a small ball that glows in front of the others.
+fn light_a_bulb(scene: &mut Scene) {
+    let bulb = Material {
+        settings: OpenPbr {
+            emission_luminance: 20.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let small = DAffine3::from_scale(DVec3::splat(0.1));
+    let place = DAffine3::from_translation(dvec3(0.0, 0.5, 1.2)) * small;
+    add(scene, &ball(16), bulb, place);
+}
+
 /// Threads that search take one ray after the other. No ray gets lost, and none counts twice,
 /// whether each has a thread of its own or many share one.
 #[test]
 fn slices_of_all_sizes_draw_the_same() {
+    type Change = fn(&mut Scene);
+    let changes: [(&str, &[Change]); 4] = [
+        ("solid", &[]),
+        ("a net", &[hang_up_a_net]),
+        ("a bulb", &[light_a_bulb]),
+        ("both", &[hang_up_a_net, light_a_bulb]),
+    ];
     for search in searches() {
         let mut renderer = renderer(search);
-        let mut scene = balls_on_a_floor(&renderer);
-        for has_holes in [false, true] {
-            if has_holes {
-                hang_up_a_net(&mut scene);
+        for (what, changes) in changes {
+            let mut scene = balls_on_a_floor(&renderer);
+            for change in changes {
+                change(&mut scene);
             }
             let new_picture = |renderer: &mut Renderer| {
                 let mut picture = renderer.new_picture(SHOT.size, SHOT.camera()).unwrap();
@@ -118,7 +139,7 @@ fn slices_of_all_sizes_draw_the_same() {
             assert!(slices >= 500, "{slices}");
             let in_pieces = film(&renderer, &small);
             let differ = std::iter::zip(&at_once, &in_pieces).filter(|(a, b)| a != b);
-            assert_eq!(differ.count(), 0, "{search:?}, holes: {has_holes}");
+            assert_eq!(differ.count(), 0, "{search:?}, {what}");
         }
     }
 }

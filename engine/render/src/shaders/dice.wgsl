@@ -11,7 +11,8 @@ const ROLL_LIGHT_AND_END = 3u;
 // The first number is for the way through the surface. The second one was needed before that:
 // it decides which surfaces the path goes through as if they were not there.
 const ROLL_WAY_THROUGH = 4u;
-const ROLLS_PER_SURFACE = 4u;
+const ROLL_TRIANGLE = 5u;
+const ROLLS_PER_SURFACE = 5u;
 
 // Mixing the pixel first makes seeds that follow each other as different as any others.
 fn dice_of(pixel: u32) -> Dice {

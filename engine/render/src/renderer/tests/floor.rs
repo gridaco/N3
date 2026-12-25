@@ -81,6 +81,25 @@ impl FloorPicture {
         }
     }
 
+    /// Leaves out all pixels that something else may have to do with.
+    pub fn without(&self, shows_something_else: impl Fn(usize) -> bool) -> Self {
+        let (wide, high) = (self.size.x as usize, self.size.y as usize);
+        let is_near = |pixel: usize| {
+            // Samples of a pixel also land on its neighbors.
+            let (x, y) = (pixel % wide, pixel / wide);
+            let mut rows = y.saturating_sub(2)..(y + 3).min(high);
+            rows.any(|y| {
+                let mut row = x.saturating_sub(2)..(x + 3).min(wide);
+                row.any(|x| shows_something_else(y * wide + x))
+            })
+        };
+        let pixels = (0..self.pixels.len()).map(|at| self.pixels[at].filter(|_| !is_near(at)));
+        Self {
+            size: self.size,
+            pixels: pixels.collect(),
+        }
+    }
+
     pub fn compare(&self, colors: &[Vec3]) -> Off {
         const SIDE: u32 = 4;
         let columns = self.size.x / SIDE;

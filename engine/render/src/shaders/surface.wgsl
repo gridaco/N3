@@ -17,9 +17,6 @@ struct Surface {
     weights: vec3f,
 }
 
-// How much a single rounding changes a number, at most.
-const ROUNDING = 1.1920929e-7;
-
 fn surface_at(ray: Ray, hit: Hit) -> Surface {
     let object = objects[hit.object];
     let shape = shapes[object.shape];
@@ -40,15 +37,7 @@ fn surface_at(ray: Ray, hit: Hit) -> Surface {
     surface.weights = weights;
     // Closer to the triangle than walking along the ray would be.
     surface.position = to_world_point(object, weights.x * a + weights.y * b + weights.z * c);
-    // Every coordinate is a sum. What counts is how large its parts are: far from the
-    // shape's own zero they can be huge, even when the sum is small.
-    let farthest = vec4f(max(abs(a), max(abs(b), abs(c))), 1.0);
-    let parts = vec3f(
-        dot(abs(object.to_world[0]), farthest),
-        dot(abs(object.to_world[1]), farthest),
-        dot(abs(object.to_world[2]), farthest),
-    );
-    surface.rounding = ROUNDING * max(parts.x, max(parts.y, parts.z));
+    surface.rounding = rounding_of(object, max(abs(a), max(abs(b), abs(c))));
     let outside = normalize(to_world_normal(object, cross(b - a, c - a)));
     surface.side = select(-1.0, 1.0, dot(outside, ray.direction) < 0.0);
     surface.facing = surface.side * outside;

@@ -11,30 +11,28 @@ struct Crossing {
 
 const NO_LIGHT = 0xffffffffu;
 
-// Lamps often lie in the surface of a ceiling. Rounding must not put them behind it, so a ray
-// that gets this far has reached its lamp. The same share as in pbrt.
-const ALMOST_THERE = 0.9999;
-
 // The next light in the tree, from this node on, that a ray crosses if it gets as far as `reach`.
 // It has nothing to do with which one is closer.
 fn next_crossing(ray: Ray, reach: f32, start: u32) -> Crossing {
     // What is infinitely far away is only seen where nothing is in the way.
-    let end = select(surroundings.first_far, surroundings.light_nodes, reach == FARTHEST);
+    let end = select(surroundings.first_far, surroundings.light_nodes_end, reach == FARTHEST);
     let farthest = min(reach, 0.5 * FARTHEST) / ALMOST_THERE;
     let inverse = safe_inverse(ray.direction);
     var node = start;
     while node < end && may_do(1u, WORK_PER_LIGHT) {
         let branch = light_tree[node];
         let is_far = node >= surroundings.first_far;
-        if !is_far && distance_to_box(branch.low, branch.high, ray.origin, inverse, 0.0, farthest) == MISSED {
+        // What glows is met, not crossed.
+        if (branch.what & GLOWS) != 0u
+            || (!is_far && distance_to_box(branch.low, branch.high, ray.origin, inverse, 0.0, farthest) == MISSED) {
             node = branch.after;
             continue;
         }
         node++;
         if node == branch.after {
-            let distance = cross_light(surroundings.lights[branch.light_row], ray);
+            let distance = cross_light(surroundings.lights[branch.what], ray);
             if distance >= 0.0 && ALMOST_THERE * distance < reach {
-                return Crossing(distance, branch.light_row, node);
+                return Crossing(distance, branch.what, node);
             }
         }
     }
@@ -46,7 +44,7 @@ fn next_crossing(ray: Ray, reach: f32, start: u32) -> Crossing {
 // the first one in the table.
 fn light_in_sight(ray: Ray, reach: f32) -> Crossing {
     var closest = Crossing(FARTHEST, NO_LIGHT, 0u);
-    var next = next_crossing(ray, reach, 0u);
+    var next = next_crossing(ray, reach, surroundings.first_light_node);
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
         let is_first = next.distance == closest.distance && next.row < closest.row;

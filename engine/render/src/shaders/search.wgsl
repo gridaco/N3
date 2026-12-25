@@ -39,6 +39,8 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
 
 // Whether the rays of this program lead to lamps. If not, paths follow them.
 override TO_LAMPS = false;
+// Whether some of those lead to points on things that glow instead.
+override TO_GLOW = false;
 
 // Rays take very different times, and threads that run together end together. If each had only one
 // ray, most would wait for the slowest. So they go on with other rays, as soon as one out of so
@@ -53,6 +55,8 @@ struct Task {
     has_ray: bool,
     // Which ray of this round.
     ray: u32,
+    // As in `ShadowRay`, if this program knows about that.
+    goal: u32,
     // Is done as well when there is no ray.
     walk: Walk,
     passage: Passage,
@@ -90,7 +94,7 @@ fn search() {
             // As long as there is something to do for everybody, nobody has to wait.
             steps_shared = steps_done;
         }
-        if !walk_on(&task.walk, TO_LAMPS && ANYTHING_STOPS_LIGHT) {
+        if !walk_on(&task.walk, TO_LAMPS && ANYTHING_STOPS_LIGHT && !has_goal(&task)) {
             if task.has_ray {
                 paths[path_of(task.ray)].surfaces = BROKEN;
             }
@@ -98,6 +102,11 @@ fn search() {
         }
     }
     tell_work();
+}
+
+// Whether the ray leads to a point on something that glows. It has to find out what it meets there.
+fn has_goal(task: ptr<function, Task>) -> bool {
+    return TO_GLOW && (*task).goal != 0u;
 }
 
 fn threads_with(what: bool) -> u32 {
@@ -136,6 +145,9 @@ fn take_ray(task: ptr<function, Task>) -> bool {
     }
     (*task).has_ray = true;
     (*task).ray = taken;
+    if TO_GLOW {
+        (*task).goal = shadow_rays[taken].goal;
+    }
     (*task).walk = begin_walk(ray);
     (*task).passage = Passage(chance_of(path), 1.0, 0u);
     return true;
@@ -145,7 +157,15 @@ fn take_ray(task: ptr<function, Task>) -> bool {
 fn end_walk(task: ptr<function, Task>) {
     let hit = (*task).walk.best;
     let ray = ray_number((*task).ray);
-    if hit.distance >= 0.0 && goes_through(&(*task).passage, ray, hit) {
+    var is_there = false;
+    if has_goal(task) {
+        let goal = hits[(*task).goal - 1u];
+        is_there = is_at_goal(ray, hit, goal);
+        if is_there {
+            arrive(&(*task).passage, ray, goal);
+        }
+    }
+    if !is_there && hit.distance >= 0.0 && goes_through(&(*task).passage, ray, hit) {
         (*task).walk = begin_walk(Ray(ray.origin, beyond(hit), ray.direction, ray.t_max));
         return;
     }
@@ -154,6 +174,11 @@ fn end_walk(task: ptr<function, Task>) {
         return;
     }
     (*task).has_ray = false;
+    if has_goal(task) {
+        // `glow` hands out what is left of its light.
+        shadow_rays[(*task).ray].light *= select(0.0, (*task).passage.left, is_there);
+        return;
+    }
     if TO_LAMPS {
         if hit.distance < 0.0 {
             let to_light = shadow_rays[(*task).ray];
@@ -180,4 +205,29 @@ fn end_walk(task: ptr<function, Task>) {
             waits = false;
         }
     }
+}
+
+// Whether a ray has come to the point of a triangle that it was sent to.
+fn is_at_goal(ray: Ray, hit: Hit, goal: Hit) -> bool {
+    let is_nothing = hit.distance < 0.0;
+    if !is_nothing && hit.object == goal.object && hit.triangle == goal.triangle {
+        return true;
+    }
+    // Of several triangles in the same place, rays only ever meet one. But at the edge of a
+    // triangle, rounding may take the ray to its neighbor, or past both of them.
+    let seen = triangle_from(goal.object, goal.triangle, ray.origin);
+    let object = objects[goal.object];
+    let off = 16.0 * (rounding_of(object, seen.farthest) + ROUNDING * goal.distance);
+    if !is_nothing && hit.distance < goal.distance - off {
+        return false;
+    }
+    // How long the sides across from its corners look to the ray, and how far away the goal is
+    // from each of them, times that length.
+    let sides = vec3f(
+        length(cross(seen.to_third - seen.to_second, ray.direction)),
+        length(cross(seen.to_third, ray.direction)),
+        length(cross(seen.to_second, ray.direction)),
+    );
+    let weights = vec3f(1.0 - goal.weights.x - goal.weights.y, goal.weights);
+    return any(weights * abs(dot(seen.upright, ray.direction)) < off * sides);
 }

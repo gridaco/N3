@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use bytemuck::NoUninit;
+use bytemuck::{AnyBitPattern, NoUninit};
 
 use crate::Error;
 
@@ -50,6 +50,15 @@ impl<T: NoUninit> Pool<T> {
 
     pub fn write(&self, gpu: &Gpu, start: usize, items: &[T]) {
         self.list.write(gpu, start, items);
+    }
+
+    /// Copies a part back. Waits until the card has finished everything.
+    pub fn read(&self, gpu: &Gpu, part: &Range<usize>) -> Result<Vec<T>, Error>
+    where
+        T: AnyBitPattern,
+    {
+        let [start, end] = [part.start, part.end].map(|item| (item * size_of::<T>()) as u64);
+        gpu.read_part(self.buffer(), start..end)
     }
 
     pub fn remove(&mut self, part: Range<usize>) {

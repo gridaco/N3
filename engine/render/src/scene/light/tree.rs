@@ -1,5 +1,6 @@
-//! A tree over all lights. Surfaces go down in it to choose a light by how much of it probably
-//! arrives there. `light_tree.wgsl` says how they judge that.
+//! A tree over all lights, and one over the triangles of each shape that glows. Surfaces go down
+//! in them to choose a light by how much of it probably arrives there. `light_tree.wgsl` says how
+//! they judge that.
 //!
 //! After "Importance Sampling of Many Lights with Adaptive Tree Splitting" by Conty Estevez and
 //! Kulla (2018).
@@ -7,7 +8,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Vec3, Vec3A};
+use glam::{Affine3A, DVec3, Vec3, Vec3A};
 
 use super::{Light, LightForm};
 use crate::scene::tables::pack_direction;
@@ -29,9 +30,9 @@ pub(in crate::scene) struct LightNode {
     high: [f32; 3],
     axis: u32,
     turn_and_reach: u32,
-    row: u32,
+    what: u32,
     after: u32,
-    padding: u32,
+    leaf_of: u32,
 }
 
 /// Where light comes from, how much there is of it, and where it goes.
@@ -41,10 +42,16 @@ pub(in crate::scene) struct Source {
     around: Cuboid,
     cone: Cone,
     /// What a surface gets that faces it. If it is somewhere, that is one from a meter away, as
-    /// if all the light came from one point.
+    /// if all the light came from one point. Below zero: only its share of all that nobody knows.
     light: f64,
     is_far: bool,
+    /// What its leaf says: a row in the table of lights, or [`GLOWS`] and one in that of
+    /// objects. Of a triangle, its number.
+    what: u32,
 }
+
+/// Rays do not cross such a source, they end there. The same as in `scene.wgsl`.
+const GLOWS: u32 = 1 << 31;
 
 /// The directions that light takes. Of something infinitely far away: those where it is. Angles
 /// are given by their cosines.
@@ -116,8 +123,8 @@ fn cosine_of_sum(a: f32, b: f32) -> f32 {
 const FARTHEST: Vec3A = Vec3A::splat(1e18);
 
 impl Source {
-    /// `origin` is the zero of the coordinates on the card.
-    pub fn of(light: &Light, origin: DVec3) -> Self {
+    /// `row` is the light's place in the table, and `origin` the zero of the coordinates there.
+    pub fn of(light: &Light, row: u32, origin: DVec3) -> Self {
         const PI_64: f64 = std::f64::consts::PI;
         let brightness = light.radiance.as_dvec3().abs().element_sum() / 3.0;
         let area = |a: f32, b: f32| f64::from(a) * f64::from(b);
@@ -153,9 +160,9 @@ impl Source {
             LightForm::Sun { direction, angle } => {
                 let sine = f64::from(0.5 * angle.min(PI)).sin();
                 let light = brightness * PI_64 * sine * sine;
-                return Self::far(-direction, 0.5 * angle, light);
+                return Self::far(-direction, 0.5 * angle, light, row);
             }
-            LightForm::Dome { .. } => return Self::far(Vec3::Z, PI, brightness * PI_64),
+            LightForm::Dome { .. } => return Self::far(Vec3::Z, PI, brightness * PI_64, row),
         };
         let widest = if facing.is_some() { FRAC_PI_2 } else { PI };
         let cone = match (light.beam, facing) {
@@ -172,11 +179,12 @@ impl Source {
             cone,
             light: brightness * size,
             is_far: false,
+            what: row,
         }
     }
 
     /// Something infinitely far away, up to `turn` radians around a direction.
-    fn far(direction: Vec3, turn: f32, light: f64) -> Self {
+    fn far(direction: Vec3, turn: f32, light: f64, row: u32) -> Self {
         let axis = direction.normalize().into();
         Self {
             around: Cuboid::around([axis]),
@@ -187,6 +195,24 @@ impl Source {
             },
             light,
             is_far: true,
+            what: row,
+        }
+    }
+
+    /// One of the triangles of a shape. Each of them gives as much as it is large.
+    pub fn of_triangle(corners: [Vec3; 3], number: u32) -> Self {
+        let upright = area_of(corners);
+        Self {
+            around: Cuboid::around(corners.map(Vec3A::from)),
+            // Light leaves it on both sides, but on most shapes only the outside can be seen.
+            cone: Cone {
+                axis: upright.normalize_or(DVec3::Z).as_vec3a(),
+                turn: 1.0,
+                reach: -1.0,
+            },
+            light: upright.length(),
+            is_far: false,
+            what: number,
         }
     }
 
@@ -197,6 +223,66 @@ impl Source {
             cone: Cone::around(sources),
             light: sources.iter().map(|source| source.light).sum(),
             is_far: sources.iter().any(|source| source.is_far),
+            what: sources.iter().fold(GLOWS, |all, source| all & source.what),
+        }
+    }
+}
+
+/// Upright on a triangle, and as long as that is large.
+fn area_of(corners: [Vec3; 3]) -> DVec3 {
+    let [a, b, c] = corners.map(Vec3::as_dvec3);
+    0.5 * (b - a).cross(c - a)
+}
+
+/// What there is to know of a shape when something glows that has it.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::scene) struct Glow {
+    around: Cuboid,
+    /// How large its triangles are together.
+    area: f64,
+    /// Upright on all of them together. The more they face different ways, the shorter it is, and
+    /// for a closed shape it is zero.
+    upright: DVec3,
+}
+
+impl Glow {
+    pub fn of(triangles: impl Iterator<Item = [Vec3; 3]>) -> Self {
+        let nothing = Self {
+            around: Cuboid::NOTHING,
+            area: 0.0,
+            upright: DVec3::ZERO,
+        };
+        triangles.fold(nothing, |sum, corners| {
+            let upright = area_of(corners);
+            Self {
+                around: sum.around.with(Cuboid::around(corners.map(Vec3A::from))),
+                area: sum.area + upright.length(),
+                upright: sum.upright + upright,
+            }
+        })
+    }
+
+    /// An object that has this shape, as one source of light. `row` is its place in the table.
+    /// Nobody may know how bright it is.
+    pub fn placed(&self, to_world: &Affine3A, brightness: Option<f64>, row: u32) -> Source {
+        let matrix = to_world.matrix3;
+        let [x, y, z] = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.as_dvec3());
+        let cofactors = [y.cross(z), z.cross(x), x.cross(y)];
+        // How much an area grows depends on where it faces. This is about the mean.
+        let squares = cofactors.map(DVec3::length_squared);
+        let growth = (squares.iter().sum::<f64>() / 3.0).sqrt();
+        let [x, y, z] = self.upright.to_array();
+        let upright = x * cofactors[0] + y * cofactors[1] + z * cofactors[2];
+        // On average over all directions, somebody sees a quarter of what is closed, and half of
+        // what is flat.
+        let size = 0.25 * (growth * self.area + upright.length());
+        let Cuboid { low, high } = self.around.placed(to_world);
+        Source {
+            around: Cuboid::around([low, high].map(|corner| corner.clamp(-FARTHEST, FARTHEST))),
+            cone: Cone::EVERYWHERE,
+            light: brightness.map_or(-size, |brightness| brightness * size),
+            is_far: false,
+            what: GLOWS | row,
         }
     }
 }
@@ -216,6 +302,16 @@ pub(in crate::scene) struct LightTree {
 
 impl LightTree {
     pub fn over(mut sources: Vec<Source>) -> Self {
+        // Together, all that nobody knows counts as much as the rest. So neither can get lost.
+        let near = sources.iter().filter(|source| !source.is_far);
+        let near = near.map(|source| source.light);
+        let known: f64 = near.clone().filter(|light| *light > 0.0).sum();
+        let unknown: f64 = near.filter(|light| *light < 0.0).sum();
+        for source in &mut sources {
+            if source.light < 0.0 {
+                source.light *= if known > 0.0 { known / unknown } else { -1.0 };
+            }
+        }
         // Only the shares count. This way they fit into single precision.
         let brightest = (sources.iter()).fold(0.0, |most: f64, source| most.max(source.light));
         for source in &mut sources {
@@ -237,7 +333,25 @@ impl LightTree {
         if let Some(far) = far {
             tree.grow_all(&far, BRANCHES - 1);
         }
+        // There are never fewer nodes than leaves.
+        for (node, &leaf) in tree.nodes.iter_mut().zip(&tree.leaves) {
+            node.leaf_of = leaf;
+        }
         tree
+    }
+
+    /// The same tree in a list with other nodes before it.
+    pub fn after(mut self, others: usize) -> Self {
+        let others = others as u32;
+        for node in &mut self.nodes {
+            node.after += others;
+            node.leaf_of += others;
+        }
+        for leaf in &mut self.leaves {
+            *leaf += others;
+        }
+        self.first_far += others;
+        self
     }
 
     /// Adds everything, as at most so many branches of the first fork.
@@ -251,18 +365,18 @@ impl LightTree {
     fn grow(&mut self, branches: &Branches, branch: usize) -> Source {
         let at = self.nodes.len();
         self.nodes.push(LightNode::zeroed());
-        let (all, row) = match branches.tree.below(branch) {
+        let all = match branches.tree.below(branch) {
             Below::Item(item) => {
-                let row = branches.rows[item as usize];
-                self.leaves[row as usize] = at as u32;
-                (branches.sources[row as usize], row)
+                let number = branches.numbers[item as usize] as usize;
+                self.leaves[number] = at as u32;
+                branches.sources[number]
             }
             Below::Nodes(_) => {
                 let fork = branches.fork(branch, BRANCHES);
                 let parts: Vec<Source> = (fork.iter())
                     .map(|&branch| self.grow(branches, branch))
                     .collect();
-                (Source::all_of(&parts), 0)
+                Source::all_of(&parts)
             }
         };
         self.nodes[at] = LightNode {
@@ -271,9 +385,9 @@ impl LightTree {
             high: all.around.high.into(),
             axis: pack_direction(all.cone.axis.into()),
             turn_and_reach: rounded_down(all.cone.turn) | rounded_down(all.cone.reach) << 16,
-            row,
+            what: all.what,
             after: self.nodes.len() as u32,
-            padding: 0,
+            leaf_of: 0,
         };
         all
     }
@@ -289,7 +403,7 @@ fn rounded_down(cosine: f32) -> u32 {
 struct Branches<'a> {
     sources: &'a [Source],
     /// Which of them are in the tree.
-    rows: Vec<u32>,
+    numbers: Vec<u32>,
     tree: Tree,
     /// How much light there is below each node.
     light: Vec<f64>,
@@ -297,13 +411,13 @@ struct Branches<'a> {
 
 impl<'a> Branches<'a> {
     fn over(sources: &'a [Source], far: bool) -> Option<Self> {
-        let rows = (0..sources.len()).filter(|&row| sources[row].is_far == far);
-        let rows: Vec<u32> = rows.map(|row| row as u32).collect();
-        if rows.is_empty() {
+        let numbers = (0..sources.len()).filter(|&number| sources[number].is_far == far);
+        let numbers: Vec<u32> = numbers.map(|number| number as u32).collect();
+        if numbers.is_empty() {
             return None;
         }
-        let source = |item: u32| &sources[rows[item as usize] as usize];
-        let boxes: Vec<_> = (0..rows.len() as u32)
+        let source = |item: u32| &sources[numbers[item as usize] as usize];
+        let boxes: Vec<_> = (0..numbers.len() as u32)
             .map(|item| source(item).around)
             .collect();
         let tree = Tree::with_levels(&boxes, LEVELS);
@@ -316,7 +430,7 @@ impl<'a> Branches<'a> {
         }
         Some(Self {
             sources,
-            rows,
+            numbers,
             tree,
             light,
         })
@@ -368,7 +482,8 @@ mod tests {
     }
 
     fn over(lights: &[Light]) -> LightTree {
-        let sources = lights.iter().map(|light| Source::of(light, DVec3::ZERO));
+        let sources = (0..).zip(lights);
+        let sources = sources.map(|(row, light)| Source::of(light, row, DVec3::ZERO));
         LightTree::over(sources.collect())
     }
 
@@ -386,8 +501,9 @@ mod tests {
                 let after = node.after as usize;
                 assert!(at < after && after <= end, "a branch without an end");
                 if after == at + 1 {
-                    times[node.row as usize] += 1;
-                    assert_eq!(tree.leaves[node.row as usize] as usize, at);
+                    times[node.what as usize] += 1;
+                    assert_eq!(tree.leaves[node.what as usize] as usize, at);
+                    assert_eq!(tree.nodes[node.what as usize].leaf_of as usize, at);
                 } else {
                     todo.push((at + 1, after, forks + 1));
                 }
@@ -431,6 +547,70 @@ mod tests {
         }
     }
 
+    /// Rays leave out the branches on which everything glows. And if nobody knows how bright some
+    /// things are, neither they nor the others get lost.
+    #[test]
+    fn things_that_glow_are_in_the_same_tree() {
+        const COUNT: u32 = 30;
+        let place = |i: u32| dvec3(f64::from(i), f64::from(i * i % 17), 0.0);
+        let square = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let glow = Glow::of(std::iter::once(square));
+        let thing = |i: u32| {
+            let to_world = Affine3A::from_translation(place(i).as_vec3());
+            let brightness = (!i.is_multiple_of(3)).then_some(f64::from(i));
+            glow.placed(&to_world, brightness, 1000 + i)
+        };
+        let lamp = |i: u32| Source::of(&ball(place(i), 0.1, 1.0), i, DVec3::ZERO);
+        let sun = Source::of(&sun(Vec3::NEG_Y, 0.1), COUNT, DVec3::ZERO);
+        let things = (0..COUNT).map(thing);
+        let sources: Vec<_> = things.chain((0..COUNT).map(lamp)).chain([sun]).collect();
+        let tree = LightTree::over(sources.clone()).after(100);
+        let node = |at: usize| tree.nodes[at - 100];
+
+        let light = |number: usize| node(tree.leaves[number] as usize).light;
+        let is_unknown = |number: &usize| *number < COUNT as usize && number.is_multiple_of(3);
+        let near = 0..2 * COUNT as usize;
+        let (unknown, known): (Vec<_>, Vec<_>) = near.partition(is_unknown);
+        let [unknown, known] = [unknown, known].map(|all| all.into_iter().map(light).sum::<f32>());
+        assert!((unknown / known - 1.0).abs() < 1e-3, "{unknown}, {known}");
+
+        for (number, source) in sources.iter().enumerate() {
+            let leaf = tree.leaves[number] as usize;
+            assert_eq!(
+                (node(leaf).what, node(leaf).after as usize),
+                (source.what, leaf + 1)
+            );
+            assert_eq!(node(100 + number).leaf_of as usize, leaf);
+            assert_eq!(leaf >= tree.first_far as usize, source.is_far);
+        }
+        for at in 100..100 + tree.nodes.len() {
+            let on_branch = at..node(at).after as usize;
+            let mut leaves = on_branch.filter(|&at| node(at).after as usize == at + 1);
+            let all_glow = leaves.all(|at| node(at).what & GLOWS != 0);
+            assert_eq!(node(at).what & GLOWS != 0, all_glow);
+        }
+    }
+
+    /// On average over all directions, something closed looks as large as a quarter of its surface,
+    /// and something flat as half of itself.
+    #[test]
+    fn what_glows_gives_as_much_as_it_looks_large() {
+        let [a, b, c, d] = [Vec3::ZERO, Vec3::X, vec3(1.0, 1.0, 0.0), Vec3::Y];
+        let front = [[a, b, c], [a, c, d]];
+        let back = front.map(|[a, b, c]| [a, c, b].map(|corner| corner - Vec3::Z));
+        let flat = Glow::of(front.into_iter());
+        let closed = Glow::of(front.into_iter().chain(back));
+        let turned = Affine3A::from_rotation_x(0.7) * Affine3A::from_scale(Vec3::splat(-3.0));
+        for (glow, size) in [(flat, 0.5 * 9.0), (closed, 0.25 * 2.0 * 9.0)] {
+            let source = glow.placed(&turned, Some(2.0), 0);
+            assert!((source.light / (2.0 * size) - 1.0).abs() < 1e-6);
+        }
+        // Only its own directions can stretch something flat.
+        let thin = Affine3A::from_scale(vec3(2.0, 3.0, 1e-3));
+        let light = flat.placed(&thin, Some(1.0), 0).light;
+        assert!(light > 0.25 * 6.0 && light < 6.0, "{light}");
+    }
+
     /// No thread on the card may be busy for too long.
     #[test]
     fn no_lights_make_a_tall_tree() {
@@ -470,7 +650,7 @@ mod tests {
         let turned = |i: u32| vec3((i as f32 * 1.7).sin(), 1.0, (i as f32 * 2.9).cos());
         let beam = |i: u32| Source {
             cone: Cone::beam(turned(i), 0.1 + 0.4 * (i % 4) as f32),
-            ..Source::of(&ball(DVec3::ZERO, 1.0, 1.0 + i as f32), DVec3::ZERO)
+            ..Source::of(&ball(DVec3::ZERO, 1.0, 1.0 + i as f32), i, DVec3::ZERO)
         };
         for first in 0..50 {
             let sources: Vec<Source> = (first..first + 4).map(beam).collect();

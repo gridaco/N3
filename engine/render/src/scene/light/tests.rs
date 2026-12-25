@@ -7,7 +7,7 @@ use super::known::{arriving, outline, received, shaped, solid_angle, spots};
 use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask, test_gpu};
 use crate::scene::{
-    Common, Demands, ENABLE_TEXTURES, Key, LOOK_SHADER, SURFACE_SHADER, Scene, TABLES_SHADER,
+    Common, Demands, ENABLE_TEXTURES, Key, Kind, LOOK_SHADER, SURFACE_SHADER, Scene, TABLES_SHADER,
     tables::LightRow,
 };
 use crate::trace::{RAY_SHADER, Search};
@@ -16,6 +16,7 @@ use crate::{RaySearch, Texture};
 mod choices;
 mod crossings;
 mod domes;
+mod glow;
 
 fn empty_scene() -> Scene {
     let gpu = test_gpu();
@@ -29,7 +30,11 @@ fn ask_about<Q: NoUninit, A: AnyBitPattern>(
     question: &str,
     questions: &[Q],
 ) -> Vec<A> {
-    let bound = scene.bind(DVec3::ZERO, Demands::default()).unwrap();
+    let ready = Demands {
+        glow: Kind::ALL.into_iter().collect(),
+        ..Default::default()
+    };
+    let bound = scene.bind(DVec3::ZERO, ready).unwrap();
     let shader = [
         ENABLE_TEXTURES,
         RAY_SHADER,

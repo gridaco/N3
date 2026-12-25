@@ -12,6 +12,7 @@ mod camera;
 mod changes;
 mod far;
 mod floor;
+mod glow;
 mod guides;
 mod heavy;
 mod holes;

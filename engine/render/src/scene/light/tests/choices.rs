@@ -37,7 +37,7 @@ struct Answer { chosen: u32, chance: f32, chance_again: f32, chance_of_row: f32 
 fn answer(q: Question) -> Answer {
     let receiver = receiver_from(q.position, packed_receiver(q.facing, q.is_open == 1u));
     let pick = light_by_chance(receiver, q.u);
-    return Answer(pick.row, pick.chance, chance_of(pick.row, receiver), chance_of(q.row, receiver));
+    return Answer(pick.what, pick.chance, chance_of(pick.what, receiver), chance_of(q.row, receiver));
 }
 
 fn chance_of(row: u32, receiver: Receiver) -> f32 {

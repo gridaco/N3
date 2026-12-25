@@ -4,6 +4,7 @@ mod bounds;
 mod chances;
 mod common;
 mod geometry;
+mod glow;
 mod light;
 mod material;
 mod names;
@@ -32,7 +33,7 @@ use light::MOST_LIGHTS;
 pub(crate) use light::SHADER as LIGHT_SHADER;
 #[cfg(test)]
 pub(crate) use light::known;
-use light::tree::{LightNode, LightTree, Source};
+use light::tree::{LightTree, Source};
 pub use light::{Beam, Light, LightForm};
 pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Material, OpenPbr};
@@ -158,9 +159,12 @@ pub struct Scene {
     sky: Sky,
     /// A [`SurroundingsRow`], and then a [`LightRow`] for each light, without gaps.
     surroundings: GrowingBuffer<Piece>,
-    light_tree: GrowingBuffer<LightNode>,
-    /// The first node of the tree that is infinitely far away.
-    first_far: u32,
+    /// Where the tree of all lights is, and its first node that is infinitely far away.
+    light_tree: (Range<usize>, u32),
+    /// The objects that are in this tree because they glow, in the order of their table.
+    glowing: Vec<Key>,
+    /// Not all of them are in the list, or not only them.
+    glowing_changed: bool,
     common: Common,
     /// What the shaders read. Dropped when a change made it wrong.
     bound: Option<Bound>,
@@ -204,6 +208,8 @@ pub(crate) struct Bound {
     pub kinds: Kinds,
     /// Rays have to look for holes in what they meet.
     pub holes: bool,
+    /// The kinds of things that glow and that surfaces can choose.
+    pub glow: Kinds,
 }
 
 impl Scene {
@@ -225,8 +231,9 @@ impl Scene {
             lights_changed: true,
             sky: Sky::default(),
             surroundings: GrowingBuffer::new(gpu, "lights", wgpu::BufferUsages::empty()),
-            light_tree: GrowingBuffer::new(gpu, "light tree", wgpu::BufferUsages::empty()),
-            first_far: 0,
+            light_tree: (0..0, 0),
+            glowing: Vec::new(),
+            glowing_changed: false,
             common: common.clone(),
             bound: None,
             version: new_version(),
@@ -236,7 +243,7 @@ impl Scene {
 
     /// Takes a copy of the shape. When this fails, the scene stays as it was.
     pub fn add_shape(&mut self, shape: &Shape) -> Result<ShapeId, Error> {
-        let stored = self.store(shape, self.shapes.things.next_index())?;
+        let stored = self.store(shape, self.shapes.things.next_index(), false)?;
         self.changed(false);
         Ok(ShapeId(self.shapes.add(Shared::new(stored))))
     }
@@ -244,14 +251,15 @@ impl Scene {
     /// Changes the shape of every object that has it. When this fails, the scene stays as
     /// it was.
     pub fn set_shape(&mut self, id: ShapeId, shape: &Shape) -> Result<(), Error> {
-        if self.shapes.things.get(id.0).is_none() {
-            return Err(SceneError::Unknown("shape").into());
-        }
-        let stored = self.store(shape, id.0.index)?;
+        let before = self.shapes.things.get(id.0);
+        let before = before.ok_or(SceneError::Unknown("shape"))?;
+        let glows = before.thing.glow.is_some();
+        let stored = self.store(shape, id.0.index, glows)?;
         let shared = self.shapes.change(id.0).expect("it was just there");
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
         self.moved |= used;
+        self.lights_changed |= used && glows;
         self.geometry.remove(before);
         self.changed(used);
         Ok(())
@@ -265,16 +273,22 @@ impl Scene {
         Ok(())
     }
 
-    /// Puts a shape on the card, for the place `index` in the table.
-    fn store(&mut self, shape: &Shape, index: u32) -> Result<Stored, Error> {
+    /// Puts a shape on the card, for the place `index` in the table. `glows`: something with this
+    /// shape gives off light.
+    fn store(&mut self, shape: &Shape, index: u32, glows: bool) -> Result<Stored, Error> {
         shape.check()?;
-        let stored = self.geometry.add(&self.gpu, shape)?;
+        let gpu = &self.gpu;
+        let mut stored = self.geometry.add(gpu, shape)?;
         let Shape {
             points, triangles, ..
         } = shape;
-        let known = self
+        let mut known = self
             .tracer
-            .set_shape(&self.gpu, index, &stored, points, triangles);
+            .set_shape(gpu, index, &stored, points, triangles);
+        if glows && known.is_ok() {
+            let grown = (self.geometry).grow_light_tree(gpu, &mut stored, points, triangles);
+            known = grown.map(|_| ());
+        }
         if let Err(error) = known {
             self.geometry.remove(stored);
             return Err(error);
@@ -332,10 +346,14 @@ impl Scene {
         if *before == material {
             return Ok(());
         }
+        let [glowed, glows] = [before, &material].map(Material::glow_kind);
         let stored = self.store_material(material)?;
         let shared = self.materials.change(id.0).expect("it was just there");
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
+        if used {
+            self.glow_changed(glowed, glows);
+        }
         self.forget_material(before);
         self.changed(used);
         Ok(())
@@ -386,6 +404,7 @@ impl Scene {
         self.check(&object)?;
         self.count_users(&object, 1);
         self.moved = true;
+        self.glow_changed(None, self.glow_kind(&object));
         self.changed(true);
         Ok(ObjectId(self.objects.add(object)))
     }
@@ -398,6 +417,7 @@ impl Scene {
             self.count_users(&object, 1);
             self.count_users(&before, -1);
             self.moved |= (before.shape, before.to_world) != (object.shape, object.to_world);
+            self.glow_changed(self.glow_kind(&before), self.glow_kind(&object));
             *self.objects.change(id.0).expect("it was just there") = object;
             self.changed(true);
         }
@@ -413,6 +433,7 @@ impl Scene {
         let object = gone.ok_or(SceneError::Unknown("object"))?;
         self.count_users(&object, -1);
         self.moved = true;
+        self.glow_changed(self.glow_kind(&object), None);
         self.changed(true);
         Ok(())
     }
@@ -552,6 +573,9 @@ impl Scene {
                     let material = &shared.thing.material;
                     demands.kinds.insert(Kind::of(material));
                     demands.holes |= material.has_holes();
+                    if let Some(kind) = material.glow_kind() {
+                        demands.glow.insert(kind);
+                    }
                 }
             }
             demands
@@ -572,7 +596,12 @@ impl Scene {
         }
         let demands = self.demands();
         if self.ready != ready {
-            self.changed(demands.and(self.ready) != demands.and(ready));
+            let seen = demands.and(self.ready) != demands.and(ready);
+            self.changed(seen);
+            if self.ready.glow != ready.glow {
+                self.glowing_changed = true;
+                self.lights_changed = true;
+            }
             self.ready = ready;
             self.materials.all_changed();
         }
@@ -591,12 +620,17 @@ impl Scene {
             return Ok(bound.clone());
         }
         self.weigh_domes()?;
-        let gpu = &self.gpu;
         let to_world = |object: &Object| {
             let mut moved = object.to_world;
             moved.translation -= origin;
             Affine3A::from(moved.as_affine3())
         };
+        let glowing = if self.lights_changed {
+            self.all_that_glows(to_world)?
+        } else {
+            Vec::new()
+        };
+        let gpu = &self.gpu;
         if self.moved {
             let place = |(key, object): (Key, &Object)| Placement {
                 object: key.index,
@@ -619,19 +653,30 @@ impl Scene {
         })?;
         self.objects.upload(gpu, |key, object| {
             let to_world = to_world(object);
+            let glow = self
+                .glowing
+                .binary_search_by_key(&key.index, |key| key.index);
             ObjectRow {
                 to_world: rows(&to_world),
                 shape: object.shape.0.index,
                 material: object.material.0.index,
                 serial: key.serial,
-                padding: 0,
+                glow: glow.map_or(0, |number| number as u32 + 1),
             }
         })?;
         if self.lights_changed {
-            let sources = self.lights.iter();
-            let sources = sources.map(|(_, stored)| Source::of(&stored.light, origin));
-            let tree = LightTree::over(sources.collect());
-            let rows: Vec<_> = (self.lights.iter().zip(&tree.leaves))
+            let first_lamp = glowing.len();
+            let mut sources = glowing;
+            let lamps = (0..).zip(self.lights.iter());
+            sources.extend(lamps.map(|(row, (_, stored))| Source::of(&stored.light, row, origin)));
+            let tree = LightTree::over(sources);
+            let nodes = &mut self.geometry.light_nodes;
+            nodes.remove(std::mem::take(&mut self.light_tree.0));
+            let room = nodes.make_room(gpu, tree.nodes.len())?;
+            let tree = tree.after(room.start);
+            nodes.write(gpu, room.start, &tree.nodes);
+            self.light_tree = (room, tree.first_far);
+            let rows: Vec<_> = (self.lights.iter().zip(&tree.leaves[first_lamp..]))
                 .map(|((key, stored), &leaf)| {
                     LightRow::new(key, &stored.light, stored.chances, origin).with_leaf(leaf)
                 })
@@ -640,8 +685,6 @@ impl Scene {
             const FIRST: usize = size_of::<SurroundingsRow>() / size_of::<Piece>();
             self.surroundings.resize(gpu, FIRST + rows.len())?;
             self.surroundings.write(gpu, FIRST, rows);
-            self.light_tree.replace(gpu, &tree.nodes)?;
-            self.first_far = tree.first_far;
             self.lights_changed = false;
         }
         let kinds = demands.kinds.iter();
@@ -651,11 +694,13 @@ impl Scene {
         kinds.insert(kind_of_nothing);
         let surroundings = SurroundingsRow {
             sky: self.sky.light.into(),
-            light_nodes: self.light_tree.len() as u32,
-            backdrop: self.sky.backdrop.into(),
             kind_of_nothing: kind_of_nothing as u32,
+            backdrop: self.sky.backdrop.into(),
+            first_light_node: self.light_tree.0.start as u32,
             zero: (-origin).as_vec3().into(),
-            first_far: self.first_far,
+            light_nodes_end: self.light_tree.0.end as u32,
+            first_far: self.light_tree.1,
+            padding: [0; 3],
         };
         self.surroundings
             .write(gpu, 0, bytemuck::cast_slice(&[surroundings]));
@@ -668,7 +713,7 @@ impl Scene {
             self.materials.rows.buffer(),
             self.steps.buffer(),
             self.surroundings.buffer(),
-            self.light_tree.buffer(),
+            self.geometry.light_nodes.buffer(),
         ];
         let textures = (0..self.textures.places())
             .map(|index| self.textures.at(index).map(|(_, shared)| &shared.thing));
@@ -679,6 +724,7 @@ impl Scene {
             objects: self.objects.rows.buffer().clone(),
             kinds,
             holes: demands.and(ready).holes,
+            glow: demands.and(ready).glow,
         };
         self.bound = Some(bound.clone());
         Ok(bound)

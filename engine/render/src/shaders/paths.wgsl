@@ -11,6 +11,7 @@
 //   search, shade, search      once for every surface a path may meet: what does it
 //                              meet, what happens there, and is anything between it
 //                              and the lamp it picked?
+//   glow                       if it picked something that glows instead: how bright is that?
 //   finish                     what the paths found goes into the picture
 //
 // Paths end at different times. So `count` runs in between and makes the next passes
@@ -86,7 +87,9 @@ struct ShadowRay {
     direction: vec3f,
     path: u32,
     light: vec3f,
-    padding: u32,
+    // Zero: it goes to a lamp. Otherwise to a point on something that glows, and `hits` says
+    // which, at this place counted from 1. Then `light` is only a share of what comes from there.
+    goal: u32,
 }
 
 // How many kinds of materials there are, each with its own shading program.

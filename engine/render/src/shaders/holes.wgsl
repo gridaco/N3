@@ -46,3 +46,11 @@ fn chance_of(path: u32) -> f32 {
     let purpose = ROLLS_PER_SURFACE * surfaces_met(paths[path]) + ROLL_WAY_THROUGH;
     return roll(dice_of(paths[path].pixel), purpose).y;
 }
+
+// What is only partly there gives off that part of its light. The last thing that a ray can meet
+// stops it, so it counts as all there.
+fn arrive(passage: ptr<function, Passage>, ray: Ray, goal: Hit) {
+    if (*passage).surfaces < MOST_HOLES {
+        (*passage).left *= opacity_at(ray, goal);
+    }
+}

@@ -47,6 +47,47 @@ impl Material {
         self.settings.geometry_opacity < 1.0 || self.network.sets(Setting::GeometryOpacity)
     }
 
+    /// Its kind, if some of its surface may give off light by itself.
+    pub(super) fn glow_kind(&self) -> Option<Kind> {
+        let OpenPbr {
+            emission_luminance: luminance,
+            emission_color: color,
+            geometry_opacity: opacity,
+            ..
+        } = self.settings;
+        let is_more = |most: f32, setting| most > 0.0 || self.network.sets(setting);
+        let glows = is_more(luminance, Setting::EmissionLuminance)
+            && is_more(color.max_element(), Setting::EmissionColor)
+            && is_more(opacity, Setting::GeometryOpacity);
+        glows.then(|| Kind::of(self))
+    }
+
+    /// About how bright it glows, as the mean of its colors. `None`: nobody knows.
+    pub(super) fn brightness(&self) -> Option<f64> {
+        let sets = |setting| self.network.sets(setting);
+        if sets(Setting::EmissionLuminance) {
+            return None;
+        }
+        let OpenPbr {
+            emission_luminance: luminance,
+            emission_color: color,
+            geometry_opacity: opacity,
+            ..
+        } = self.settings;
+        let color = if sets(Setting::EmissionColor) {
+            // Most pictures are neither black nor white.
+            0.5
+        } else {
+            color.max(Vec3::ZERO).as_dvec3().element_sum() / 3.0
+        };
+        let there = if sets(Setting::GeometryOpacity) {
+            1.0
+        } else {
+            opacity.min(1.0)
+        };
+        Some(f64::from(luminance) * color * f64::from(there))
+    }
+
     pub(super) fn check(&self) -> Result<(), SceneError> {
         let numbers = self.settings.numbers();
         if !all_fit(numbers.map(f64::from)) {
@@ -273,6 +314,10 @@ impl Kinds {
         self.0 |= 1 << kind as u32;
     }
 
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
     pub fn contains(self, kind: Kind) -> bool {
         self.0 & 1 << kind as u32 != 0
     }
@@ -304,6 +349,8 @@ pub(crate) struct Demands {
     pub kinds: Kinds,
     /// Some surfaces have holes, or are only partly there.
     pub holes: bool,
+    /// The kinds of those materials that glow. Surfaces can choose them like lamps.
+    pub glow: Kinds,
 }
 
 impl Demands {
@@ -312,6 +359,7 @@ impl Demands {
         Self {
             kinds: self.kinds.and(other.kinds),
             holes: self.holes && other.holes,
+            glow: self.glow.and(other.glow),
         }
     }
 }

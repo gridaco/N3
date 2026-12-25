@@ -12,6 +12,8 @@ pub(super) mod tree;
 /// lights have pictures.
 pub(crate) const SHADER: &str = concat!(
     include_str!("../shaders/light_tree.wgsl"),
+    include_str!("../shaders/shape_trees.wgsl"),
+    include_str!("../shaders/glowing_triangles.wgsl"),
     include_str!("../shaders/lights.wgsl"),
     include_str!("../shaders/flat_lights.wgsl"),
     include_str!("../shaders/round_lights.wgsl"),

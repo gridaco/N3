@@ -6,7 +6,7 @@ use super::later::Later;
 use super::sampling;
 use crate::gpu::{Gpu, shader_module};
 use crate::picture::{FIRST_HIT_SHADER, WORK_SHADER};
-use crate::scene::{self, Demands, Kind};
+use crate::scene::{self, Demands, Kind, Kinds};
 use crate::trace::{RAY_SHADER, Search};
 use crate::{Error, openpbr};
 
@@ -51,8 +51,16 @@ pub(super) struct Steps {
     holes: Later<Searches>,
     shading: Shading,
     /// One for each kind of material.
-    shades: [Later<wgpu::ComputePipeline>; Kind::ALL.len()],
+    shades: Shades,
+    /// The same for scenes in which surfaces can choose what glows, and the steps that only they
+    /// need. The first of `seeks` is for scenes without holes, and the first of `glows` for things
+    /// whose glow nothing covers.
+    glowing_shades: Shades,
+    seeks: [Later<wgpu::ComputePipeline>; 2],
+    glows: [Later<wgpu::ComputePipeline>; 2],
 }
+
+type Shades = [Later<wgpu::ComputePipeline>; Kind::ALL.len()];
 
 /// The steps that ask what rays meet.
 #[derive(Debug)]
@@ -100,9 +108,12 @@ impl Steps {
             holes: Later::Missing,
             searching,
             shades: Kind::ALL.map(|kind| match kind {
-                Kind::Matte => Later::Ready(shading.shade(kind)),
+                Kind::Matte => Later::Ready(shading.shade(kind, false)),
                 _ => Later::Missing,
             }),
+            glowing_shades: Kind::ALL.map(|_| Later::Missing),
+            seeks: [Later::Missing, Later::Missing],
+            glows: [Later::Missing, Later::Missing],
             shading,
         }
     }
@@ -116,23 +127,73 @@ impl Steps {
             self.holes.start(gpu, move || searching.searches(true));
         }
         self.holes.receive(wait)?;
-        for kind in demands.kinds.iter() {
+        let glow = !demands.glow.is_empty();
+        // Whoever waits for what glows does not need the others in the meantime.
+        if !(glow && wait) {
+            for kind in demands.kinds.iter() {
+                let shading = self.shading.clone();
+                self.shades[kind as usize].start(gpu, move || shading.shade(kind, false));
+            }
+        }
+        if glow {
+            for kind in demands.kinds.iter() {
+                let shading = self.shading.clone();
+                self.glowing_shades[kind as usize].start(gpu, move || shading.shade(kind, true));
+            }
+            let searching = self.searching.clone();
+            let holes = demands.holes;
+            self.seeks[usize::from(holes)].start(gpu, move || searching.seek(holes));
             let shading = self.shading.clone();
-            self.shades[kind as usize].start(gpu, move || shading.shade(kind));
+            let is_covered = !is_bare(demands.glow);
+            self.glows[usize::from(is_covered)].start(gpu, move || shading.glow(is_covered));
         }
-        for shade in &mut self.shades {
-            shade.receive(wait)?;
+        let shades = self.shades.iter_mut().chain(&mut self.glowing_shades);
+        let others = self.seeks.iter_mut().chain(&mut self.glows);
+        for step in shades.chain(others) {
+            step.receive(wait)?;
         }
-        let kinds = Kind::ALL.into_iter();
+        let holes = self.holes.get().is_some();
+        let mut kinds = demands.kinds.iter();
+        let can_choose = kinds.all(|kind| self.shade(kind, true).is_some())
+            && self.seek(demands.holes).is_some()
+            && (holes || !demands.holes);
+        let all = Kind::ALL.into_iter();
+        let glow = all.clone().filter(|kind| {
+            let only_this = std::iter::once(*kind).collect();
+            can_choose && self.glow(only_this).is_some()
+        });
         Ok(Demands {
-            kinds: kinds.filter(|kind| self.shade(*kind).is_some()).collect(),
-            holes: self.holes.get().is_some(),
+            kinds: all
+                .filter(|kind| self.shade(*kind, false).is_some())
+                .collect(),
+            holes,
+            glow: glow.collect(),
         })
     }
 
-    /// `None` until [`Self::prepare`] has said that it is ready.
-    pub fn shade(&self, kind: Kind) -> Option<&wgpu::ComputePipeline> {
-        self.shades[kind as usize].get()
+    /// `None` until [`Self::prepare`] has said that it is ready, like the other steps below.
+    /// `glow`: surfaces have to choose things that glow. Otherwise it does not hurt if they can.
+    pub fn shade(&self, kind: Kind, glow: bool) -> Option<&wgpu::ComputePipeline> {
+        let with_glow = self.glowing_shades[kind as usize].get();
+        if glow {
+            return with_glow;
+        }
+        self.shades[kind as usize].get().or(with_glow)
+    }
+
+    /// Does what the search for shadow rays does, also for those that lead to things that glow.
+    pub fn seek(&self, holes: bool) -> Option<&wgpu::ComputePipeline> {
+        self.seeks[usize::from(holes)].get()
+    }
+
+    /// For things of these kinds that glow.
+    pub fn glow(&self, kinds: Kinds) -> Option<&wgpu::ComputePipeline> {
+        let [bare, covered] = self.glows.each_ref().map(Later::get);
+        if is_bare(kinds) {
+            bare.or(covered)
+        } else {
+            covered
+        }
     }
 
     /// The same for the steps that search.
@@ -156,9 +217,24 @@ struct Searching {
 }
 
 impl Searching {
+    fn searches(&self, holes: bool) -> Searches {
+        let program = self.program(holes);
+        let step = |entry, constants| program.step(&self.gpu, entry, constants);
+        Searches {
+            look: step("look", &[]),
+            search: step("search", &[]),
+            shadow: step("search", &[("TO_LAMPS", 1.0)]),
+        }
+    }
+
+    fn seek(&self, holes: bool) -> wgpu::ComputePipeline {
+        let constants = [("TO_LAMPS", 1.0), ("TO_GLOW", 1.0)];
+        self.program(holes).step(&self.gpu, "search", &constants)
+    }
+
     /// Looking for holes takes time, so scenes without any have a program that does not know
     /// about them.
-    fn searches(&self, holes: bool) -> Searches {
+    fn program(&self, holes: bool) -> Program {
         let (enables, search) = self.shader;
         let mut parts = vec![
             enables,
@@ -169,6 +245,7 @@ impl Searching {
             search,
             FIRST_HIT_SHADER,
             PATHS,
+            include_str!("../shaders/glowing_triangles.wgsl"),
             &self.source,
         ];
         if holes {
@@ -177,13 +254,7 @@ impl Searching {
         } else {
             parts.push(include_str!("../shaders/solid.wgsl"));
         }
-        let program = Program::new(&self.gpu, "search", &self.groups.each_ref(), &parts);
-        let step = |entry, constants| program.step(&self.gpu, entry, constants);
-        Searches {
-            look: step("look", &[]),
-            search: step("search", &[]),
-            shadow: step("search", &[("TO_LAMPS", 1.0)]),
-        }
+        Program::new(&self.gpu, "search", &self.groups.each_ref(), &parts)
     }
 }
 
@@ -209,11 +280,29 @@ impl Shading {
         }
     }
 
-    fn shade(&self, kind: Kind) -> wgpu::ComputePipeline {
-        let number = ("KIND", f64::from(kind as u32));
-        let work = ("WORK", work_of(kind));
+    fn shade(&self, kind: Kind, glow: bool) -> wgpu::ComputePipeline {
+        self.step("shade", kind, glow)
+    }
+
+    /// One of these programs is for all kinds of things that glow. What a material does not have
+    /// makes no difference to its glow, and neither does anything that only the last kind has.
+    fn glow(&self, is_covered: bool) -> wgpu::ComputePipeline {
+        let kind = if is_covered {
+            Kind::LayeredGlass
+        } else {
+            Kind::Matte
+        };
+        self.step("glow", kind, true)
+    }
+
+    fn step(&self, entry: &str, kind: Kind, glow: bool) -> wgpu::ComputePipeline {
+        let all = [
+            ("KIND", f64::from(kind as u32)),
+            ("WORK", work_of(kind)),
+            ("CHOOSES_GLOW", f64::from(u8::from(glow))),
+        ];
         let (metal, layers, glass) = match kind {
-            Kind::Matte => return self.matte.step(&self.gpu, "shade", &[number, work]),
+            Kind::Matte => return self.matte.step(&self.gpu, entry, &all),
             Kind::Plain => (true, false, false),
             Kind::Layered => (true, true, false),
             Kind::Glass => (true, false, true),
@@ -233,9 +322,16 @@ impl Shading {
             ("EnableDispersion", rare),
         ]
         .map(|(name, is_on)| (name, f64::from(u8::from(is_on))));
-        let constants: Vec<_> = switches.into_iter().chain([number, work]).collect();
-        program.step(&self.gpu, "shade", &constants)
+        let constants: Vec<_> = switches.into_iter().chain(all).collect();
+        program.step(&self.gpu, entry, &constants)
     }
+}
+
+/// Whether all light that such things give off gets out of them. A coat and fuzz keep some of it,
+/// and glass only glows to the outside.
+fn is_bare(kinds: Kinds) -> bool {
+    let mut kinds = kinds.iter();
+    kinds.all(|kind| matches!(kind, Kind::Matte | Kind::Plain))
 }
 
 /// About how much work it is to find out what light does at one surface, in the unit of

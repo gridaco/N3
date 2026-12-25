@@ -6,6 +6,9 @@
 override KIND: u32 = 0u;
 // About how much it takes for one surface, in the unit of `work.wgsl`.
 override WORK: u32 = 0u;
+// Whether surfaces choose things that glow, as they choose lamps. Scenes without any do not need
+// the programs that can do that.
+override CHOOSES_GLOW: bool = false;
 
 @compute @workgroup_size(64)
 fn note(@builtin(global_invocation_id) id: vec3u) {
@@ -74,7 +77,8 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     let index = path_at(at);
     var path = paths[index];
     var to_light: ShadowRay;
-    let goes_on = follow(&path, index, hits[at], &to_light);
+    var goal = NOTHING_MET;
+    let goes_on = follow(&path, index, hits[at], &to_light, &goal);
     tell_work();
     if is_exhausted() {
         // Nobody knows what happens here.
@@ -87,13 +91,49 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     paths[index] = path;
     if to_light.distance > 0.0 {
         to_light.path = index;
+        if CHOOSES_GLOW && goal.distance >= 0.0 {
+            // Nobody needs any more what was there.
+            hits[at] = goal;
+            to_light.goal = at + 1u;
+        }
         shadow_rays[next_number(NEXT_SHADOW_RAYS)] = to_light;
     }
 }
 
-// Collects the light on the way to what the path met, and sends it on from there.
-// `to_light` becomes the ray that has to reach a lamp. False: the path ends here.
-fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<function, ShadowRay>) -> bool {
+// What a ray meets, and what light does there.
+struct Stop {
+    surface: Surface,
+    look: Look,
+    // Back along the ray.
+    viewer: vec3f,
+    scattering: Scattering,
+}
+
+fn stop_at(ray: Ray, hit: Hit, carries: vec3f) -> Stop {
+    let surface = surface_at(ray, hit);
+    // Never quite along the surface, where rounding would decide what is in front of it.
+    let back = -normalize(ray.direction);
+    let viewer = normalize(back + max(1e-3 - dot(back, surface.facing), 0.0) * surface.facing);
+    var look = look_at(surface);
+    let matte_normal = look.normal;
+    // Matte things, the first kind, mirror nothing.
+    if KIND != 0u {
+        look.normal = lifted(look.normal, viewer, surface.facing);
+        look.coat_normal = lifted(look.coat_normal, viewer, surface.facing);
+    }
+    return Stop(surface, look, viewer, scattering_at(surface, look, matte_normal, viewer, carries));
+}
+
+// Collects the light on the way to what the path met, and sends it on from there. `to_light`
+// becomes the ray that has to reach a light, and `goal` where that is, if it is a point on
+// something that glows. False: the path ends here.
+fn follow(
+    path: ptr<function, Path>,
+    index: u32,
+    hit: Hit,
+    to_light: ptr<function, ShadowRay>,
+    goal: ptr<function, Hit>,
+) -> bool {
     let ray = ray_of(*path);
     let met = surfaces_met(*path);
     let from_camera = met == 0u;
@@ -132,20 +172,20 @@ fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<functio
         }
     }
     may_do(WORK / 2u, WORK);
-    let surface = surface_at(ray, hit);
-    // Never quite along the surface, where rounding would decide what is in front of it.
-    let back = -normalize(ray.direction);
-    let viewer = normalize(back + max(1e-3 - dot(back, surface.facing), 0.0) * surface.facing);
-    var look = look_at(surface);
-    let matte_normal = look.normal;
-    // Matte things, the first kind, mirror nothing.
-    if KIND != 0u {
-        look.normal = lifted(look.normal, viewer, surface.facing);
-        look.coat_normal = lifted(look.coat_normal, viewer, surface.facing);
-    }
-    let scattering = scattering_at(surface, look, matte_normal, viewer, (*path).carries);
+    let stop = stop_at(ray, hit, (*path).carries);
+    let surface = stop.surface;
+    let look = stop.look;
+    let viewer = stop.viewer;
+    let scattering = stop.scattering;
     (*path).carries *= left_after(surface, look, scattering, hit.distance * length(ray.direction));
-    (*path).found += (*path).carries * scattering.glow;
+    var trusted = 1.0;
+    if CHOOSES_GLOW && !from_camera && any(scattering.glow > vec3f(0.0)) {
+        // `light_from_glow` could have found it as well.
+        let left = receiver_from(ray.origin, (*path).surfaces >> 8u);
+        let other = glow_density(ray, hit, left);
+        trusted = trust((*path).density, other);
+    }
+    (*path).found += trusted * (*path).carries * scattering.glow;
     if has_guides {
         note_light(*path, index, scattering.glow);
         note_surface(path, index, surface, traits_of(scattering, viewer), hit.distance);
@@ -163,7 +203,13 @@ fn follow(path: ptr<function, Path>, index: u32, hit: Hit, to_light: ptr<functio
     // the path remembers it. So that ray knows exactly which lights could have been chosen here.
     let asks = packed_receiver(surface.facing, is_open(look));
     let receiver = receiver_from(leave(surface, surface.facing), asks);
-    *to_light = light_from_lights(surface, look, scattering, receiver, choice.x, place_on_light);
+    let pick = light_by_chance(receiver, choice.x);
+    if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
+        *to_light = light_from_lamp(surface, look, scattering, pick, place_on_light);
+    } else if pick.chance > 0.0 && CHOOSES_GLOW {
+        let u = roll(dice, first_roll + ROLL_TRIANGLE).x;
+        *to_light = light_from_glow(surface, look, scattering, receiver, pick, u, place_on_light, goal);
+    }
     (*to_light).light *= (*path).carries;
 
     let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
@@ -243,14 +289,14 @@ fn reach_of(hit: Hit) -> f32 {
 // stop it. The ray has just left a surface that could have asked them itself.
 fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: Receiver) -> vec3f {
     var sum = vec3f(0.0);
-    var next = next_crossing(ray, reach, 0u);
+    var next = next_crossing(ray, reach, surroundings.first_light_node);
     if next.row == NO_LIGHT {
         return sum;
     }
     var way: WayDown;
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
-        // `light_from_lights` could have found it as well.
+        // `light_from_lamp` could have found it as well.
         let chance = chance_of_light(left, light.leaf, &way);
         let other = chance * light_density(light, ray.origin, ray.direction, next.distance);
         sum += trust(density, other) * radiance_against(light, ray.direction);
@@ -259,14 +305,10 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32, left: Receiver) -> vec3f
     return sum;
 }
 
-// Light that comes to a surface straight from one light, chosen by chance.
-fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, receiver: Receiver, choice: f32, place: vec2f) -> ShadowRay {
+// Light that comes to a surface straight from a lamp that was chosen by chance.
+fn light_from_lamp(surface: Surface, look: Look, scattering: Scattering, pick: Pick, place: vec2f) -> ShadowRay {
     var ray: ShadowRay;
-    let pick = light_by_chance(receiver, choice);
-    if pick.chance <= 0.0 {
-        return ray;
-    }
-    let light = surroundings.lights[pick.row];
+    let light = surroundings.lights[pick.what];
     let towards = point_on_light(light, surface.position, place);
     if towards.density <= 0.0 || !can_go(surface, look, towards.direction) {
         return ray;
@@ -289,6 +331,82 @@ fn light_from_lights(surface: Surface, look: Look, scattering: Scattering, recei
     let other = scatter_density(scattering, towards.direction);
     ray.light = trust(density, other) * arrives / density;
     return ray;
+}
+
+// The same for an object that glows, as if it had a brightness of one. Which one it has at the
+// point that is chosen here, `glow` finds out.
+fn light_from_glow(
+    surface: Surface,
+    look: Look,
+    scattering: Scattering,
+    receiver: Receiver,
+    pick: Pick,
+    u: f32,
+    place: vec2f,
+    goal: ptr<function, Hit>,
+) -> ShadowRay {
+    var ray: ShadowRay;
+    let object = pick.what & ~GLOWS;
+    let triangle = triangle_by_chance(object, receiver, u);
+    // What is flat does not light itself.
+    let is_here = object == surface.object && triangle.what == surface.triangle;
+    if triangle.chance <= 0.0 || is_here {
+        return ray;
+    }
+    let seen = triangle_from(object, triangle.what, receiver.position);
+    let towards = point_on_triangle(seen, place);
+    if towards.density <= 0.0 || !can_go(surface, look, towards.direction) {
+        return ray;
+    }
+    let share = share_from(scattering, towards.direction);
+    if all(share == vec3f(0.0)) {
+        return ray;
+    }
+    ray.origin = leave(surface, towards.direction);
+    // On the other side of the surface, the same point is in a slightly different direction.
+    let way = receiver.position - ray.origin + towards.distance * towards.direction;
+    let distance = length(way);
+    ray.direction = way / distance;
+    ray.distance = distance / ALMOST_THERE;
+    *goal = Hit(distance, object, triangle.what, 0u, towards.weights);
+    let density = pick.chance * triangle.chance * towards.density;
+    // `follow` could have found it as well.
+    let other = scatter_density(scattering, towards.direction);
+    ray.light = trust(density, other) * share / density;
+    return ray;
+}
+
+// How likely `light_from_glow` was to choose the direction in which a path has met a triangle.
+fn glow_density(ray: Ray, hit: Hit, left: Receiver) -> f32 {
+    let chance = chance_of_triangle(left, hit.object, hit.triangle);
+    if chance <= 0.0 {
+        return 0.0;
+    }
+    let seen = triangle_from(hit.object, hit.triangle, ray.origin);
+    return chance * triangle_density(seen, ray.direction, hit.distance);
+}
+
+// Hands out the light of things that glow, as far as nothing is in its way. This looks at them
+// like a path that comes by, so both see the same.
+@compute @workgroup_size(64)
+fn glow(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= waiting.shadow_rays || is_given_up() {
+        return;
+    }
+    let to_light = shadow_rays[id.x];
+    if to_light.goal == 0u || all(to_light.light == vec3f(0.0)) {
+        return;
+    }
+    may_do(WORK / 2u, WORK);
+    let hit = hits[to_light.goal - 1u];
+    let stop = stop_at(Ray(to_light.origin, 0.0, to_light.direction, FARTHEST), hit, vec3f(1.0));
+    let left = left_after(stop.surface, stop.look, stop.scattering, hit.distance);
+    tell_work();
+    if is_exhausted() {
+        paths[to_light.path].surfaces = BROKEN;
+        return;
+    }
+    paths[to_light.path].found += to_light.light * left * stop.scattering.glow;
 }
 
 // The bits of 2 to the power of 111. As many samples as a picture may have, all just below

@@ -26,6 +26,10 @@ struct Hit {
 
 const NOTHING_MET = Hit(-1.0, 0u, 0u, 0u, vec2f(0.0));
 
+// Lamps often lie in the surface of a ceiling. Rounding must not put them behind it, so a ray
+// that gets this far has reached its lamp. The same share as in pbrt.
+const ALMOST_THERE = 0.9999;
+
 // Further than any box.
 const MISSED = FARTHEST;
 

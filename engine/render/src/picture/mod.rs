@@ -317,7 +317,8 @@ impl Picture {
         again.fold(self.handed_in, u32::min)
     }
 
-    /// Whether some materials still look simpler than they are: matte, or without their holes.
+    /// Whether some materials still look simpler than they are: matte, or without their holes. In
+    /// the light of things that glow, there may also be more noise than necessary.
     ///
     /// The programs for them take about a second to make, and [`Renderer::advance`] does not
     /// wait for that. The picture starts over by itself when they are ready, but only if

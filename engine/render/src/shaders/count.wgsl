@@ -3,6 +3,8 @@
 struct Workgroups {
     // To search for what paths meet, and for what is between them and the lamps.
     searches: array<array<u32, 3>, 2>,
+    // To look at every one of those shadow rays.
+    shadow_rays: array<u32, 3>,
     kinds: array<array<u32, 3>, KINDS>,
 }
 
@@ -34,6 +36,7 @@ fn count() {
     for (var i = 0u; i < 2u; i++) {
         workgroups.searches[i] = array(groups_of_64(min(rays[i], MOST_SEARCHERS)), 1u, 1u);
     }
+    workgroups.shadow_rays = array(groups_of_64(waiting.shadow_rays), 1u, 1u);
     for (var i = 0u; i < MET + KINDS; i++) {
         atomicStore(&waiting.counts[i], 0u);
     }

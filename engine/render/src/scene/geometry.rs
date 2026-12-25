@@ -1,6 +1,9 @@
 use std::ops::Range;
 
+use glam::{Vec3, Vec4};
+
 use super::Bounds;
+use super::light::tree::{Glow, LightNode, LightTree, Source};
 use super::names::Names;
 use super::tables::{NamedRow, ShapeRow, pack_direction};
 use crate::gpu::{Gpu, Pool};
@@ -15,6 +18,9 @@ pub(crate) struct Geometry {
     pub words: Pool<u32>,
     /// Those of the named values.
     pub(super) names: Names,
+    /// The trees that surfaces choose lights from: one over all lights in the scene, and one over
+    /// the triangles of each shape that glows.
+    pub(super) light_nodes: Pool<LightNode>,
 }
 
 /// Where the parts of one shape are.
@@ -23,8 +29,11 @@ pub(crate) struct Stored {
     pub points: Range<usize>,
     pub triangles: Range<usize>,
     words: Range<usize>,
+    light_nodes: Range<usize>,
     pub(super) row: ShapeRow,
     pub(super) bounds: Bounds,
+    /// Known as soon as there is a tree over its triangles.
+    pub(super) glow: Option<Glow>,
 }
 
 impl Geometry {
@@ -43,6 +52,7 @@ impl Geometry {
             triangles: Pool::new(gpu, "triangles", for_ray_hardware),
             words: Pool::new(gpu, "shape values", wgpu::BufferUsages::empty()),
             names: Names::default(),
+            light_nodes: Pool::new(gpu, "light trees", wgpu::BufferUsages::empty()),
         }
     }
 
@@ -52,8 +62,10 @@ impl Geometry {
             points: 0..0,
             triangles: 0..0,
             words: 0..0,
+            light_nodes: 0..0,
             row: bytemuck::Zeroable::zeroed(),
             bounds: Bounds::of_points(shape.points).expect("a checked shape has points"),
+            glow: None,
         };
         match self.store(gpu, shape, &mut stored) {
             Ok(()) => Ok(stored),
@@ -68,6 +80,42 @@ impl Geometry {
         self.points.remove(stored.points);
         self.triangles.remove(stored.triangles);
         self.words.remove(stored.words);
+        self.light_nodes.remove(stored.light_nodes);
+    }
+
+    /// Makes a tree of lights over the triangles of a shape. Few shapes ever glow, so by then only
+    /// the card has them.
+    pub(super) fn read_light_tree(
+        &mut self,
+        gpu: &Gpu,
+        stored: &mut Stored,
+    ) -> Result<Glow, Error> {
+        let points = self.points.read(gpu, &stored.points)?;
+        let points = points.into_iter().map(|point| Vec4::from(point).truncate());
+        let triangles = self.triangles.read(gpu, &stored.triangles)?;
+        self.grow_light_tree(gpu, stored, &points.collect::<Vec<Vec3>>(), &triangles)
+    }
+
+    /// The same for somebody who has them.
+    pub(super) fn grow_light_tree(
+        &mut self,
+        gpu: &Gpu,
+        stored: &mut Stored,
+        points: &[Vec3],
+        triangles: &[[u32; 3]],
+    ) -> Result<Glow, Error> {
+        let corners = |triangle: &[u32; 3]| triangle.map(|point| points[point as usize]);
+        let sources = (0..).zip(triangles);
+        let sources =
+            sources.map(|(number, triangle)| Source::of_triangle(corners(triangle), number));
+        let tree = LightTree::over(sources.collect());
+        stored.light_nodes = self.light_nodes.make_room(gpu, tree.nodes.len())?;
+        let Range { start, end } = stored.light_nodes;
+        self.light_nodes.write(gpu, start, &tree.after(start).nodes);
+        stored.row.light_nodes = [start as u32, end as u32];
+        let glow = Glow::of(triangles.iter().map(corners));
+        stored.glow = Some(glow);
+        Ok(glow)
     }
 
     fn store(&mut self, gpu: &Gpu, shape: &Shape, stored: &mut Stored) -> Result<(), Error> {

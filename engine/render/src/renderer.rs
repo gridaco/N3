@@ -326,14 +326,20 @@ impl Renderer {
         let steps = &self.steps;
         let count = &waiting.count;
         let search = &scene.search;
+        // Things that glow, as if they were lamps.
+        let can_choose = !scene.glow.is_empty();
         let shades = scene.kinds.iter().map(|kind| {
-            let shade = steps.shade(kind);
+            let shade = steps.shade(kind, can_choose);
             let shade = shade.expect("a scene only has kinds that are ready");
             (shade, Visits::Kind(kind))
         });
         let shades: Vec<_> = shades.collect();
         let searches = steps.searches(scene.holes);
         let searches = searches.expect("a scene only has holes when that is ready");
+        let from_glow = can_choose.then(|| {
+            let steps = steps.seek(scene.holes).zip(steps.glow(scene.glow));
+            steps.expect("surfaces only choose what glows when that is ready")
+        });
 
         run(&steps.start, count, Visits::Once);
         run(&steps.begin, guides, Visits::Slice);
@@ -353,7 +359,12 @@ impl Renderer {
             }
             if round < last {
                 run(&steps.count, count, Visits::Once);
-                run(&searches.shadow, search, Visits::ShadowRays);
+                if let Some((seek, glow)) = from_glow {
+                    run(seek, search, Visits::ShadowRays);
+                    run(glow, guides, Visits::EachShadowRay);
+                } else {
+                    run(&searches.shadow, search, Visits::ShadowRays);
+                }
             }
         }
         run(&steps.finish, guides, Visits::Slice);

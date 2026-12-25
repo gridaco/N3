@@ -33,6 +33,12 @@ pub(crate) fn received(form: &LightForm, point: DVec3, normal: DVec3) -> f64 {
     arriving(&above(&outline(form, point, round), normal)).dot(normal)
 }
 
+/// The same for a triangle that shines to both sides.
+pub(crate) fn received_from(corners: [DVec3; 3], point: DVec3, normal: DVec3) -> f64 {
+    let outline = corners.map(|corner| corner - point);
+    arriving(&above(&outline, normal)).dot(normal).abs()
+}
+
 /// The light of radiance one that arrives from inside an outline: each direction, summed up.
 /// Its share along a normal is what a matte surface receives.
 ///

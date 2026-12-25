@@ -314,12 +314,12 @@ fn a_floor_in_the_sun() {
 
 /// How bright a lamp with a beam makes points of a white floor: USD's formulas, summed up
 /// over the spots of its surface.
-fn in_beam(form: &LightForm, beam: &Beam, radiance: Vec3) -> impl Fn(DVec3) -> Vec3 {
+fn in_beam(form: &LightForm, beam: &Beam, radiance: Vec3, normal: DVec3) -> impl Fn(DVec3) -> Vec3 {
     let spots = spots(form, 48);
     move |point| {
         let gives = |spot: &Spot| {
             let share = shaped(beam, point - spot.place);
-            spot.gives(point, DVec3::Y) * share
+            spot.gives(point, normal) * share
         };
         spots.iter().map(gives).sum::<DVec3>().as_vec3() * radiance / PI
     }
@@ -425,7 +425,7 @@ fn a_floor_in_a_beam() {
             };
             scene.add_light(light).unwrap();
             let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 1024);
-            let right = FloorPicture::new(&shot, in_beam(&form, &beam, radiance));
+            let right = FloorPicture::new(&shot, in_beam(&form, &beam, radiance, DVec3::Y));
             let off = right.compare(&colors);
             // What a beam cuts off is chosen as often as the rest, and that is noisier.
             let limits = Off {
@@ -549,7 +549,8 @@ fn a_sun_is_behind_everything() {
     }
 }
 
-/// Light is found by choosing a point on a lamp, and by rays that happen to meet a lamp.
+/// Light is found by choosing a point on a lamp or on something that glows, and by rays that
+/// happen to meet one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Way {
     Both,
@@ -559,23 +560,36 @@ pub(super) enum Way {
 
 /// A renderer that finds light only this way.
 pub(super) fn renderer_that_finds(way: Way, search: RaySearch) -> Renderer {
-    let chosen = "ray.light = trust(density, other) *";
-    let met = "sum += trust(density, other) *";
-    for text in [chosen, met] {
-        assert_eq!(
-            SOURCES.shade.matches(text).count(),
+    // How often each text is there, and what takes its place when only the chosen light counts or
+    // only what rays meet.
+    let texts = [
+        (
+            2,
+            "ray.light = trust(density, other) *",
+            ["ray.light =", "ray.light = 0.0 *"],
+        ),
+        (
             1,
-            "{text} is not there"
-        );
+            "sum += trust(density, other) *",
+            ["sum += 0.0 *", "sum +="],
+        ),
+        (
+            1,
+            "trusted = trust((*path).density, other);",
+            ["trusted = 0.0;", ""],
+        ),
+    ];
+    let mut shade = SOURCES.shade.to_string();
+    for (count, text, [chosen, met]) in texts {
+        assert_eq!(shade.matches(text).count(), count, "{text} is not there");
+        match way {
+            Way::Both => (),
+            Way::Chosen => shade = shade.replace(text, chosen),
+            Way::Met => shade = shade.replace(text, met),
+        }
     }
-    let (how_chosen, how_met) = match way {
-        Way::Both => (chosen, met),
-        Way::Chosen => ("ray.light =", "sum += 0.0 *"),
-        Way::Met => ("ray.light = 0.0 *", "sum +="),
-    };
-    let shade = SOURCES.shade.replace(chosen, how_chosen);
-    let shade = &shade.replace(met, how_met);
     let mut renderer = renderer(search);
+    let shade = &shade;
     change(&mut renderer, Sources { shade, ..SOURCES });
     renderer
 }
@@ -655,7 +669,7 @@ fn three_ways_to_find_light_agree() {
         ..floor_shot()
     };
     let pictures = lamps.map(|(form, beam)| match beam {
-        Some(beam) => FloorPicture::new(&shot, in_beam(&form, &beam, Vec3::ONE)),
+        Some(beam) => FloorPicture::new(&shot, in_beam(&form, &beam, Vec3::ONE, DVec3::Y)),
         None => FloorPicture::new(&shot, |point| {
             Vec3::splat(received(&form, point, DVec3::Y) as f32 / PI)
         }),
@@ -733,6 +747,9 @@ fn many_lamps(first: u32) -> Vec<Light> {
 /// how bright it gets. That holds as well after lights have moved, are gone or have become dark.
 #[test]
 fn three_ways_to_find_light_agree_among_many_lights() {
+    // The floor looks as if it leaned. What chooses a light and what asks how likely that was have
+    // to go by the same normal, and a path only remembers the one of the triangle.
+    let leaning = vec3(0.5, 1.0, -0.3).normalize();
     let shot = Shot {
         size: uvec2(48, 32),
         ..floor_shot()
@@ -752,20 +769,21 @@ fn three_ways_to_find_light_agree_among_many_lights() {
     for lamp in &mut after[24..28] {
         lamp.radiance = Vec3::ZERO;
     }
+    let normal = leaning.as_dvec3();
     let pictures = [&before, &after].map(|lamps| {
         let gives: Vec<_> = (lamps.iter().chain(&suns))
             .map(|light| {
                 let beam = light.beam.as_ref();
                 (
                     light,
-                    beam.map(|beam| in_beam(&light.form, beam, light.radiance)),
+                    beam.map(|beam| in_beam(&light.form, beam, light.radiance, normal)),
                 )
             })
             .collect();
         FloorPicture::new(&shot, |point| {
             let given = gives.iter().map(|(light, beam)| match beam {
                 Some(beam) => beam(point),
-                None => received(&light.form, point, DVec3::Y) as f32 / PI * light.radiance,
+                None => received(&light.form, point, normal) as f32 / PI * light.radiance,
             });
             given.sum()
         })
@@ -778,7 +796,8 @@ fn three_ways_to_find_light_agree_among_many_lights() {
     for search in searches() {
         for (way, total, typical) in ways {
             let mut renderer = renderer_that_finds(way, search);
-            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            let normals = Some(Values::Everywhere(leaning));
+            let mut scene = scene_with(&renderer, &floor(), normals, Vec3::ONE, DAffine3::IDENTITY);
             for sun in suns {
                 scene.add_light(sun).unwrap();
             }

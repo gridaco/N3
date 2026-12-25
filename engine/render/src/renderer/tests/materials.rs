@@ -373,10 +373,57 @@ fn rough_metal_colors_light_with_every_bounce() {
     }
 }
 
-/// A floor made of all kinds of materials, with a lamp above it and one below it that only
-/// shines through glass. The lamps have different colors, so that light which goes through
-/// cannot make up for light which is mirrored. Returns how bright each tile is on average.
-fn light_from_tiles(renderer: &mut Renderer, opacity: f32) -> Vec<Vec3> {
+/// A lamp above the tiles below, and one under them that only shines through glass. They have
+/// different colors, so that light which goes through cannot make up for light which is mirrored.
+fn lamps(scene: &mut Scene) {
+    let above = LightForm::Ball {
+        center: dvec3(0.0, 1.5, 0.0),
+        radius: 1.0,
+    };
+    let below = LightForm::Rectangle {
+        center: dvec3(0.0, -1.5, 1.0),
+        right: 8.0 * Vec3::X,
+        up: 3.0 * Vec3::Z,
+    };
+    for (lamp, color) in [(above, vec3(1.0, 0.2, 1.0)), (below, vec3(0.2, 1.0, 1.0))] {
+        scene.add_light(unseen(lamp, color)).unwrap();
+    }
+}
+
+/// Things that glow in their place, just outside of the picture. There is one of each kind, because
+/// their glow comes from below whatever covers them.
+fn glowing_panels(scene: &mut Scene) {
+    let panels = one_of_each().into_iter().enumerate().map(|(i, settings)| {
+        let (x, z) = ((i % 3) as f64 - 1.0, (i / 3) as f64 - 0.5);
+        let to_world = DAffine3::from_translation(dvec3(2.0 * x, 0.7, 5.5 * z))
+            * DAffine3::from_rotation_x(1.2 * z)
+            * DAffine3::from_scale(dvec3(1.9, 1.0, 0.1));
+        let color = if i % 2 == 0 {
+            vec3(1.0, 0.2, 1.0)
+        } else {
+            vec3(0.6, 0.4, 0.2)
+        };
+        (settings, color, to_world)
+    });
+    let below = DAffine3::from_translation(dvec3(0.0, -1.5, 1.0))
+        * DAffine3::from_scale(dvec3(8.0, 0.1, 3.0));
+    let below = (one_of_each()[1], vec3(0.2, 1.0, 1.0), below);
+    for (settings, color, to_world) in panels.chain([below]) {
+        let glowing = OpenPbr {
+            emission_luminance: 2.0,
+            emission_color: color,
+            ..settings
+        };
+        add(scene, &cube(), made_of(glowing), to_world);
+    }
+}
+
+/// A floor made of all kinds of materials. Returns how bright each tile is on average.
+fn light_from_tiles(
+    renderer: &mut Renderer,
+    opacity: f32,
+    add_lights: fn(&mut Scene),
+) -> Vec<Vec3> {
     let shot = Shot {
         eye: dvec3(0.0, 8.0, 0.001),
         target: DVec3::ZERO,
@@ -397,18 +444,7 @@ fn light_from_tiles(renderer: &mut Renderer, opacity: f32) -> Vec<Vec3> {
         add(&mut scene, &tile, made_of(settings), to_world)
     });
     let ids: Vec<_> = ids.collect();
-    let above = LightForm::Ball {
-        center: dvec3(0.0, 1.5, 0.0),
-        radius: 1.0,
-    };
-    let below = LightForm::Rectangle {
-        center: dvec3(0.0, -1.5, 1.0),
-        right: 8.0 * Vec3::X,
-        up: 3.0 * Vec3::Z,
-    };
-    for (lamp, color) in [(above, vec3(1.0, 0.2, 1.0)), (below, vec3(0.2, 1.0, 1.0))] {
-        scene.add_light(unseen(lamp, color)).unwrap();
-    }
+    add_lights(&mut scene);
     let (colors, hits) = shot.draw(renderer, &mut scene, 0, 2048);
     let of_tile = |id| {
         let is_mine = |hit: &FirstHit| hit.seen == Some(Seen::Object(id));
@@ -423,15 +459,22 @@ fn light_from_tiles(renderer: &mut Renderer, opacity: f32) -> Vec<Vec3> {
 #[test]
 fn three_ways_to_find_light_agree_for_every_kind() {
     for search in searches() {
-        let [both, chosen, met] = [Way::Both, Way::Chosen, Way::Met]
-            .map(|way| light_from_tiles(&mut renderer_that_finds(way, search), 1.0));
-        for (i, kind) in Kind::ALL.iter().enumerate() {
-            for (way, other) in [("chosen", chosen[i]), ("met", met[i])] {
-                let off = (other / both[i] - 1.0).abs().max_element();
-                assert!(
-                    off < 0.004,
-                    "{search:?}, {kind:?}: only {way} is off by {off}"
-                );
+        let mut renderers =
+            [Way::Both, Way::Chosen, Way::Met].map(|way| renderer_that_finds(way, search));
+        // Points on small panels are rarely chosen where glass bends much light to.
+        for (add_lights, for_glass) in [(lamps as fn(&mut Scene), 0.004), (glowing_panels, 0.02)] {
+            let [both, chosen, met] =
+                (renderers.each_mut()).map(|renderer| light_from_tiles(renderer, 1.0, add_lights));
+            for (i, kind) in Kind::ALL.iter().enumerate() {
+                let is_glass = one_of_each()[i].transmission_weight > 0.0;
+                let limit = if is_glass { for_glass } else { 0.004 };
+                for (way, other) in [("chosen", chosen[i]), ("met", met[i])] {
+                    let off = (other / both[i] - 1.0).abs().max_element();
+                    assert!(
+                        off < limit,
+                        "{search:?}, {kind:?}: only {way} is off by {off}"
+                    );
+                }
             }
         }
     }
@@ -443,7 +486,7 @@ fn three_ways_to_find_light_agree_for_every_kind() {
 fn what_is_half_there_gives_half_the_light() {
     for search in searches() {
         let mut renderer = renderer(search);
-        let [all, half] = [1.0, 0.5].map(|opacity| light_from_tiles(&mut renderer, opacity));
+        let [all, half] = [1.0, 0.5].map(|opacity| light_from_tiles(&mut renderer, opacity, lamps));
         for (i, kind) in Kind::ALL.iter().enumerate() {
             let off = (half[i] / all[i] - 0.5).abs().max_element();
             assert!(off < 0.003, "{search:?}, {kind:?}: off by {off}");

@@ -18,7 +18,8 @@ pub(super) struct ShapeRow {
     pub normals_spread: u32,
     pub first_named: u32,
     pub named_count: u32,
-    pub padding: [u32; 2],
+    /// The tree of lights over its triangles: the first node, and the one after the last.
+    pub light_nodes: [u32; 2],
 }
 
 /// Values that materials ask for by name.
@@ -39,7 +40,8 @@ pub(super) struct ObjectRow {
     pub material: u32,
     /// Together with the row's index, the object's name.
     pub serial: u32,
-    pub padding: u32,
+    /// Its number in the tree of all lights, counted from 1. Zero: it is not in there.
+    pub glow: u32,
 }
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -162,11 +164,15 @@ impl LightRow {
 #[repr(C)]
 pub(super) struct SurroundingsRow {
     pub sky: [f32; 3],
-    pub light_nodes: u32,
-    pub backdrop: [f32; 3],
     pub kind_of_nothing: u32,
+    pub backdrop: [f32; 3],
+    /// The tree of all lights: its first node, the one after the last, and the first of what is
+    /// infinitely far away.
+    pub first_light_node: u32,
     pub zero: [f32; 3],
+    pub light_nodes_end: u32,
     pub first_far: u32,
+    pub padding: [u32; 3],
 }
 
 /// In one buffer, the rows of all lights follow after the [`SurroundingsRow`]. This divides both.
