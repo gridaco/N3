@@ -2,11 +2,14 @@
 
 #include <vector>
 
+#include <pxr/imaging/hd/instancerTopologySchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneIndexPrimView.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usdGeom/tokens.h>
 
 using namespace pxr;
 
@@ -69,13 +72,18 @@ class Below : public HdContainerDataSource {
 
 } // namespace
 
-Completed::Completed(const HdSceneIndexBaseRefPtr &scene) : HdSingleInputFilteringSceneIndexBase(scene) {}
+Completed::Completed(const HdSceneIndexBaseRefPtr &scene, const UsdStageRefPtr &stage)
+    : HdSingleInputFilteringSceneIndexBase(scene), stage_(stage) {}
 
 HdSceneIndexPrim Completed::GetPrim(const SdfPath &path) const {
     const HdSceneIndexBaseRefPtr &scene = _GetInputSceneIndex();
     HdSceneIndexPrim prim = scene->GetPrim(path);
     if (!prim.dataSource || path.IsAbsoluteRootPath()) {
         return prim;
+    }
+    if (prim.primType == HdPrimTypeTokens->instancer && switches_copies_off(path)) {
+        // OpenUSD only tells that something is animated after somebody has looked at it.
+        HdInstancerTopologySchema::GetFromParent(prim.dataSource).GetInstanceIndices();
     }
     const SdfPath above = path.GetParentPath();
     // The root hands nothing down. And its data holds on to the stage.
@@ -87,6 +95,13 @@ HdSceneIndexPrim Completed::GetPrim(const SdfPath &path) const {
 
 SdfPathVector Completed::GetChildPrimPaths(const SdfPath &path) const {
     return _GetInputSceneIndex()->GetChildPrimPaths(path);
+}
+
+// Whether an instancer has `inactiveIds`. OpenUSD leaves out a prototype while all its copies are
+// switched off, but never says that the list of prototypes is another one now.
+bool Completed::switches_copies_off(const SdfPath &path) const {
+    const UsdPrim prim = stage_->GetPrimAtPath(path);
+    return prim && prim.HasMetadata(UsdGeomTokens->inactiveIds);
 }
 
 // Which of the values that have changed everything below inherits. OpenUSD tells it when there is
@@ -113,8 +128,17 @@ void Completed::_PrimsRemoved(const HdSceneIndexBase &, const HdSceneIndexObserv
 }
 
 void Completed::_PrimsDirtied(const HdSceneIndexBase &, const HdSceneIndexObserver::DirtiedPrimEntries &entries) {
+    static const HdDataSourceLocator topology = HdInstancerTopologySchema::GetDefaultLocator();
+    static const HdDataSourceLocator prototypes = topology.Append(HdInstancerTopologySchemaTokens->prototypes);
+    // Which copies are switched off goes by their numbers, and OpenUSD never says that those are
+    // others now. But then there are other copies as well.
+    static const HdDataSourceLocatorSet copies{
+        topology, HdPrimvarsSchema::GetDefaultLocator().Append(HdInstancerTokens->instanceTranslations)};
     auto all = entries;
     for (const auto &[path, changed] : entries) {
+        if (changed.Intersects(copies) && switches_copies_off(path)) {
+            all.emplace_back(path, prototypes);
+        }
         const HdDataSourceLocatorSet down = handed_down(path, changed);
         if (!down.IsEmpty()) {
             for (const SdfPath &child : GetChildPrimPaths(path)) {

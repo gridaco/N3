@@ -479,11 +479,9 @@ impl Lists {
             }
             if about.shown {
                 let old = std::mem::replace(&mut self.shown, hydra.shown(instancer)?);
-                let is_shown = |list: &[bool], entry| list.get(entry) != Some(&false);
+                let was_shown = |entry| old.get(entry) != Some(&false);
                 let entries = 0..old.len().max(self.shown.len());
-                changed.extend(
-                    entries.filter(|&entry| is_shown(&old, entry) != is_shown(&self.shown, entry)),
-                );
+                changed.extend(entries.filter(|&entry| was_shown(entry) != self.is_shown(entry)));
             }
             if about.primvars {
                 all |= self.colors.refresh(hydra, instancer, &mut changed)?;
@@ -531,11 +529,16 @@ impl Lists {
         Some(Place { to_world, color })
     }
 
+    /// Whether the mask lets a copy of a point instancer through.
+    fn is_shown(&self, entry: usize) -> bool {
+        self.shown.get(entry) != Some(&false)
+    }
+
     /// Something with a size of zero counts as hidden.
     fn step(&self, entry: usize) -> Step {
         let step = match &self.points {
             None => self.read.get(entry).ok_or(TOO_SHORT)?.step.clone()?,
-            Some(_) if self.shown.get(entry) == Some(&false) => None,
+            Some(_) if !self.is_shown(entry) => None,
             Some(points) => Some(step_of(points, entry)?),
         };
         Ok(step.filter(|step| !shrinks_to_a_point(step)))

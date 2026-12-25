@@ -82,10 +82,12 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
          {TopologyAt(HdInstancerTopologySchemaTokens->prototypes),
           TopologyAt(HdInstancerTopologySchemaTokens->instanceIndices),
           TopologyAt(HdInstancerTopologySchemaTokens->instanceLocations)}},
-        // The mask is as long as the lists of indices, but Hydra only says that those have changed.
+        // The mask is as long as the lists of indices, and goes by the numbers that the copies have.
+        // Hydra never says that those are others now, but when there are other copies, they can be.
         {SHOWN,
          {TopologyAt(HdInstancerTopologySchemaTokens->mask),
-          TopologyAt(HdInstancerTopologySchemaTokens->instanceIndices)}},
+          TopologyAt(HdInstancerTopologySchemaTokens->instanceIndices),
+          PrimvarAt(HdInstancerTokens->instanceTranslations)}},
         {STEPS,
          {PrimvarAt(HdInstancerTokens->instanceTranslations), PrimvarAt(HdInstancerTokens->instanceRotations),
           PrimvarAt(HdInstancerTokens->instanceScales), PrimvarAt(HdInstancerTokens->instanceTransforms)}},

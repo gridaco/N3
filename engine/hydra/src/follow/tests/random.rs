@@ -198,6 +198,21 @@ const INSTANCER: &[Idea] = &[
         ],
     ),
     (
+        "inactiveIds",
+        &[
+            "inactiveIds = [0, 2]",
+            "inactiveIds = [1, 3, 4]",
+            "inactiveIds = []",
+        ],
+    ),
+    (
+        "ids",
+        &[
+            "int64[] ids = [4, 3, 2, 1, 0]",
+            "int64[] ids = [1, 0, 3, 2, 5]",
+        ],
+    ),
+    (
         "color",
         &[
             "color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1)] (\ninterpolation = \"vertex\"\n)",

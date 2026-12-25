@@ -3,12 +3,13 @@
 #pragma once
 
 #include <pxr/imaging/hd/filteringSceneIndex.h>
+#include <pxr/usd/usd/stage.h>
 
 namespace n3::hydra {
 
 class Completed : public pxr::HdSingleInputFilteringSceneIndexBase {
   public:
-    explicit Completed(const pxr::HdSceneIndexBaseRefPtr &scene);
+    Completed(const pxr::HdSceneIndexBaseRefPtr &scene, const pxr::UsdStageRefPtr &stage);
 
     pxr::HdSceneIndexPrim GetPrim(const pxr::SdfPath &path) const override;
     pxr::SdfPathVector GetChildPrimPaths(const pxr::SdfPath &path) const override;
@@ -22,8 +23,11 @@ class Completed : public pxr::HdSingleInputFilteringSceneIndexBase {
                        const pxr::HdSceneIndexObserver::DirtiedPrimEntries &entries) override;
 
   private:
+    bool switches_copies_off(const pxr::SdfPath &path) const;
     pxr::HdDataSourceLocatorSet handed_down(const pxr::SdfPath &path,
                                             const pxr::HdDataSourceLocatorSet &changed) const;
+
+    pxr::UsdStageRefPtr stage_;
 };
 
 } // namespace n3::hydra

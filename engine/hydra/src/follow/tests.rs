@@ -312,6 +312,84 @@ over "Second"
     assert_eq!(scene.objects[0].color, Some(Vec3::Y));
 }
 
+/// Hidden copies and those that are switched off go by their numbers. OpenUSD says nothing
+/// when these are others, and little about prototypes that it leaves out, because all their
+/// copies are switched off.
+#[test]
+fn the_right_copies_are_hidden() {
+    let mut live = follow_text(
+        "hidden-copies",
+        r#"
+def PointInstancer "Hidden"
+{
+    rel prototypes = </Hidden/Box>
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0)]
+    int64[] invisibleIds = [2]
+    def Cube "Box"
+    {
+    }
+}
+def PointInstancer "Off" (
+    inactiveIds = [1, 3]
+)
+{
+    rel prototypes = [</Off/Box>, </Off/Ball>]
+    int[] protoIndices.timeSamples = {
+        0: [0, 1, 0, 1],
+        10: [1, 0, 0, 1],
+    }
+    point3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]
+    def Xform "Box"
+    {
+        def Cube "Cube"
+        {
+        }
+    }
+    def Xform "Ball"
+    {
+        def Sphere "Sphere"
+        {
+        }
+    }
+}
+"#,
+    );
+    let mut check = |name: &str, change: &dyn Fn(&mut Stage), expected: &[&str]| {
+        change(&mut live.stage);
+        live.update();
+        let scene = live.scene();
+        let paths = (0..scene.objects.len()).map(|index| scene.object_path(index));
+        let mut paths: Vec<_> = paths.filter(|path| path.starts_with(name)).collect();
+        paths.sort();
+        assert_eq!(paths, expected);
+    };
+    let say = |name: &str, what: &str| {
+        let text = format!("over \"{name}\"\n{{\n{what}\n}}\n");
+        move |stage: &mut Stage| stage.overlay(&text)
+    };
+    let nothing = |_: &mut Stage| {};
+    check("/Hidden", &nothing, &["/Hidden[0]", "/Hidden[1]"]);
+    let three = say("Hidden", "int[] protoIndices = [0, 0, 0]");
+    check("/Hidden", &three, &["/Hidden[0]", "/Hidden[1]"]);
+    let others = "int[] protoIndices = [0, 0, 0]\nint64[] ids = [2, 1, 0]";
+    check(
+        "/Hidden",
+        &say("Hidden", others),
+        &["/Hidden[1]", "/Hidden[2]"],
+    );
+    check("/Hidden", &say("Hidden", ""), &["/Hidden[0]", "/Hidden[1]"]);
+
+    check("/Off", &nothing, &["/Off[0]/Cube", "/Off[2]/Cube"]);
+    let frame = |frame| move |stage: &mut Stage| stage.show_frame(frame);
+    check("/Off", &frame(10.0), &["/Off[0]/Sphere", "/Off[2]/Cube"]);
+    check("/Off", &frame(0.0), &["/Off[0]/Cube", "/Off[2]/Cube"]);
+    let balls = say("Off", "int[] protoIndices = [1, 0, 1, 0]");
+    check("/Off", &balls, &["/Off[0]/Sphere", "/Off[2]/Sphere"]);
+    let others = say("Off", "int64[] ids = [1, 2, 3, 4]");
+    check("/Off", &others, &["/Off[1]/Sphere", "/Off[3]/Sphere"]);
+}
+
 #[test]
 fn hiding_keeps_the_shape() {
     let mut live = follow_text("hidden", SHELF);

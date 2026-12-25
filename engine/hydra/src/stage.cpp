@@ -8,6 +8,7 @@
 #include <pxr/usd/pcp/errors.h>
 #include <pxr/usd/usd/editContext.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformable.h>
 #include <pxr/usdImaging/usdImaging/sceneIndexCreateArgsSchema.h>
@@ -50,7 +51,10 @@ void BelowMaterials::PrimsRenamed(const HdSceneIndexBase &sender, const RenamedP
     ConvertPrimsRenamedToRemovedAndAdded(sender, entries, this);
 }
 
-Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage), frame_(stage->GetStartTimeCode()) { make_hydra(); }
+Stage::Stage(const UsdStageRefPtr &stage) : stage_(stage), frame_(stage->GetStartTimeCode()) {
+    TfNotice::Register(TfCreateWeakPtr(this), &Stage::look_for_ids, UsdStageWeakPtr(stage_));
+    make_hydra();
+}
 
 void Stage::make_hydra() {
     const auto arguments = HdRetainedContainerDataSource::New(
@@ -60,9 +64,9 @@ void Stage::make_hydra() {
             .SetAddDrawModeSceneIndex(HdRetainedTypedSampledDataSource<bool>::New(true))
             .Build());
     UsdImagingSceneIndex::SceneIndexAppendCallbacks between;
-    between.overridesSceneIndexCallback = [](const HdSceneIndexBaseRefPtr &scene,
-                                             const HdContainerDataSourceHandle &) {
-        return TfCreateRefPtr(new Completed(scene));
+    between.overridesSceneIndexCallback = [stage = stage_](const HdSceneIndexBaseRefPtr &scene,
+                                                           const HdContainerDataSourceHandle &) {
+        return TfCreateRefPtr(new Completed(scene, stage));
     };
     hydra_ = UsdImagingSceneIndex::New(arguments, between);
     // Hydra itself would start at frame 0.
@@ -93,6 +97,15 @@ rust::Vec<Problem> Stage::problems() const {
         out.push_back({Text(error->rootSite.path), Text(error->ToString())});
     }
     return out;
+}
+
+// Which copies are hidden or switched off goes by their numbers, but Hydra never hears that
+// those are others now.
+void Stage::look_for_ids(const UsdNotice::ObjectsChanged &change, const UsdStageWeakPtr &) {
+    const auto is_about_ids = [](const SdfPath &path) { return path.GetNameToken() == UsdGeomTokens->ids; };
+    for (const auto &paths : {change.GetChangedInfoOnlyPaths(), change.GetResyncedPaths()}) {
+        is_lost_ |= std::any_of(paths.begin(), paths.end(), is_about_ids);
+    }
 }
 
 void Stage::show_frame(double frame) {

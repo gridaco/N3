@@ -5,7 +5,9 @@
 #include <memory>
 #include <unordered_set>
 
+#include <pxr/base/tf/weakBase.h>
 #include <pxr/imaging/hd/sceneIndexObserver.h>
+#include <pxr/usd/usd/notice.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usdImaging/usdImaging/sceneIndex.h>
 
@@ -39,7 +41,7 @@ class BelowMaterials : public pxr::HdSceneIndexObserver {
     std::unordered_set<pxr::SdfPath, pxr::SdfPath::Hash> above_;
 };
 
-class Stage {
+class Stage : public pxr::TfWeakBase {
   public:
     explicit Stage(const pxr::UsdStageRefPtr &stage);
 
@@ -63,6 +65,7 @@ class Stage {
 
   private:
     void make_hydra();
+    void look_for_ids(const pxr::UsdNotice::ObjectsChanged &change, const pxr::UsdStageWeakPtr &sender);
     template <class Change> void try_on_hydra(Change change);
     pxr::UsdPrim something(rust::Str path) const;
     pxr::UsdPrim movable(rust::Str path) const;

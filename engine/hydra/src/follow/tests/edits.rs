@@ -14,9 +14,10 @@ pub struct Edits {
 /// the file.
 pub const KIND: &str = "kind";
 /// Topics that stand in front of the properties.
-pub const METADATA: [&str; 5] = [
+pub const METADATA: [&str; 6] = [
     "active",
     "apiSchemas",
+    "inactiveIds",
     "instanceable",
     "references",
     "variants",
