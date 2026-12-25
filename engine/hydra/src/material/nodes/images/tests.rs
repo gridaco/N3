@@ -242,8 +242,9 @@ fn color_spaces_come_from_the_file_or_the_node() {
     assert_eq!(usd("auto"), Colors::Auto);
     assert_eq!(usd(""), Colors::Auto);
     assert_eq!(usd("lin_ap1_scene"), Colors::Named("lin_ap1_scene".into()));
+    // What the node says counts more than what its file says.
     let beside = [
-        ("file", file("color", "")),
+        ("file", file("color", "srgb_texture")),
         ("sourceColorSpace", text("raw")),
     ];
     assert_eq!(asked("UsdUVTexture", &beside), Colors::Plain);
@@ -278,6 +279,41 @@ fn tiles_lie_side_by_side() {
         (place - vec4(0.5, 0.25, 0.0, 1.0)).abs().max_element() < 1e-6,
         "{place}"
     );
+}
+
+#[test]
+fn what_is_not_done_with_a_picture_is_said() {
+    for (identifier, name, value, what) in [
+        (
+            "ND_image_color3",
+            "layer",
+            text("second"),
+            "wants one layer of its picture. It gets the first.",
+        ),
+        (
+            "ND_image_color3",
+            "framerange",
+            text("1-10"),
+            "wants a picture for each frame. It gets the same one all the time.",
+        ),
+        (
+            "ND_hextiledimage_color3",
+            "tiling",
+            numbers(&[2.0, 4.0]),
+            "lays its picture out in rows here, without turning any of it.",
+        ),
+    ] {
+        let place = ("texcoord", numbers(&[0.3, 0.6]));
+        let inputs = [("file", file("color", "")), place, (name, value)];
+        let found = run(identifier, "", &inputs);
+        assert_eq!(found.missing, [format!("Its node `{identifier}` {what}")]);
+        let [x, y] = match name {
+            "tiling" => [0.6, 2.4],
+            _ => [0.3, 0.6],
+        };
+        let place = &found.steps[0].act;
+        assert_eq!(*place, Act::Value(vec4(x, y, 0.0, 1.0)), "{identifier}");
+    }
 }
 
 #[test]

@@ -193,19 +193,22 @@ mod tests {
 
     #[test]
     fn tiles_of_different_kinds_fit_together() {
-        let color = Raw {
-            size: UVec2::ONE,
-            channels: 4,
-            numbers: Numbers::Floats(vec![2.0, 3.0, 4.0, 0.5]),
-            is_srgb: None,
-            unused: Vec::new(),
-        };
-        let tiles = [color, gray(UVec2::ONE, 255)];
-        let read = |tile: usize| Ok((tiles[tile].clone(), Meaning::Plain));
-        let joined = join(&[uvec2(0, 0), uvec2(1, 0)], 8192, read).unwrap();
-        let expected = vec![2.0, 3.0, 4.0, 0.5, 1.0, 1.0, 1.0, 1.0];
-        assert_eq!(joined.raw.channels, 4);
-        assert_eq!(joined.raw.numbers, Numbers::Floats(expected));
+        for channels in [3, 4] {
+            let color = Raw {
+                size: UVec2::ONE,
+                channels,
+                numbers: Numbers::Floats(vec![2.0, 3.0, 4.0, 0.5][..channels].to_vec()),
+                is_srgb: None,
+                unused: Vec::new(),
+            };
+            let tiles = [color, gray(UVec2::ONE, 51)];
+            let read = |tile: usize| Ok((tiles[tile].clone(), Meaning::Plain));
+            let joined = join(&[uvec2(0, 0), uvec2(1, 0)], 8192, read).unwrap();
+            let expected = [[2.0, 3.0, 4.0, 0.5], [0.2, 0.2, 0.2, 1.0]];
+            let expected = expected.map(|pixel| pixel[..channels].to_vec()).concat();
+            assert_eq!(joined.raw.channels, channels);
+            assert_eq!(joined.raw.numbers, Numbers::Floats(expected));
+        }
     }
 
     #[test]

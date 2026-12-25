@@ -696,6 +696,9 @@ def Mesh "Card" (
     half4[] primvars:four = [(1, 2, 3, 4)] (
         interpolation = "uniform"
     )
+    color4f primvars:paint = (0.5, 0.25, 1, 0.25) (
+        colorSpace = "srgb_texture"
+    )
     rel material:binding = </All>
 }
 def Material "All"
@@ -704,10 +707,25 @@ def Material "All"
     def Shader "Surface"
     {
         uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </All/Moved.outputs:out>
         float inputs:base_metalness.connect = </All/Wear.outputs:out>
+        color3f inputs:coat_color.connect = </All/Paint.outputs:out>
         float inputs:coat_weight.connect = </All/Four.outputs:outw>
         float inputs:specular_roughness.connect = </All/Number.outputs:out>
         token outputs:out
+    }
+    def Shader "Moved"
+    {
+        uniform token info:id = "ND_transformmatrix_vector3"
+        vector3f inputs:in = (0.1, 0.2, 0.3)
+        matrix3d inputs:mat = ( (1, 0, 0), (0, 2, 0), (0, 0.5, 1) )
+        vector3f outputs:out
+    }
+    def Shader "Paint"
+    {
+        uniform token info:id = "ND_geompropvalue_color4"
+        string inputs:geomprop = "paint"
+        color4f outputs:out
     }
     def Shader "Wear"
     {
@@ -748,13 +766,25 @@ def Material "All"
         (&**name, width)
     });
     let widths: Vec<_> = widths.collect();
-    assert_eq!(widths, [("four", 4), ("number", 1), ("wear", 1)]);
+    assert_eq!(
+        widths,
+        [("four", 4), ("number", 1), ("paint", 4), ("wear", 1)]
+    );
+    let Some(NamedValues::Four(Values::Everywhere(paint))) = scene.shapes[0].named("paint") else {
+        panic!("{:?}", scene.shapes[0].named);
+    };
+    // A color for screens, but no less solid.
+    let expected = vec4(0.214041, 0.050876, 1.0, 0.25);
+    assert!((paint - expected).abs().max_element() < 1e-5, "{paint}");
     let (look, _) = scene.materials[0].look.as_ref().unwrap();
+    // A matrix has nine numbers.
+    let moved = look.settings.base_color - Vec3::new(0.1, 0.55, 0.3);
+    assert!(moved.abs().max_element() < 1e-6, "{moved}");
     let named = look
         .steps
         .iter()
         .filter(|step| matches!(step.act, Act::Named { .. }));
-    assert_eq!(named.count(), 3);
+    assert_eq!(named.count(), 4);
 }
 
 /// Nobody sees much of a picture that has no places on a shape.
@@ -1034,22 +1064,24 @@ fn the_closest_value_wins() {
     let mut live = follow_text("worn", WORN);
     let scene = live.scene();
     assert_eq!(scene.missing, []);
-    let wear = |path: &str| shown(&scene, path, "wear").x;
+    let wear = |path: &str| shown(&scene, path, "wear");
     let color = |path: &str| shown(&scene, path, "displayColor");
-    assert_eq!(wear("/Shelves[0]/Clock"), 0.25);
-    assert_eq!(wear("/Shelves[1]/Clock"), 0.5);
+    // One number counts for all four, in case somebody uses it as a color.
+    assert_eq!(wear("/Shelves[0]/Clock"), Vec4::splat(0.25));
+    assert_eq!(wear("/Shelves[1]/Clock"), Vec4::splat(0.5));
     assert_eq!(color("/Shelves[1]/Clock"), GREEN);
     // The books have a color of their own, but no wear.
-    assert_eq!(wear("/Shelves[1]/Books[0]"), 0.5);
+    assert_eq!(wear("/Shelves[1]/Books[0]"), Vec4::splat(0.5));
     assert_eq!(color("/Shelves[1]/Books[0]"), BLUE);
     // This one has its own wear.
     assert_eq!(at(&scene, "/Shelves[0]/Books[1]")[0].1, ["wear"]);
     assert_eq!(color("/Shelves[0]/Books[1]"), BLUE);
     // Instances have what is said about them and around them.
-    assert_eq!(wear("/Room/Left/Seat"), 0.625);
-    assert_eq!(wear("/Room/Right/Seat"), 0.875);
+    assert_eq!(wear("/Room/Left/Seat"), Vec4::splat(0.625));
+    assert_eq!(wear("/Room/Right/Seat"), Vec4::splat(0.875));
     // What they are made from is there, too, and has nothing.
-    assert_eq!((wear("/Chair/Seat"), wear("/Thin")), (0.125, 0.125));
+    assert_eq!(wear("/Chair/Seat"), Vec4::splat(0.125));
+    assert_eq!(wear("/Thin"), Vec4::splat(0.125));
 
     say(&mut live, "/Room/Left", "float primvars:wear = 0.375");
     live.update();

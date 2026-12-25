@@ -102,26 +102,30 @@ mod tests {
         assert_eq!(converted([0.1, 0.2, 0.3], "raw"), [0.1, 0.2, 0.3]);
     }
 
-    /// The matrices of MaterialX for these are written down in `cmlib_ng.mtlx`.
+    /// The matrices and curves of MaterialX for these are written down in `cmlib_ng.mtlx`, except
+    /// for Rec. 2020, which it does not have.
     #[test]
     fn the_words_of_materialx_are_known() {
-        close(
-            converted([1.0, 0.0, 0.0], "acescg"),
-            [1.705, -0.130, -0.024],
-        );
-        close(
-            converted([0.0, 1.0, 0.0], "lin_displayp3"),
-            [-0.225, 1.042, -0.079],
-        );
-        close(
-            converted([1.0, 0.0, 0.0], "lin_adobergb"),
-            [1.398, 0.0, 0.0],
-        );
-        close(converted([0.5; 3], "adobergb"), [0.2177; 3]);
-        close(converted([0.5; 3], "g22_rec709"), [0.2176; 3]);
-        close(converted([0.5; 3], "rec709_display"), [0.1895; 3]);
-        close(converted([0.5; 3], "srgb_texture"), [0.214; 3]);
-        assert_eq!(converted([0.5; 3], "none"), [0.5; 3]);
+        let as_it_is = [0.75, 0.25, 0.5];
+        for (space, expected) in [
+            ("none", as_it_is),
+            ("lin_rec709", as_it_is),
+            ("srgb_texture", [0.5225, 0.0509, 0.2140]),
+            ("sRGB", [0.5225, 0.0509, 0.2140]),
+            ("g18_rec709", [0.5958, 0.0825, 0.2872]),
+            ("g22_rec709", [0.5310, 0.0474, 0.2176]),
+            ("rec709_display", [0.5014, 0.0359, 0.1895]),
+            ("lin_displayp3", [0.8625, 0.2290, 0.5147]),
+            ("srgb_displayp3", [0.6286, 0.0310, 0.2208]),
+            ("lin_adobergb", [0.9492, 0.2500, 0.5107]),
+            ("adobergb", [0.7239, 0.0474, 0.2251]),
+            ("lin_rec2020", [1.0620, 0.1856, 0.5206]),
+            ("acescg", [1.0817, 0.1822, 0.5262]),
+            ("lin_ap1", [1.0817, 0.1822, 0.5262]),
+            ("g22_ap1", [0.8579, -0.0174, 0.2321]),
+        ] {
+            close(converted(as_it_is, space), expected);
+        }
     }
 
     #[test]

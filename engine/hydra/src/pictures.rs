@@ -417,6 +417,15 @@ mod tests {
         read.unwrap()
     }
 
+    /// A picture for a material.
+    fn file(path: String) -> File {
+        File {
+            path: path.into(),
+            is_found: true,
+            color_space: "".into(),
+        }
+    }
+
     /// The first tile says for all of them what the numbers mean.
     #[test]
     fn tiles_are_one_picture() {
@@ -478,13 +487,9 @@ mod tests {
                 "Its picture a.png: Its color space `crayons` is unknown. The colors are used as linear Rec. 709.",
             ),
         ] {
-            let file = File {
-                path: format!("{folder}/{name}").into(),
-                is_found: true,
-                color_space: "".into(),
-            };
             let (mut pictures, mut target) = (Pictures::default(), Plain::default());
             let mut finder = Finder::new(&mut pictures, &mut target);
+            let file = file(format!("{folder}/{name}"));
             for colors in colors {
                 finder.find(&file, colors, 1).unwrap();
             }
@@ -496,6 +501,26 @@ mod tests {
             assert_eq!(missing, [what]);
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A material names its pictures by their place among those that the target has.
+    #[test]
+    fn only_pictures_that_are_shown_have_a_place() {
+        let folder = written(
+            "places",
+            &[("a.png", [1, 1], &[1]), ("b.png", [1, 1], &[2])],
+        );
+        std::fs::write(format!("{folder}/broken.png"), "not a picture").unwrap();
+        let (mut pictures, mut target) = (Pictures::default(), Plain::default());
+        let mut finder = Finder::new(&mut pictures, &mut target);
+        let all = ["broken.png", "a.png", "b.png", "a.png"].map(|name| {
+            let found = finder.find(&file(format!("{folder}/{name}")), Colors::Plain, 1);
+            found.ok().map(|picture| picture.number)
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(all, [None, Some(0), Some(1), Some(0)]);
+        let used = finder.used;
+        assert_eq!((used.len(), pictures.ids(&used)), (3, vec![0, 1]));
     }
 
     #[test]

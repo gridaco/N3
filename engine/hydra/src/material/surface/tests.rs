@@ -300,7 +300,7 @@ fn pictures_for_everything_in_usd() {
                 ("clearcoat", numbers(&[1.0])),
             ],
         ),
-        node("UsdPrimvarReader_float2", &[("varname", text("st"))]),
+        node("UsdPrimvarReader_float2", &[("varname", text("UVMap"))]),
         node("UsdUVTexture", &[picture("auto"), place.clone()]),
         node("UsdUVTexture", &[picture("raw"), place.clone()]),
         node(
@@ -341,7 +341,7 @@ fn pictures_for_everything_in_usd() {
         "it is the same picture"
     );
     assert_eq!(
-        count(|act| matches!(act, Act::Tangent(places) if &**places == "st")),
+        count(|act| matches!(act, Act::Tangent(places) if &**places == "UVMap")),
         1
     );
     // The other ones: the place, two numbers of the picture, the way it leans, and the normal.
@@ -455,8 +455,10 @@ fn a_car_in_standard_surface() {
         ("coat_IOR", numbers(&[1.6])),
         ("coat_affect_color", numbers(&[1.0])),
         ("coat_affect_roughness", numbers(&[1.0])),
+        ("subsurface", numbers(&[0.3])),
+        ("subsurface_color", numbers(&[0.36, 0.09, 0.04])),
         ("sheen", numbers(&[0.1])),
-        ("sheen_roughness", numbers(&[1.0])),
+        ("sheen_roughness", numbers(&[0.3])),
         ("opacity", numbers(&[1.0, 0.0, 0.0])),
         ("thin_film_thickness", numbers(&[250.0])),
         ("emission", numbers(&[3.0])),
@@ -476,8 +478,14 @@ fn a_car_in_standard_surface() {
         coat_roughness: 0.2,
         coat_ior: 1.6,
         coat_darkening: 0.0,
+        subsurface_weight: 0.3,
+        subsurface_color: vec3(0.216, 0.027, 0.008),
+        // One centimeter.
+        subsurface_radius: 0.01,
+        subsurface_radius_scale: Vec3::ONE,
         fuzz_weight: 0.1,
-        fuzz_roughness: 1.0,
+        // To the power of 0.4, which makes OpenPBR's cloth look like that of Standard Surface.
+        fuzz_roughness: 0.617801,
         thin_film_weight: 1.0,
         thin_film_thickness: 0.25,
         thin_film_ior: 1.5,
@@ -515,6 +523,14 @@ fn metal_glass_and_skin_in_standard_surface() {
     check(&seen, expected);
     // A quarter of a turn, clockwise when seen from above.
     let tangent = seen.tangent.unwrap();
+    assert!(tangent.distance(Vec3::Z) < 1e-6, "{tangent}");
+    // The same when only its coat is brushed.
+    let coat = [
+        ("coat", numbers(&[1.0])),
+        ("coat_anisotropy", numbers(&[0.5])),
+        ("coat_rotation", numbers(&[0.25])),
+    ];
+    let tangent = one(STANDARD, &coat).tangent.unwrap();
     assert!(tangent.distance(Vec3::Z) < 1e-6, "{tangent}");
 
     let glass = [

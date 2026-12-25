@@ -104,10 +104,17 @@ fn an_exr_file_has_channels_with_names() {
 
 /// An EXR file with one pixel, and a number for each channel.
 fn channels(all: &[(&str, f32)]) -> Vec<u8> {
-    let channel = |&(name, number): &(&str, f32)| {
-        exr::prelude::AnyChannel::new(name, FlatSamples::F32(vec![number]))
-    };
-    let channels = exr::prelude::AnyChannels::sort(all.iter().map(channel).collect());
+    let channels = all.iter().copied();
+    channels_of_all_kinds(
+        channels
+            .map(|(name, number)| (name, FlatSamples::F32(vec![number])))
+            .collect(),
+    )
+}
+
+fn channels_of_all_kinds(all: Vec<(&str, FlatSamples)>) -> Vec<u8> {
+    let channel = |(name, samples)| exr::prelude::AnyChannel::new(name, samples);
+    let channels = exr::prelude::AnyChannels::sort(all.into_iter().map(channel).collect());
     let picture = exr::prelude::Image::from_channels((1, 1), channels);
     let mut file = Cursor::new(Vec::new());
     picture.write().to_buffered(&mut file).unwrap();
@@ -120,6 +127,17 @@ fn a_color_without_a_channel_is_zero() {
     let raw = read(&channels(&[("R", 0.25), ("G", 0.5)]), "").unwrap();
     assert_eq!((raw.channels, raw.unused), (3, vec![]));
     assert_eq!(raw.numbers, Numbers::Floats(vec![0.25, 0.5, 0.0]));
+}
+
+#[test]
+fn channels_can_have_numbers_of_all_kinds() {
+    let file = channels_of_all_kinds(vec![
+        ("R", FlatSamples::U32(vec![3])),
+        ("G", FlatSamples::F16(vec![f16::from_f32(0.5)])),
+        ("B", FlatSamples::F32(vec![0.1])),
+    ]);
+    let raw = read(&file, "").unwrap();
+    assert_eq!(raw.numbers, Numbers::Floats(vec![3.0, 0.5, 0.1]));
 }
 
 #[test]
@@ -145,6 +163,7 @@ fn channels_are_chosen_by_name() {
     check(&["b", "g", "r"], "r g b", "");
     check(&["N.X", "N.Y", "N.Z"], "N.X N.Y N.Z", "");
     check(&["Y"], "Y", "");
+    check(&["AO", "Y"], "Y", "AO");
     check(&["A"], "A", "");
     check(&["A", "height"], "height A", "");
     check(&["G", "R"], "R G zero", "");

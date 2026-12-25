@@ -162,6 +162,23 @@ mod tests {
         assert_eq!(one_node(red("crayons")), (as_it_is, vec![what.into()]));
     }
 
+    /// What says how solid a color is, is no color itself.
+    #[test]
+    fn colors_become_linear_without_their_alpha() {
+        let (given, missing) = one_node(bridge::Input {
+            numbers: vec![0.5, 0.25, 1.0, 0.25],
+            color_space: "srgb_texture".into(),
+            ..Default::default()
+        });
+        let [(_, Given::Numbers(found))] = &given[..] else {
+            panic!("{given:?}");
+        };
+        let expected = [0.214041, 0.050876, 1.0, 0.25];
+        let is_close = |(a, b): (&f32, &f32)| (a - b).abs() < 1e-5;
+        assert!(found.iter().zip(&expected).all(is_close), "{found:?}");
+        assert_eq!((found.len(), missing), (4, vec![]));
+    }
+
     #[test]
     fn what_cannot_be_read_is_left_out() {
         let lost = bridge::Input {

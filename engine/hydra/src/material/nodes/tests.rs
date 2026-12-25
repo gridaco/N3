@@ -170,6 +170,12 @@ fn functions() {
         &[("iny", &[1.0]), ("inx", &[-1.0])],
         &[2.356194],
     );
+    // What its inputs were called before version 1.39.
+    check_known(
+        "ND_atan2_float",
+        &[("in1", &[0.5]), ("in2", &[2.0])],
+        &[0.244979],
+    );
     check("ND_sqrt_float", &[("in", &[6.25])], &[2.5]);
     check("ND_ln_float", &[("in", &[10.0])], &[LN_10]);
     check("ND_exp_float", &[("in", &[2.0])], &[7.389056]);
@@ -346,6 +352,65 @@ fn matrices() {
         let found = follow(&chain(identifier, &inputs), 0, "", &World::default());
         compare(identifier, &found, &expected);
     }
+
+    // The fourth row is where the origin goes, also when only the shape knows it.
+    let world = World {
+        named: vec![("origin".into(), vec4(0.5, 0.25, 0.125, 77.0))],
+        ..Default::default()
+    };
+    let all = [1.0, 2.0, 3.0, 1.0];
+    let expected = [1.5, 2.25, 3.125, 1.0];
+    for (identifier, count) in [
+        ("ND_transformmatrix_vector3M4", 3),
+        ("ND_transformmatrix_vector4", 4),
+    ] {
+        for origin in [numbers(&[0.5, 0.25, 0.125]), link(2, "out")] {
+            let given = [("in", numbers(&all[..count])), ("mat", link(1, "out"))];
+            let network = Network {
+                nodes: vec![
+                    node(identifier, &given),
+                    node("ND_creatematrix_vector3_matrix44", &[("in4", origin)]),
+                    node("ND_geompropvalue_vector3", &[("geomprop", text("origin"))]),
+                ],
+                ..Default::default()
+            };
+            let found = follow(&network, 0, "", &world);
+            compare(identifier, &found, &expected[..count]);
+        }
+    }
+}
+
+/// Files are not strict about it, and connect a picture's red to a color, for example.
+#[test]
+fn numbers_of_another_width_fit_as_well() {
+    for (identifier, given, expected) in [
+        ("ND_add_color3", &[0.25][..], &[0.25; 3][..]),
+        ("ND_add_color4", &[0.25], &[0.25; 4]),
+        ("ND_add_vector3", &[0.25, 0.5], &[0.25, 0.5, 0.0]),
+        ("ND_add_color4", &[0.25, 0.5], &[0.25, 0.5, 0.0, 1.0]),
+        ("ND_add_color4", &[0.25, 0.5, 0.75], &[0.25, 0.5, 0.75, 1.0]),
+        ("ND_add_color3", &[0.25, 0.5, 0.75, 0.9], &[0.25, 0.5, 0.75]),
+        ("ND_add_float", &[0.25, 0.5, 0.75], &[0.25]),
+    ] {
+        let other = match given.len() {
+            1 => "ND_constant_float",
+            2 => "ND_constant_vector2",
+            3 => "ND_constant_color3",
+            _ => "ND_constant_color4",
+        };
+        // Written down, and from another node.
+        for in1 in [numbers(given), link(1, "out")] {
+            let network = Network {
+                nodes: vec![
+                    node(identifier, &[("in1", in1)]),
+                    node(other, &[("value", numbers(given))]),
+                ],
+                ..Default::default()
+            };
+            let found = follow(&network, 0, "", &World::default());
+            compare(identifier, &found, expected);
+        }
+    }
 }
 
 #[test]
@@ -391,11 +456,13 @@ fn colors() {
         &[("in", &[1.0, 1.0, 1.0])],
         &[1.0, 1.0, 1.0],
     );
-    check_known(
-        "ND_blackbody",
-        &[("temperature", &[6504.0])],
-        &[1.04231, 0.98390, 1.03553],
-    );
+    for (kelvin, expected) in [
+        (1800.0, [2.774756, 0.575420, 0.0]),
+        (2500.0, [2.062505, 0.770975, 0.140739]),
+        (6504.0, [1.04231, 0.98390, 1.03553]),
+    ] {
+        check_known("ND_blackbody", &[("temperature", &[kelvin])], &expected);
+    }
 }
 
 #[test]
@@ -1024,6 +1091,21 @@ fn what_cannot_be_shown_has_a_stand_in() {
         "Its node `ND_bump_vector3` uses `heighttonormal`, which is not supported.",
         &[0.0, 1.0, 0.0],
     );
+    let network = Network {
+        nodes: vec![
+            node(
+                "ND_geompropvalue_float",
+                &[("geomprop", text("nothing")), ("default", link(1, "out"))],
+            ),
+            node("ND_geompropvalue_float", &[("geomprop", text("heat"))]),
+        ],
+        ..Default::default()
+    };
+    let found = follow(&network, 0, "", &a_place());
+    let what =
+        "What to take where a shape has no `nothing` changes from place to place. It is 0 there.";
+    assert_eq!(found.missing, [what]);
+    assert_eq!(found.numbers, Some(vec![0.0]));
     let found = at_a_place("ND_of_my_own", &[]);
     assert_eq!(found.missing, ["Its node `ND_of_my_own` is not known."]);
     assert_eq!(found.numbers, None);
