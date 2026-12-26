@@ -6,6 +6,7 @@ mod drawn;
 use bytemuck::NoUninit;
 use glam::{Vec3, Vec4};
 use n3_render as render;
+use n3_render::wgpu::TextureFormat;
 
 use crate::material::{Act, Look};
 use crate::pictures::Pixels;
@@ -20,6 +21,10 @@ impl Target for render::Scene {
     type Material = render::MaterialId;
     type Object = render::ObjectId;
     type Light = render::LightId;
+
+    fn takes(&self, format: TextureFormat) -> bool {
+        self.takes(format)
+    }
 
     fn add_picture(&mut self, picture: Pixels) -> Result<render::TextureId, render::Error> {
         self.add_texture(&render::Texture {

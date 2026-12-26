@@ -3,6 +3,7 @@
 use std::hash::Hash;
 
 use glam::{DAffine3, Mat3, Vec3};
+use n3_render::wgpu::TextureFormat;
 use n3_render::{self as render, Error, SceneError};
 
 use crate::material::Look;
@@ -20,6 +21,8 @@ pub trait Target {
     type Object: Copy + Eq;
     type Light: Copy + Eq;
 
+    /// Whether pictures can have this format. All can have plain numbers.
+    fn takes(&self, format: TextureFormat) -> bool;
     fn add_picture(&mut self, picture: Pixels) -> Result<Self::Picture, Error>;
     fn remove_picture(&mut self, id: Self::Picture) -> Result<(), Error>;
 
@@ -183,6 +186,10 @@ impl Target for Plain {
     type Material = usize;
     type Object = usize;
     type Light = usize;
+
+    fn takes(&self, _: TextureFormat) -> bool {
+        true
+    }
 
     fn add_picture(&mut self, picture: Pixels) -> Result<usize, Error> {
         Ok(add(&mut self.pictures, picture))

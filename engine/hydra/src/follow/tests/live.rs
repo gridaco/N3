@@ -1,6 +1,7 @@
 //! A scene that is open and followed into plain data, with a count of what that takes.
 
 use glam::Vec3;
+use n3_render::wgpu::TextureFormat;
 use n3_render::{Error, SceneError};
 
 use crate::bridge;
@@ -277,6 +278,10 @@ impl Target for Counted {
     type Material = usize;
     type Object = usize;
     type Light = usize;
+
+    fn takes(&self, format: TextureFormat) -> bool {
+        self.plain.takes(format)
+    }
 
     fn add_picture(&mut self, picture: Pixels) -> Result<usize, Error> {
         self.count(|sent| &mut sent.pictures)?.add_picture(picture)

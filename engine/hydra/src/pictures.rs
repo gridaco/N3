@@ -1,5 +1,6 @@
 //! The pictures of materials and skies, from their files to the target.
 
+mod blocks;
 mod file;
 mod pixels;
 mod tiles;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 
 use glam::UVec2;
 use n3_render::Error;
+use n3_render::wgpu::TextureFormat;
 
 use self::file::Raw;
 use self::pixels::Meaning;
@@ -22,6 +24,11 @@ use crate::target::{Target, if_there, refused};
 /// renderer does not ask for one that takes more.
 const MOST_PIXELS: u32 = 8192;
 
+/// Pictures go to the graphics card as they are, as long as all of them together take no more bytes
+/// than this. From then on, colors with 8 bits take a quarter: see [`blocks`]. Hardly anybody sees
+/// the difference, but scenes that need no more memory have none at all.
+const ROOM: u64 = 4 << 30;
+
 /// Every picture is in the target once, however many materials and skies use it.
 pub struct Pictures<T: Target> {
     /// The same picture can be here several times, because what its numbers mean can be
@@ -32,6 +39,8 @@ pub struct Pictures<T: Target> {
     count: usize,
     /// Nothing uses these any more, but they may still be in the target.
     retired: Vec<T::Picture>,
+    /// How many bytes they may take before new ones are compressed.
+    room: u64,
 }
 
 /// A file, and how it is read.
@@ -52,6 +61,8 @@ struct Entry<T: Target> {
     shown: Result<(T::Picture, Picture), String>,
     /// What is not shown of it.
     missing: Vec<String>,
+    /// How much memory it takes in the target.
+    bytes: u64,
     /// Materials and skies.
     users: usize,
 }
@@ -69,6 +80,7 @@ impl<T: Target> Default for Pictures<T> {
             all: HashMap::new(),
             count: 0,
             retired: Vec::new(),
+            room: ROOM,
         }
     }
 }
@@ -160,7 +172,7 @@ impl<'a, T: Target> Finder<'a, T> {
             read_one(&key)
         };
         let picture = self.pictures.count;
-        let (shown, missing) = match read {
+        let (shown, missing, bytes) = match read {
             Ok(read) => {
                 // Somebody else may have asked for it in another way.
                 let same = Key {
@@ -172,7 +184,9 @@ impl<'a, T: Target> Finder<'a, T> {
                     self.pictures.known.insert(key, known);
                     return Ok(known);
                 }
-                let id = match refused(self.target.add_picture(read.pixels)) {
+                let pixels = self.fitting(read.pixels, read.about.channels);
+                let bytes = pixels.bytes.len() as u64;
+                let id = match refused(self.target.add_picture(pixels)) {
                     // There may be room the next time.
                     Ok(id) => id.map_err(|why| format!("Its picture {path} is left out. {why}"))?,
                     Err(error) => {
@@ -181,22 +195,43 @@ impl<'a, T: Target> Finder<'a, T> {
                     }
                 };
                 self.pictures.known.insert(same, picture);
-                (Ok((id, read.about)), read.missing)
+                (Ok((id, read.about)), read.missing, bytes)
             }
             Err(why) => {
                 let what = format!("Its picture {path} cannot be read: {why}.");
-                (Err(what), Vec::new())
+                (Err(what), Vec::new(), 0)
             }
         };
         let entry = Entry {
             shown,
             missing,
+            bytes,
             users: 0,
         };
         self.pictures.all.insert(picture, entry);
         self.pictures.known.insert(key, picture);
         self.pictures.count += 1;
         Ok(picture)
+    }
+
+    /// Compresses a picture when there is no room for it as it is. Only solid ones can be.
+    fn fitting(&self, pixels: Pixels, channels: usize) -> Pixels {
+        let taken: u64 = self.pictures.all.values().map(|entry| entry.bytes).sum();
+        let fits = taken + pixels.bytes.len() as u64 <= self.pictures.room;
+        let format = match pixels.format {
+            TextureFormat::Rgba8Unorm => TextureFormat::Bc7RgbaUnorm,
+            TextureFormat::Rgba8UnormSrgb => TextureFormat::Bc7RgbaUnormSrgb,
+            _ => return pixels,
+        };
+        if fits || channels == 4 || !blocks::is_whole(pixels.size) || !self.target.takes(format) {
+            return pixels;
+        }
+        let bytes = blocks::compressed(pixels.size, &pixels.bytes, blocks::THREADS);
+        Pixels {
+            format,
+            bytes,
+            ..pixels
+        }
     }
 }
 
@@ -380,7 +415,6 @@ fn finish(key: &Key, mut raw: Raw, colors: Colors) -> Read {
 #[cfg(test)]
 mod tests {
     use image::ExtendedColorType;
-    use n3_render::wgpu::TextureFormat;
 
     use super::file::Numbers;
     use super::*;
@@ -396,6 +430,7 @@ mod tests {
             let color = match pixels.len() / (width * height) as usize {
                 1 => ExtendedColorType::L8,
                 2 => ExtendedColorType::La8,
+                4 => ExtendedColorType::Rgba8,
                 _ => ExtendedColorType::Rgb8,
             };
             image::save_buffer(folder.join(name), pixels, *width, *height, color).unwrap();
@@ -521,6 +556,59 @@ mod tests {
         assert_eq!(all, [None, Some(0), Some(1), Some(0)]);
         let used = finder.used;
         assert_eq!((used.len(), pictures.ids(&used)), (3, vec![0, 1]));
+    }
+
+    /// Colors take a quarter as soon as there are too many bytes, until there is room again.
+    #[test]
+    fn when_there_is_no_room_pictures_are_compressed() {
+        let color = [200, 100, 50].repeat(64);
+        let see_through = [200, 100, 50, 7].repeat(64);
+        let folder = written(
+            "no-room",
+            &[
+                ("first.png", [8, 8], &color),
+                ("second.png", [8, 8], &color),
+                ("third.png", [8, 8], &color),
+                ("see-through.png", [8, 8], &see_through),
+                ("no-whole-blocks.png", [6, 8], &color[..144]),
+                ("gray.png", [16, 12], &color),
+            ],
+        );
+        let mut pictures = Pictures {
+            room: 2 * 256 + 100,
+            ..Pictures::default()
+        };
+        let mut target = Plain::default();
+        let load = |pictures: &mut Pictures<Plain>, target: &mut Plain, name: &str| {
+            let mut finder = Finder::new(pictures, target);
+            let found = finder.find(&file(format!("{folder}/{name}")), Colors::Plain, 1);
+            assert_eq!(finder.missing, [""; 0]);
+            let used = finder.used;
+            pictures.take(&used);
+            let there = target.pictures[pictures.id(used[0]).unwrap()].as_ref();
+            let there = there.unwrap();
+            assert_eq!(found.unwrap().size, there.size);
+            (used, there.format, there.bytes.len())
+        };
+        let plain = TextureFormat::Rgba8Unorm;
+        let mut all = Vec::new();
+        for (name, format, bytes) in [
+            ("first.png", plain, 256),
+            ("second.png", plain, 256),
+            ("third.png", TextureFormat::Bc7RgbaUnorm, 64),
+            // The others cannot be compressed.
+            ("see-through.png", plain, 256),
+            ("no-whole-blocks.png", plain, 192),
+            ("gray.png", TextureFormat::R8Unorm, 192),
+        ] {
+            let (used, found, size) = load(&mut pictures, &mut target, name);
+            assert_eq!((found, size), (format, bytes), "{name}");
+            all.extend(used);
+        }
+        pictures.release(&all);
+        pictures.sweep(&mut target).unwrap();
+        assert_eq!(load(&mut pictures, &mut target, "third.png").1, plain);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
