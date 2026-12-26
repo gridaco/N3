@@ -42,6 +42,7 @@ same within 2%, where they were off by up to 72%.
 
 Panes without an inside (`geometry_thin_walled`) mirror and let through what the document asks for:
 the sum over all ways back and forth between their two sides, with what they absorb on the way.
+Their color is what gets through straight on. At an angle, the way is longer and less gets through.
 Adobe leaves the last part out, so that black glass mirrors twice too much. Rough panes keep all
 light, because both sides give back what gets lost between their bumps, as in Cycles. Adobe's lose
 up to half of it, and at flat angles have more than there is, from a part that is meant for solid
