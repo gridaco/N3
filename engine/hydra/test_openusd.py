@@ -75,6 +75,10 @@ class Downloads(Folder):
             self.assertTrue(url.startswith("https://"), url)
             self.assertRegex(checksum, r"\A[0-9a-f]{64}\Z")
 
+    def test_every_package_is_pinned(self):
+        for package in (openusd.REQUIREMENTS + openusd.USDVIEW_REQUIREMENTS).splitlines():
+            self.assertRegex(package, r"\A[\w-]+==[\d.]+ --hash=sha256:[0-9a-f]{64}\Z")
+
 
 class Archives(Folder):
     def test_the_one_folder_inside_gets_its_new_name(self):
@@ -94,17 +98,23 @@ class Archives(Folder):
 
 class Building(unittest.TestCase):
     def test_the_command(self):
-        command = [str(part) for part in openusd.build_command(3)]
-        self.assertEqual(command[1:3], [str(openusd.SOURCE / "build_scripts/build_usd.py"), str(openusd.DESTINATION)])
-        self.assertEqual(command[command.index("-j") + 1], "3")
-        cmake = "USD,-DPXR_ENABLE_GL_SUPPORT=OFF -DPXR_ENABLE_METAL_SUPPORT=OFF -DPXR_BUILD_EXEC=OFF"
-        self.assertEqual(command[command.index("--build-args") + 1], cmake)
+        script = openusd.SOURCE / "build_scripts/build_usd.py"
+        without_drawing = " -DPXR_ENABLE_GL_SUPPORT=OFF -DPXR_ENABLE_METAL_SUPPORT=OFF"
+        for kind, python, more in [(openusd.PLAIN, "--no-python", without_drawing), (openusd.USDVIEW, "--python", "")]:
+            command = [str(part) for part in openusd.build_command(kind, "some-python", 3)]
+            self.assertEqual(command[:3], ["some-python", str(script), str(kind.destination)])
+            self.assertIn(python, command)
+            self.assertEqual(command[command.index("-j") + 1], "3")
+            self.assertEqual(command[command.index("--build-args") + 1], "USD,-DPXR_BUILD_EXEC=OFF" + more)
 
     def test_a_finished_build_is_left_alone(self):
-        with patch.object(openusd, "is_finished", return_value=True), patch.object(openusd, "run") as run:
-            with patch("sys.argv", ["openusd.py"]), patch("builtins.print"):
-                self.assertEqual(openusd.main(), 0)
-        run.assert_not_called()
+        for wanted, kind in [([], openusd.PLAIN), (["--usdview"], openusd.USDVIEW)]:
+            with patch.object(openusd, "is_finished", return_value=True) as finished, patch.object(openusd, "run") as run:
+                with patch("sys.argv", ["openusd.py", *wanted]), patch("builtins.print") as told:
+                    self.assertEqual(openusd.main(), 0)
+            finished.assert_called_once_with(kind.library)
+            run.assert_not_called()
+            told.assert_called_once_with(kind.destination)
 
 
 if __name__ == "__main__":

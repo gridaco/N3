@@ -1,10 +1,14 @@
 """Build OpenUSD, which reads USD files and speaks Hydra, into .cache/engine/.
 
-    python3 engine/hydra/openusd.py [--jobs 3]
+    python3 engine/hydra/openusd.py [--jobs 3] [--usdview]
 
 Everything is pinned: archives and tools are checked against a SHA-256. It takes 19
 minutes with three jobs on an M4 Pro, and 1.4 GB. After an interruption, start it
 again: it keeps what is finished. Does nothing when the pinned version is already here.
+
+With `--usdview` it makes another one, which has Python, everything that draws, and all
+of OpenUSD's own programs, so that ours can draw inside Pixar's usdview. That takes 40
+minutes and 1.2 GB, and `python3.13` has to be there.
 
 Needs macOS with Xcode's command line tools. Nothing outside .cache/engine/ is
 touched or used, not even an OpenUSD or a CMake that is already installed.
@@ -18,15 +22,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 
 VERSION = "26.11.1"
-CACHE = Path(__file__).resolve().parents[2] / ".cache/engine"
+# Without links, because finished libraries know their own place.
+CACHE = (Path(__file__).resolve().parents[2] / ".cache/engine").resolve()
 SOURCE = CACHE / f"src/OpenUSD-{VERSION}"
 DEPENDENCIES = CACHE / "src/deps"
 TOOLS = CACHE / "tools"
-DESTINATION = CACHE / f"openusd/{VERSION}"
-LIBRARY = DESTINATION / "lib/libusd_ms.dylib"
 
 # Address, SHA-256, and the name to keep it under. OpenUSD's own build script asks for
 # the last three. It downloads what it does not find, but it would not check it.
@@ -59,20 +63,26 @@ cmake==4.5.1 --hash=sha256:0186dbbe478778bf84be5285ae3ed7efdf16cd7956aa10b150b52
 ninja==1.13.2 --hash=sha256:fd82e26c0706ad4ab88e5fdd26f3fab0a987a90f810160f6c322e752c6af298b
 """
 
-# One library with the scene side of Hydra. No drawing, no Python, no other file formats.
+# What usdview needs, besides OpenUSD. The numbers are PyPI's, for macOS and Python 3.13.
+USDVIEW_REQUIREMENTS = """\
+PySide6-Essentials==6.12.1 --hash=sha256:57145211a3d42fef0e03053e2e95558e9f46e719a7144533b04d50820666c66c
+shiboken6==6.12.1 --hash=sha256:65674daaf4722d392c7d01859bf26a38e878a7a7d9d49ae2a8eba49ff70df084
+PyOpenGL==4.0.0 --hash=sha256:0defe8fb3b230d6e29e19c0527825d2a49bef2837be0c5a0b41885e14b05624f
+Jinja2==3.1.6 --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+MarkupSafe==3.0.4 --hash=sha256:73e77980c7207854f00fc4e71fb1626868d5740ab4012623d55c7a99ad122a72
+"""
+USDVIEW_PYTHON = CACHE / "usdview-python"
+
+# One library, and no other file formats.
 OPTIONS = (
     "--build-monolithic",
     "--usd-imaging",
     "--materialx",
     "--onetbb",
-    "--no-python",
     "--no-tests",
     "--no-examples",
     "--no-tutorials",
-    "--no-tools",
     "--no-docs",
-    "--no-usdValidation",
-    "--no-usdview",
     "--no-ptex",
     "--no-openvdb",
     "--no-zlib",
@@ -85,10 +95,34 @@ OPTIONS = (
     "--no-compiler-cache",
     "--ignore-homebrew",
 )
-CMAKE_OPTIONS = (
-    "-DPXR_ENABLE_GL_SUPPORT=OFF",
-    "-DPXR_ENABLE_METAL_SUPPORT=OFF",
-    "-DPXR_BUILD_EXEC=OFF",
+CMAKE_OPTIONS = ("-DPXR_BUILD_EXEC=OFF",)
+
+
+class Kind(NamedTuple):
+    """One way to build it."""
+
+    destination: Path
+    # Where the compiler works.
+    workshop: Path
+    options: tuple
+    cmake_options: tuple = ()
+
+    @property
+    def library(self):
+        return self.destination / "lib/libusd_ms.dylib"
+
+
+# Only the scene side of Hydra. No drawing, no Python.
+PLAIN = Kind(
+    CACHE / f"openusd/{VERSION}",
+    CACHE / "build/openusd",
+    ("--no-python", "--no-tools", "--no-usdValidation", "--no-usdview"),
+    ("-DPXR_ENABLE_GL_SUPPORT=OFF", "-DPXR_ENABLE_METAL_SUPPORT=OFF"),
+)
+USDVIEW = Kind(
+    CACHE / f"openusd/{VERSION}-usdview",
+    CACHE / "build/openusd-usdview",
+    ("--python", "--tools", "--usdValidation", "--usdview"),
 )
 
 
@@ -128,22 +162,25 @@ def unpack(archive, destination):
         folder.rename(destination)
 
 
-def install_tools():
-    if (TOOLS / "bin/cmake").exists() and (TOOLS / "bin/ninja").exists():
+def install(folder, python, requirements):
+    """Make a Python of our own, with exactly these packages."""
+    if (folder / "finished").exists():
         return
-    run(sys.executable, "-m", "venv", TOOLS)
-    with tempfile.NamedTemporaryFile("w", suffix=".txt") as requirements:
-        requirements.write(REQUIREMENTS)
-        requirements.flush()
-        run(TOOLS / "bin/pip", "install", "--require-hashes", "--no-deps", "--requirement", requirements.name)
+    run(python, "-m", "venv", folder)
+    with tempfile.NamedTemporaryFile("w", suffix=".txt") as list_of_all:
+        list_of_all.write(requirements)
+        list_of_all.flush()
+        run(folder / "bin/pip", "install", "--require-hashes", "--no-deps", "--requirement", list_of_all.name)
+    (folder / "finished").touch()
 
 
-def build_command(jobs):
+def build_command(kind, python, jobs):
     return [
-        sys.executable,
+        python,
         SOURCE / "build_scripts/build_usd.py",
-        DESTINATION,
+        kind.destination,
         *OPTIONS,
+        *kind.options,
         "--generator",
         "Ninja",
         "-j",
@@ -151,9 +188,9 @@ def build_command(jobs):
         "--src",
         DEPENDENCIES,
         "--build",
-        CACHE / "build/openusd",
+        kind.workshop,
         "--build-args",
-        "USD," + " ".join(CMAKE_OPTIONS),
+        "USD," + " ".join(CMAKE_OPTIONS + kind.cmake_options),
     ]
 
 
@@ -163,35 +200,42 @@ def recorded_name(library):
     return lines[-1]
 
 
-def is_finished():
-    return LIBRARY.exists() and recorded_name(LIBRARY) == str(LIBRARY)
+def is_finished(library):
+    return library.exists() and recorded_name(library) == str(library)
 
 
-def finish():
+def finish(library):
     """Make the library known by its full path, so that programs find it without any settings.
 
     This comes last, so it also marks a build that ran to its end.
     """
-    changed = LIBRARY.with_name("unfinished.dylib")
-    shutil.copy2(LIBRARY, changed)
-    run("install_name_tool", "-id", LIBRARY, changed)
+    changed = library.with_name("unfinished.dylib")
+    shutil.copy2(library, changed)
+    run("install_name_tool", "-id", library, changed)
     # The change breaks the signature, and macOS does not load a library without one.
     run("codesign", "--force", "--sign", "-", "--identifier", "libusd_ms", changed)
-    changed.rename(LIBRARY)
+    changed.rename(library)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--jobs", type=int, default=max(1, os.cpu_count() // 2), help="how many to compile at once")
-    jobs = parser.parse_args().jobs
-    if not is_finished():
+    parser.add_argument("--usdview", action="store_true", help="the one for Pixar's usdview")
+    wanted = parser.parse_args()
+    kind = USDVIEW if wanted.usdview else PLAIN
+    if not is_finished(kind.library):
         for archive in ARCHIVES:
             download(*archive)
         unpack(ARCHIVES[0][2], SOURCE)
-        install_tools()
-        run(*build_command(jobs), env={**os.environ, "PATH": f"{TOOLS / 'bin'}:{os.environ['PATH']}"})
-        finish()
-    print(DESTINATION)
+        install(TOOLS, sys.executable, REQUIREMENTS)
+        python = sys.executable
+        if wanted.usdview:
+            install(USDVIEW_PYTHON, "python3.13", USDVIEW_REQUIREMENTS)
+            python = USDVIEW_PYTHON / "bin/python3"
+        path = f"{TOOLS / 'bin'}:{USDVIEW_PYTHON / 'bin'}:{os.environ['PATH']}"
+        run(*build_command(kind, python, wanted.jobs), env={**os.environ, "PATH": path})
+        finish(kind.library)
+    print(kind.destination)
     return 0
 
 
