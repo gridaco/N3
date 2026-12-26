@@ -423,9 +423,11 @@ mod tests {
         let mut seen = vec![0; items.len()];
         let everywhere = [[f64::NEG_INFINITY, f64::INFINITY]; 3];
         let mut todo = vec![(0, everywhere)];
-        let mut found = 0;
+        let mut found = vec![false; forks.list.len()];
         while let Some((place, around)) = todo.pop() {
-            found += 1;
+            // This would never end if they led in a circle.
+            assert!(!found[place], "a fork that is found twice");
+            found[place] = true;
             for (branch, own) in forks.list[place].boxes() {
                 let both = std::array::from_fn(|axis| {
                     let ([low, high], [own_low, own_high]) = (around[axis], own[axis]);
@@ -446,7 +448,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(found, forks.list.len(), "a fork that nobody finds");
+        assert!(found.iter().all(|&found| found), "a fork that nobody finds");
         let once = seen.iter().all(|&times| times == 1);
         assert!(once, "lost or doubled items");
     }

@@ -370,9 +370,12 @@ mod tests {
             let mut found = vec![0; self.objects.len()];
             let everywhere = [[f64::NEG_INFINITY, f64::INFINITY]; 3];
             let mut todo = vec![(self.trees.first_fork(LARGE_AT, SMALL_AT), everywhere)];
+            let all = self.trees.large_len() + self.small.len();
             let mut forks = 0;
             while let Some((fork, around)) = todo.pop() {
                 forks += 1;
+                // This would never end if they led in a circle.
+                assert!(forks <= all + 1, "more than {all} forks");
                 for (branch, own) in fork.boxes() {
                     let both = std::array::from_fn(|axis| {
                         let ([low, high], [own_low, own_high]) = (around[axis], own[axis]);
@@ -403,8 +406,6 @@ mod tests {
             for (number, (found, object)) in found.iter().zip(&self.objects).enumerate() {
                 assert_eq!(*found, i32::from(object.is_some()), "object {number}");
             }
-            let all = self.trees.large_len() + self.small.len();
-            assert!(forks <= all + 1, "{forks} of {all}");
         }
     }
 

@@ -567,6 +567,8 @@ mod tests {
         while let Some(index) = todo.pop() {
             let node: &TreeNode = &tree.nodes[index];
             nodes += 1;
+            // This would never end if they led in a circle.
+            assert!(nodes <= tree.nodes.len(), "a node that is found twice");
             let inside: Vec<Cuboid> = if node.is_leaf() {
                 assert!(node.count <= per_leaf);
                 let first = node.first as usize;
