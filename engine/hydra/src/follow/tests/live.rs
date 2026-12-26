@@ -46,6 +46,8 @@ pub struct Sent {
 pub struct Counted {
     pub plain: Plain,
     pub sent: Sent,
+    /// What the camera sees where nothing else is, if there is anything.
+    pub backdrop: Option<Vec3>,
     /// Everything after this many more calls fails.
     pub works_for: Option<usize>,
     /// Which materials it does not want, like a renderer with limits, and why.
@@ -340,7 +342,8 @@ impl Target for Counted {
         self.count(|sent| &mut sent.lights)?.remove_light(id)
     }
 
-    fn set_sky(&mut self, light: Vec3, backdrop: Vec3) -> Result<(), Error> {
+    fn set_sky(&mut self, light: Vec3, backdrop: Option<Vec3>) -> Result<(), Error> {
+        self.backdrop = backdrop;
         self.count(|sent| &mut sent.skies)?.set_sky(light, backdrop)
     }
 }

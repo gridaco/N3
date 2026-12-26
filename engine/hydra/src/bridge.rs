@@ -4,6 +4,7 @@
 //! it: its units, its axes, its words. What an answer means is decided in Rust, where it
 //! can be tested without OpenUSD.
 
+pub use ffi::Hydra;
 pub(crate) use ffi::*;
 
 #[cxx::bridge(namespace = "n3::hydra")]

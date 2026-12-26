@@ -261,3 +261,18 @@ fn a_sky_that_is_stretched_is_only_turned() {
     let ahead = skies(&live)[0].1 * Vec3::Z;
     assert!(ahead.abs_diff_eq(Vec3::X, 1e-6), "{ahead}");
 }
+
+#[test]
+fn without_a_sky_there_is_nothing_behind_things() {
+    let dome = |name: &str, what: &str| format!("def DomeLight \"{name}\"\n{{\n{what}\n}}\n");
+    let dark = "float inputs:intensity = 0";
+    let mut live = follow_text("nothing", &dome("Dark", dark));
+    // A black sky is a sky.
+    assert_eq!(live.target.backdrop, Some(Vec3::ZERO));
+    say(&mut live, "/Dark", "token visibility = \"invisible\"");
+    live.update();
+    assert_eq!(live.target.backdrop, None);
+    say(&mut live, "/Dark", "float inputs:intensity = 2");
+    live.update();
+    assert_eq!(live.target.backdrop, Some(Vec3::splat(2.0)));
+}

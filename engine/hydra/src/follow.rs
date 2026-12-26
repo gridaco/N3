@@ -28,6 +28,7 @@ pub struct Following<T: Target> {
     hydra: UniquePtr<bridge::Hydra>,
     watch: UniquePtr<bridge::Watch>,
     units: Units,
+    purposes: Purposes,
     /// Counts the updates.
     now: u64,
     /// The next update cannot go on from the last one, but has to start from the beginning.
@@ -38,6 +39,41 @@ pub struct Following<T: Target> {
     complaints: String,
     render_settings: Result<bridge::RenderSettings, String>,
     settings: Option<Settings>,
+}
+
+/// Which things to show, besides those that are always there. USD gives things a purpose when
+/// they are not for everybody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Purposes {
+    /// What is for finished pictures.
+    pub render: bool,
+    /// Simple stand-ins for these.
+    pub proxy: bool,
+    /// What is only there to work with.
+    pub guide: bool,
+}
+
+impl Default for Purposes {
+    /// Those of a finished picture.
+    fn default() -> Self {
+        Self {
+            render: true,
+            proxy: false,
+            guide: false,
+        }
+    }
+}
+
+impl Purposes {
+    fn include(self, purpose: &str) -> bool {
+        match purpose {
+            "render" => self.render,
+            "proxy" => self.proxy,
+            "guide" => self.guide,
+            // `geometry` is Hydra's word for `default`.
+            _ => true,
+        }
+    }
 }
 
 /// What the numbers in a scene mean. Hydra does not say it.
@@ -95,7 +131,14 @@ impl<T: Target> Following<T> {
             render_settings: Ok(bridge::RenderSettings::default()),
             settings: None,
             units,
+            purposes: Purposes::default(),
         }
+    }
+
+    /// From the next update on.
+    pub fn show(&mut self, purposes: Purposes) {
+        self.starts_over |= self.purposes != purposes;
+        self.purposes = purposes;
     }
 
     /// Follows this Hydra scene from now on. When it is another one than before, it has to
@@ -115,7 +158,9 @@ impl<T: Target> Following<T> {
             self.shown.lamps.clear(target)?;
             self.shown.surfaces.clear(target)?;
             let hydra = std::mem::replace(&mut self.hydra, UniquePtr::null());
+            let purposes = self.purposes;
             *self = Self::new(hydra, self.units.clone());
+            self.purposes = purposes;
         }
         // Unless it gets to its end.
         self.starts_over = true;
@@ -335,7 +380,7 @@ impl<T: Target> Following<T> {
             return self.shown.leave(path, Role::Nothing, target);
         }
         let mut missing = Vec::new();
-        let found = if can_be_shown(prim) {
+        let found = if can_be_shown(prim, self.purposes) {
             self.things.find(path, &mut missing)
         } else {
             None
@@ -448,7 +493,7 @@ impl<T: Target> Following<T> {
                     path,
                     what: what.to_owned(),
                 }));
-                if thing.prim.is_for_pictures() {
+                if self.purposes.include(&thing.prim.purpose) {
                     missing.extend(self.lost_prototypes(path, instancer));
                 }
             }
@@ -549,22 +594,15 @@ fn left_out(path: String, why: &str, count: usize) -> Missing {
     }
 }
 
-impl Prim {
-    /// What is only there to work with has another purpose.
-    fn is_for_pictures(&self) -> bool {
-        !matches!(self.purpose.as_str(), "proxy" | "guide")
-    }
-}
-
 /// Whether a thing is shown where it is, or where its copies are.
-fn can_be_shown(prim: &Prim) -> bool {
+fn can_be_shown(prim: &Prim, purposes: Purposes) -> bool {
     match prim.kind.as_str() {
         // Groups, and things that only count for something else.
         "" | "instancer" | "material" | "geomSubset" | "renderSettings" | "renderProduct"
         | "renderVar" => false,
         // A camera takes pictures even when it is hidden itself.
         "camera" => true,
-        _ => prim.visible && prim.is_for_pictures(),
+        _ => prim.visible && purposes.include(&prim.purpose),
     }
 }
 
@@ -575,8 +613,8 @@ fn role(prim: &Prim, missing: &mut Vec<String>) -> Role {
         missing.push(what.to_owned());
     }
     let kind = prim.kind.as_str();
-    // `geometry` is Hydra's word for `default`.
-    if !matches!(prim.purpose.as_str(), "geometry" | "render") && kind != "camera" {
+    let known = ["geometry", "render", "proxy", "guide"];
+    if !known.contains(&prim.purpose.as_str()) && kind != "camera" {
         missing.push(format!(
             "Its purpose `{}` is unknown to USD. It is left out.",
             prim.purpose

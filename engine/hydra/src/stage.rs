@@ -140,12 +140,17 @@ impl Stage {
         &mut self,
         to: &mut Following<T>,
     ) -> Result<(), Error> {
+        to.turn_to(self.changed_hydra()?);
+        Ok(())
+    }
+
+    /// The Hydra scene, which knows of all changes.
+    pub(crate) fn changed_hydra(&mut self) -> Result<cxx::UniquePtr<bridge::Hydra>, Error> {
         let done = self.stage.pin_mut().hand_on_changes();
         done.map_err(|error| Error::Read {
             reason: error.to_string(),
         })?;
-        to.turn_to(self.stage.hydra());
-        Ok(())
+        Ok(self.stage.hydra())
     }
 
     /// What OpenUSD could not put together, such as a file that is not there.

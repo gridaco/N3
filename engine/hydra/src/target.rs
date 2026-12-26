@@ -39,8 +39,9 @@ pub trait Target {
     fn set_light(&mut self, id: Self::Light, light: Light<Self>) -> Result<(), Error>;
     fn remove_light(&mut self, id: Self::Light) -> Result<(), Error>;
 
-    /// What comes evenly from everywhere: how much of it arrives, and how much the camera sees.
-    fn set_sky(&mut self, light: Vec3, backdrop: Vec3) -> Result<(), Error>;
+    /// What comes evenly from everywhere: how much of it arrives, and how much the camera sees, or
+    /// that there is nothing to see.
+    fn set_sky(&mut self, light: Vec3, backdrop: Option<Vec3>) -> Result<(), Error>;
 }
 
 pub enum Material<'a, T: Target + ?Sized> {
@@ -268,7 +269,7 @@ impl Target for Plain {
         Ok(())
     }
 
-    fn set_sky(&mut self, _: Vec3, _: Vec3) -> Result<(), Error> {
+    fn set_sky(&mut self, _: Vec3, _: Option<Vec3>) -> Result<(), Error> {
         // Plain data lists every dome by itself.
         Ok(())
     }

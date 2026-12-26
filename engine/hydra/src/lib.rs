@@ -6,6 +6,9 @@
 //! everything once, as plain data. Both are in meters, right-handed, with Y up, and list
 //! what gets lost on the way, with the reason.
 //!
+//! Programs that show USD with Hydra have a scene of their own. A [`HostFollower`] keeps up
+//! with that.
+//!
 //! ```no_run
 //! # fn show(renderer: &n3_render::Renderer) -> Result<(), Box<dyn std::error::Error>> {
 //! let stage = n3_hydra::Stage::open("room.usda")?;
@@ -32,6 +35,7 @@ mod fill;
 mod fingerprint;
 mod follow;
 mod follower;
+mod host;
 mod lamps;
 mod lights;
 mod material;
@@ -57,9 +61,13 @@ mod things;
 mod units;
 mod values;
 
+/// The Hydra scene of another program. In C++, where it comes from, this is `n3::hydra::Hydra`.
+pub use bridge::Hydra as HostScene;
+pub use follow::Purposes;
 pub use follower::Follower;
+pub use host::HostFollower;
 pub use scene::{
-    Camera, DomeLight, Light, Material, Missing, NamedValues, Object, Projection, Scene, Settings,
-    Shape, Values,
+    Camera, DomeLight, Lens, Light, Material, Missing, NamedValues, Object, Projection, Scene,
+    Settings, Shape, Values,
 };
 pub use stage::{Error, Stage};

@@ -22,8 +22,9 @@ pub struct Lamps<T: Target> {
     lamps: HashMap<String, Lamp<T>>,
     /// Those that shine from everywhere.
     domes: HashMap<String, Dome<T>>,
-    /// All domes without a picture together, as the target has them.
-    sky: Option<[Vec3; 2]>,
+    /// All domes without a picture together, as the target has them: their light, and what the
+    /// camera sees.
+    sky: Option<(Vec3, Option<Vec3>)>,
 }
 
 struct Lamp<T: Target> {
@@ -215,15 +216,15 @@ impl<T: Target> Lamps<T> {
     pub fn send_sky(&mut self, target: &mut T) -> Result<(), Error> {
         let mut domes: Vec<_> = self.domes().filter(|dome| !dome.has_picture()).collect();
         domes.sort_by(|a, b| a.path.cmp(&b.path));
-        let seen = |dome: &&DomeLight| dome.seen_by_camera;
-        let sum =
-            |domes: &mut dyn Iterator<Item = &&DomeLight>| domes.map(|dome| dome.radiance).sum();
-        let sky = [
-            sum(&mut domes.iter()),
-            sum(&mut domes.iter().filter(|dome| seen(dome))),
-        ];
+        let light = domes.iter().map(|dome| dome.radiance).sum();
+        let seen = domes.iter().filter(|dome| dome.seen_by_camera);
+        // Where there is no dome, there is nothing.
+        let backdrop = seen
+            .map(|dome| dome.radiance)
+            .reduce(|sum, more| sum + more);
+        let sky = (light, backdrop);
         if self.sky != Some(sky) {
-            target.set_sky(sky[0], sky[1])?;
+            target.set_sky(light, backdrop)?;
             self.sky = Some(sky);
         }
         Ok(())

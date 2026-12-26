@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+/// Where `openusd.py` puts it. A plug-in for another program needs the one that the program has,
+/// and names its folder in `N3_OPENUSD`.
 const OPENUSD: &str = "../../.cache/engine/openusd/26.11.1";
 
 fn main() {
@@ -37,7 +39,11 @@ fn main() {
         println!("cargo::rerun-if-changed={source}");
     }
 
-    let openusd = Path::new(env!("CARGO_MANIFEST_DIR")).join(OPENUSD);
+    println!("cargo::rerun-if-env-changed=N3_OPENUSD");
+    let openusd = std::env::var("N3_OPENUSD").unwrap_or_else(|_| OPENUSD.to_owned());
+    let openusd = Path::new(env!("CARGO_MANIFEST_DIR")).join(openusd);
+    // Whoever has more C++ needs the same.
+    println!("cargo::metadata=openusd={}", openusd.display());
     let library = openusd.join("lib/libusd_ms.dylib");
     println!("cargo::rerun-if-changed={}", library.display());
     if !library.exists() {

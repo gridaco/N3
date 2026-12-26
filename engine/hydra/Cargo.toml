@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# Others can use the C++ headers.
+links = "n3-hydra"
 
 [dependencies]
 bytemuck.workspace = true
