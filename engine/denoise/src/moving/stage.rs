@@ -8,6 +8,7 @@ use objc2_metal::{
 
 use super::Frame;
 use super::apple::{Layers, Scaler};
+use super::levels::Levels;
 use super::programs::{self, Found, Programs};
 use crate::metal::{self, Handed, Memory};
 use crate::{Error, Layer};
@@ -56,8 +57,10 @@ pub(super) struct Stage {
     /// The same with its light, for the caller.
     pub finished: Retained<metal::Texture>,
     pub result: wgpu::Texture,
-    /// The number that all light is multiplied with for the scaler. Only the card knows it.
-    pub scale: Memory,
+    /// Holds [`Levels`].
+    pub levels: Memory,
+    /// One pixel, from which the scaler reads the exposure.
+    pub exposure: Retained<metal::Texture>,
 }
 
 // SAFETY: Metal does not care which thread uses its things, as long as one at a time does. First
@@ -121,7 +124,8 @@ impl Stage {
                 wgpu::TextureFormat::Rgba32Float,
                 usage,
             ),
-            scale: Memory::new(metal, size_of::<f32>(), "a number")?,
+            levels: Memory::new(metal, size_of::<Levels>(), "a few numbers")?,
+            exposure: texture(metal, [1, 1], MTLPixelFormat::R16Float, ours).ok_or(FULL)?,
             layers,
             light,
             scaler,
@@ -129,7 +133,8 @@ impl Stage {
             finished,
         };
         let layers = array::from_fn(|index| &*stage.layers[index].raw);
-        stage.scaler.connect(layers, &stage.scaled);
+        let result = &stage.scaled;
+        stage.scaler.connect(layers, &stage.exposure, result);
         stage.practice(metal, programs)?;
         Ok(stage)
     }

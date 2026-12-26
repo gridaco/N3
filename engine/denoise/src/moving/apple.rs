@@ -87,7 +87,12 @@ impl Scaler {
     }
 
     /// Tells it once what to read and where to write.
-    pub fn connect(&self, layers: Layers<&metal::Texture>, result: &metal::Texture) {
+    pub fn connect(
+        &self,
+        layers: Layers<&metal::Texture>,
+        exposure: &metal::Texture,
+        result: &metal::Texture,
+    ) {
         let [color, surface, mirror, normal, roughness, depth, motion] = layers.map(Some);
         let scaler = &*self.0;
         // SAFETY: the textures have the sizes, the formats and the usages that it was made for.
@@ -99,6 +104,7 @@ impl Scaler {
             scaler.setRoughnessTexture(roughness);
             scaler.setDepthTexture(depth);
             scaler.setMotionTexture(motion);
+            scaler.setExposureTexture(Some(exposure));
             scaler.setOutputTexture(Some(result));
             // Larger numbers are nearer.
             scaler.setDepthReversed(true);

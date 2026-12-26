@@ -3,6 +3,7 @@ use std::ptr::NonNull;
 use objc2::rc::Retained;
 use objc2_metal::MTLComputeCommandEncoder;
 
+use super::levels;
 use super::stage::Stage;
 use crate::Error;
 use crate::metal;
@@ -26,25 +27,16 @@ pub(super) struct Calm {
 const STEPS: [i32; 3] = [1, 2, 4];
 
 const SOURCE: &str = "
-#include <metal_stdlib>
-using namespace metal;
-
 // Light that is not to be spread, in the place of how strong its noise is.
 constant float STAYS = -1;
 
-// The most that half floats can hold, or a little less.
-constant float MOST = 60000;
-
-// Light that is about 70 times as bright as the middle of the picture. Only a path that has found
-// a lamp by chance brings more, and spread it would be a spot that comes and goes.
-constant float BRIGHTEST = 10;
+// How bright a pixel may be all by itself, as the sum of its three colors: about 70 times as
+// bright as the middle of the picture. More nearly always comes from a path that has found a lamp
+// by chance, and spread it would be a spot that comes and goes. It is lost.
+constant float BRIGHTEST = 30;
 
 float sum_of(float3 color) {
     return color.r + color.g + color.b;
-}
-
-float most_of(float3 color) {
-    return max3(color.r, color.g, color.b);
 }
 
 // What a surface makes of light, whatever way it sends it on. Never black, to divide by it.
@@ -61,12 +53,12 @@ kernel void lift(
     texture2d<float, access::read_write> normal [[texture(3)]],
     texture2d<float> roughness [[texture(4)]],
     texture2d<float, access::write> light [[texture(8)]],
-    device const float& scale [[buffer(1)]],
+    device const Levels& levels [[buffer(1)]],
     uint2 at [[thread_position_in_grid]]
 ) {
     normal.write(float4(normal.read(at).xyz, roughness.read(at).r), at);
     float3 all = color_of(surface.read(at).rgb, mirror.read(at).rgb);
-    light.write(float4(clamp(color.read(at).rgb * scale / all, 0, MOST), 0), at);
+    light.write(float4(clamp(color.read(at).rgb * levels.scale / all, 0, MOST), 0), at);
 }
 
 // Finds out how strong the noise is, from the second least difference between a pixel and the
@@ -76,6 +68,7 @@ kernel void judge(
     texture2d<float> normal [[texture(3)]],
     texture2d<float> from [[texture(7)]],
     texture2d<float, access::write> to [[texture(8)]],
+    device const Levels& levels [[buffer(1)]],
     uint2 at [[thread_position_in_grid]]
 ) {
     // The sky and lamps have no normal.
@@ -84,7 +77,6 @@ kernel void judge(
         return;
     }
     float3 light = from.read(at).rgb;
-    light *= BRIGHTEST / max(most_of(light), BRIGHTEST);
     int2 end = int2(from.get_width(), from.get_height());
     float2 least = MOST;
     for (int y = -1; y <= 1; y++) {
@@ -97,8 +89,12 @@ kernel void judge(
             least = off < least.x ? float2(off, least.x) : float2(least.x, min(least.y, off));
         }
     }
+    // What two others have as well is not there by chance.
+    float all = sum_of(light);
+    float lost = all - min(all, max(BRIGHTEST / levels.exposure, all - least.y));
+    light *= all > 0 ? 1 - lost / all : 0;
     // For the usual kind of noise, that is its standard deviation.
-    to.write(float4(light, min(2.5f * least.y, MOST)), at);
+    to.write(float4(light, min(2.5f * (least.y - lost), MOST)), at);
 }
 
 // The mean of 25 pixels, as far as they show the same surface in the same light.
@@ -164,7 +160,7 @@ kernel void spread(
     to.write(weights > 0 ? float4(sum, sqrt(noise)) / weights : here, at);
 }
 
-// Gives the light its color back.
+// Gives the light its color back, and squeezes it for the scaler.
 kernel void lay(
     texture2d<float, access::write> color [[texture(0)]],
     texture2d<float> surface [[texture(1)]],
@@ -173,13 +169,14 @@ kernel void lay(
     uint2 at [[thread_position_in_grid]]
 ) {
     float3 all = color_of(surface.read(at).rgb, mirror.read(at).rgb);
-    color.write(float4(light.read(at).rgb * all, 1), at);
+    color.write(float4(squeezed(light.read(at).rgb * all), 1), at);
 }
 ";
 
 impl Calm {
     pub fn new(device: &metal::Device) -> Result<Self, Error> {
-        let program = metal::compile(device, SOURCE)?;
+        let source = [levels::SOURCE, SOURCE].concat();
+        let program = metal::compile(device, &source)?;
         Ok(Self {
             lift: program("lift")?,
             judge: program("judge")?,
@@ -188,7 +185,7 @@ impl Calm {
         })
     }
 
-    /// Multiplies the light with the scale, and spreads it. The layers and the scale have to be
+    /// Multiplies the light with the scale, and spreads it. The layers and the levels have to be
     /// at their places.
     pub fn work(&self, pass: &metal::Pass, stage: &Stage) {
         let painted = stage.from.map(|side| side as usize);

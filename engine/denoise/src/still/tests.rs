@@ -1,5 +1,6 @@
-use objc2_metal::{MTLCommandQueue, MTLDevice};
+use objc2_metal::{MTLBuffer, MTLCommandQueue, MTLDevice};
 
+use super::sheet::MARGIN;
 use super::worker::Desk;
 use super::*;
 use crate::testing::{Dice, Gpu, Picture, intel, test_gpu};
@@ -235,6 +236,34 @@ fn the_picture_is_neither_mirrored_nor_shifted() {
             let off = pairs.map(|(got, want)| (got - want).abs());
             let most = off.fold(0.0, f32::max);
             assert!(most < 0.5, "{quality:?}, side {side}: {most}");
+        }
+    }
+}
+
+/// Beyond the last pixel, the library sees the picture go on. One that is smaller than the margin
+/// is seen several times.
+#[test]
+fn the_margin_is_a_mirror() {
+    let mut still = open();
+    for size in [[40, 24], [5, 3]] {
+        let mut layers = Layers::room(size);
+        layers.surface = Picture::new(size, |x, y| [x as f32, y as f32, 0.0, 1.0]);
+        clean(&mut still, &layers, Quality::Fast);
+        let sheet = still.surface.as_ref().unwrap();
+        let bytes = sheet.memory.contents().cast::<u8>().as_ptr();
+        // SAFETY: the memory is as large as that, and the card is done with it.
+        let bytes = unsafe { std::slice::from_raw_parts(bytes, sheet.memory.length()) };
+        let pixel = |x: usize, y: usize| &bytes[y * sheet.row + 8 * x..][..8];
+        let mirrored = |place: usize, side: u32| {
+            let fold = 2 * side as usize;
+            let place = (place + 16 * fold - MARGIN) % fold;
+            MARGIN + place.min(fold - 1 - place)
+        };
+        for y in 0..sheet.whole[1] {
+            for x in 0..sheet.whole[0] {
+                let right = pixel(mirrored(x, size[0]), mirrored(y, size[1]));
+                assert!(pixel(x, y) == right, "{size:?}: {x}, {y}");
+            }
         }
     }
 }

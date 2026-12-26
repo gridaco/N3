@@ -8,20 +8,12 @@ use objc2_metal::{
 
 use super::Frame;
 use super::calm::Calm;
+use super::levels;
 use super::stage::Stage;
 use crate::Error;
 use crate::metal::{self, Memory};
 
-/// What happens to the pictures before and after Apple's scaler.
-///
-/// It thinks of colors as a screen shows them, so its light is brought to the brightness of a
-/// photo. In darker pictures, it does not notice that light has changed: shadows of things that
-/// are gone stay where they were. In brighter ones, it swallows light. [`Calm`] spreads the light
-/// for the same two reasons.
-///
-/// The scale stays what it is as long as the scaler remembers pictures, because each change
-/// can be seen for a while. When the light has changed so much that the scale does not fit any
-/// more, the pictures start afresh.
+/// What happens to the pictures before and after Apple's scaler. See [`levels`] and [`Calm`].
 pub(super) struct Programs {
     look: Retained<metal::Program>,
     decide: Retained<metal::Program>,
@@ -57,9 +49,6 @@ impl Found {
 }
 
 const SOURCE: &str = "
-#include <metal_stdlib>
-using namespace metal;
-
 constant float MARK = -54336;
 
 // The middle brightness that the scaler gets to see. Half of it and twice as much make little
@@ -75,6 +64,19 @@ struct Found {
     atomic_uint is_left;
     uint is_off;
 };
+
+// Both are far from what half floats can hold. Such a picture is the last one with its scale.
+constant float FARTHEST = 1000;
+
+// Whether this is not more than so many times brighter or darker than it should be.
+bool is_near(float brightness, float times) {
+    return brightness >= TARGET / times && brightness <= TARGET * times;
+}
+
+// The last digits of the sums are different each time.
+float in_steps(float number) {
+    return exp2(round(log2(number) * 4) / 4);
+}
 
 bool is_finite(float3 light) {
     // Not `isfinite`, which a compiler that likes to be fast takes out.
@@ -115,10 +117,11 @@ kernel void look(
     }
 }
 
-// Decides about the scale when the pictures start afresh, or whether it still fits.
+// Decides about the scale when the pictures start afresh, and otherwise whether it still fits.
 kernel void decide(
+    texture2d<float, access::write> exposure [[texture(9)]],
     device Found& found [[buffer(0)]],
-    device float& scale [[buffer(1)]],
+    device Levels& levels [[buffer(1)]],
     constant uint& is_fresh [[buffer(2)]]
 ) {
     float lit = max(atomic_load_explicit(&found.lit, memory_order_relaxed), 1.0f);
@@ -126,11 +129,15 @@ kernel void decide(
     // The sun or a lamp would pull the mean far away from everything else.
     float brightness = root * root;
     if (is_fresh) {
-        // In steps, because the last digits of the sums are different each time.
-        scale = brightness > 0 ? exp2(round(log2(TARGET / brightness) * 4) / 4) : 1;
+        levels.scale = brightness > 0 ? in_steps(TARGET / brightness) : 1;
+        levels.exposure = 1;
     }
-    float now = brightness * scale;
-    found.is_off = now < TARGET / 3 || now > TARGET * 3;
+    float now = brightness * levels.scale;
+    if (!is_near(now * levels.exposure, 2)) {
+        levels.exposure = now > 0 ? in_steps(clamp(TARGET / now, 1 / FARTHEST, FARTHEST)) : 1;
+    }
+    exposure.write(float4(levels.exposure), uint2(0));
+    found.is_off = !is_near(now, 4);
 }
 
 // The scaler only wants to know what is in front of what, with larger numbers in front. A camera
@@ -148,18 +155,20 @@ kernel void finish(
     texture2d<float> from [[texture(0)]],
     texture2d<float, access::write> to [[texture(1)]],
     device Found& found [[buffer(0)]],
-    device const float& scale [[buffer(1)]],
+    device const Levels& levels [[buffer(1)]],
     uint2 at [[thread_position_in_grid]]
 ) {
     if (atomic_load_explicit(&found.is_left, memory_order_relaxed) == 0) {
-        to.write(float4(max(from.read(at).rgb - BLACK, 0) / scale, 1), at);
+        float3 light = unsqueezed(max(from.read(at).rgb - BLACK, 0));
+        to.write(float4(light / levels.scale, 1), at);
     }
 }
 ";
 
 impl Programs {
     pub fn new(device: &metal::Device) -> Result<Self, Error> {
-        let program = metal::compile(device, SOURCE)?;
+        let source = [levels::SOURCE, SOURCE].concat();
+        let program = metal::compile(device, &source)?;
         Ok(Self {
             look: program("look")?,
             decide: program("decide")?,
@@ -196,8 +205,9 @@ impl Programs {
                 for (index, layer) in stage.layers.iter().enumerate() {
                     pass.setTexture_atIndex(Some(&layer.raw), index);
                 }
+                pass.setTexture_atIndex(Some(&stage.exposure), 9);
                 pass.setBuffer_offset_atIndex(Some(found), 0, 0);
-                pass.setBuffer_offset_atIndex(Some(&stage.scale), 0, 1);
+                pass.setBuffer_offset_atIndex(Some(&stage.levels), 0, 1);
                 pass.setBytes_length_atIndex(NonNull::from(&is_fresh_too).cast(), 4, 2);
             }
             // One after the other, as Metal does it unless it is told otherwise.
@@ -214,7 +224,7 @@ impl Programs {
                 pass.setTexture_atIndex(Some(&stage.scaled), 0);
                 pass.setTexture_atIndex(Some(&stage.finished), 1);
                 pass.setBuffer_offset_atIndex(Some(found), 0, 0);
-                pass.setBuffer_offset_atIndex(Some(&stage.scale), 0, 1);
+                pass.setBuffer_offset_atIndex(Some(&stage.levels), 0, 1);
             }
             metal::dispatch(&pass, &self.finish, stage.to.map(|side| side as usize));
             pass.endEncoding();

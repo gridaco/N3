@@ -3,6 +3,7 @@ use std::process::{self, Command};
 
 use objc2_metal::{MTLBuffer, MTLCommandQueue, MTLDevice};
 
+use super::levels::Levels;
 use super::*;
 use crate::testing::{Dice, Gpu, Picture, test_gpu};
 
@@ -197,11 +198,15 @@ fn right(see: impl Fn([f32; 2]) -> Point) -> Picture {
     })
 }
 
-/// The number that only the card uses.
-fn scale(moving: &Moving) -> f32 {
+/// The numbers that only the card uses.
+fn levels(moving: &Moving) -> Levels {
     let stage = moving.stage.as_ref().unwrap();
-    // SAFETY: the memory is as large as the number, and the card has nothing to do.
-    unsafe { stage.scale.contents().cast::<f32>().read_volatile() }
+    // SAFETY: the memory is as large as that, and the card has nothing to do.
+    unsafe { stage.levels.contents().cast::<Levels>().read_volatile() }
+}
+
+fn scale(moving: &Moving) -> f32 {
+    levels(moving).scale
 }
 
 #[test]
@@ -582,7 +587,7 @@ fn light_that_changes_a_little_makes_nothing_start_afresh() {
     let Some(mut moving) = open() else { return };
     undisturbed(|| {
         show(&mut moving, 0..1, true, |place, _| room(place))?;
-        let before = (moving.row, scale(&moving));
+        let before = (moving.row, levels(&moving));
         show(&mut moving, 1..10, true, |place, time| {
             let point = room(place);
             let light = 1.0 + 0.1 * time as f32;
@@ -591,32 +596,96 @@ fn light_that_changes_a_little_makes_nothing_start_afresh() {
                 ..point
             }
         })?;
-        assert_eq!((moving.row, scale(&moving)), before);
+        assert_eq!((moving.row, levels(&moving)), before);
         Ok(())
     });
 }
 
+/// It has to be right by itself then, because the pictures before are not forgotten.
+#[test]
+fn light_that_gets_three_times_brighter_is_right_at_once() {
+    let Some(mut moving) = open() else { return };
+    let right = right(room).mean();
+    undisturbed(|| {
+        show(&mut moving, 0..4, true, |place, _| room(place))?;
+        let before = (moving.row, levels(&moving));
+        for time in 4..12 {
+            let picture = show(&mut moving, time..time + 1, true, |place, _| {
+                let point = room(place);
+                Point {
+                    light: point.light.map(|part| 3.0 * part),
+                    ..point
+                }
+            })?;
+            let got = picture.mean() / 3.0 / right;
+            assert!((got - 1.0).abs() < 0.03, "{got} of the light at {time}");
+        }
+        let now = levels(&moving);
+        assert_eq!((moving.row, now.scale), (before.0, before.1.scale));
+        assert!(now.exposure < 0.5 * before.1.exposure, "{now:?}");
+        Ok(())
+    });
+}
+
+/// As if only two paths of a hundred found the one bright spot that lights everything.
 #[test]
 fn light_that_few_pixels_have_is_not_lost() {
     let Some(mut moving) = open() else { return };
     let right = right(room).mean();
-    // As if only two paths of a hundred found the one bright spot that lights everything.
-    let last = undisturbed(|| {
-        let mut last = None;
-        for time in 0..16 {
-            let mut dice = Dice::new(time);
-            let mut points = points(frame(time), None, room);
-            for point in &mut points {
-                let luck = if dice.roll() < 0.02 { 50.0 } else { 0.0 };
-                point.light = point.light.map(|part| part * luck);
+    // What is too bright to be true depends on how bright everything is, also when that changes.
+    for later in [1.0, 3.0] {
+        let last = undisturbed(|| {
+            let mut last = None;
+            moving.start_afresh();
+            for time in 0..20 {
+                let light = if time < 4 { 1.0 } else { later };
+                let mut dice = Dice::new(time);
+                let mut points = points(frame(time), None, room);
+                for point in &mut points {
+                    let luck = if dice.roll() < 0.02 { 50.0 } else { 0.0 };
+                    point.light = point.light.map(|part| part * luck * light);
+                }
+                last = Some(hand_in(&mut moving, frame(time), &points, None)?);
+                moving.wait()?;
             }
-            last = Some(hand_in(&mut moving, frame(time), &points, None)?);
-            moving.wait()?;
-        }
-        Ok(test_gpu().read(&last.expect("there is a picture")))
-    });
-    let got = last.mean() / right;
-    assert!((got - 1.0).abs() < 0.1, "{got} of the light");
+            Ok(test_gpu().read(&last.expect("there is a picture")))
+        });
+        let got = last.mean() / f64::from(later) / right;
+        assert!((got - 1.0).abs() < 0.1, "{got} of the light");
+    }
+}
+
+/// The scaler thinks of colors as a screen shows them, where both of these are simply white. It
+/// always loses some of their light, but not nearly all of it.
+#[test]
+fn patches_of_sunlight_stay_bright() {
+    let Some(mut moving) = open() else { return };
+    // They would keep 0.36 and 0.12 of it if nobody squeezed them.
+    for (times, least) in [(30.0, 0.7), (100.0, 0.45)] {
+        let see = |[x, y]: [f32; 2]| {
+            let is_sunny = (x - 200.0).hypot(y - 60.0) < 10.0;
+            Point {
+                light: [if is_sunny { times } else { 1.0 }; 3],
+                ..WALL
+            }
+        };
+        let picture = film(&mut moving, 0..16, true, |place, _| see(place));
+        let got = light_at(&picture, [200.0, 60.0], 6.0) / f64::from(times);
+        assert!((least..1.1).contains(&got), "{got} of {times}");
+    }
+}
+
+/// The scaler adds a little to everything. To some pixels it adds more, but not to all.
+#[test]
+fn black_stays_black() {
+    let Some(mut moving) = open() else { return };
+    let black = |_, _| Point {
+        light: [0.0; 3],
+        ..WALL
+    };
+    let picture = film(&mut moving, 0..4, false, black);
+    let count = picture.light().filter(|light| *light == 0.0).count();
+    assert!(count > picture.pixels.len() / 4, "{count}");
 }
 
 #[test]
