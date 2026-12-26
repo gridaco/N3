@@ -96,7 +96,7 @@ pub(crate) struct Placements<'a> {
     /// All objects have smaller numbers. Hits report these.
     pub end: u32,
     /// `None` when no object has this number.
-    pub at: &'a dyn Fn(u32) -> Option<Placement>,
+    pub at: &'a (dyn Fn(u32) -> Option<Placement> + Sync),
 }
 
 impl Placements<'_> {

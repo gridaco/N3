@@ -6,6 +6,9 @@
 //! Programs that mix its pictures with drawings of their own find what they need at [`Role`],
 //! [`Material::artwork`], [`Sky::backdrop`] and [`Renderer::paint_layer`]. `examples/host.rs` is a
 //! small one that does all of it.
+//!
+//! Preparing large scenes is work for all processor cores, by the threads of `rayon`. Programs that
+//! want to keep some for themselves give it fewer, or set `RAYON_NUM_THREADS`.
 
 mod camera;
 mod error;
@@ -18,6 +21,7 @@ mod picture;
 mod range;
 mod renderer;
 mod scene;
+mod threads;
 mod trace;
 
 pub use camera::{Camera, Lens, Projection};

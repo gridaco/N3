@@ -5,8 +5,9 @@ use glam::Vec3;
 
 use crate::Error;
 use crate::gpu::{Gpu, GrowingBuffer, Pool, in_pieces, storage_entries};
+use crate::threads::each;
 
-use super::forks::{Fork, Forks, MOST_PLACES};
+use super::forks::{Fork, Forks, MOST_PLACES, Outline};
 use super::object_trees::{News, ObjectTrees};
 use super::tree::Cuboid;
 use super::{Placements, put, rows};
@@ -43,7 +44,7 @@ const WORTH_KEEPING: usize = 1000;
 
 #[derive(Debug)]
 struct Shape {
-    bounds: Cuboid,
+    outline: Outline,
     /// Its tree, which starts with the root.
     forks: Range<usize>,
     triangles: Range<usize>,
@@ -150,7 +151,7 @@ impl Software {
             }
         };
         let shape = Shape {
-            bounds: tree.bounds,
+            outline: tree.outline(),
             forks,
             triangles,
             most_waiting: tree.most_waiting(),
@@ -224,18 +225,21 @@ impl Software {
             self.trees = Some(trees);
             return Ok(());
         }
-        let shapes = objects.all().map(|(_, placed)| self.shape(placed.shape));
-        self.most_in_shapes = shapes.map(|shape| shape.most_waiting).max().unwrap_or(0);
-        let bounds = objects.all().map(|(number, placed)| {
-            let shape = self.shape(placed.shape);
-            (number, shape.bounds.placed(&placed.to_world))
+        let count = objects.end as usize;
+        let bounds = each(count, |number| {
+            let placed = (objects.at)(number as u32);
+            placed.map_or(Cuboid::NOTHING, |placed| {
+                self.shape(placed.shape).outline.placed(&placed.to_world)
+            })
         });
+        self.shape_of = each(count, |number| {
+            let placed = (objects.at)(number as u32);
+            placed.map_or(NO_SHAPE, |placed| placed.shape)
+        });
+        let shapes = self.shape_of.iter().filter(|shape| **shape != NO_SHAPE);
+        let waiting = shapes.map(|shape| self.shape(*shape).most_waiting);
+        self.most_in_shapes = waiting.max().unwrap_or(0);
         let trees = ObjectTrees::over(bounds, self.left_for_objects());
-        self.shape_of.clear();
-        self.shape_of.resize(objects.end as usize, NO_SHAPE);
-        for (number, placed) in objects.all() {
-            self.shape_of[number as usize] = placed.shape;
-        }
         self.placed.shrink(0);
         self.forks.remove(std::mem::take(&mut self.large));
         self.large = self.make_room(gpu, trees.large_len())?;
@@ -275,7 +279,7 @@ impl Software {
         trees.follow(&changed, self.left_for_objects(), |number| {
             let placed = (objects.at)(number)?;
             let shape = self.shape(placed.shape);
-            Some(shape.bounds.placed(&placed.to_world))
+            Some(shape.outline.placed(&placed.to_world))
         })
     }
 
@@ -310,8 +314,8 @@ impl Software {
         self.placed.resize(gpu, trees.list_len())?;
         for part in news.rows.into_iter().flat_map(in_pieces) {
             let first = part.start;
-            let rows = part.map(|row| {
-                let (object, own) = trees.listed(row);
+            let rows = each(part.len(), |row| {
+                let (object, own) = trees.listed(first + row);
                 let place = own.unwrap_or(0);
                 let placed = object.and_then(|number| Some((number, (objects.at)(number)?)));
                 let Some((object, placed)) = placed else {
@@ -326,7 +330,6 @@ impl Software {
                     place,
                 }
             });
-            let rows: Vec<PlacedShape> = rows.collect();
             self.placed.write(gpu, first, &rows);
         }
         Ok(())

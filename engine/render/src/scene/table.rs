@@ -1,5 +1,6 @@
 use super::slots::{Key, Slots};
 use crate::gpu::{Changes, Gpu, GrowingBuffer, in_pieces};
+use crate::threads::each;
 use crate::{Error, SceneError};
 
 /// Things of one kind, and a row for each on the graphics card. The row has the index of
@@ -12,7 +13,7 @@ pub(super) struct Table<T, Row> {
     changed: Changes,
 }
 
-impl<T, Row: bytemuck::NoUninit + bytemuck::Zeroable> Table<T, Row> {
+impl<T: Sync, Row: bytemuck::NoUninit + bytemuck::Zeroable + Send> Table<T, Row> {
     pub fn new(gpu: &Gpu, label: &'static str) -> Self {
         Self {
             things: Slots::new(),
@@ -38,7 +39,11 @@ impl<T, Row: bytemuck::NoUninit + bytemuck::Zeroable> Table<T, Row> {
         self.changed.add_all();
     }
 
-    pub fn upload(&mut self, gpu: &Gpu, row: impl Fn(Key, &T) -> Row) -> Result<(), Error> {
+    pub fn upload(
+        &mut self,
+        gpu: &Gpu,
+        row: impl Fn(Key, &T) -> Row + Send + Sync,
+    ) -> Result<(), Error> {
         let changed = self.changed.take_parts(self.things.places());
         if changed.is_empty() {
             return Ok(());
@@ -54,7 +59,7 @@ impl<T, Row: bytemuck::NoUninit + bytemuck::Zeroable> Table<T, Row> {
         };
         for part in changed.into_iter().flat_map(in_pieces) {
             let first = part.start;
-            let rows: Vec<Row> = part.map(row).collect();
+            let rows = each(part.len(), |index| row(first + index));
             self.rows.write(gpu, first, &rows);
         }
         Ok(())

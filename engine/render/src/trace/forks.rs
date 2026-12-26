@@ -5,6 +5,9 @@
 //! rounded to a grid.
 
 use bytemuck::{Pod, Zeroable};
+use glam::{Affine3A, Vec3A};
+
+use crate::threads::{cut, share};
 
 use super::tree::{Cuboid, Tree};
 
@@ -103,56 +106,43 @@ impl Forks {
     /// Makes forks out of a tree with two branches everywhere: each starts with one node, which
     /// is opened, and then those of its boxes that are worth the most. That can depend on the
     /// box and on how many levels it lies below the fork.
-    fn opened(tree: Tree, worth: impl Fn(Cuboid, u32) -> f32) -> Self {
-        let bounds = tree.nodes[0].cuboid();
-        let mut list = Vec::with_capacity(tree.nodes.len() / 4 + 1);
-        // The nodes that become forks, and the branches that lead to them.
-        let mut todo = vec![(0, None)];
-        while let Some((node, branch)) = todo.pop() {
-            let place = list.len();
-            if let Some((before, branch)) = branch {
-                let before: &mut Fork = &mut list[before];
-                before.branches[branch] = Branch::new(0, place);
-            }
-            let mut open = Vec::with_capacity(4);
-            if !tree.order.is_empty() {
-                open.push((node, 0));
-            }
-            while (1..4).contains(&open.len()) {
-                let inner = (0..open.len()).filter(|&i| !tree.nodes[open[i].0].is_leaf());
-                let worth = |&i: &usize| worth(tree.nodes[open[i].0].cuboid(), open[i].1);
-                let Some(best) = inner.max_by(|a, b| worth(a).total_cmp(&worth(b))) else {
-                    break;
-                };
-                let (node, level) = open[best];
-                let [one, two] = tree.nodes[node].children();
-                open[best] = (one, level + 1);
-                open.insert(best + 1, (two, level + 1));
-            }
-            let mut boxes = [Cuboid::NOTHING; 4];
-            for (cuboid, &(node, _)) in boxes.iter_mut().zip(&open) {
-                *cuboid = tree.nodes[node].cuboid();
-            }
-            let mut fork = Fork::around(boxes);
-            // From the last to the first, so that the first branch comes next in the list.
-            for (branch, &(node, _)) in open.iter().enumerate().rev() {
-                let node_here = &tree.nodes[node];
-                if node_here.is_leaf() {
-                    let first = node_here.first as usize;
-                    fork.branches[branch] = Branch::new(node_here.count, first);
-                } else {
-                    todo.push((node, Some((place, branch))));
-                }
-            }
-            list.push(fork);
+    fn opened(tree: Tree, worth: impl Fn(Cuboid, u32) -> f32 + Sync) -> Self {
+        /// Trees with fewer nodes are not worth the work of more than one thread.
+        const LARGE: usize = 1 << 15;
+        /// In the others, everything that is so many forks below the root is a part of its own.
+        const LEVELS: u32 = 4;
+        const ALL: u32 = u32::MAX;
+        let levels = if tree.nodes.len() < LARGE {
+            ALL
+        } else {
+            LEVELS
+        };
+        let (mut list, rest) = open(&tree, 0, levels, &worth);
+        let parts = share(rest, |rest| (rest, open(&tree, rest.node, ALL, &worth).0));
+        let mut starts = Vec::with_capacity(parts.len());
+        let mut end = list.len();
+        for (rest, part) in &parts {
+            list[rest.fork].branches[rest.branch] = Branch::new(0, end);
+            starts.push(end);
+            end += part.len();
         }
+        let top = list.len();
+        list.resize(end, Fork::zeroed());
+        let places = cut(&mut list[top..], parts.iter().map(|(_, part)| part.len()));
+        share(
+            starts.into_iter().zip(&parts).zip(places),
+            |((start, (_, part)), places)| {
+                for (place, fork) in places.iter_mut().zip(part) {
+                    *place = fork.led(|below| start + below, |item| item);
+                }
+            },
+        );
         Self {
             list,
+            bounds: tree.nodes[0].cuboid(),
             order: tree.order,
-            bounds,
         }
     }
-
     /// How many branches can wait for a ray at the same time. At each fork it goes on with one of
     /// them, and comes back for the others.
     pub fn most_waiting(&self) -> u32 {
@@ -166,6 +156,25 @@ impl Forks {
         waiting[0]
     }
 
+    pub fn outline(&self) -> Outline {
+        let below = |(branch, sides): (Branch, _)| {
+            if branch.is_fork() {
+                let below = self.list[branch.place()].boxes();
+                below.map(|(_, sides)| sides).collect()
+            } else {
+                vec![sides]
+            }
+        };
+        let cuboid = |sides: [[f64; 2]; 3]| Cuboid {
+            low: sides.map(|[low, _]| self::below(low)).into(),
+            high: sides.map(|[_, high]| above(high)).into(),
+        };
+        Outline {
+            whole: self.bounds,
+            parts: self.list[0].boxes().flat_map(below).map(cuboid).collect(),
+        }
+    }
+
     /// The forks for a list in which others come before them, and whose items do too.
     pub fn placed(&self, first_fork: usize, first_item: usize) -> Vec<Fork> {
         let forks = self.list.iter();
@@ -174,10 +183,114 @@ impl Forks {
     }
 }
 
+/// Where a shape is, and where not.
+#[derive(Debug, Clone)]
+pub(super) struct Outline {
+    whole: Cuboid,
+    /// Up to sixteen boxes that hold everything together.
+    parts: Vec<Cuboid>,
+}
+
+impl Outline {
+    /// The box around the shape after it was placed.
+    ///
+    /// The corners of a box stick out when it is turned, though there is nothing in them. In a jungle,
+    /// rays would look into plants nearly half as often again.
+    pub fn placed(&self, to_world: &Affine3A) -> Cuboid {
+        let turned = to_world.matrix3;
+        let sides = [turned.x_axis, turned.y_axis, turned.z_axis];
+        let is_along_an_axis = |side: Vec3A| side.cmpne(Vec3A::ZERO).bitmask().count_ones() < 2;
+        if sides.into_iter().all(is_along_an_axis) {
+            return self.whole.placed(to_world);
+        }
+        let parts = self.parts.iter().map(|part| part.placed(to_world));
+        parts.fold(Cuboid::NOTHING, Cuboid::with)
+    }
+}
+
+/// What is left to do of a tree: the branch of a fork that should lead to this node.
+#[derive(Debug, Clone, Copy)]
+struct Rest {
+    node: usize,
+    fork: usize,
+    branch: usize,
+}
+
+/// The forks from a node downwards, which itself is the first. What is so many levels further down is
+/// left to others.
+fn open(
+    tree: &Tree,
+    node: usize,
+    levels: u32,
+    worth: &impl Fn(Cuboid, u32) -> f32,
+) -> (Vec<Fork>, Vec<Rest>) {
+    let mut list: Vec<Fork> = Vec::new();
+    let mut rest = Vec::new();
+    // The nodes that become forks, the branches that lead to them, and how deep they are.
+    let mut todo = vec![(node, None, 0)];
+    while let Some((node, before, depth)) = todo.pop() {
+        let place = list.len();
+        if let Some((fork, branch)) = before {
+            if depth == levels {
+                rest.push(Rest { node, fork, branch });
+                continue;
+            }
+            list[fork].branches[branch] = Branch::new(0, place);
+        }
+        // Its branches: the node itself, and then what is in the best of them, again and again.
+        let mut open = Vec::with_capacity(4);
+        if !tree.order.is_empty() {
+            open.push((node, 0));
+        }
+        while (1..4).contains(&open.len()) {
+            let inner = (0..open.len()).filter(|&i| !tree.nodes[open[i].0].is_leaf());
+            let worth = |&i: &usize| worth(tree.nodes[open[i].0].cuboid(), open[i].1);
+            let Some(best) = inner.max_by(|a, b| worth(a).total_cmp(&worth(b))) else {
+                break;
+            };
+            let (node, level) = open[best];
+            let [one, two] = tree.nodes[node].children();
+            open[best] = (one, level + 1);
+            open.insert(best + 1, (two, level + 1));
+        }
+        let mut boxes = [Cuboid::NOTHING; 4];
+        for (cuboid, &(node, _)) in boxes.iter_mut().zip(&open) {
+            *cuboid = tree.nodes[node].cuboid();
+        }
+        let mut fork = Fork::around(boxes);
+        // From the last to the first, so that the first branch comes next in the list.
+        for (branch, &(node, _)) in open.iter().enumerate().rev() {
+            let node_here = &tree.nodes[node];
+            if node_here.is_leaf() {
+                let first = node_here.first as usize;
+                fork.branches[branch] = Branch::new(node_here.count, first);
+            } else {
+                todo.push((node, Some((place, branch)), depth + 1));
+            }
+        }
+        list.push(fork);
+    }
+    (list, rest)
+}
+
 impl Fork {
     pub fn branches(&self) -> impl Iterator<Item = Branch> {
         let branches = self.branches.into_iter();
         branches.filter(|branch| *branch != Branch::NOTHING)
+    }
+
+    /// Where each branch leads, and the sides of the box around that on each axis, computed exactly.
+    pub fn boxes(&self) -> impl Iterator<Item = (Branch, [[f64; 2]; 3])> {
+        let mut fork = *self;
+        let sides = [0, 1, 2].map(|axis| {
+            let (corner, step) = (f64::from(fork.corner[axis]), f64::from(fork.step[axis]));
+            let (lows, highs) = fork.sides(axis);
+            let on_grid = |sides: &[u8; 4]| sides.map(|side| corner + step * f64::from(side));
+            [on_grid(lows), on_grid(highs)]
+        });
+        let branches =
+            (0..4).map(move |i| (fork.branches[i], sides.map(|side| side.map(|s| s[i]))));
+        branches.filter(|(branch, _)| *branch != Branch::NOTHING)
     }
 
     pub fn leads_somewhere(&self) -> bool {
@@ -297,29 +410,8 @@ fn above(exact: f64) -> f32 {
 }
 
 #[cfg(test)]
-mod testing {
-    use super::*;
-
-    impl Fork {
-        /// The boxes that the card sees, computed exactly.
-        pub fn boxes(&self) -> impl Iterator<Item = (Branch, [[f64; 2]; 3])> {
-            let mut fork = *self;
-            let sides = [0, 1, 2].map(|axis| {
-                let (corner, step) = (f64::from(fork.corner[axis]), f64::from(fork.step[axis]));
-                let (lows, highs) = fork.sides(axis);
-                let on_grid = |sides: &[u8; 4]| sides.map(|side| corner + step * f64::from(side));
-                [on_grid(lows), on_grid(highs)]
-            });
-            let branches =
-                (0..4).map(move |i| (fork.branches[i], sides.map(|side| side.map(|s| s[i]))));
-            branches.filter(|(branch, _)| *branch != Branch::NOTHING)
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use glam::Vec3A;
+    use glam::Quat;
 
     use super::super::tree::testing::{at, things};
     use super::*;
@@ -361,7 +453,8 @@ mod tests {
 
     #[test]
     fn forks_hold_every_item() {
-        for count in [1, 2, 3, 4, 5, 7, 100, 3000] {
+        // Several threads make the last one.
+        for count in [1, 2, 3, 4, 5, 7, 100, 3000, 30_000] {
             let items = things(count);
             check(&Forks::over_objects(&items, 40), &items, 1);
             check(
@@ -458,6 +551,40 @@ mod tests {
         check(&even, &shells, 1);
         // Seven levels of four are 16,384 items.
         assert!(even.most_waiting() <= 7 * 3);
+    }
+
+    /// However a shape is turned, all of it is in its box, and that is smaller than the one around
+    /// a turned box.
+    #[test]
+    fn turned_shapes_have_boxes_that_fit() {
+        // A ball made of small boxes.
+        let on_ball = |i: u16| {
+            let height = (f32::from(i) + 0.5) / 250.0 - 1.0;
+            let (sin, cos) = (2.4 * f32::from(i)).sin_cos();
+            let wide = (1.0 - height * height).sqrt();
+            Vec3A::new(wide * cos, height, wide * sin)
+        };
+        let points: Vec<Vec3A> = (0..500).map(on_ball).collect();
+        let items: Vec<Cuboid> = points.iter().map(|p| at(*p, Vec3A::splat(0.01))).collect();
+        let place = Affine3A::from_translation(glam::vec3(3.0, -40.0, 5.0));
+        for count in [1, 3, 500] {
+            let outline = Forks::over_triangles(&items[..count], 2, 40).outline();
+            assert!((1..=16).contains(&outline.parts.len()));
+            // The last but one is a quarter.
+            for turn in [0.0, 0.5, 0.8, std::f32::consts::FRAC_PI_2, 2.0] {
+                let is_upright = turn == 0.0 || turn == std::f32::consts::FRAC_PI_2;
+                let turn = Quat::from_rotation_z(turn) * Quat::from_rotation_x(turn);
+                let to_world = place * Affine3A::from_quat(turn);
+                let placed = outline.placed(&to_world);
+                let turned = points[..count]
+                    .iter()
+                    .map(|p| to_world.transform_point3a(*p));
+                assert!(placed.holds(&Cuboid::around(turned)), "{count} points");
+                let simple = outline.whole.placed(&to_world).size();
+                let most = if is_upright || count == 1 { 1.001 } else { 0.9 };
+                assert!(placed.size() < most * simple, "{count} points: {placed:?}");
+            }
+        }
     }
 
     #[test]

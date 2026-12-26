@@ -7,6 +7,8 @@
 use bytemuck::Zeroable;
 use glam::{Affine3A, Vec3, Vec3A};
 
+use crate::threads::{cut, each, share, sort, sum};
+
 /// The smallest upright box around something.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Cuboid {
@@ -29,11 +31,17 @@ impl Cuboid {
 
     /// The box around this one after it was placed.
     pub fn placed(&self, to_world: &Affine3A) -> Self {
-        let sides = [self.low, self.high];
-        Self::around((0..8).map(|corner| {
-            let [x, y, z] = [0, 1, 2].map(|axis| sides[corner >> axis & 1][axis]);
-            to_world.transform_point3a(Vec3A::new(x, y, z))
-        }))
+        /// By how much rounding could make it too small, as a share of the numbers on the way.
+        const SLACK: f32 = 6.0 * f32::EPSILON;
+        let lengths = to_world.matrix3.abs();
+        let (middle, half) = (self.middle(), 0.5 * self.high - 0.5 * self.low);
+        let numbers = lengths * (middle.abs() + half) + to_world.translation.abs();
+        let middle = to_world.transform_point3a(middle);
+        let half = lengths * half + SLACK * numbers;
+        Self {
+            low: middle - half,
+            high: middle + half,
+        }
     }
 
     pub fn with(self, other: Self) -> Self {
@@ -156,29 +164,16 @@ impl Tree {
             };
         }
         let order = along_a_curve(items);
-        let mut row: Vec<TreeNode> = (order.iter().enumerate())
-            .map(|(place, item)| TreeNode::new(items[*item as usize], 1, place))
-            .collect();
+        let leaf = |place| TreeNode::new(items[order[place] as usize], 1, place);
+        let mut row: Vec<TreeNode> = each(order.len(), leaf);
         // Filled from the end, so that children come after their parents.
         let mut nodes = vec![TreeNode::zeroed(); 2 * row.len() - 1];
-        let mut free = nodes.len();
         // Along the curve, direct neighbors are good enough for a start.
         let mut reach = 1;
         while row.len() > 1 {
-            let partners = partners(&row, reach);
-            let mut next = Vec::with_capacity(row.len());
-            for (one, two) in partners.into_iter().enumerate() {
-                if two == NOBODY {
-                    next.push(row[one]);
-                } else if one < two {
-                    free -= 2;
-                    nodes[free] = row[one];
-                    nodes[free + 1] = row[two];
-                    let both = row[one].cuboid().with(row[two].cuboid());
-                    next.push(TreeNode::new(both, 0, free));
-                }
-            }
-            row = next;
+            // What is in the row needs a place, and so does all that will be above it.
+            let free = 2 * row.len() - 1;
+            row = joined_with(&partners(&row, reach), &row, &mut nodes[..free]);
             reach = REACH;
         }
         nodes[0] = row[0];
@@ -412,66 +407,114 @@ fn sibling(node: usize) -> usize {
 }
 
 /// Waits for the next round.
-const NOBODY: usize = usize::MAX;
+const NOBODY: u32 = u32::MAX;
 
 /// Who should be joined with whom.
-fn partners(row: &[TreeNode], reach: usize) -> Vec<usize> {
+fn partners(row: &[TreeNode], reach: usize) -> Vec<u32> {
     let size = |one: usize, two: usize| row[one].cuboid().with(row[two].cuboid()).size();
     // For each, the neighbor with which it makes the smallest box. Copies in a row are all
     // equally good, so they are counted off in twos.
-    let mut favorites: Vec<(f32, usize)> = (0..row.len())
-        .map(|one| {
-            let two = if one ^ 1 < row.len() {
-                one ^ 1
-            } else {
-                one - 1
-            };
-            (size(one, two), two)
-        })
-        .collect();
-    for step in 1..=reach {
-        for two in step..row.len() {
-            let one = two - step;
-            let size = size(one, two);
-            if size < favorites[one].0 {
-                favorites[one] = (size, two);
-            }
-            if size < favorites[two].0 {
-                favorites[two] = (size, one);
+    let favorites = each(row.len(), |one| {
+        let first = if one ^ 1 < row.len() {
+            one ^ 1
+        } else {
+            one - 1
+        };
+        let mut favorite = (size(one, first), first);
+        for step in 1..=reach {
+            let before = one.checked_sub(step);
+            let behind = Some(one + step).filter(|two| *two < row.len());
+            for two in before.into_iter().chain(behind) {
+                let size = size(one, two);
+                if size < favorite.0 {
+                    favorite = (size, two);
+                }
             }
         }
-    }
-    let mut partners: Vec<usize> = (favorites.iter().enumerate())
-        .map(|(one, &(_, two))| if favorites[two].1 == one { two } else { NOBODY })
-        .collect();
+        favorite.1 as u32
+    });
+    let mut partners = each(row.len(), |one| {
+        let two = favorites[one];
+        if favorites[two as usize] == one as u32 {
+            two
+        } else {
+            NOBODY
+        }
+    });
     // When each is larger than the one before, all prefer the one before, and only the first
     // two agree. To get on, it has to be enough that one of them wants to.
     let alone = partners.iter().filter(|two| **two == NOBODY).count();
     if alone > row.len() / 4 * 3 {
-        for (one, &(_, two)) in favorites.iter().enumerate() {
-            if partners[one] == NOBODY && partners[two] == NOBODY {
+        for (one, &two) in favorites.iter().enumerate() {
+            if partners[one] == NOBODY && partners[two as usize] == NOBODY {
                 partners[one] = two;
-                partners[two] = one;
+                partners[two as usize] = one as u32;
             }
         }
     }
     partners
 }
 
+/// The row after this one, with one node for each pair of partners. The two that such a node leads to
+/// go to the end of the free places.
+fn joined_with(partners: &[u32], row: &[TreeNode], free: &mut [TreeNode]) -> Vec<TreeNode> {
+    /// How much of the row a thread takes at a time.
+    const PART: usize = 1 << 13;
+    let is_first = |one: usize, two: u32| two != NOBODY && one < two as usize;
+    let parts = row.len().div_ceil(PART);
+    let within = |part: usize| part * PART..row.len().min((part + 1) * PART);
+    // How many pairs begin in each part, and how many nodes there have nobody.
+    let counts = share(0..parts, |part| {
+        within(part).fold((0, 0), |(pairs, alone), one| {
+            let two = partners[one];
+            let is_pair = usize::from(is_first(one, two));
+            (pairs + is_pair, alone + usize::from(two == NOBODY))
+        })
+    });
+    let pairs = || counts.iter().map(|(pairs, _)| 2 * pairs);
+    let nodes = || counts.iter().map(|(pairs, alone)| pairs + alone);
+    let mut next = vec![TreeNode::zeroed(); nodes().sum()];
+    let mut start = free.len() - pairs().sum::<usize>();
+    let places = cut(&mut free[start..], pairs()).into_iter().map(|places| {
+        let first = start;
+        start += places.len();
+        (first, places)
+    });
+    let jobs = (0..parts).zip(places).zip(cut(&mut next, nodes()));
+    share(jobs, |((part, (first, places)), next)| {
+        let mut places = (first..).step_by(2).zip(places.as_chunks_mut::<2>().0);
+        let mut next = next.iter_mut();
+        for one in within(part) {
+            let two = partners[one];
+            let node = if two == NOBODY {
+                row[one]
+            } else if is_first(one, two) {
+                let (place, pair) = places.next().expect("they were counted");
+                *pair = [row[one], row[two as usize]];
+                let [one, two] = pair.map(|node| node.cuboid());
+                TreeNode::new(one.with(two), 0, place)
+            } else {
+                continue;
+            };
+            *next.next().expect("they were counted") = node;
+        }
+    });
+    next
+}
+
 /// The items in the order in which a curve meets their middles that stays in one
 /// neighborhood for as long as it can.
 fn along_a_curve(items: &[Cuboid]) -> Vec<u32> {
-    let all = Cuboid::around(items.iter().map(Cuboid::middle));
+    let middle = |item: usize| Cuboid::around([items[item].middle()]);
+    let all = sum(items.len(), middle, Cuboid::NOTHING, Cuboid::with);
     let steps = (1 << 21) as f32 / (all.high - all.low).max_element().max(f32::MIN_POSITIVE);
-    let mut places: Vec<(u64, u32)> = (items.iter().zip(0..))
-        .map(|(item, index)| {
-            let [x, y, z] = ((item.middle() - all.low) * steps).to_array();
-            let place = [x, y, z].map(|steps| spread((steps as u64).min((1 << 21) - 1)));
-            (place[0] | place[1] << 1 | place[2] << 2, index)
-        })
-        .collect();
-    places.sort_unstable();
-    places.into_iter().map(|(_, index)| index).collect()
+    let mut places: Vec<(u64, u32)> = each(items.len(), |index| {
+        let [x, y, z] = ((items[index].middle() - all.low) * steps).to_array();
+        let place = [x, y, z].map(|steps| spread((steps as u64).min((1 << 21) - 1)));
+        (place[0] | place[1] << 1 | place[2] << 2, index as u32)
+    });
+    sort(&mut places);
+    each(items.len(), |place| places[place].1)
 }
 
 /// Leaves room for two more between any two of 21 bits.
@@ -508,7 +551,9 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{at, things};
+    use glam::Mat3A;
+
+    use super::testing::{at, chance, things};
     use super::*;
 
     const PER_LEAF: u32 = 8;
@@ -558,7 +603,8 @@ mod tests {
 
     #[test]
     fn trees_hold_every_item() {
-        for count in [1, 2, 3, 7, 100, 3000] {
+        // Several threads make the last one.
+        for count in [1, 2, 3, 7, 100, 3000, 30_000] {
             let items = things(count);
             check(&Tree::joined(&items), &items, 1);
             check(&Tree::balanced(&items, 1), &items, 1);
@@ -568,6 +614,56 @@ mod tests {
         let nothing = Tree::joined(&[]);
         assert_eq!((nothing.nodes.len(), nothing.nodes[0].count), (1, 0));
         assert!(nothing.order.is_empty());
+    }
+
+    /// So the same scene gives the same picture on every computer.
+    #[test]
+    fn trees_do_not_depend_on_how_many_threads_make_them() {
+        let items = things(50_000);
+        let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        let [one, many] = [
+            alone.unwrap().install(|| Tree::joined(&items)),
+            Tree::joined(&items),
+        ];
+        assert_eq!(one.order, many.order);
+        let nodes = |tree: &Tree| -> Vec<_> {
+            let nodes = tree.nodes.iter();
+            nodes
+                .map(|node| (node.cuboid(), node.count, node.first))
+                .collect()
+        };
+        assert!(nodes(&one) == nodes(&many));
+    }
+
+    /// Also far away, where numbers are rounded to centimeters.
+    #[test]
+    fn a_placed_box_holds_what_is_in_it() {
+        for (i, item) in (0..).zip(things(300)) {
+            let random = |j| 2.0 * chance(1000 + 12 * i + j) - 1.0;
+            let place = 10_f32.powi(i as i32 % 7) * Vec3A::new(random(9), random(10), random(11));
+            let to_world = Affine3A {
+                matrix3: Mat3A::from_cols_array(&std::array::from_fn(|j| random(j as u32))),
+                translation: place,
+            };
+            let placed = item.placed(&to_world);
+            let exact = glam::DAffine3 {
+                matrix3: to_world.matrix3.as_dmat3(),
+                translation: place.as_dvec3(),
+            };
+            let sides = [item.low, item.high];
+            let mut around = [glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY];
+            for corner in 0..8 {
+                let corner = [0, 1, 2].map(|axis| f64::from(sides[corner >> axis & 1][axis]));
+                let corner = exact.transform_point3(corner.into());
+                around = [around[0].min(corner), around[1].max(corner)];
+            }
+            let [low, high] = [placed.low, placed.high].map(|side| side.as_dvec3());
+            assert!(low.cmple(around[0]).all() && high.cmpge(around[1]).all());
+            let numbers = place.abs().max_element() + item.high.abs().max_element();
+            let most = 3e-6 * f64::from(numbers);
+            assert!((around[0] - low).max_element() < most);
+            assert!((high - around[1]).max_element() < most);
+        }
     }
 
     #[test]

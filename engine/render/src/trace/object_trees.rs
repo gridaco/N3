@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use crate::gpu::parts;
 use crate::marks::Marks;
+use crate::threads::each;
 
 use super::forks::{Fork, Forks};
 use super::tree::Cuboid;
@@ -64,21 +65,19 @@ const ROWS_PER_STRAY: usize = 8;
 const ROWS_PER_CHANGE: usize = 5;
 
 impl ObjectTrees {
-    /// For all objects of a scene, with their numbers and in order. Neither tree will ever have more
-    /// than `most_waiting` branches that wait for a ray.
-    pub fn over(objects: impl Iterator<Item = (u32, Cuboid)>, most_waiting: u32) -> Self {
-        // With millions of them, it matters that these lists never have to move.
-        let most = objects.size_hint().1.unwrap_or(0);
-        let mut both = (Vec::with_capacity(most), Vec::with_capacity(most));
-        both.extend(objects);
-        let (numbers, bounds) = both;
-        let tree = Forks::over_objects(&bounds, most_waiting);
-        drop(bounds);
-        let rows = tree.order.iter().map(|&place| Row {
-            object: numbers[place as usize],
+    /// For all objects of a scene, by their numbers. There is no object where there is no box. Neither
+    /// tree will ever have more than `most_waiting` branches that wait for a ray.
+    pub fn over(mut objects: Vec<Cuboid>, most_waiting: u32) -> Self {
+        let all = (0..).zip(&objects);
+        let there = all.filter(|(_, bounds)| **bounds != Cuboid::NOTHING);
+        let numbers: Vec<u32> = there.map(|(number, _)| number).collect();
+        objects.retain(|bounds| *bounds != Cuboid::NOTHING);
+        let tree = Forks::over_objects(&objects, most_waiting);
+        drop(objects);
+        let mut rows = each(tree.order.len(), |row| Row {
+            object: numbers[tree.order[row] as usize],
             holder: NONE,
         });
-        let mut rows: Vec<Row> = rows.collect();
         let mut above = vec![0; tree.list.len()];
         for (place, fork) in (0..).zip(&tree.list) {
             for branch in fork.branches() {
@@ -315,7 +314,7 @@ mod tests {
         fn new(objects: Vec<Cuboid>) -> Self {
             let objects: Vec<_> = objects.into_iter().map(Some).collect();
             let mut world = Self {
-                trees: ObjectTrees::over(std::iter::empty(), DEEP),
+                trees: ObjectTrees::over(Vec::new(), DEEP),
                 objects,
                 large: Vec::new(),
                 small: Vec::new(),
@@ -327,9 +326,8 @@ mod tests {
         }
 
         fn start_over(&mut self) {
-            let objects = (0..).zip(&self.objects);
-            let objects = objects.filter_map(|(number, bounds)| Some((number, (*bounds)?)));
-            self.trees = ObjectTrees::over(objects, DEEP);
+            let bounds = self.objects.iter().map(|b| b.unwrap_or(Cuboid::NOTHING));
+            self.trees = ObjectTrees::over(bounds.collect(), DEEP);
             let trees = &self.trees;
             self.large = trees.large(0..trees.large_len(), LARGE_AT).collect();
             self.small.clear();

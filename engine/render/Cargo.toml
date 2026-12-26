@@ -13,6 +13,7 @@ bitflags.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 pollster.workspace = true
+rayon.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
 
