@@ -1,0 +1,214 @@
+#usda 1.0
+(
+    doc = "Bones that move the points of meshes."
+    endTimeCode = 10
+    metersPerUnit = 1
+    startTimeCode = 0
+    upAxis = "Y"
+)
+
+# The lower bone starts at X = 1 and turns upwards by a right angle.
+def SkelRoot "Arm"
+{
+    def Skeleton "Bones" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["Upper", "Upper/Lower"]
+        uniform matrix4d[] bindTransforms = [
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1)),
+        ]
+        uniform matrix4d[] restTransforms = [
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1)),
+        ]
+        rel skel:animationSource = </Arm/Bones/Bend>
+
+        def SkelAnimation "Bend"
+        {
+            uniform token[] joints = ["Upper", "Upper/Lower"]
+            float3[] translations = [(0, 0, 0), (1, 0, 0)]
+            quatf[] rotations.timeSamples = {
+                0: [(1, 0, 0, 0), (1, 0, 0, 0)],
+                10: [(1, 0, 0, 0), (0.70710678, 0, 0, 0.70710678)],
+            }
+            half3[] scales = [(1, 1, 1), (1, 1, 1)]
+        }
+    }
+
+    # Two squares. Half of the point between them is on each bone.
+    def Mesh "Sleeve" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0, 1), (1, 0, 1), (2, 0, 1)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)]
+        rel skel:skeleton = </Arm/Bones>
+        int[] primvars:skel:jointIndices = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1] (
+            elementSize = 2
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0.5, 0.5] (
+            elementSize = 2
+            interpolation = "vertex"
+        )
+    }
+
+    # Moves as a whole.
+    def Mesh "Watch" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(2, 0, 0), (3, 0, 0), (2, 0, 1)]
+        rel skel:skeleton = </Arm/Bones>
+        int[] primvars:skel:jointIndices = [1] (
+            elementSize = 1
+            interpolation = "constant"
+        )
+        float[] primvars:skel:jointWeights = [1] (
+            elementSize = 1
+            interpolation = "constant"
+        )
+    }
+}
+
+# Every copy has a pose of its own.
+class SkelRoot "Fish"
+{
+    def Skeleton "Bones"
+    {
+        uniform token[] joints = ["Body", "Body/Tail"]
+        uniform matrix4d[] bindTransforms = [
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+        ]
+        uniform matrix4d[] restTransforms = [
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+        ]
+    }
+
+    def Mesh "Skin" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel skel:skeleton = </Fish/Bones>
+        int[] primvars:skel:jointIndices = [0, 1, 0] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 1, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+    }
+}
+
+def SkelAnimation "Slow"
+{
+    uniform token[] joints = ["Body", "Body/Tail"]
+    float3[] translations.timeSamples = {
+        0: [(0, 0, 0), (0, 0, 0)],
+        10: [(0, 0, 0), (0, 0, 1)],
+    }
+    quatf[] rotations = [(1, 0, 0, 0), (1, 0, 0, 0)]
+    half3[] scales = [(1, 1, 1), (1, 1, 1)]
+}
+
+def SkelAnimation "Fast"
+{
+    uniform token[] joints = ["Body", "Body/Tail"]
+    float3[] translations.timeSamples = {
+        0: [(0, 0, 0), (0, 0, 0)],
+        10: [(0, 0, 0), (0, 0, 5)],
+    }
+    quatf[] rotations = [(1, 0, 0, 0), (1, 0, 0, 0)]
+    half3[] scales = [(1, 1, 1), (1, 1, 1)]
+}
+
+def Xform "Pond"
+{
+    def "First" (
+        instanceable = true
+        prepend apiSchemas = ["SkelBindingAPI"]
+        references = </Fish>
+    )
+    {
+        rel skel:animationSource = </Slow>
+    }
+
+    def "Second" (
+        instanceable = true
+        prepend apiSchemas = ["SkelBindingAPI"]
+        references = </Fish>
+    )
+    {
+        rel skel:animationSource = </Fast>
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "Third" (
+        instanceable = true
+        prepend apiSchemas = ["SkelBindingAPI"]
+        references = </Fish>
+    )
+    {
+        rel skel:animationSource = </Fast>
+        double3 xformOp:translate = (0, 0, 20)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+# A mouth that opens without any bone.
+def SkelRoot "Face"
+{
+    def Skeleton "Bones" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["Head"]
+        uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]
+        uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]
+        rel skel:animationSource = </Face/Bones/Speak>
+
+        def SkelAnimation "Speak"
+        {
+            uniform token[] blendShapes = ["open"]
+            float[] blendShapeWeights.timeSamples = {
+                0: [0],
+                10: [1],
+            }
+        }
+    }
+
+    def Mesh "Mouth" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        uniform token[] skel:blendShapes = ["open"]
+        rel skel:blendShapeTargets = </Face/Mouth/Open>
+        rel skel:skeleton = </Face/Bones>
+
+        def BlendShape "Open"
+        {
+            uniform vector3f[] offsets = [(0, 2, 0)]
+            uniform int[] pointIndices = [2]
+        }
+    }
+}

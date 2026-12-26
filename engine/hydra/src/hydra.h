@@ -82,10 +82,10 @@ class Steps {
 class Hydra {
   public:
     // Meshes that are to be smoothed can be shown as the cages they are in the file.
-    Hydra(const pxr::HdSceneIndexBaseRefPtr &scene, bool shows_cages) : scene_(scene), shows_cages_(shows_cages) {}
+    Hydra(const pxr::HdSceneIndexBaseRefPtr &scene, bool shows_cages);
 
     std::unique_ptr<Watch> watch() const;
-    bool is_same(const Hydra &other) const { return scene_ == other.scene_; }
+    bool is_same(const Hydra &other) const { return given_ == other.given_; }
 
     Prim prim(rust::Str path) const;
     Mesh mesh(rust::Str path) const;
@@ -101,6 +101,8 @@ class Hydra {
     rust::Vec<int32_t> faces(rust::Str part) const;
 
   private:
+    pxr::HdSceneIndexBaseRefPtr given_;
+    // The same, but points that a skeleton moves are where it has moved them.
     pxr::HdSceneIndexBaseRefPtr scene_;
     bool shows_cages_;
 };

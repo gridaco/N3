@@ -6,7 +6,7 @@ use glam::{DAffine3, DMat3, DVec3};
 
 use super::edits::{Edits, KIND};
 use super::live::{Live, compare};
-use super::{GRAPHS, MATERIALS, MOVING, repository, scene_of_the_proof};
+use super::{GRAPHS, MATERIALS, MOVING, SKELETONS, repository, scene_of_the_proof};
 use crate::stage::{Error, Stage};
 use crate::target::Plain;
 use crate::testing::Random;
@@ -722,6 +722,100 @@ const COLOR_SPACE: &[Idea] = &[(
     ],
 )];
 
+/// A skeleton, or something with bones: which motion it has, and how it stands without one.
+const BONES: &[Idea] = &[
+    (
+        "motion",
+        &[
+            "rel skel:animationSource = </Arm/Bones/Bend>",
+            "rel skel:animationSource = </Slow>",
+            "rel skel:animationSource = </Nowhere>",
+            "rel skel:animationSource = None",
+        ],
+    ),
+    (
+        "rest",
+        &[
+            "uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((0, 1, 0, 0), (-1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]",
+            "uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]",
+        ],
+    ),
+    (
+        "bind",
+        &[
+            "uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 0, 0, 1))]",
+        ],
+    ),
+];
+
+const MOTION: &[Idea] = &[
+    (
+        "rotations",
+        &[
+            "quatf[] rotations = [(1, 0, 0, 0), (0, 0, 0, 1)]",
+            "quatf[] rotations.timeSamples = { 1: [(1, 0, 0, 0), (0, 0, 0, 1)], 7: [(0, 1, 0, 0), (1, 0, 0, 0)] }",
+        ],
+    ),
+    (
+        "translations",
+        &[
+            "float3[] translations = [(0, 0, 0), (3, 0, 0)]",
+            "float3[] translations.timeSamples = { 1: [(0, 0, 0), (1, 0, 0)], 7: [(0, 5, 0), (1, 0, 0)] }",
+        ],
+    ),
+    (
+        "weights",
+        &[
+            "float[] blendShapeWeights = [0.5]",
+            "float[] blendShapeWeights.timeSamples = { 1: [1], 7: [0] }",
+        ],
+    ),
+];
+
+/// A mesh that hangs on bones.
+const SKIN: &[Idea] = &[
+    (
+        "skeleton",
+        &[
+            "rel skel:skeleton = </Arm/Bones>",
+            "rel skel:skeleton = </Face/Bones>",
+            "rel skel:skeleton = </Nowhere>",
+        ],
+    ),
+    (
+        "strengths",
+        &[
+            "float[] primvars:skel:jointWeights = [0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0]",
+            "float[] primvars:skel:jointWeights = [1, 0]",
+        ],
+    ),
+    (
+        "hung",
+        &[
+            "matrix4d primvars:skel:geomBindTransform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 3, 0, 1))",
+        ],
+    ),
+    (
+        "normals",
+        &[
+            "normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]",
+            "normal3f[] normals = None",
+        ],
+    ),
+    (
+        "shape",
+        &["point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0, 1), (1, 0, 1), (2, 0, 9)]"],
+    ),
+];
+
+const OFFSETS: &[Idea] = &[(
+    "offsets",
+    &[
+        "uniform vector3f[] offsets = [(0, 0, 7)]",
+        "uniform int[] pointIndices = [1]",
+    ],
+)];
+
 const HIDDEN: &[Idea] = &[("visibility", &["token visibility = \"invisible\""])];
 
 /// About the scene itself, which OpenUSD then reads again.
@@ -1067,6 +1161,26 @@ const GRAPHS_AND_PARTS: Start = Start {
     share: 11,
 };
 
+const BONES_AND_SKINS: Start = Start {
+    open: || Stage::open(SKELETONS).unwrap(),
+    more: &[
+        ("/Arm/Bones", BONES),
+        ("/Arm/Bones/Bend", MOTION),
+        ("/Arm/Sleeve", SKIN),
+        ("/Arm/Sleeve", MESH),
+        ("/Arm/Watch", SKIN),
+        ("/Fish/Skin", MESH),
+        ("/Slow", MOTION),
+        ("/Fast", MOTION),
+        ("/Pond/First", BONES),
+        ("/Pond/Second", BONES),
+        ("/Face/Bones/Speak", MOTION),
+        ("/Face/Mouth", SKIN),
+        ("/Face/Mouth/Open", OFFSETS),
+    ],
+    share: 11,
+};
+
 #[test]
 fn copies_of_all_kinds() {
     run(&COPIES, 1, 200);
@@ -1102,6 +1216,11 @@ fn node_graphs_and_animated_parts() {
     run(&GRAPHS_AND_PARTS, 8, 300);
 }
 
+#[test]
+fn bones_and_skins() {
+    run(&BONES_AND_SKINS, 9, 200);
+}
+
 /// Many more rows than anybody wants to wait for each time:
 /// `N3_TEST_SEEDS=100..200 cargo test -p n3-hydra --release -- --ignored many_rows`
 #[test]
@@ -1116,6 +1235,7 @@ fn many_rows() {
         &EVERYTHING_MOVES,
         &VARIANTS,
         &ROOM,
+        &BONES_AND_SKINS,
     ];
     for seed in seeds() {
         for start in all {

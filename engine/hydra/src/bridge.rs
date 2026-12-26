@@ -113,8 +113,6 @@ mod ffi {
         rules: Rules,
         /// Somebody wants to see the cage, and not the smooth surface it stands for.
         shows_cage: bool,
-        /// The points come out of a calculation, such as a skeleton's.
-        points_are_computed: bool,
     }
 
     /// The finer points of smoothing, for meshes that are smoothed.

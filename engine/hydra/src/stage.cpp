@@ -13,6 +13,7 @@
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformable.h>
 #include <pxr/usdImaging/usdImaging/sceneIndexCreateArgsSchema.h>
+#include <pxr/usdImaging/usdSkelImaging/extComputations.h>
 
 #include "n3-hydra/src/ask.h"
 #include "n3-hydra/src/bridge.rs.h"
@@ -227,7 +228,16 @@ std::unique_ptr<Stage> Stage::again() const {
     });
 }
 
+// Bones also move the normals that a file has, but OpenUSD forgets them unless it is asked not to. That is a
+// setting, and it reads those from the environment while it is loaded, before any line of ours. What it has
+// read is kept here.
+static void MoveNormals() {
+    static bool &moves = const_cast<bool &>(TfGetEnvSetting(USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS)) = true;
+    (void)moves;
+}
+
 std::unique_ptr<Stage> open(rust::Str path) {
+    MoveNormals();
     return OrThrow([&]() -> std::unique_ptr<Stage> {
         const UsdStageRefPtr stage = UsdStage::Open(std::string(path));
         if (!stage) {

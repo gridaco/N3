@@ -76,7 +76,6 @@ impl Ingredients {
             smoothing,
             rules,
             shows_cage,
-            points_are_computed,
         } = mesh;
         let bridge::Rules {
             boundary,
@@ -104,7 +103,7 @@ impl Ingredients {
         for word in [smoothing, boundary, face_varying, triangles] {
             print.add_list(word.as_bytes());
         }
-        let answers = [left_handed, shows_cage, points_are_computed, has_colors];
+        let answers = [left_handed, shows_cage, has_colors];
         print.add_list(&answers.map(|&answer| u8::from(answer)));
         print.add_list(points);
         let mut add_values = |name: &str, values: &bridge::Values| {
@@ -424,7 +423,6 @@ mod tests {
             with(&|all| all.mesh.left_handed = true),
             with(&|all| all.mesh.smoothing = "loop".to_owned()),
             with(&|all| all.mesh.shows_cage = true),
-            with(&|all| all.mesh.points_are_computed = true),
             with(&|all| all.mesh.rules.boundary = "none".to_owned()),
             with(&|all| all.mesh.rules.face_varying = "none".to_owned()),
             with(&|all| all.mesh.rules.triangles = "none".to_owned()),

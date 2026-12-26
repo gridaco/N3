@@ -26,6 +26,8 @@ namespace n3::hydra {
 //   has the whole material read again.
 // - It says nothing when something hands down another color space than before. This tells everybody
 //   below.
+// - It trusts that an animation has as many weights as blend shapes. If there are more, it reads what
+//   lies behind the names, and crashes. This cuts them off, and shows nothing of a shape without one.
 class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
   public:
     Mended(const pxr::HdSceneIndexBaseRefPtr &scene, const pxr::UsdStageRefPtr &stage);

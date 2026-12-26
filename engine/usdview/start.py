@@ -50,6 +50,8 @@ def environment(plugin):
         "PATH": f"{PROGRAMS}:{PYTHON.parent}:{os.environ['PATH']}",
         "PXR_PLUGINPATH_NAME": str(plugin),
         "PYTHONPATH": str(packages),
+        # Otherwise the normals of a mesh are gone as soon as bones move it.
+        "USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS": "1",
     }
 
 

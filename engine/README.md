@@ -22,9 +22,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   describes them, with textures, patterns, fine relief and holes. Light also goes into things and
   comes out somewhere else: colored and cloudy glass, milk, wax and skin.
 - **USD files.** It opens them through Hydra, the way other programs show USD scenes, and follows
-  changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, copies,
-  cameras, lamps, skies, and what moves over time. Materials can come as UsdPreviewSurface or
-  from MaterialX, with their pictures and networks.
+  changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, figures that
+  bones move, copies, cameras, lamps, skies, and what moves over time. Materials can come as
+  UsdPreviewSurface or from MaterialX, with their pictures and networks.
 - **Live pictures.** While something moves, the renderer draws half the width and height with one
   path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
   soon as it stands still, more and more light comes in, and Intel's noise remover takes over. Both

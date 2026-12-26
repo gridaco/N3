@@ -135,10 +135,6 @@ impl<T: Target> Surface<T> {
         let primvars = self.primvars.as_deref().expect("they were just read");
         let missing = &mut self.shape_missing;
         let mesh = visit.hydra.mesh(&visit.prim.path)?;
-        if mesh.points_are_computed {
-            let what = "A skeleton or another calculation moves its points. It is left out.";
-            return left_out(missing, what.to_owned());
-        }
         let points = primvars.values("points")?;
         if !matches!(points.width, 0 | 3) {
             let what = format!(

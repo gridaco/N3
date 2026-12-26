@@ -29,7 +29,7 @@ if __name__ == "__main__" and "PXR_PLUGINPATH_NAME" not in os.environ:
     os.execve(start.PYTHON, [str(start.PYTHON), *sys.argv], start.environment(start.build()) | settings)
 
 from PySide6.QtGui import QImage  # noqa: E402
-from pxr import Gf, Sdf, Usd, UsdAppUtils, UsdGeom, UsdLux, UsdShade, UsdUtils, Vt  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdAppUtils, UsdGeom, UsdLux, UsdShade, UsdSkel, UsdUtils, Vt  # noqa: E402
 
 # On things, and in pictures.
 RED, GREEN = (1, 0, 0), (0, 1, 0)
@@ -191,6 +191,28 @@ class Drawn(Scene):
         place = square.GetOrderedXformOps()[0]
         place.Set(Gf.Vec3d(-9, 0, 0), 1)
         place.Set(Gf.Vec3d(0, 0, 0), 11)
+        self.assert_all(self.draw(1), WHITE)
+        self.assert_all(self.draw(11), ALL_RED)
+
+    def test_bones_move_a_mesh(self):
+        """One bone pushes a square into the picture."""
+        UsdSkel.Root.Define(self.stage, "/Body")
+        bones = UsdSkel.Skeleton.Define(self.stage, "/Body/Bones")
+        bones.CreateJointsAttr(["Bone"])
+        bones.CreateBindTransformsAttr([Gf.Matrix4d(1)])
+        bones.CreateRestTransformsAttr([Gf.Matrix4d(1)])
+        motion = UsdSkel.Animation.Define(self.stage, "/Body/Bones/Push")
+        motion.CreateJointsAttr(["Bone"])
+        motion.CreateRotationsAttr([Gf.Quatf(1)])
+        motion.CreateScalesAttr([Gf.Vec3h(1)])
+        places = motion.CreateTranslationsAttr()
+        places.Set([Gf.Vec3f(-9, 0, 0)], 1)
+        places.Set([Gf.Vec3f(0, 0, 0)], 11)
+        UsdSkel.BindingAPI.Apply(bones.GetPrim()).CreateAnimationSourceRel().SetTargets([motion.GetPath()])
+        skin = UsdSkel.BindingAPI.Apply(self.square("/Body/Skin", RED).GetPrim())
+        skin.CreateSkeletonRel().SetTargets([bones.GetPath()])
+        skin.CreateJointIndicesPrimvar(True, 1).Set([0])
+        skin.CreateJointWeightsPrimvar(True, 1).Set([1.0])
         self.assert_all(self.draw(1), WHITE)
         self.assert_all(self.draw(11), ALL_RED)
 

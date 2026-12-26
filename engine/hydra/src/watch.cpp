@@ -11,7 +11,6 @@
 #include <pxr/imaging/hd/coneSchema.h>
 #include <pxr/imaging/hd/cubeSchema.h>
 #include <pxr/imaging/hd/cylinderSchema.h>
-#include <pxr/imaging/hd/extComputationPrimvarsSchema.h>
 #include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/instancerTopologySchema.h>
@@ -77,8 +76,7 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
         {SHAPE,
          {HdMeshSchema::GetDefaultLocator(), HdSphereSchema::GetDefaultLocator(), HdCubeSchema::GetDefaultLocator(),
           HdCylinderSchema::GetDefaultLocator(), HdConeSchema::GetDefaultLocator(),
-          HdCapsuleSchema::GetDefaultLocator(), HdPlaneSchema::GetDefaultLocator(),
-          HdExtComputationPrimvarsSchema::GetDefaultLocator()}},
+          HdCapsuleSchema::GetDefaultLocator(), HdPlaneSchema::GetDefaultLocator()}},
         // Any of them. When a thing's own primvars change together with one that it inherits, OpenUSD
         // only tells about its own.
         {PRIMVARS, {HdPrimvarsSchema::GetDefaultLocator()}},

@@ -19,6 +19,8 @@
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
+#include <pxr/usdImaging/usdSkelImaging/animationSchema.h>
+#include <pxr/usdImaging/usdSkelImaging/tokens.h>
 
 #include "n3-hydra/src/around.h"
 
@@ -148,6 +150,39 @@ class Material : public HdContainerDataSource {
     SdfPath path_;
 };
 
+// How much an animation shows of each of its blend shapes: as many numbers as it has names.
+class Strengths : public HdFloatArrayDataSource {
+  public:
+    HD_DECLARE_DATASOURCE(Strengths);
+
+    VtValue GetValue(const Time time) override { return VtValue(GetTypedValue(time)); }
+
+    VtFloatArray GetTypedValue(const Time time) override {
+        const HdTokenArrayDataSourceHandle names = animation_.GetBlendShapes();
+        const HdFloatArrayDataSourceHandle given = animation_.GetBlendShapeWeights();
+        VtFloatArray strengths = given ? given->GetTypedValue(time) : VtFloatArray();
+        strengths.resize(names ? names->GetTypedValue(time).size() : 0);
+        return strengths;
+    }
+
+    bool GetContributingSampleTimesForInterval(const Time start, const Time end, std::vector<Time> *times) override {
+        const HdFloatArrayDataSourceHandle given = animation_.GetBlendShapeWeights();
+        return given && given->GetContributingSampleTimesForInterval(start, end, times);
+    }
+
+  private:
+    explicit Strengths(const UsdSkelImagingAnimationSchema &animation) : animation_(animation) {}
+
+    UsdSkelImagingAnimationSchema animation_;
+};
+
+HdContainerDataSourceHandle WithStrengths(const HdContainerDataSourceHandle &prim) {
+    const auto strengths = Strengths::New(UsdSkelImagingAnimationSchema::GetFromParent(prim));
+    const auto animation = UsdSkelImagingAnimationSchema::Builder().SetBlendShapeWeights(strengths).Build();
+    const TfToken &name = UsdSkelImagingAnimationSchema::GetSchemaToken();
+    return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(name, animation), prim);
+}
+
 } // namespace
 
 Mended::Mended(const HdSceneIndexBaseRefPtr &scene, const UsdStageRefPtr &stage)
@@ -239,6 +274,8 @@ HdSceneIndexPrim Mended::GetPrim(const SdfPath &path) const {
         prim.dataSource = Part::New(_GetInputSceneIndex(), TfCreateWeakPtr(this), path);
     } else if (prim.primType == HdPrimTypeTokens->material && prim.dataSource) {
         prim.dataSource = Material::New(prim.dataSource, stage_, path);
+    } else if (prim.primType == UsdSkelImagingPrimTypeTokens->skelAnimation && prim.dataSource) {
+        prim.dataSource = WithStrengths(prim.dataSource);
     }
     return prim;
 }

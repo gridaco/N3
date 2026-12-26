@@ -25,7 +25,6 @@
 #include <pxr/imaging/hd/coneSchema.h>
 #include <pxr/imaging/hd/cubeSchema.h>
 #include <pxr/imaging/hd/cylinderSchema.h>
-#include <pxr/imaging/hd/extComputationPrimvarsSchema.h>
 #include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/instancerTopologySchema.h>
@@ -49,6 +48,7 @@
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/xformSchema.h>
+#include <pxr/imaging/hdsi/extComputationPrimvarPruningSceneIndex.h>
 #include <pxr/usd/usdLux/blackbody.h>
 #include <pxr/usd/usdShade/tokens.h>
 #include <pxr/usdImaging/usdImaging/usdRenderSettingsSchema.h>
@@ -164,6 +164,11 @@ bool LightsEverything(const HdContainerDataSourceHandle &data) {
 
 } // namespace
 
+// For points and normals that a skeleton or something else moves, Hydra only has the calculation, which most
+// renderers do on the graphics card. This one does it when somebody asks, and hands them on like any others.
+Hydra::Hydra(const HdSceneIndexBaseRefPtr &scene, bool shows_cages)
+    : given_(scene), scene_(HdSiExtComputationPrimvarPruningSceneIndex::New(scene)), shows_cages_(shows_cages) {}
+
 std::unique_ptr<Watch> Hydra::watch() const { return std::make_unique<Watch>(scene_); }
 
 Prim Hydra::prim(rust::Str path) const {
@@ -219,8 +224,6 @@ Mesh Hydra::mesh(rust::Str path) const {
         out.rules.creases = Ints(ValueOr(rules.GetCreaseIndices(), VtIntArray()));
         out.rules.crease_lengths = Ints(ValueOr(rules.GetCreaseLengths(), VtIntArray()));
         out.rules.crease_sharpness = Floats(ValueOr(rules.GetCreaseSharpnesses(), VtFloatArray()));
-        out.points_are_computed =
-            HdExtComputationPrimvarsSchema::GetFromParent(data).GetExtComputationPrimvar(HdTokens->points).IsDefined();
         return out;
     });
 }

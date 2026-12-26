@@ -9,6 +9,7 @@ mod materials;
 mod messages;
 mod purposes;
 mod random;
+mod skeletons;
 mod skies;
 
 use std::path::Path;
@@ -26,6 +27,10 @@ const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/grap
 const MATERIALS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/follow/tests/materials.usda"
+);
+const SKELETONS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/follow/tests/skeletons.usda"
 );
 
 /// Where something is, in the same words as OpenUSD, which leaves `..` out.
