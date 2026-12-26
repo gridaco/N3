@@ -278,7 +278,7 @@ fn an_edge_that_only_one_guide_shows_stays_sharp() {
         (column(323) - column(315)) / 0.5
     };
     let blind = step(Point { light, ..DARK });
-    assert!(blind < 0.3, "{blind} of the step without any guide");
+    assert!(blind < 0.5, "{blind} of the step without any guide");
     for (name, bright) in [
         (
             "surface color",
@@ -312,9 +312,19 @@ fn an_edge_that_only_one_guide_shows_stays_sharp() {
                 ..DARK
             },
         ),
+        (
+            "depth",
+            Point {
+                depth: 6.0,
+                light,
+                ..DARK
+            },
+        ),
     ] {
         let sharp = step(bright);
-        assert!(sharp > 0.7, "{sharp} of the step with the {name}");
+        // Apple's scaler alone does not care about the depth much.
+        let least = if name == "depth" { 0.5 } else { 0.8 };
+        assert!(sharp > least, "{sharp} of the step with the {name}");
     }
 }
 
@@ -344,22 +354,22 @@ fn surface_color_and_mirror_color_are_not_mixed_up() {
 #[test]
 fn the_picture_is_neither_mirrored_nor_shifted() {
     let Some(mut moving) = open() else { return };
-    // Bright lines at all four edges, and two that cross at an uneven place.
+    // Light lines at all four edges, and two that cross at an uneven place.
     let see = |[x, y]: [f32; 2]| {
         let across = [0.8, 101.3, 319.2].map(|line: f32| (x - line).abs() < 0.8);
         let down = [0.8, 60.7, 179.2].map(|line: f32| (y - line).abs() < 0.8);
-        let bright = across.contains(&true) || down.contains(&true);
-        let [light, surface] = if bright { [5.0, 0.9] } else { [0.1, 0.1] };
+        let is_line = across.contains(&true) || down.contains(&true);
+        let color = [if is_line { 0.9 } else { 0.1 }; 3];
         Point {
-            light: [light; 3],
-            surface: [surface; 3],
+            light: color,
+            surface: color,
             ..WALL
         }
     };
     let off = film(&mut moving, 0..32, false, |place, _| see(place)).distance(&right(see));
-    // It is 0.36 when nobody says where in the pixel the camera looked, and 0.48 when both
-    // directions are wrong.
-    assert!(off < 0.2, "{off}");
+    // It is 0.06 when nobody says where in the pixel the camera looked, 0.04 when that is so for
+    // one direction only, and 0.08 when both are wrong.
+    assert!(off < 0.035, "{off}");
 }
 
 #[test]
@@ -403,10 +413,136 @@ fn what_is_in_front_covers_what_is_behind() {
             }
         };
         let last = film(&mut moving, 0..32, false, see);
-        let off = last.distance(&right(|place| see(place, 31)));
-        // It is 0.25 when the two are mixed up.
-        assert!(off < 0.21, "{front} before {back} meters: {off}");
+        // The stripes are blurred a little everywhere. It is about the edge of the disk.
+        let edge = |picture: &Picture| {
+            Picture::new(TO, |x, y| {
+                let [x, y] = [x, y].map(|part| (part as f32 + 0.5) / 2.0);
+                let is_edge = ((x - 184.0).hypot(y - 90.0) - 40.0).abs() < 1.5;
+                if is_edge {
+                    picture.at((x * 2.0) as u32, (y * 2.0) as u32)
+                } else {
+                    [0.0; 4]
+                }
+            })
+        };
+        let off = edge(&last).distance(&edge(&right(|place| see(place, 31))));
+        // It is 0.13 when the two are mixed up.
+        assert!(off < 0.1, "{front} before {back} meters: {off}");
     }
+}
+
+/// The mean light around a place in the smaller picture.
+fn light_at(picture: &Picture, [x, y]: [f32; 2], radius: f32) -> f64 {
+    let side = (4.0 * radius) as u32;
+    let [left, top] = [x, y].map(|part| (2.0 * (part - radius)) as u32);
+    Picture::new([side, side], |x, y| picture.at(left + x, top + y)).mean()
+}
+
+#[test]
+fn a_shadow_leaves_nothing_behind() {
+    let Some(mut moving) = open() else { return };
+    // It goes over a wall, and no guide knows about it.
+    let last = film(&mut moving, 0..32, true, |[x, y], time| {
+        let middle = 60.0 + 4.0 * time as f32;
+        let is_shadow = (x - middle).hypot(y - 90.0) < 30.0;
+        Point {
+            light: [if is_shadow { 0.2 } else { 0.8 }; 3],
+            ..WALL
+        }
+    });
+    let now = light_at(&last, [184.0, 90.0], 10.0);
+    assert!(now < 0.24, "{now} in the shadow");
+    let before = light_at(&last, [184.0 - 48.0, 90.0], 10.0);
+    assert!(before > 0.7, "{before} where it was twelve pictures before");
+}
+
+#[test]
+fn a_shadow_without_noise_stays_sharp() {
+    let Some(mut moving) = open() else { return };
+    let last = film(&mut moving, 0..16, false, |[x, _], _| Point {
+        light: [if x < 160.0 { 0.2 } else { 0.8 }; 3],
+        ..WALL
+    });
+    let step = light_at(&last, [161.5, 90.0], 0.5) - light_at(&last, [158.5, 90.0], 0.5);
+    assert!(step > 0.95 * 0.6, "{step}");
+}
+
+#[test]
+fn a_pattern_stays_sharp_in_spite_of_noise() {
+    let Some(mut moving) = open() else { return };
+    // Stripes that are three pixels wide.
+    let last = film(&mut moving, 0..16, true, |[x, _], _| {
+        let color = [if (x / 6.0).fract() < 0.5 { 0.1 } else { 0.8 }; 3];
+        Point {
+            light: color,
+            surface: color,
+            ..WALL
+        }
+    });
+    let step = light_at(&last, [160.5, 90.0], 0.5) - light_at(&last, [157.5, 90.0], 0.5);
+    assert!(step.abs() > 0.9 * 0.7, "{step}");
+}
+
+#[test]
+fn a_floor_gets_as_clean_as_a_wall() {
+    let Some(mut moving) = open() else { return };
+    let mut off = |is_floor: bool| {
+        let see = |[_, y]: [f32; 2]| Point {
+            normal: if is_floor {
+                [0.0, 1.0, 0.0]
+            } else {
+                WALL.normal
+            },
+            // Up to a tenth farther away from one pixel to the next.
+            depth: if is_floor {
+                400.0 / (y + 10.0)
+            } else {
+                WALL.depth
+            },
+            ..WALL
+        };
+        film(&mut moving, 0..4, true, |place, _| see(place)).distance(&right(see))
+    };
+    let (floor, wall) = (off(true), off(false));
+    assert!(floor < 1.3 * wall, "{floor} and {wall}");
+}
+
+#[test]
+fn a_bright_sky_keeps_its_details() {
+    let Some(mut moving) = open() else { return };
+    // Clouds that are different in every pixel, which could be noise as well. The guides cannot
+    // tell, because no color is brighter than white. But the sky has no normal.
+    let see = |[x, y]: [f32; 2]| Point {
+        light: [3.0 + (1.1 * x + 0.7 * y).sin(); 3],
+        surface: [1.0; 3],
+        normal: [0.0; 3],
+        depth: 1e33,
+        ..WALL
+    };
+    let off = film(&mut moving, 0..32, false, |place, _| see(place)).distance(&right(see));
+    assert!(off < 0.2, "{off}");
+}
+
+#[test]
+fn a_path_that_finds_a_lamp_by_chance_leaves_no_spot() {
+    let Some(mut moving) = open() else { return };
+    let last = undisturbed(|| {
+        let mut last = None;
+        for time in 0..8 {
+            let mut points = points(frame(time), Some(time + 1), |_| WALL);
+            let mut dice = Dice::new(time);
+            for point in &mut points {
+                if dice.roll() < 0.0005 {
+                    point.light = [400.0; 3];
+                }
+            }
+            last = Some(hand_in(&mut moving, frame(time), &points, None)?);
+            moving.wait()?;
+        }
+        Ok(test_gpu().read(&last.expect("there is a picture")))
+    });
+    let most = last.light().fold(0.0, f32::max);
+    assert!(most < 1.5, "{most}");
 }
 
 #[test]

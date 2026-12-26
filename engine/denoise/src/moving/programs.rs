@@ -7,15 +7,17 @@ use objc2_metal::{
 };
 
 use super::Frame;
+use super::calm::Calm;
 use super::stage::Stage;
 use crate::Error;
 use crate::metal::{self, Memory};
 
 /// What happens to the pictures before and after Apple's scaler.
 ///
-/// It makes some light disappear, most where there is much noise and where the picture is
-/// bright. If the picture is dark, it becomes too bright instead, because the numbers in between
-/// are coarse. So the light is brought to the brightness where both errors are small.
+/// It thinks of colors as a screen shows them, so its light is brought to the brightness of a
+/// photo. In darker pictures, it does not notice that light has changed: shadows of things that
+/// are gone stay where they were. In brighter ones, it swallows light. [`Calm`] spreads the light
+/// for the same two reasons.
 ///
 /// The scale stays what it is as long as the scaler remembers pictures, because each change
 /// can be seen for a while. When the light has changed so much that the scale does not fit any
@@ -23,6 +25,7 @@ use crate::metal::{self, Memory};
 pub(super) struct Programs {
     look: Retained<metal::Program>,
     decide: Retained<metal::Program>,
+    calm: Calm,
     prepare: Retained<metal::Program>,
     finish: Retained<metal::Program>,
 }
@@ -35,9 +38,7 @@ const MARK: f64 = -54336.0;
 #[derive(Debug, Default, Clone, Copy)]
 #[repr(C)]
 pub(super) struct Found {
-    light: f32,
     roots: f32,
-    shares: f32,
     lit: f32,
     is_left: u32,
     is_off: u32,
@@ -61,17 +62,15 @@ using namespace metal;
 
 constant float MARK = -54336;
 
-// The mean brightness that the scaler gets to see. Up to half of it and up to twice as much
-// make little difference.
-constant float TARGET = 0.008;
+// The middle brightness that the scaler gets to see. Half of it and twice as much make little
+// difference.
+constant float TARGET = 0.15;
 
 // The scaler adds this to everything, so that nothing is black.
 constant float BLACK = 1.0 / 32768;
 
 struct Found {
-    atomic_float light;
     atomic_float roots;
-    atomic_float shares;
     atomic_float lit;
     atomic_uint is_left;
     uint is_off;
@@ -108,14 +107,10 @@ kernel void look(
     float light = max(dot(pixel.rgb, float3(0.2126, 0.7152, 0.0722)), 0.0f);
     float most = simd_max(light);
     float part = most > 0 ? light / most : 0;
-    float parts = simd_sum(part), squares = simd_sum(part * part), pixels = simd_sum(1.0f);
+    float parts = simd_sum(part), pixels = simd_sum(1.0f);
     if (simd_is_first() && most > 0) {
         float mean = most * parts / pixels;
-        atomic_fetch_add_explicit(&found.light, mean, memory_order_relaxed);
         atomic_fetch_add_explicit(&found.roots, sqrt(mean), memory_order_relaxed);
-        // How many of the pixels have the light: from all of them, 1, to a single one.
-        float share = parts * parts / (squares * pixels);
-        atomic_fetch_add_explicit(&found.shares, share, memory_order_relaxed);
         atomic_fetch_add_explicit(&found.lit, 1, memory_order_relaxed);
     }
 }
@@ -127,32 +122,23 @@ kernel void decide(
     constant uint& is_fresh [[buffer(2)]]
 ) {
     float lit = max(atomic_load_explicit(&found.lit, memory_order_relaxed), 1.0f);
-    float mean = atomic_load_explicit(&found.light, memory_order_relaxed) / lit;
     float root = atomic_load_explicit(&found.roots, memory_order_relaxed) / lit;
-    // The sun would pull the mean far away from everything else.
-    float brightness = min(mean, 2 * root * root);
-    // The scaler swallows light from single pixels that are much brighter than all others. Where
-    // few pixels have all the light, it does so less when everything is darker.
-    float share = atomic_load_explicit(&found.shares, memory_order_relaxed) / lit;
-    float target = TARGET * clamp(4 * share * share, 0.25f, 1.0f);
+    // The sun or a lamp would pull the mean far away from everything else.
+    float brightness = root * root;
     if (is_fresh) {
         // In steps, because the last digits of the sums are different each time.
-        scale = brightness > 0 ? exp2(round(log2(target / brightness) * 4) / 4) : 1;
+        scale = brightness > 0 ? exp2(round(log2(TARGET / brightness) * 4) / 4) : 1;
     }
     float now = brightness * scale;
-    found.is_off = now < target / 3 || now > target * 3;
+    found.is_off = now < TARGET / 3 || now > TARGET * 3;
 }
 
-// Changes what the caller has painted into what the scaler wants.
+// The scaler only wants to know what is in front of what, with larger numbers in front. A camera
+// whose rays are parallel can also see what is behind it.
 kernel void prepare(
-    texture2d<float, access::read_write> color [[texture(0)]],
     texture2d<float, access::read_write> depth [[texture(5)]],
-    device const float& scale [[buffer(1)]],
     uint2 at [[thread_position_in_grid]]
 ) {
-    color.write(max(color.read(at) * scale, 0), at);
-    // It only wants to know what is in front of what, with larger numbers in front. A camera
-    // whose rays are parallel can also see what is behind it.
     float far = depth.read(at).r;
     depth.write(far < 0 ? 1 - 0.5 / (1 - far) : 0.5 / (1 + far), at);
 }
@@ -177,6 +163,7 @@ impl Programs {
         Ok(Self {
             look: program("look")?,
             decide: program("decide")?,
+            calm: Calm::new(device)?,
             prepare: program("prepare")?,
             finish: program("finish")?,
         })
@@ -216,6 +203,7 @@ impl Programs {
             // One after the other, as Metal does it unless it is told otherwise.
             metal::dispatch(&pass, &self.look, painted);
             metal::dispatch(&pass, &self.decide, [1, 1]);
+            self.calm.work(&pass, stage);
             metal::dispatch(&pass, &self.prepare, painted);
             pass.endEncoding();
         }

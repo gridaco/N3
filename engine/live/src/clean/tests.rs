@@ -279,6 +279,19 @@ fn difference(one: &[Vec3], other: &[Vec3]) -> f32 {
     (squares.sum::<f32>() / one.len() as f32).sqrt()
 }
 
+/// The numbers that a screen gets for these colors.
+fn on_a_screen(colors: &[Vec3]) -> Vec<Vec3> {
+    let curve = |part: f32| {
+        if part <= 0.003_130_8 {
+            12.92 * part
+        } else {
+            1.055 * part.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let color = |color: &Vec3| color.clamp(Vec3::ZERO, Vec3::ONE).map(curve);
+    colors.iter().map(color).collect()
+}
+
 /// The means of blocks of eight by eight pixels, which have much less noise.
 fn blurred(colors: &[Vec3]) -> Vec<Vec3> {
     const BLOCK: u32 = 8;
@@ -374,8 +387,12 @@ fn edges_stay_sharp_in_motion() {
     let camera = window.walk();
     let shown = window.colors();
     let right = window.right(camera);
-    let left = difference(&shown, &right);
-    assert!(left < 0.055, "{left}");
+    // Apple's noise remover mixes colors as a screen shows them. In light, bright tiles on black
+    // get a little smaller.
+    let left = difference(&on_a_screen(&shown), &on_a_screen(&right));
+    // It is 0.11 when nobody says where in their pixels the samples are, and 0.17 when nobody
+    // says how the tiles move.
+    assert!(left < 0.095, "{left}");
 }
 
 /// Folds of one color look like a flat wall to a noise remover that does not know their directions.

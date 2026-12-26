@@ -22,6 +22,7 @@ use crate::Error;
 pub(crate) type Device = ProtocolObject<dyn MTLDevice>;
 pub(crate) type Queue = ProtocolObject<dyn MTLCommandQueue>;
 pub(crate) type Commands = ProtocolObject<dyn MTLCommandBuffer>;
+pub(crate) type Pass = ProtocolObject<dyn MTLComputeCommandEncoder>;
 pub(crate) type Buffer = ProtocolObject<dyn MTLBuffer>;
 pub(crate) type Program = ProtocolObject<dyn MTLComputePipelineState>;
 pub(crate) type Texture = ProtocolObject<dyn MTLTexture>;
@@ -195,11 +196,7 @@ pub(crate) fn compile(
 }
 
 /// Runs `program` once for each place of a picture.
-pub(crate) fn dispatch(
-    pass: &ProtocolObject<dyn MTLComputeCommandEncoder>,
-    program: &Program,
-    [width, height]: [usize; 2],
-) {
+pub(crate) fn dispatch(pass: &Pass, program: &Program, [width, height]: [usize; 2]) {
     let size = |width, height| MTLSize {
         width,
         height,

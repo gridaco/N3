@@ -48,6 +48,8 @@ pub(super) struct Stage {
     pub to: [u32; 2],
     /// In the order of [`LAYERS`].
     pub layers: Vec<Painted>,
+    /// Light without the color of what it fell on. Two of them, to go from one to the other.
+    pub light: [Retained<metal::Texture>; 2],
     pub scaler: Scaler,
     /// What the scaler gives back.
     pub scaled: Retained<metal::Texture>,
@@ -105,6 +107,8 @@ impl Stage {
                 view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             });
         }
+        let light = || texture(metal, from, MTLPixelFormat::RGBA16Float, ours).ok_or(FULL);
+        let light = [light()?, light()?];
         let scaled = texture(metal, to, scaled, scaled_usage | ours).ok_or(FULL)?;
         let finished = texture(metal, to, finished, ours).ok_or(FULL)?;
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
@@ -119,6 +123,7 @@ impl Stage {
             ),
             scale: Memory::new(metal, size_of::<f32>(), "a number")?,
             layers,
+            light,
             scaler,
             scaled,
             finished,
