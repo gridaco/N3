@@ -133,24 +133,21 @@ fn every_veil_takes_its_share_of_a_lamp() {
         center: 12.0 * DVec3::Y,
         radius: 4.0,
     };
-    // All in one shape.
-    let (points, triangles) = floor();
-    let count = points.len() as u32;
+    // All in one shape, and each is a single triangle. So a leaf of the tree has two of them.
+    let corners = [
+        vec3(-60.0, 0.0, -40.0),
+        vec3(0.0, 0.0, 80.0),
+        vec3(60.0, 0.0, -40.0),
+    ];
     let veils = |place: fn(f64) -> DAffine3| -> Mesh {
         let points = (0..VEILS).flat_map(|i| {
             let place = place(i.into()).as_affine3();
-            points
-                .iter()
-                .map(move |point| place.transform_point3(*point))
+            corners.map(|corner| place.transform_point3(corner))
         });
-        let triangles = (0..VEILS).flat_map(|i| {
-            let corners = |t: &[u32; 3]| t.map(|corner| corner + i * count);
-            triangles.iter().map(corners).collect::<Vec<_>>()
-        });
+        let triangles = (0..VEILS).map(|i| [0, 1, 2].map(|corner| 3 * i + corner));
         (points.collect(), triangles.collect())
     };
-    // So close to each other that they are together in the leaves of the tree. Whatever comes
-    // first in a leaf is the nearest from one side, and not from the other.
+    // Whatever comes first in a leaf is the nearest from one side, and not from the other.
     let stack = veils(|i| DAffine3::from_translation(0.01 * i * DVec3::Y));
     // Like the pages of an open book. On one side light meets them in another order than on the
     // other, and their boxes are nearly the same.
@@ -175,6 +172,77 @@ fn every_veil_takes_its_share_of_a_lamp() {
                 );
             }
         }
+    }
+}
+
+/// What a ray hears about one surface says nothing about the next.
+#[test]
+fn rays_ask_about_every_surface() {
+    // Two triangles in one leaf of the tree. One is red, the other green, and one is a hole.
+    let large = |z: f32| [vec3(-4.0, -2.0, z), vec3(4.0, -2.0, z), vec3(0.0, 4.0, z)];
+    let points = [large(0.2), large(-0.2)].concat();
+    let one_is_a_hole = |red_is_there: bool| {
+        let mut material = glowing(Vec3::ONE, 1.0);
+        let network = &mut material.network;
+        let place = network.add(Step::Position(Space::Shape));
+        let height = network.add(Step::Pick(place, [2; 4]));
+        let mut either = |red: Vec4, green: Vec4| {
+            let choice = Step::Choose {
+                this: height,
+                that: network.add(Step::value(0.0)),
+                then: network.add(Step::Value(red)),
+                otherwise: network.add(Step::Value(green)),
+            };
+            network.add(choice)
+        };
+        let color = either(Vec3::X.extend(1.0), Vec3::Y.extend(1.0));
+        let there = |yes: bool| Vec4::splat(f32::from(yes));
+        let opacity = either(there(red_is_there), there(!red_is_there));
+        network.set(Setting::EmissionColor, color);
+        network.set(Setting::GeometryOpacity, opacity);
+        material
+    };
+    let by_network = |color, opacity| {
+        let mut material = glowing(color, 1.0);
+        let opacity = material.network.add(Step::value(opacity));
+        material.network.set(Setting::GeometryOpacity, opacity);
+        material
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut color_of = |things: Vec<(Mesh, Material, DAffine3)>| {
+            let mut scene = renderer.new_scene().unwrap();
+            for (mesh, material, to_world) in things {
+                add(&mut scene, &mesh, material, to_world);
+            }
+            let (colors, _) = SHOT.draw(&mut renderer, &mut scene, 0, 4);
+            assert!(colors.iter().all(|color| *color == colors[0]), "{colors:?}");
+            colors[0]
+        };
+        // Either may be the first one in the leaf, and either the first one on the way.
+        for triangles in [[[0, 1, 2], [3, 4, 5]], [[3, 4, 5], [0, 1, 2]]] {
+            for turn in [0.0, std::f64::consts::PI] {
+                for red_is_there in [true, false] {
+                    let mesh = (points.clone(), triangles.to_vec());
+                    let to_world = DAffine3::from_rotation_y(turn);
+                    let color = color_of(vec![(mesh, one_is_a_hole(red_is_there), to_world)]);
+                    let right = if red_is_there { Vec3::X } else { Vec3::Y };
+                    let what = format!("{triangles:?}, turned by {turn}");
+                    assert_eq!(color, right, "{search:?}, {what}");
+                }
+            }
+        }
+
+        // The box of the green sheet begins in front of the red one, so that comes later, but it
+        // is nearer. And it is a hole.
+        let leans = DAffine3::from_translation(-DVec3::Z)
+            * DAffine3::from_rotation_x(0.5)
+            * DAffine3::from_scale(DVec3::splat(4.0));
+        let color = color_of(vec![
+            (sheet(), by_network(Vec3::Y, 1.0), leans),
+            (sheet(), by_network(Vec3::X, 0.0), DAffine3::IDENTITY),
+        ]);
+        assert_eq!(color, Vec3::Y, "{search:?}");
     }
 }
 
