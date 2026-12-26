@@ -758,6 +758,11 @@ impl Scene {
         })
     }
 
+    /// Whether a renderer that uses `gpu` has made it.
+    pub(crate) fn is_from(&self, gpu: &Gpu) -> bool {
+        self.gpu.is_same(gpu)
+    }
+
     /// Brings the graphics card's copy up to date, for a camera at `eye`. What is not `ready`
     /// looks simpler than it is.
     pub(crate) fn bind(&mut self, eye: DVec3, ready: Demands) -> Result<Bound, Error> {

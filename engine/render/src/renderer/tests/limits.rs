@@ -171,6 +171,28 @@ fn a_picture_can_show_another_scene() {
     }
 }
 
+/// What is written for one renderer does not wait for the work of another. So a scene would look empty.
+#[test]
+fn others_refuse_scenes_and_pictures() {
+    let (mut one, mut other) = (renderer(RaySearch::Software), renderer(RaySearch::Software));
+    let mut scenes = [&one, &other].map(white_scene);
+    let mut pictures = [&one, &other].map(|one| one.new_picture(SHOT.size, SHOT.camera()).unwrap());
+    for (scene, picture) in [(1, 0), (0, 1)] {
+        let (scene, picture) = (&mut scenes[scene], &mut pictures[picture]);
+        for renderer in [&mut one, &mut other] {
+            let refused = renderer.finish(scene, picture, 1);
+            assert!(matches!(refused, Err(Error::OtherRenderer)), "{refused:?}");
+        }
+    }
+    for (renderer, (scene, picture)) in [&mut one, &mut other]
+        .into_iter()
+        .zip(scenes.iter_mut().zip(&mut pictures))
+    {
+        renderer.finish(scene, picture, 1).unwrap();
+        assert_white(picture);
+    }
+}
+
 /// Whoever adds up pictures with the seeds 0, 1, 2 and so on wants their noise to cancel
 /// out. If each only moved the same noise around, neighbors would end up alike.
 #[test]

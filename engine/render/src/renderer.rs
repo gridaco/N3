@@ -89,14 +89,15 @@ impl Renderer {
         })?
     }
 
-    /// An empty scene for this renderer.
+    /// An empty scene for this renderer. Others refuse it, also those on the same device.
     pub fn new_scene(&self) -> Result<Scene, Error> {
         self.gpu.checked("the scene", || {
             Scene::new(&self.gpu, &self.search, &self.scenes)
         })
     }
 
-    /// A picture for this renderer. Nothing is drawn yet.
+    /// A picture for this renderer. Nothing is drawn yet. Others refuse it, also those on the same
+    /// device.
     pub fn new_picture(&self, size: UVec2, camera: Camera) -> Result<Picture, Error> {
         Picture::new(&self.gpu, size, camera)
     }
@@ -300,6 +301,9 @@ impl Renderer {
         samples: u32,
         wait: bool,
     ) -> Result<(), Error> {
+        if !(scene.is_from(&self.gpu) && picture.is_from(&self.gpu)) {
+            return Err(Error::OtherRenderer);
+        }
         picture.collect()?;
         picture.camera().check()?;
         let mut demands = scene.demands();

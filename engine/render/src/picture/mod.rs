@@ -265,6 +265,11 @@ fn storage(gpu: &Gpu, label: &str, size: u64) -> wgpu::Buffer {
 }
 
 impl Picture {
+    /// Whether a renderer that uses `gpu` has made it.
+    pub(crate) fn is_from(&self, gpu: &Gpu) -> bool {
+        self.gpu.is_same(gpu)
+    }
+
     pub(crate) fn new(gpu: &Gpu, size: UVec2, camera: Camera) -> Result<Self, Error> {
         let what = "the picture";
         if size.min_element() == 0 {

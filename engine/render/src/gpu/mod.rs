@@ -131,6 +131,11 @@ impl Gpu {
         submission.map(drop).ok_or(Error::DeviceLost)
     }
 
+    /// Whether what is written with one of them arrives before the work of the other.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.uploads, &other.uploads)
+    }
+
     /// Hands in commands, after everything that was written.
     pub fn submit(&self, encoder: wgpu::CommandEncoder) -> Result<wgpu::SubmissionIndex, Error> {
         // Nobody may come in between, or older data could arrive after newer.

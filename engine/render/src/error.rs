@@ -29,6 +29,9 @@ pub enum Error {
     /// The device cannot run the renderer, or the renderer has a mistake.
     #[error("the graphics device refused: {0}")]
     Device(String),
+    /// Scenes and pictures belong to the renderer that made them.
+    #[error("the scene or the picture is from another renderer")]
+    OtherRenderer,
 }
 
 /// Why a change to the scene was refused.
