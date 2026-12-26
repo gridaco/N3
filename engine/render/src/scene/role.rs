@@ -157,7 +157,7 @@ impl Roles {
 
 /// The orders that the objects of a scene have, the greatest first. The place in this list takes
 /// fewer bits than the order itself, and says the same.
-#[derive(Debug)]
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Ranks(Vec<i32>);
 
 impl Ranks {

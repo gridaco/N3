@@ -1,7 +1,5 @@
-use std::ops::Range;
-
 use super::slots::{Key, Slots};
-use crate::gpu::{Gpu, GrowingBuffer};
+use crate::gpu::{Changes, Gpu, GrowingBuffer, in_pieces};
 use crate::{Error, SceneError};
 
 /// Things of one kind, and a row for each on the graphics card. The row has the index of
@@ -10,8 +8,8 @@ use crate::{Error, SceneError};
 pub(super) struct Table<T, Row> {
     pub things: Slots<T>,
     pub rows: GrowingBuffer<Row>,
-    /// From the first row that is out of date to the last one.
-    changed: Range<usize>,
+    /// The rows that are out of date.
+    changed: Changes,
 }
 
 impl<T, Row: bytemuck::NoUninit + bytemuck::Zeroable> Table<T, Row> {
@@ -19,50 +17,46 @@ impl<T, Row: bytemuck::NoUninit + bytemuck::Zeroable> Table<T, Row> {
         Self {
             things: Slots::new(),
             rows: GrowingBuffer::new(gpu, label, wgpu::BufferUsages::empty()),
-            changed: 0..0,
+            changed: Changes::default(),
         }
     }
 
     pub fn add(&mut self, thing: T) -> Key {
         let key = self.things.add(thing);
-        self.has_changed(key);
+        self.changed.add(key.index);
         key
     }
 
     /// Something to write a change into.
     pub fn change(&mut self, key: Key) -> Option<&mut T> {
         self.things.get(key)?;
-        self.has_changed(key);
+        self.changed.add(key.index);
         self.things.get_mut(key)
     }
 
-    fn has_changed(&mut self, key: Key) {
-        let index = key.index as usize;
-        self.changed = if self.changed.is_empty() {
-            index..index + 1
-        } else {
-            self.changed.start.min(index)..self.changed.end.max(index + 1)
-        };
-    }
-
     pub fn all_changed(&mut self) {
-        self.changed = 0..self.things.places();
+        self.changed.add_all();
     }
 
     pub fn upload(&mut self, gpu: &Gpu, row: impl Fn(Key, &T) -> Row) -> Result<(), Error> {
-        if self.changed.is_empty() {
+        let changed = self.changed.take_parts(self.things.places());
+        if changed.is_empty() {
             return Ok(());
         }
-        self.rows.resize(gpu, self.things.places())?;
+        self.rows
+            .resize(gpu, self.things.places())
+            .inspect_err(|_| self.changed.add_all())?;
         // Nobody asks for the rows of empty places.
         let row = |index| {
             self.things
                 .at(index)
                 .map_or(Row::zeroed(), |(key, thing)| row(key, thing))
         };
-        let rows: Vec<Row> = self.changed.clone().map(row).collect();
-        self.rows.write(gpu, self.changed.start, &rows);
-        self.changed = 0..0;
+        for part in changed.into_iter().flat_map(in_pieces) {
+            let first = part.start;
+            let rows: Vec<Row> = part.map(row).collect();
+            self.rows.write(gpu, first, &rows);
+        }
         Ok(())
     }
 }

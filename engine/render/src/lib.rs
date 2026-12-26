@@ -12,6 +12,7 @@ mod error;
 mod filter;
 mod gpu;
 mod live;
+mod marks;
 mod openpbr;
 mod picture;
 mod range;

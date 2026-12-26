@@ -2,7 +2,7 @@ use crate::Error;
 use crate::gpu::{Gpu, GrowingBuffer, storage_entries};
 use crate::scene::{Geometry, Stored};
 
-use super::{Placement, put, rows};
+use super::{Placements, put, rows};
 
 /// Ray search by the graphics card, through wgpu's experimental ray queries.
 ///
@@ -27,6 +27,8 @@ pub(crate) struct Hardware {
     corners: [wgpu::Buffer; 2],
     /// The object list changed and is not built yet.
     stale: bool,
+    /// Everything was placed the last time, and no shape has changed since then.
+    is_known: bool,
 }
 
 #[derive(Debug)]
@@ -63,6 +65,7 @@ impl Hardware {
             placed,
             corners: [nothing.clone(), nothing],
             stale: true,
+            is_known: false,
         }
     }
 
@@ -93,7 +96,9 @@ impl Hardware {
             first_triangle: stored.triangles.start as u32,
             built: false,
         };
-        put(&mut self.shapes, index, shape);
+        if put(&mut self.shapes, index, shape).is_some() {
+            self.is_known = false;
+        }
         Ok(())
     }
 
@@ -105,29 +110,43 @@ impl Hardware {
         for shape in self.shapes.iter_mut().flatten() {
             shape.built = false;
         }
+        self.is_known = false;
     }
 
+    /// The hardware takes all objects or none.
     pub fn place(
         &mut self,
         gpu: &Gpu,
         geometry: &Geometry,
-        objects: &[Placement],
+        objects: &Placements,
+        changed: Option<&[u32]>,
+    ) -> Result<(), Error> {
+        let is_known = std::mem::replace(&mut self.is_known, false);
+        if !is_known || changed.is_none_or(|changed| !changed.is_empty()) {
+            self.place_all(gpu, geometry, objects)?;
+        }
+        self.is_known = true;
+        Ok(())
+    }
+
+    fn place_all(
+        &mut self,
+        gpu: &Gpu,
+        geometry: &Geometry,
+        objects: &Placements,
     ) -> Result<(), Error> {
         self.build_new_shapes(gpu, geometry)?;
+        let count = objects.all().count();
         // A list that shrank is replaced as well, or its old end would stay visible.
-        if objects.len() > self.capacity
-            || self.objects.get().iter().flatten().count() > objects.len()
-        {
-            self.capacity = self.capacity.max(objects.len().next_power_of_two());
+        if count > self.capacity || self.objects.get().iter().flatten().count() > count {
+            self.capacity = self.capacity.max(count.next_power_of_two());
             self.objects = object_list(gpu, self.capacity);
         }
-        let numbers = objects.iter().map(|object| object.object as usize + 1);
-        let mut placed: Vec<PlacedShape> =
-            vec![bytemuck::Zeroable::zeroed(); numbers.max().unwrap_or(0)];
-        for (slot, object) in objects.iter().enumerate() {
+        let mut placed: Vec<PlacedShape> = vec![bytemuck::Zeroable::zeroed(); objects.end as usize];
+        for (slot, (number, object)) in objects.all().enumerate() {
             let shape = self.shapes[object.shape as usize].as_ref();
             let shape = shape.expect("placed shapes are not removed");
-            placed[object.object as usize] = PlacedShape {
+            placed[number as usize] = PlacedShape {
                 to_shape: rows(&object.to_world.inverse()),
                 first_point: shape.first_point,
                 first_triangle: shape.first_triangle,
@@ -136,7 +155,7 @@ impl Hardware {
             };
             let mut instance =
                 wgpu::TlasInstance::from_blas_transformed(&shape.blas, rows(&object.to_world));
-            instance.custom_data = object.object;
+            instance.custom_data = number;
             // The rays that see it are in the lowest bits. No ray has any of the others.
             instance.mask = object.role as u8;
             self.objects[slot] = Some(instance);

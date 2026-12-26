@@ -8,6 +8,7 @@ use bytemuck::AnyBitPattern;
 use crate::Error;
 
 mod buffer;
+mod changes;
 mod letter;
 mod needs;
 mod pool;
@@ -18,6 +19,7 @@ pub(crate) mod testing;
 mod uploads;
 
 pub(crate) use buffer::GrowingBuffer;
+pub(crate) use changes::{Changes, in_pieces, parts};
 pub(crate) use letter::{Letter, Lost};
 pub use needs::Needs;
 pub(crate) use pool::Pool;

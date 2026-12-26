@@ -2,12 +2,14 @@
 
 use std::collections::HashSet;
 
+use glam::DQuat;
+
 use super::floor::{floor, floor_shot};
 use super::lights::seen;
 use super::materials::{add, made_of};
 use super::roles::seen_by;
 use super::*;
-use crate::{LightForm, ObjectId, OpenPbr, Rays};
+use crate::{LightForm, ObjectId, OpenPbr, Rays, Role};
 
 /// A picture of a scene, and an object in it that can be changed.
 struct Stage {
@@ -240,4 +242,155 @@ fn what_lets_light_through_after_a_change_does_so_where_it_touches() {
         }),
     ];
     check(box_in_the_dark, &changes);
+}
+
+/// A cube among more than a thousand others, so the search follows it instead of beginning anew.
+fn crowd(renderer: &Renderer) -> Stage {
+    let mut scene = renderer.new_scene().unwrap();
+    let gray = Material::matte(Vec3::splat(0.5));
+    let object = add(&mut scene, &cube(), gray, crowded(0));
+    let others = *scene.object(object).unwrap();
+    for place in 1..1300 {
+        let to_world = crowded(place);
+        scene.add_object(Object { to_world, ..others }).unwrap();
+    }
+    let red = Material::matte(vec3(0.8, 0.1, 0.1));
+    let object = add(&mut scene, &cube(), red, others.to_world);
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    let picture = renderer.new_picture(uvec2(24, 24), camera(0.0));
+    Stage {
+        scene,
+        picture: picture.unwrap(),
+        object,
+    }
+}
+
+/// Rows of small cubes that get longer toward the back, so that all of them can be seen.
+fn crowded(place: u32) -> DAffine3 {
+    let [x, y, z] = [place % 13, place / 13 % 10, place / 130].map(f64::from);
+    let away = 6.0 + 1.5 * z;
+    let middle = dvec3((x - 6.0) * 0.13 * away, (y - 4.5) * 0.16 * away, -away);
+    DAffine3::from_scale_rotation_translation(
+        DVec3::splat(0.4),
+        DQuat::from_rotation_y(f64::from(place)),
+        middle + dvec3(0.03 * z, 0.05 * z, 0.0),
+    )
+}
+
+/// Large scenes are not placed anew when something changes.
+#[test]
+fn what_was_changed_in_a_crowd_leaves_no_trace() {
+    fn to(stage: &mut Stage, x: f64, y: f64, z: f64) {
+        let to_world = DAffine3::from_scale(DVec3::splat(2.0));
+        let to_world = DAffine3::from_translation(dvec3(x, y, z)) * to_world;
+        let object = Object {
+            to_world,
+            ..stage.object()
+        };
+        stage.scene.set_object(stage.object, object).unwrap();
+    }
+    fn is_seen(stage: &mut Stage, seen_by: Rays, order: i32) {
+        let role = Role {
+            seen_by,
+            order,
+            ..Default::default()
+        };
+        stage.scene.set_role(stage.object, role).unwrap();
+    }
+    let changes: [Change; 13] = [
+        ("one in the place of another", |stage| {
+            let to_world = crowded(64);
+            let object = Object {
+                to_world,
+                ..stage.object()
+            };
+            stage.scene.set_object(stage.object, object).unwrap();
+            is_seen(stage, Rays::all(), 7);
+        }),
+        // Everything else is in front of it, and has to know.
+        ("order", |stage| is_seen(stage, Rays::all(), -7)),
+        ("closer", |stage| to(stage, 0.0, 0.0, -4.0)),
+        ("a little further", |stage| to(stage, 0.1, 0.0, -4.0)),
+        ("among them", |stage| to(stage, 1.0, 1.0, -9.0)),
+        ("shape", Stage::make_round),
+        ("role", |stage| {
+            is_seen(stage, Rays::all() - Rays::CAMERA, -7)
+        }),
+        ("role of everybody else", |stage| {
+            is_seen(stage, Rays::all(), 0)
+        }),
+        ("one more", |stage| {
+            let object = stage.object();
+            to(stage, -1.0, -1.0, -4.5);
+            stage.scene.add_object(object).unwrap();
+        }),
+        ("one less", |stage| {
+            let object = stage.object();
+            stage.scene.remove_object(stage.object).unwrap();
+            // The new one gets the place of the old one, and one more comes behind all others.
+            stage.object = stage.scene.add_object(object).unwrap();
+            let to_world = DAffine3::from_translation(dvec3(0.5, -0.5, -4.0));
+            let object = Object { to_world, ..object };
+            stage.scene.add_object(object).unwrap();
+        }),
+        // The card counts from another place there, so everything is placed anew. And once more.
+        ("place, far away", |stage| {
+            stage.picture.set_camera(camera(1000.0))
+        }),
+        ("place, here again", |stage| {
+            stage.picture.set_camera(camera(0.0));
+        }),
+        ("way to the side", |stage| to(stage, 0.4, 0.3, -5.0)),
+    ];
+    check(crowd, &changes);
+}
+
+/// The camera can be inside of something, and has to find out in what.
+#[test]
+fn what_comes_around_the_camera_leaves_no_trace() {
+    fn drink() -> Material {
+        made_of(OpenPbr {
+            transmission_weight: 1.0,
+            transmission_depth: 2.0,
+            transmission_color: vec3(0.3, 0.6, 0.9),
+            ..Default::default()
+        })
+    }
+    fn around(size: f64, x: f64) -> DAffine3 {
+        DAffine3::from_translation(dvec3(x, 0.0, 0.0)) * DAffine3::from_scale(DVec3::splat(size))
+    }
+    fn change(stage: &mut Stage, change: impl FnOnce(&mut Object)) {
+        let mut object = stage.object();
+        change(&mut object);
+        stage.scene.set_object(stage.object, object).unwrap();
+    }
+    let changes: [Change; 7] = [
+        ("place", |stage| {
+            change(stage, |object| object.to_world = around(4.0, 0.0));
+        }),
+        ("drink", |stage| stage.paint(drink())),
+        ("wood", |stage| {
+            stage.paint(Material::matte(vec3(0.5, 0.3, 0.1)));
+        }),
+        ("material", |stage| {
+            let material = stage.scene.add_material(drink()).unwrap();
+            change(stage, |object| object.material = material);
+        }),
+        ("way out", |stage| {
+            change(stage, |object| object.to_world = around(4.0, 50.0));
+        }),
+        ("way back", |stage| {
+            change(stage, |object| object.to_world = around(4.0, 0.0));
+        }),
+        ("size", |stage| {
+            let to_world = around(3.0, 0.0);
+            let smaller = Object {
+                to_world,
+                ..stage.object()
+            };
+            stage.scene.remove_object(stage.object).unwrap();
+            stage.object = stage.scene.add_object(smaller).unwrap();
+        }),
+    ];
+    check(crowd, &changes);
 }

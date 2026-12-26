@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use super::tree::{Cuboid, Tree};
 
 /// Up to four boxes, and what is in them. Matches `Fork` in `trace_software.wgsl`.
-#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(super) struct Fork {
     /// Where the grid starts, and how far apart its lines are.
@@ -28,7 +28,10 @@ pub(super) struct Fork {
 /// many items, and zero is for a fork. The others say where it is, or the first of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
 #[repr(transparent)]
-struct Branch(u32);
+pub(super) struct Branch(u32);
+
+/// The grid of a fork has so many in each direction.
+const STEPS: f64 = 255.0;
 
 /// Lists of forks or items may not be longer, or a branch could not name all of them.
 pub(super) const MOST_PLACES: usize = 1 << COUNT_SHIFT;
@@ -45,11 +48,11 @@ impl Branch {
         self.0 >> COUNT_SHIFT
     }
 
-    fn place(self) -> usize {
+    pub fn place(self) -> usize {
         self.0 as usize % MOST_PLACES
     }
 
-    fn is_fork(self) -> bool {
+    pub fn is_fork(self) -> bool {
         self.count() == 0
     }
 }
@@ -126,7 +129,11 @@ impl Forks {
                 open[best] = (one, level + 1);
                 open.insert(best + 1, (two, level + 1));
             }
-            let mut fork = Fork::around(open.iter().map(|&(node, _)| tree.nodes[node].cuboid()));
+            let mut boxes = [Cuboid::NOTHING; 4];
+            for (cuboid, &(node, _)) in boxes.iter_mut().zip(&open) {
+                *cuboid = tree.nodes[node].cuboid();
+            }
+            let mut fork = Fork::around(boxes);
             // From the last to the first, so that the first branch comes next in the list.
             for (branch, &(node, _)) in open.iter().enumerate().rev() {
                 let node_here = &tree.nodes[node];
@@ -152,13 +159,8 @@ impl Forks {
         let mut waiting = vec![0; self.list.len()];
         // Forks come before all that is below them.
         for (place, fork) in self.list.iter().enumerate().rev() {
-            let branches = || {
-                fork.branches
-                    .iter()
-                    .filter(|branch| **branch != Branch::NOTHING)
-            };
-            let others = (branches().count() as u32).saturating_sub(1);
-            let forks = branches().filter(|branch| branch.is_fork());
+            let others = (fork.branches().count() as u32).saturating_sub(1);
+            let forks = fork.branches().filter(|branch| branch.is_fork());
             waiting[place] = others + forks.map(|fork| waiting[fork.place()]).max().unwrap_or(0);
         }
         waiting[0]
@@ -166,37 +168,85 @@ impl Forks {
 
     /// The forks for a list in which others come before them, and whose items do too.
     pub fn placed(&self, first_fork: usize, first_item: usize) -> Vec<Fork> {
-        let placed = |branch: Branch| {
-            if branch == Branch::NOTHING {
-                return branch;
-            }
-            let first = if branch.is_fork() {
-                first_fork
-            } else {
-                first_item
-            };
-            Branch::new(branch.count(), first + branch.place())
-        };
         let forks = self.list.iter();
-        forks
-            .map(|fork| Fork {
-                branches: fork.branches.map(placed),
-                ..*fork
-            })
-            .collect()
+        let placed = |fork: &Fork| fork.led(|place| first_fork + place, |item| first_item + item);
+        forks.map(placed).collect()
     }
 }
 
 impl Fork {
+    pub fn branches(&self) -> impl Iterator<Item = Branch> {
+        let branches = self.branches.into_iter();
+        branches.filter(|branch| *branch != Branch::NOTHING)
+    }
+
+    pub fn leads_somewhere(&self) -> bool {
+        self.branches().next().is_some()
+    }
+
+    /// The same boxes, but their branches lead to other forks and items.
+    pub fn led(&self, fork: impl Fn(usize) -> usize, item: impl Fn(usize) -> usize) -> Self {
+        let led = |branch: Branch| {
+            if branch == Branch::NOTHING {
+                branch
+            } else if branch.is_fork() {
+                Branch::new(0, fork(branch.place()))
+            } else {
+                Branch::new(branch.count(), item(branch.place()))
+            }
+        };
+        Self {
+            branches: self.branches.map(led),
+            ..*self
+        }
+    }
+
+    /// Leads to other forks, in these places and boxes.
+    pub fn over<const N: usize>(others: [(usize, Cuboid); N]) -> Self {
+        let mut fork = Self::around(others.map(|(_, cuboid)| cuboid));
+        for (branch, (place, _)) in fork.branches.iter_mut().zip(others) {
+            *branch = Branch::new(0, place);
+        }
+        fork
+    }
+
+    /// The same branches, with boxes that fit around where they lead now. Those that lead nowhere
+    /// any more are gone.
+    pub fn fitted(&self, bounds: impl Fn(Branch) -> Option<Cuboid>) -> Self {
+        let mut branches = self.branches;
+        let boxes = branches.each_mut().map(|branch| {
+            let known = Some(*branch).filter(|branch| *branch != Branch::NOTHING);
+            known.and_then(&bounds).unwrap_or_else(|| {
+                *branch = Branch::NOTHING;
+                Cuboid::NOTHING
+            })
+        });
+        Self {
+            branches,
+            ..Self::around(boxes)
+        }
+    }
+
+    /// Around all its boxes. Means nothing when it leads nowhere.
+    pub fn bounds(&self) -> Cuboid {
+        let high = |axis: usize| {
+            let (corner, step) = (f64::from(self.corner[axis]), f64::from(self.step[axis]));
+            above(corner + STEPS * step)
+        };
+        Cuboid {
+            low: self.corner.into(),
+            high: [0, 1, 2].map(high).into(),
+        }
+    }
+
     /// Boxes on the grid are a little larger than these, also when the card computes with
     /// rounded numbers. Leads nowhere yet.
-    fn around(boxes: impl Iterator<Item = Cuboid> + Clone) -> Self {
+    fn around<const N: usize>(boxes: [Cuboid; N]) -> Self {
         /// How much larger, as a share of the grid.
         const SLACK: f64 = 1e-6;
-        const STEPS: f64 = 255.0;
         let mut fork = Self::zeroed();
         fork.branches = [Branch::NOTHING; 4];
-        let all = boxes.clone().fold(Cuboid::NOTHING, Cuboid::with);
+        let all = boxes.into_iter().fold(Cuboid::NOTHING, Cuboid::with);
         for axis in 0..3 {
             let (low, high) = (f64::from(all.low[axis]), f64::from(all.high[axis]));
             if low >= high {
@@ -211,7 +261,7 @@ impl Fork {
             fork.step[axis] = step;
             let steps = |place: f64| (place - f64::from(corner)) / f64::from(step);
             let (lows, highs) = fork.sides(axis);
-            for (branch, cuboid) in boxes.clone().enumerate() {
+            for (branch, cuboid) in boxes.into_iter().enumerate() {
                 let low = steps(f64::from(cuboid.low[axis]) - slack).floor();
                 let high = steps(f64::from(cuboid.high[axis]) + slack).ceil();
                 // Out of range only by a rounding error of the last digits.
@@ -247,6 +297,27 @@ fn above(exact: f64) -> f32 {
 }
 
 #[cfg(test)]
+mod testing {
+    use super::*;
+
+    impl Fork {
+        /// The boxes that the card sees, computed exactly.
+        pub fn boxes(&self) -> impl Iterator<Item = (Branch, [[f64; 2]; 3])> {
+            let mut fork = *self;
+            let sides = [0, 1, 2].map(|axis| {
+                let (corner, step) = (f64::from(fork.corner[axis]), f64::from(fork.step[axis]));
+                let (lows, highs) = fork.sides(axis);
+                let on_grid = |sides: &[u8; 4]| sides.map(|side| corner + step * f64::from(side));
+                [on_grid(lows), on_grid(highs)]
+            });
+            let branches =
+                (0..4).map(move |i| (fork.branches[i], sides.map(|side| side.map(|s| s[i]))));
+            branches.filter(|(branch, _)| *branch != Branch::NOTHING)
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use glam::Vec3A;
 
@@ -254,20 +325,6 @@ mod tests {
     use super::*;
 
     const PER_LEAF: u32 = 8;
-
-    /// The boxes that the card sees, computed exactly.
-    fn boxes(fork: &Fork) -> impl Iterator<Item = (Branch, [[f64; 2]; 3])> {
-        let mut fork = *fork;
-        let sides = [0, 1, 2].map(|axis| {
-            let (corner, step) = (f64::from(fork.corner[axis]), f64::from(fork.step[axis]));
-            let (lows, highs) = fork.sides(axis);
-            let on_grid = |sides: &[u8; 4]| sides.map(|side| corner + step * f64::from(side));
-            [on_grid(lows), on_grid(highs)]
-        });
-        let branches =
-            (0..4).map(move |i| (fork.branches[i], sides.map(|side| side.map(|s| s[i]))));
-        branches.filter(|(branch, _)| *branch != Branch::NOTHING)
-    }
 
     /// Every item is in exactly one leaf, and in all boxes on the way there.
     fn check(forks: &Forks, items: &[Cuboid], per_leaf: u32) {
@@ -277,7 +334,7 @@ mod tests {
         let mut found = 0;
         while let Some((place, around)) = todo.pop() {
             found += 1;
-            for (branch, own) in boxes(&forks.list[place]) {
+            for (branch, own) in forks.list[place].boxes() {
                 let both = std::array::from_fn(|axis| {
                     let ([low, high], [own_low, own_high]) = (around[axis], own[axis]);
                     [low.max(own_low), high.min(own_high)]
@@ -316,7 +373,7 @@ mod tests {
         }
         let nothing = Forks::over_objects(&[], 0);
         assert_eq!((nothing.list.len(), nothing.order.len()), (1, 0));
-        assert_eq!(boxes(&nothing.list[0]).count(), 0);
+        assert_eq!(nothing.list[0].boxes().count(), 0);
     }
 
     /// Flat, tiny, huge and far away: the grid has to be right for numbers of all sizes.
@@ -341,7 +398,7 @@ mod tests {
     #[test]
     fn rounded_numbers_hide_nothing() {
         for four in things(400).as_chunks::<4>().0 {
-            let mut fork = Fork::around(four.iter().copied());
+            let mut fork = Fork::around(*four);
             for axis in 0..3 {
                 let (corner, step) = (fork.corner[axis], fork.step[axis]);
                 let (lows, highs) = fork.sides(axis);
@@ -377,7 +434,7 @@ mod tests {
         let steps: f32 = inner.map(|node| node.cuboid().size()).sum();
         let forks = Forks::over_objects(&items, 40).list;
         let around = |fork: &Fork| {
-            let all = boxes(fork).fold(Cuboid::NOTHING, |all, (_, sides)| {
+            let all = fork.boxes().fold(Cuboid::NOTHING, |all, (_, sides)| {
                 let [low, high] = [0, 1].map(|end| Vec3A::from(sides.map(|s| s[end] as f32)));
                 all.with(Cuboid { low, high })
             });
@@ -408,12 +465,12 @@ mod tests {
         let items = things(300);
         let forks = Forks::over_triangles(&items, PER_LEAF, 40);
         for (fork, placed) in forks.list.iter().zip(forks.placed(1000, 77)) {
-            for ((branch, sides), (moved, same_sides)) in boxes(fork).zip(boxes(&placed)) {
+            for ((branch, sides), (moved, same_sides)) in fork.boxes().zip(placed.boxes()) {
                 let first = if branch.is_fork() { 1000 } else { 77 };
                 assert_eq!(moved.place(), first + branch.place());
                 assert_eq!((moved.count(), same_sides), (branch.count(), sides));
             }
-            assert_eq!(boxes(fork).count(), boxes(&placed).count());
+            assert_eq!(fork.boxes().count(), placed.boxes().count());
         }
     }
 }

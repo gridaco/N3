@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Affine3A, DAffine3, DVec3, Vec3};
 
-use crate::gpu::{Gpu, GrowingBuffer, Pool};
+use crate::gpu::{Changes, Gpu, GrowingBuffer, Pool};
 use crate::range::is_usable;
-use crate::trace::{Placement, Search, Tracer, rows};
+use crate::trace::{Placement, Placements, Search, Tracer, rows};
 use crate::{Error, SceneError};
 
 pub use bounds::Bounds;
@@ -42,8 +42,8 @@ use material::WayThrough;
 pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Encoding, Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
-use role::Roles;
 pub use role::{Layer, Rays, Role};
+use role::{Ranks, Roles};
 pub use shape::{NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
@@ -165,8 +165,8 @@ pub struct Scene {
     /// Where the card's coordinates start. Unknown until the first camera looks.
     origin: Option<DVec3>,
     tracer: Tracer,
-    /// The tracer does not know the latest places of all objects.
-    moved: bool,
+    /// The objects whose latest places the tracer does not know.
+    moved: Changes,
     geometry: Geometry,
     shapes: Table<Shared<Stored>, ShapeRow>,
     materials: Table<Shared<StoredMaterial>, MaterialRow>,
@@ -179,6 +179,10 @@ pub struct Scene {
     ready: Demands,
     objects: Table<StoredObject, ObjectRow>,
     roles: Roles,
+    /// Those that the tracer knows.
+    ranks: Ranks,
+    /// The objects that change light on its way through them. Unknown after a change.
+    insides: Option<Vec<ObjectId>>,
     lights: Slots<StoredLight>,
     lights_changed: bool,
     sky: Sky,
@@ -261,7 +265,7 @@ impl Scene {
             gpu: gpu.clone(),
             origin: None,
             tracer: Tracer::new(gpu, search),
-            moved: true,
+            moved: Changes::default(),
             geometry: Geometry::new(gpu),
             shapes: Table::new(gpu, "shapes"),
             materials: Table::new(gpu, "materials"),
@@ -271,6 +275,8 @@ impl Scene {
             ready: Demands::default(),
             objects: Table::new(gpu, "objects"),
             roles: Roles::default(),
+            ranks: Ranks::default(),
+            insides: None,
             lights: Slots::new(),
             lights_changed: true,
             sky: Sky::default(),
@@ -303,7 +309,6 @@ impl Scene {
         let shared = self.shapes.change(id.0).expect("it was just there");
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
-        self.moved |= used;
         self.lights_changed |= used && glows;
         self.geometry.remove(before);
         self.changed(used);
@@ -446,24 +451,21 @@ impl Scene {
         }
         let [glowed, glows] = [before, &material].map(Material::glow_kind);
         let [was, is] = [before, &material].map(Material::way_through);
+        let [had_inside, has_inside] = [before, &material].map(Material::has_inside);
         let stored = self.store_material(material)?;
         let shared = self.materials.change(id.0).expect("it was just there");
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
         if used {
             self.glow_changed(glowed, glows);
-            self.moved |= was != is;
+            self.insides_changed(had_inside, has_inside);
+            if was != is {
+                self.moved.add_all();
+            }
         }
         self.forget_material(before);
         self.changed(used);
         Ok(())
-    }
-
-    /// The search has to know this of every object.
-    fn way_through(&self, id: MaterialId) -> WayThrough {
-        let material = self.material(id);
-        let material = material.expect("what an object uses stays in the scene");
-        material.way_through()
     }
 
     pub fn material(&self, id: MaterialId) -> Option<&Material> {
@@ -510,13 +512,15 @@ impl Scene {
     pub fn add_object(&mut self, object: Object) -> Result<ObjectId, SceneError> {
         self.check(&object)?;
         self.count_users(&object, 1);
-        self.moved = true;
         let role = Role::default();
         self.roles.add(&role);
         let stored = StoredObject { object, role };
         self.glow_changed(None, self.glow_kind(&stored));
+        self.insides_changed(false, self.has_inside(&object));
         self.changed(true);
-        Ok(ObjectId(self.objects.add(stored)))
+        let key = self.objects.add(stored);
+        self.moved.add(key.index);
+        Ok(ObjectId(key))
     }
 
     /// Moves an object, or gives it another shape or material. It keeps its name and its role.
@@ -526,12 +530,16 @@ impl Scene {
         if before.object != object {
             self.count_users(&object, 1);
             self.count_users(&before.object, -1);
-            self.moved |= before.object.shape != object.shape;
-            self.moved |= before.object.to_world != object.to_world;
-            self.moved |=
-                self.way_through(before.object.material) != self.way_through(object.material);
+            let [was, is] = [before.object.material, object.material]
+                .map(|material| way_through(&self.materials, material));
+            if (before.object.shape, before.object.to_world, was)
+                != (object.shape, object.to_world, is)
+            {
+                self.moved.add(id.0.index);
+            }
             let now = StoredObject { object, ..before };
             self.glow_changed(self.glow_kind(&before), self.glow_kind(&now));
+            self.insides_changed(self.has_inside(&before.object), self.has_inside(&object));
             *self.objects.change(id.0).expect("it was just there") = now;
             self.changed(true);
         }
@@ -555,7 +563,7 @@ impl Scene {
         if before.role != role {
             self.roles.add(&role);
             self.roles.remove(&before.role);
-            self.moved = true;
+            self.moved.add(id.0.index);
             let now = StoredObject { role, ..before };
             self.glow_changed(self.glow_kind(&before), self.glow_kind(&now));
             *self.objects.change(id.0).expect("it was just there") = now;
@@ -573,8 +581,9 @@ impl Scene {
         let stored = gone.ok_or(SceneError::Unknown("object"))?;
         self.count_users(&stored.object, -1);
         self.roles.remove(&stored.role);
-        self.moved = true;
+        self.moved.add(id.0.index);
         self.glow_changed(self.glow_kind(&stored), None);
+        self.insides_changed(self.has_inside(&stored.object), false);
         self.changed(true);
         Ok(())
     }
@@ -752,7 +761,7 @@ impl Scene {
             // pictures drawn without it.
             self.losses = losses;
             self.tracer.prepare_again();
-            self.moved = true;
+            self.moved.add_all();
             self.changed(true);
         }
         let demands = self.demands();
@@ -771,7 +780,7 @@ impl Scene {
             _ => {
                 self.origin = Some(eye);
                 self.objects.all_changed();
-                self.moved = true;
+                self.moved.add_all();
                 self.lights_changed = true;
                 self.bound = None;
                 eye
@@ -792,18 +801,26 @@ impl Scene {
             Vec::new()
         };
         let gpu = &self.gpu;
-        if self.moved {
-            let ranks = self.roles.ranks();
-            let place = |(key, stored): (Key, &StoredObject)| Placement {
-                object: key.index,
-                shape: stored.object.shape.0.index,
-                to_world: to_world(&stored.object),
-                role: ranks.word(&stored.role, self.way_through(stored.object.material)),
-            };
-            let placed: Vec<Placement> = self.objects.things.iter().map(place).collect();
-            self.tracer.place(gpu, &self.geometry, &placed)?;
-            self.moved = false;
+        let ranks = self.roles.ranks();
+        if self.ranks != ranks {
+            self.ranks = ranks;
+            self.moved.add_all();
         }
+        let placements = Placements {
+            end: self.objects.things.places() as u32,
+            at: &|number| {
+                let (_, stored) = self.objects.things.at(number as usize)?;
+                let way = way_through(&self.materials, stored.object.material);
+                Some(Placement {
+                    shape: stored.object.shape.0.index,
+                    to_world: to_world(&stored.object),
+                    role: self.ranks.word(&stored.role, way),
+                })
+            },
+        };
+        let moved = self.moved.take();
+        self.tracer
+            .place(gpu, &self.geometry, &placements, moved.as_deref())?;
         self.shapes.upload(gpu, |_, shape| shape.thing.row)?;
         self.materials.upload(gpu, |_, shared| {
             let StoredMaterial {
@@ -899,17 +916,31 @@ impl Scene {
         Ok(bound)
     }
 
-    fn boxes_of_insides(&self) -> Arc<[Bounds]> {
-        let has_inside = |object: &Object| {
-            let material = self.materials.things.get(object.material.0);
-            let material = material.expect("what an object uses stays in the scene");
-            material.thing.material.has_inside()
-        };
-        let objects = self.objects.things.iter();
-        objects
-            .filter(|(_, stored)| has_inside(&stored.object))
-            .map(|(key, _)| self.bounds_of(ObjectId(key)).expect("it was just there"))
-            .collect()
+    fn has_inside(&self, object: &Object) -> bool {
+        let material = self.materials.things.get(object.material.0);
+        let material = material.expect("what an object uses stays in the scene");
+        material.thing.material.has_inside()
+    }
+
+    /// Takes whether something had one before a change, and after it.
+    fn insides_changed(&mut self, before: bool, now: bool) {
+        if before != now {
+            self.insides = None;
+        }
+    }
+
+    fn boxes_of_insides(&mut self) -> Arc<[Bounds]> {
+        let insides = self.insides.take().unwrap_or_else(|| {
+            let objects = self.objects.things.iter();
+            let insides = objects.filter(|(_, stored)| self.has_inside(&stored.object));
+            insides.map(|(key, _)| ObjectId(key)).collect()
+        });
+        let bounds = insides.iter().map(|id| self.bounds_of(*id));
+        let bounds =
+            bounds.map(|bounds| bounds.expect("without it, the list would be another one"));
+        let boxes = bounds.collect();
+        self.insides = Some(insides);
+        boxes
     }
 
     /// Finishes [`Self::bind`]. The next pass in `encoder` has to be one that searches.
@@ -919,9 +950,19 @@ impl Scene {
 
     /// The card may have lost what [`Self::record_changes`] recorded.
     pub(crate) fn record_again(&mut self) {
-        self.moved = true;
+        self.moved.add_all();
         self.bound = None;
     }
+}
+
+/// The search has to know this of every object.
+fn way_through(
+    materials: &Table<Shared<StoredMaterial>, MaterialRow>,
+    id: MaterialId,
+) -> WayThrough {
+    let material = materials.things.get(id.0);
+    let material = material.expect("what an object uses stays in the scene");
+    material.thing.material.way_through()
 }
 
 impl StoredLight {

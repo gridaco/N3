@@ -43,6 +43,10 @@ impl Cuboid {
         }
     }
 
+    pub fn holds(&self, other: &Self) -> bool {
+        (self.low.cmple(other.low) & self.high.cmpge(other.high)).all()
+    }
+
     fn middle(&self) -> Vec3A {
         0.5 * self.low + 0.5 * self.high
     }
@@ -484,7 +488,7 @@ pub(super) mod testing {
     use super::*;
 
     /// Numbers from 0 to 1 that look like chance.
-    fn chance(seed: u32) -> f32 {
+    pub fn chance(seed: u32) -> f32 {
         let mixed = (seed ^ seed >> 16).wrapping_mul(0x45d9_f3b5);
         (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d) as f32 / u32::MAX as f32
     }

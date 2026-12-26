@@ -1,11 +1,12 @@
 //! Rays with known answers, for both ways of searching.
 
 use bytemuck::{AnyBitPattern, NoUninit};
-use glam::{EulerRot, Mat3, Quat, Vec2, vec2, vec3};
+use glam::{EulerRot, Mat3, Quat, Vec2, Vec3A, vec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask, searches, test_gpu};
 
+mod changes;
 mod roles;
 mod touching;
 
@@ -98,18 +99,25 @@ impl World {
     }
 
     fn place_with_roles(&mut self, objects: &[(usize, Affine3A, u32)]) {
-        let objects: Vec<_> = objects
-            .iter()
-            .enumerate()
-            .map(|(index, &(shape, to_world, role))| Placement {
-                object: index as u32,
-                shape: shape as u32,
-                to_world,
-                role,
-            })
-            .collect();
+        let objects: Vec<_> = objects.iter().copied().map(Some).collect();
+        self.follow(&objects, None);
+    }
+
+    /// Only these have changed, or anything.
+    fn follow(&mut self, objects: &[Option<(usize, Affine3A, u32)>], changed: Option<&[u32]>) {
+        let placements = Placements {
+            end: objects.len() as u32,
+            at: &|number| {
+                let (shape, to_world, role) = objects[number as usize]?;
+                Some(Placement {
+                    shape: shape as u32,
+                    to_world,
+                    role,
+                })
+            },
+        };
         self.tracer
-            .place(&self.gpu, &self.geometry, &objects)
+            .place(&self.gpu, &self.geometry, &placements, changed)
             .unwrap();
     }
 

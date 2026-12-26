@@ -6,6 +6,7 @@
 
 mod forks;
 mod hardware;
+mod object_trees;
 mod software;
 mod tree;
 
@@ -87,11 +88,23 @@ impl Search {
     }
 }
 
+/// Where the objects of a scene are.
+pub(crate) struct Placements<'a> {
+    /// All objects have smaller numbers. Hits report these.
+    pub end: u32,
+    /// `None` when no object has this number.
+    pub at: &'a dyn Fn(u32) -> Option<Placement>,
+}
+
+impl Placements<'_> {
+    fn all(&self) -> impl Iterator<Item = (u32, Placement)> {
+        (0..self.end).filter_map(|number| Some((number, (self.at)(number)?)))
+    }
+}
+
 /// A shape placed in the world.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Placement {
-    /// What hits report.
-    pub object: u32,
     /// The index the shape was given.
     pub shape: u32,
     pub to_world: Affine3A,
@@ -102,14 +115,16 @@ pub(crate) struct Placement {
 /// Holds the search structures for all shapes and all placed objects.
 #[derive(Debug)]
 pub(crate) enum Tracer {
-    Software(software::Software),
+    Software(Box<software::Software>),
     Hardware(hardware::Hardware),
 }
 
 impl Tracer {
     pub fn new(gpu: &Gpu, search: &Search) -> Self {
         match search.how {
-            RaySearch::Software => Self::Software(software::Software::new(gpu, search.layout())),
+            RaySearch::Software => {
+                Self::Software(Box::new(software::Software::new(gpu, search.layout())))
+            }
             RaySearch::Hardware => Self::Hardware(hardware::Hardware::new(gpu, search.layout())),
         }
     }
@@ -148,16 +163,18 @@ impl Tracer {
         }
     }
 
-    /// Replaces all placed objects.
+    /// Follows what has changed since the last time: shapes, and the placements of these objects.
+    /// Each is named once, and `None` stands for all of them.
     pub fn place(
         &mut self,
         gpu: &Gpu,
         geometry: &Geometry,
-        objects: &[Placement],
+        objects: &Placements,
+        changed: Option<&[u32]>,
     ) -> Result<(), Error> {
         match self {
-            Self::Software(tracer) => tracer.place(gpu, objects),
-            Self::Hardware(tracer) => tracer.place(gpu, geometry, objects),
+            Self::Software(tracer) => tracer.place(gpu, objects, changed),
+            Self::Hardware(tracer) => tracer.place(gpu, geometry, objects, changed),
         }
     }
 

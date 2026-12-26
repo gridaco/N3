@@ -1,13 +1,15 @@
 use std::ops::Range;
 
+use bytemuck::Zeroable;
 use glam::Vec3;
 
 use crate::Error;
-use crate::gpu::{Gpu, GrowingBuffer, Pool, storage_entries};
+use crate::gpu::{Gpu, GrowingBuffer, Pool, in_pieces, storage_entries};
 
 use super::forks::{Fork, Forks, MOST_PLACES};
+use super::object_trees::{News, ObjectTrees};
 use super::tree::Cuboid;
-use super::{Placement, put, rows};
+use super::{Placements, put, rows};
 
 /// Ray search in ordinary shader code. The processor builds the box trees, and
 /// `trace_software.wgsl` walks them.
@@ -15,13 +17,29 @@ use super::{Placement, put, rows};
 pub(crate) struct Software {
     layout: wgpu::BindGroupLayout,
     shapes: Vec<Option<Shape>>,
-    /// All trees. Every search begins at the first fork, so that is a copy of where the tree over
-    /// the objects begins, wherever the rest of it is.
+    /// All trees. Every search begins at the first fork, which leads to the objects wherever the
+    /// rest of their trees is.
     forks: Pool<Fork>,
-    object_tree: Range<usize>,
+    /// The trees over the objects. Unknown until something is placed.
+    trees: Option<ObjectTrees>,
+    /// Where the card has these.
+    large: Range<usize>,
+    small: Range<usize>,
     placed: GrowingBuffer<PlacedShape>,
+    /// The shape of each object, by its number.
+    shape_of: Vec<u32>,
+    /// Shapes that are not what they were when something was placed.
+    reshaped: Vec<u32>,
+    /// No tree of a shape that is placed has more branches that wait for a ray.
+    most_in_shapes: u32,
     leaf_triangles: Pool<LeafTriangle>,
 }
+
+/// No shape has this index.
+const NO_SHAPE: u32 = u32::MAX;
+
+/// With fewer objects, new trees take no time that anybody could notice. So they always get the best.
+const WORTH_KEEPING: usize = 1000;
 
 #[derive(Debug)]
 struct Shape {
@@ -34,7 +52,7 @@ struct Shape {
 }
 
 /// Matches `PlacedShape` in `trace_software.wgsl`.
-#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, Zeroable)]
 #[repr(C)]
 struct PlacedShape {
     to_shape: [f32; 12],
@@ -45,7 +63,7 @@ struct PlacedShape {
 }
 
 /// Matches `LeafTriangle` in `trace_software.wgsl`.
-#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, Zeroable)]
 #[repr(C)]
 struct LeafTriangle {
     a: [f32; 3],
@@ -59,9 +77,9 @@ struct LeafTriangle {
 /// Matches `STACK` in `trace_software.wgsl`: so many branches can wait for a ray, in the tree over
 /// the objects and in that of a shape together.
 const STACK: u32 = 160;
-/// What is left when the shapes take as much as they may. It is always enough: with even trees,
+/// What is left when the shapes take as much as they may. It is always enough: with two even trees,
 /// [`MOST_PLACES`] objects need no more.
-const LEFT_FOR_OBJECTS: u32 = 42;
+const LEFT_FOR_OBJECTS: u32 = 43;
 
 /// Matches `LEAF` in `trace_software.wgsl`. With more, trees are a little smaller, but a ray has to
 /// look at many triangles for nothing.
@@ -81,8 +99,13 @@ impl Software {
             layout: layout.clone(),
             shapes: Vec::new(),
             forks,
-            object_tree: 0..0,
+            trees: None,
+            large: 0..0,
+            small: 0..0,
             placed: GrowingBuffer::new(gpu, "placed shapes", none),
+            shape_of: Vec::new(),
+            reshaped: Vec::new(),
+            most_in_shapes: 0,
             leaf_triangles: Pool::new(gpu, "leaf triangles", none),
         }
     }
@@ -134,6 +157,7 @@ impl Software {
         };
         if let Some(before) = put(&mut self.shapes, index, shape) {
             self.forget(before);
+            self.reshaped.push(index);
         }
         Ok(())
     }
@@ -145,14 +169,23 @@ impl Software {
         tree: &Forks,
         first_item: usize,
     ) -> Result<Range<usize>, Error> {
-        let forks = self.forks.make_room(gpu, tree.list.len())?;
-        if forks.end.max(first_item + tree.order.len()) > MOST_PLACES {
-            self.forks.remove(forks);
+        if first_item + tree.order.len() > MOST_PLACES {
             return Err(TOO_MANY);
         }
+        let forks = self.make_room(gpu, tree.list.len())?;
         let list = tree.placed(forks.start, first_item);
         self.forks.write(gpu, forks.start, &list);
         Ok(forks)
+    }
+
+    /// For forks that a branch can name.
+    fn make_room(&mut self, gpu: &Gpu, forks: usize) -> Result<Range<usize>, Error> {
+        let room = self.forks.make_room(gpu, forks)?;
+        if room.end > MOST_PLACES {
+            self.forks.remove(room);
+            return Err(TOO_MANY);
+        }
+        Ok(room)
     }
 
     pub fn remove_shape(&mut self, index: u32) {
@@ -171,42 +204,132 @@ impl Software {
         shape.as_ref().expect("placed shapes are not removed")
     }
 
-    pub fn place(&mut self, gpu: &Gpu, objects: &[Placement]) -> Result<(), Error> {
-        if objects.len() > MOST_PLACES {
-            return Err(TOO_MANY);
+    pub fn place(
+        &mut self,
+        gpu: &Gpu,
+        objects: &Placements,
+        changed: Option<&[u32]>,
+    ) -> Result<(), Error> {
+        let nothing_changed = changed.is_some_and(|changed| changed.is_empty());
+        if nothing_changed && self.reshaped.is_empty() && self.trees.is_some() {
+            return Ok(());
         }
-        let shapes = objects.iter().map(|object| self.shape(object.shape));
-        let taken = shapes.clone().map(|shape| shape.most_waiting).max();
-        let bounds: Vec<Cuboid> = (objects.iter().zip(shapes))
-            .map(|(object, shape)| shape.bounds.placed(&object.to_world))
-            .collect();
-        let tree = Forks::over_objects(&bounds, STACK - taken.unwrap_or(0));
-        let mut in_leaf_order: Vec<PlacedShape> = tree
-            .order
-            .iter()
-            .map(|&index| {
-                let object = &objects[index as usize];
+        // When something goes wrong, the next time begins from nothing.
+        let known = self.trees.take();
+        let known = known.filter(|trees| trees.list_len() >= WORTH_KEEPING);
+        if let (Some(mut trees), Some(changed)) = (known, changed)
+            && let Some(news) = self.follow(&mut trees, objects, changed)
+        {
+            self.send(gpu, &trees, objects, news)?;
+            self.trees = Some(trees);
+            return Ok(());
+        }
+        let shapes = objects.all().map(|(_, placed)| self.shape(placed.shape));
+        self.most_in_shapes = shapes.map(|shape| shape.most_waiting).max().unwrap_or(0);
+        let bounds = objects.all().map(|(number, placed)| {
+            let shape = self.shape(placed.shape);
+            (number, shape.bounds.placed(&placed.to_world))
+        });
+        let trees = ObjectTrees::over(bounds, self.left_for_objects());
+        self.shape_of.clear();
+        self.shape_of.resize(objects.end as usize, NO_SHAPE);
+        for (number, placed) in objects.all() {
+            self.shape_of[number as usize] = placed.shape;
+        }
+        self.placed.shrink(0);
+        self.forks.remove(std::mem::take(&mut self.large));
+        self.large = self.make_room(gpu, trees.large_len())?;
+        self.send(gpu, &trees, objects, trees.all_news())?;
+        self.trees = Some(trees);
+        self.reshaped.clear();
+        Ok(())
+    }
+
+    /// `None` when it is time for new trees.
+    fn follow(
+        &mut self,
+        trees: &mut ObjectTrees,
+        objects: &Placements,
+        changed: &[u32],
+    ) -> Option<News> {
+        let mut changed = changed.to_vec();
+        if !self.reshaped.is_empty() {
+            self.reshaped.sort_unstable();
+            let is_reshaped = |shape: &u32| self.reshaped.binary_search(shape).is_ok();
+            let all = (0..).zip(&self.shape_of);
+            changed.extend(all.filter(|(_, shape)| is_reshaped(shape)).map(|(n, _)| n));
+            changed.sort_unstable();
+            changed.dedup();
+            self.reshaped.clear();
+        }
+        for &number in &changed {
+            let shape = (objects.at)(number).map(|placed| placed.shape);
+            if let Some(shape) = shape {
+                let waiting = self.shape(shape).most_waiting;
+                self.most_in_shapes = self.most_in_shapes.max(waiting);
+            }
+            let end = self.shape_of.len().max(number as usize + 1);
+            self.shape_of.resize(end, NO_SHAPE);
+            self.shape_of[number as usize] = shape.unwrap_or(NO_SHAPE);
+        }
+        trees.follow(&changed, self.left_for_objects(), |number| {
+            let placed = (objects.at)(number)?;
+            let shape = self.shape(placed.shape);
+            Some(shape.bounds.placed(&placed.to_world))
+        })
+    }
+
+    /// So many branches can wait in one of the trees over objects. Another one does when a ray goes
+    /// through both of them.
+    fn left_for_objects(&self) -> u32 {
+        STACK - self.most_in_shapes - 1
+    }
+
+    fn send(
+        &mut self,
+        gpu: &Gpu,
+        trees: &ObjectTrees,
+        objects: &Placements,
+        news: News,
+    ) -> Result<(), Error> {
+        for part in news.large.into_iter().flat_map(in_pieces) {
+            let place = self.large.start + part.start;
+            let forks: Vec<Fork> = trees.large(part, self.large.start).collect();
+            self.forks.write(gpu, place, &forks);
+        }
+        if news.small {
+            self.forks.remove(std::mem::take(&mut self.small));
+            if trees.has_small() {
+                self.small = self.make_room(gpu, trees.small_len())?;
+                let forks: Vec<Fork> = trees.small(self.small.start).collect();
+                self.forks.write(gpu, self.small.start, &forks);
+            }
+        }
+        let first = trees.first_fork(self.large.start, self.small.start);
+        self.forks.write(gpu, 0, &[first]);
+        self.placed.resize(gpu, trees.list_len())?;
+        for part in news.rows.into_iter().flat_map(in_pieces) {
+            let first = part.start;
+            let rows = part.map(|row| {
+                let (object, own) = trees.listed(row);
+                let place = own.unwrap_or(0);
+                let placed = object.and_then(|number| Some((number, (objects.at)(number)?)));
+                let Some((object, placed)) = placed else {
+                    let nothing = PlacedShape::zeroed();
+                    return PlacedShape { place, ..nothing };
+                };
                 PlacedShape {
-                    to_shape: rows(&object.to_world.inverse()),
-                    object: object.object,
-                    root: self.shape(object.shape).forks.start as u32,
-                    role: object.role,
-                    place: 0,
+                    to_shape: rows(&placed.to_world.inverse()),
+                    object,
+                    root: self.shape(placed.shape).forks.start as u32,
+                    role: placed.role,
+                    place,
                 }
-            })
-            .collect();
-        let numbers = in_leaf_order.iter().map(|row| row.object as usize);
-        let numbers: Vec<usize> = numbers.collect();
-        let rows = numbers.iter().max().map_or(0, |largest| largest + 1);
-        in_leaf_order.resize(rows, bytemuck::Zeroable::zeroed());
-        for (place, number) in numbers.into_iter().enumerate() {
-            in_leaf_order[number].place = place as u32;
+            });
+            let rows: Vec<PlacedShape> = rows.collect();
+            self.placed.write(gpu, first, &rows);
         }
-        self.forks.remove(std::mem::take(&mut self.object_tree));
-        self.object_tree = self.add_tree(gpu, &tree, 0)?;
-        let root = &tree.placed(self.object_tree.start, 0)[..1];
-        self.forks.write(gpu, 0, root);
-        self.placed.replace(gpu, &in_leaf_order)
+        Ok(())
     }
 
     pub fn bind_group(&self, gpu: &Gpu) -> wgpu::BindGroup {
@@ -250,6 +373,7 @@ mod tests {
     fn there_is_room_for_as_many_objects_as_there_can_be() {
         // Each fork has four branches, and a ray goes on with one of them.
         let levels = MOST_PLACES.ilog(4);
-        assert!(3 * levels <= LEFT_FOR_OBJECTS);
+        let at_first_fork = 1;
+        assert!(at_first_fork + 3 * levels <= LEFT_FOR_OBJECTS);
     }
 }
