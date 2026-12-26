@@ -28,6 +28,11 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
   soon as it stands still, more and more light comes in, and Intel's noise remover takes over. Both
   are optional.
+- **Large scenes.** Things that look alike share one shape, and a change costs as much as what has
+  changed, also among a million things.
+  [Jungle Ruins](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-processing-research/samples.html),
+  a pyramid among 8.7 million plants and stones, opens in about two minutes on an M4 Pro, takes
+  22 GB of memory and turns at six to seven pictures a second.
 - **The viewer.** Look around, select things, move them and undo it. The file is never changed.
 - **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
   gives color, depth, and which object is where, also the normals, surface colors and motion that
@@ -46,6 +51,10 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - Some of MaterialX: hair, flakes, cells, materials put together from single layers, and bumps
   that move the surface itself.
 - Curves, points and volumes.
+- The blur of things that move while the shutter is open.
+- Pictures that somebody paints anew while the scene is open. They are read once.
+- Scenes that do not fit into memory. Pictures are compressed when there are too many, but nothing
+  is left out or brought in later.
 - Glass that touches a drink. Light bends there as if a thin layer of air was between them.
 - The last turns of light in deep milk or fog. It turns there as often as it may bounce, 16 times if
   nobody says anything else, and then leaves straight. So a cloud that is 60 turns wide and swallows
