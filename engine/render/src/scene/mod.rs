@@ -345,6 +345,12 @@ impl Scene {
         Ok(stored)
     }
 
+    /// Whether textures can have this format. It depends on the device: compressed formats need a
+    /// feature that not every card has. [`Needs`](crate::Needs) asks for those that begin with `Bc`.
+    pub fn takes(&self, format: wgpu::TextureFormat) -> bool {
+        texture::takes(&self.gpu, format)
+    }
+
     /// Takes a copy of the texture, for materials to use. When this fails, the scene stays
     /// as it was.
     pub fn add_texture(&mut self, texture: &Texture) -> Result<TextureId, Error> {

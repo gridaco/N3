@@ -58,11 +58,14 @@ impl Uploads {
         }
     }
 
-    /// Copies all layers of a texture, row by row and without gaps.
+    /// Copies all layers of a texture, row by row and without gaps. When its format has blocks of
+    /// pixels, these are rows of blocks.
     pub fn write_texture(&mut self, device: &wgpu::Device, to: &wgpu::Texture, bytes: &[u8]) {
-        let wgpu::Extent3d { width, height, .. } = to.size();
-        let pixel = to.format().block_copy_size(None);
-        let row = width as usize * pixel.expect("the pixels are plain numbers") as usize;
+        let (across, down) = to.format().block_dimensions();
+        let size = to.size();
+        let (width, height) = (size.width / across, size.height / down);
+        let block = to.format().block_copy_size(None);
+        let row = width as usize * block.expect("the pixels are plain numbers") as usize;
         // The card wants a gap after each row.
         let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
         let most_rows = (LARGEST_CHUNK as usize / stride).max(1);
@@ -91,14 +94,14 @@ impl Uploads {
                             mip_level: 0,
                             origin: wgpu::Origin3d {
                                 x: 0,
-                                y: (strip * most_rows) as u32,
+                                y: (strip * most_rows) as u32 * down,
                                 z,
                             },
                             aspect: wgpu::TextureAspect::All,
                         },
                         wgpu::Extent3d {
-                            width,
-                            height: height as u32,
+                            width: size.width,
+                            height: height as u32 * down,
                             depth_or_array_layers: 1,
                         },
                     );
@@ -271,15 +274,18 @@ mod tests {
     fn textures_arrive_row_by_row_and_layer_by_layer() {
         let gpu = open();
         let (d2, d3) = (wgpu::TextureDimension::D2, wgpu::TextureDimension::D3);
-        let (small, large) = (
+        let (small, large, blocks) = (
             wgpu::TextureFormat::R8Unorm,
             wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureFormat::Bc7RgbaUnorm,
         );
-        // The third one needs two chunks.
-        for ([width, height, layers], dimension, format, pixel) in [
-            ([3, 5, 4], d2, small, 1),
-            ([300, 2, 3], d3, small, 1),
-            ([1000, 1100, 1], d2, large, 16),
+        // The last two need two chunks.
+        for ([width, height, layers], dimension, format, side, block) in [
+            ([3, 5, 4], d2, small, 1, 1),
+            ([300, 2, 3], d3, small, 1, 1),
+            ([20, 8, 2], d2, blocks, 4, 16),
+            ([1000, 1100, 1], d2, large, 1, 16),
+            ([4000, 4400, 1], d2, blocks, 4, 16),
         ] {
             let size = wgpu::Extent3d {
                 width,
@@ -297,7 +303,8 @@ mod tests {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
-            let row = (width * pixel) as usize;
+            let row = (width / side * block) as usize;
+            let height = height / side;
             let bytes = row * (height * layers) as usize;
             let bytes: Vec<u8> = (0..bytes).map(|i| (i * 7 / 5) as u8).collect();
             gpu.write_texture(&texture, &bytes);

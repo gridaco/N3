@@ -22,6 +22,7 @@ impl Needs {
         // picture can show different ones.
         let mut wanted = wgpu::Features::TIMESTAMP_QUERY
             | wgpu::Features::SUBGROUP
+            | wgpu::Features::TEXTURE_COMPRESSION_BC
             | wgpu::Features::TEXTURE_BINDING_ARRAY
             | wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY
             | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING;

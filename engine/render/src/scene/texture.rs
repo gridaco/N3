@@ -7,22 +7,30 @@ use crate::{Error, SceneError};
 #[derive(Debug, Clone, Copy)]
 pub struct Texture<'a> {
     pub size: UVec2,
-    /// Any format whose numbers shaders can read as fractions, and that is not compressed.
-    /// `Rgba8UnormSrgb` is what most color pictures are, and `Rgba8Unorm` most others.
+    /// Any format whose numbers shaders can read as fractions. `Rgba8UnormSrgb` is what most color
+    /// pictures are, and `Rgba8Unorm` most others.
+    ///
+    /// Compressed ones need a feature of the device, see [`Scene::takes`](crate::Scene::takes), and
+    /// a size of whole blocks.
     pub format: wgpu::TextureFormat,
-    /// Row by row from the top, without gaps.
+    /// Row by row from the top, without gaps. If the format has blocks, these are rows of blocks.
     pub bytes: &'a [u8],
 }
 
 impl Texture<'_> {
     /// Puts it on the card. The scene only needs the view.
     pub(super) fn upload(&self, gpu: &Gpu) -> Result<wgpu::TextureView, Error> {
-        check_format(gpu, self.format)?;
-        let pixel = self.format.block_copy_size(None);
-        let Some(pixel) = pixel.filter(|_| !self.format.is_compressed()) else {
-            return Err(SceneError::Format(self.format).into());
-        };
-        let expected = self.size.as_u64vec2().element_product() * u64::from(pixel);
+        let format = SceneError::Format(self.format);
+        if !takes(gpu, self.format) {
+            return Err(format.into());
+        }
+        let block = UVec2::from(self.format.block_dimensions());
+        if self.size % block != UVec2::ZERO {
+            return Err(SceneError::WrongTexture("its sides are not whole blocks").into());
+        }
+        let blocks = (self.size / block).as_u64vec2().element_product();
+        let bytes = self.format.block_copy_size(None).ok_or(format)?;
+        let expected = blocks * u64::from(bytes);
         let found = self.bytes.len() as u64;
         if expected == 0 || expected != found {
             return Err(SceneError::WrongSize { expected, found }.into());
@@ -50,7 +58,9 @@ impl Texture<'_> {
 
 /// For a texture that the caller has made.
 pub(super) fn view_of(gpu: &Gpu, texture: &wgpu::Texture) -> Result<wgpu::TextureView, Error> {
-    check_format(gpu, texture.format())?;
+    if !takes(gpu, texture.format()) {
+        return Err(SceneError::Format(texture.format()).into());
+    }
     let checks = [
         (
             texture.dimension() == wgpu::TextureDimension::D2,
@@ -103,11 +113,11 @@ pub(super) fn view_of(gpu: &Gpu, texture: &wgpu::Texture) -> Result<wgpu::Textur
 }
 
 /// Whether shaders can read the numbers in such a texture as fractions.
-fn check_format(gpu: &Gpu, format: wgpu::TextureFormat) -> Result<(), SceneError> {
-    match format.sample_type(None, Some(gpu.device.features())) {
-        Some(wgpu::TextureSampleType::Float { .. }) => Ok(()),
-        _ => Err(SceneError::Format(format)),
-    }
+pub(super) fn takes(gpu: &Gpu, format: wgpu::TextureFormat) -> bool {
+    let features = gpu.device.features();
+    let read_as = format.sample_type(None, Some(features));
+    let is_fraction = matches!(read_as, Some(wgpu::TextureSampleType::Float { .. }));
+    is_fraction && features.contains(format.required_features())
 }
 
 /// The layout entry for a texture that shaders read. They blend its pixels themselves, so the card

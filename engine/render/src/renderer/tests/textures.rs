@@ -1,7 +1,7 @@
 //! What textures look like on a surface, against the same reading in Rust.
 
 use glam::{DVec2, DVec4, UVec2, Vec4, dvec4, vec4};
-use wgpu::TextureFormat;
+use wgpu::{AstcBlock, AstcChannel, TextureFormat};
 
 use super::looks::{Place, looks, showing, tiles};
 use super::*;
@@ -291,14 +291,61 @@ fn textures_with_mistakes_are_refused() {
     assert_eq!(refusal(uvec2(2, 1), format, &[0; 7]), wrong_size(8, 7));
     assert_eq!(refusal(uvec2(2, 1), format, &[0; 9]), wrong_size(8, 9));
     assert_eq!(refusal(uvec2(0, 1), format, &[]), wrong_size(0, 0));
-    for format in [
-        TextureFormat::Rgba8Uint,
-        TextureFormat::Depth32Float,
-        TextureFormat::Bc1RgbaUnorm,
-    ] {
+    for format in [TextureFormat::Rgba8Uint, TextureFormat::Depth32Float] {
         assert_eq!(
             refusal(UVec2::ONE, format, &[0; 4]),
             SceneError::Format(format)
+        );
+    }
+    let blocks = TextureFormat::Bc7RgbaUnorm;
+    assert_eq!(refusal(uvec2(8, 4), blocks, &[0; 16]), wrong_size(32, 16));
+    assert_eq!(
+        refusal(uvec2(8, 6), blocks, &[0; 32]),
+        SceneError::WrongTexture("its sides are not whole blocks")
+    );
+    let not_there = TextureFormat::Astc {
+        block: AstcBlock::B4x4,
+        channel: AstcChannel::Unorm,
+    };
+    assert!(scene.takes(blocks) && scene.takes(format) && !scene.takes(not_there));
+}
+
+/// A block of a compressed texture, written down bit by bit: from (1, 127, 201) to (255, 3, 201),
+/// and the pixels go through all 16 steps.
+#[test]
+fn compressed_textures_have_the_right_colors() {
+    let mut block = 1_u128 << 6;
+    let ends = [0, 127, 63, 1, 100, 100, 127, 127];
+    for (place, end) in ends.into_iter().enumerate() {
+        block |= end << (7 + 7 * place);
+    }
+    block |= 0b11 << 63;
+    for pixel in 1..16 {
+        block |= pixel << (64 + 4 * pixel);
+    }
+    let corner = |pixel: u32| (vec2(pixel as f32 % 4.0, (pixel / 4) as f32) + 0.5) / 4.0;
+    let places: Vec<Vec2> = (0..16).map(corner).collect();
+    let mut wall = Wall::new(
+        &places
+            .iter()
+            .map(|p| vec2(p.x, 1.0 - p.y))
+            .collect::<Vec<_>>(),
+    );
+    let texture = Texture {
+        size: UVec2::splat(4),
+        format: TextureFormat::Bc7RgbaUnorm,
+        bytes: &block.to_le_bytes(),
+    };
+    let texture = wall.scene.add_texture(&texture).unwrap();
+    let material = wall.material(texture, [Beyond::Clamp; 2]);
+    for (step, color) in wall.show(material).into_iter().enumerate() {
+        // The format has 64ths of the way, and rounds.
+        let share = (step as f32 * 64.0 / 15.0).round() / 64.0;
+        let right = vec3(1.0, 127.0, 201.0).lerp(vec3(255.0, 3.0, 201.0), share) / 255.0;
+        let off = (color.truncate() - right).abs().max_element();
+        assert!(
+            off < 0.6 / 255.0 && color.w == 1.0,
+            "step {step}: {color}, not {right}"
         );
     }
 }
