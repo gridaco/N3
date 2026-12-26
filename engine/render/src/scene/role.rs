@@ -60,7 +60,8 @@ pub enum Layer {
     /// through holes, but not through glass or in a mirror.
     ///
     /// Drawings have their final colors already. In a layer of their own they stay out of what a
-    /// host does to the light of a scene to make it fit on a screen.
+    /// host does to the light of a scene to make it fit on a screen. What they mirror, if anything,
+    /// is light of the scene.
     Artwork,
 }
 

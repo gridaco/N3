@@ -5,7 +5,7 @@ use n3_render as render;
 use n3_render::{FirstHit, Network, Renderer, Seen};
 
 use super::random::{COPIES, Changes, LOOKS, ROOM, Start, seeds};
-use super::{SHELF, repository, shelf};
+use super::{MATERIALS, SHELF, repository, said, shelf};
 use crate::testing::{open_text, patiently, renderer};
 use crate::{Follower, Light, Scene, Stage};
 
@@ -168,6 +168,20 @@ fn many_pictures() {
     for seed in seeds() {
         println!("Row {seed}");
         draw_a_row(&mut renderer, &LOOKS, seed, 60);
+    }
+}
+
+/// The renderer is told who lights matte things when a thing comes, and also when that changes.
+#[test]
+fn what_becomes_a_drawing_lights_nothing_any_more() {
+    let mut drawn = Drawn::new(&renderer(), Stage::open(MATERIALS).unwrap());
+    drawn.check();
+    for id in ["ND_surface_unlit", "UsdPreviewSurface"] {
+        let look = format!("uniform token info:id = \"{id}\"");
+        let look = said("/Looks/Paint/Surface", &look);
+        drawn.follower.stage().overlay(&look);
+        assert!(drawn.update());
+        drawn.check();
     }
 }
 

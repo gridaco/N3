@@ -63,8 +63,10 @@ fn window(corner: Corner) -> @location(0) vec4f {
     let artwork = textureLoad(drawn, pixel, 0);
     let dots = length(fract(corner.position.xy / 32.0) - 0.5) - 0.06;
     let background = mix(vec3f(0.62, 0.66, 0.74), vec3f(0.3, 0.34, 0.45), inside(dots));
-    // The light of the scene is made to fit on the screen, and the poster stays as it is.
-    let color = scene.a * film_look(scene.rgb / max(scene.a, 1e-6)) + artwork.rgb;
+    // The light of the scene is made to fit on the screen, and the poster stays as it is. Where only
+    // the poster is, the scene has what the poster reflects.
+    let share = select(artwork.a, scene.a, scene.a > 0.0);
+    let color = share * film_look(scene.rgb / max(share, 1e-6)) + artwork.rgb;
     return vec4f(for_screen(color + (1.0 - scene.a - artwork.a) * background), 1.0);
 }
 

@@ -171,9 +171,13 @@ impl Renderer {
     /// it is there, and whatever is behind it:
     ///
     /// ```text
-    /// scene.a * film_look(scene.rgb / scene.a) + artwork.rgb
+    /// share = if scene.a > 0.0 { scene.a } else { artwork.a }
+    /// share * film_look(scene.rgb / max(share, 1e-6)) + artwork.rgb
     ///     + (1.0 - scene.a - artwork.a) * background
     /// ```
+    ///
+    /// Artwork with a varnish also reflects the scene. That light belongs to the scene, although the
+    /// scene covers nothing where only artwork is, so there the share is that of the artwork.
     ///
     /// # Panics
     ///

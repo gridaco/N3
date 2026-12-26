@@ -696,6 +696,45 @@ mod tests {
         }
     }
 
+    /// The sky is too bright to count with, but not what is in front of it. Pixels that show nothing
+    /// but sky have no light at all, and take nothing away from their neighbors.
+    #[test]
+    fn what_went_wrong_does_not_darken_its_neighbors() {
+        let (mut renderer, mut scene) = open();
+        scene.set_sky(Sky::even(Vec3::splat(3e38))).unwrap();
+        let points = [
+            vec3(-9.0, -9.0, -1.0),
+            vec3(0.0, -9.0, -1.0),
+            vec3(0.0, 9.0, -1.0),
+            vec3(-9.0, 9.0, -1.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let color = vec3(0.25, 0.5, 1.0);
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(Material::unlit(color)).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        scene.add_object(object).unwrap();
+        let picture = picture(&mut renderer, &mut scene, 4);
+        assert!(picture.broken_samples() > 0);
+        let size = uvec2(80, 40);
+        let painted = covered(size, |encoder, target| {
+            renderer.paint(&picture, encoder, target, FORMAT)
+        });
+        let (nothing, card): (Vec<_>, Vec<_>) = painted.into_iter().partition(|p| *p == [0.0; 4]);
+        assert!(nothing.len() > 1000 && card.len() > 1600, "{}", card.len());
+        for pixel in card {
+            let off = Vec4::from(pixel) - color.extend(1.0);
+            assert!(off.abs().max_element() < 1e-6, "{pixel:?}");
+        }
+    }
+
     /// A white card is its own mask, on targets of every size.
     #[test]
     fn smooth_masks_are_blended_like_the_picture() {

@@ -4,6 +4,7 @@ use glam::{Vec4, vec4};
 use wgpu::TextureFormat;
 
 use super::floor::{floor, floor_shot};
+use super::glow::{floor_below, placed, square};
 use super::lights::{Way, renderer_that_finds, unseen};
 use super::materials::add;
 use super::*;
@@ -287,6 +288,33 @@ fn rays_go_through_many_holes_but_not_endlessly() {
                 };
                 assert!(is_right, "{search:?}, {sheets} sheets: {ours} of {all}");
             }
+        }
+    }
+}
+
+/// The last thing that a ray can meet is solid for it, also when that glows. Points on it that are
+/// chosen give as much light as those that a ray meets.
+#[test]
+fn what_glows_behind_too_many_holes_is_all_there() {
+    let shot = Shot {
+        size: uvec2(16, 16),
+        ..floor_shot()
+    };
+    let height = |height: f64| DAffine3::from_translation(height * DVec3::Y);
+    let lit = height(9.0) * DAffine3::from_scale(DVec3::splat(4.0));
+    for (sheets, share) in [(MOST_HOLES - 1, 0.5), (MOST_HOLES, 1.0)] {
+        let right = floor_below(&shot, &placed(&square(), lit, Vec3::splat(share)), false);
+        for way in [Way::Chosen, Way::Met] {
+            let mut renderer = renderer_that_finds(way, RaySearch::Software);
+            let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+            for i in 0..sheets {
+                let to_world = height(7.0 + 0.01 * i as f64);
+                add(&mut scene, &floor(), glowing(Vec3::X, 0.0), to_world);
+            }
+            add(&mut scene, &square(), glowing(Vec3::ONE, 0.5), lit);
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);
+            let off = right.compare(&colors);
+            assert!(off.total.abs() < 0.04, "{sheets} sheets, {way:?}: {off:?}");
         }
     }
 }

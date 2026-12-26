@@ -54,7 +54,9 @@ impl Material {
     /// numbers for each, with (0, 0) for the lower left corner and (1, 1) for the upper right one.
     ///
     /// The colors in the texture have to be premultiplied with alpha. This divides by alpha only
-    /// after it has blended the pixels, so what is next to nothing does not get dark edges.
+    /// after it has blended the pixels, so what is next to nothing does not get dark edges. Where
+    /// alpha is zero there is nothing, whatever the color says. So light that a 2D program has added
+    /// without covering anything needs an object of its own.
     ///
     /// ```no_run
     /// # use n3_render::{Encoding, Error, Material, Scene, wgpu};
