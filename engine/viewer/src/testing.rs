@@ -162,6 +162,7 @@ impl TestWindow {
         let (device, queue) = gpu();
         let mut app = App::new(device, queue, FORMAT).unwrap();
         app.open(&fixture(scene));
+        app.read();
         Self {
             app,
             target: Target::new(SIZE),

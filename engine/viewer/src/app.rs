@@ -1,7 +1,7 @@
 //! Everything the window shows and does. It only gets input and a texture to paint on, so
 //! tests can use it without a window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::epaint::{ImageDelta, TextureAtlas};
@@ -20,7 +20,7 @@ use crate::interface::{Painted, Painter, pixels};
 use crate::moves::Moves;
 use crate::theme;
 use crate::view::View;
-use crate::world::World;
+use crate::world::{World, name_of};
 
 /// Radians for each point a hand moves.
 const TURN: f64 = 0.007;
@@ -62,6 +62,7 @@ pub struct App {
     grab: Option<Grab>,
     pub(crate) moves: Moves,
 
+    opening: Option<Opening>,
     pub(crate) problem: Option<Problem>,
     /// When the graphics card was restarted lately, in the seconds that egui counts.
     restarts: Vec<f64>,
@@ -90,6 +91,14 @@ pub struct Selected {
     pub path: String,
     /// Everything that can be seen of it.
     pub parts: Vec<Seen>,
+}
+
+/// A file that somebody wants to see.
+#[derive(Debug)]
+struct Opening {
+    path: PathBuf,
+    /// A frame has said that it is being read.
+    is_told: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +161,7 @@ impl App {
             hands: Hands::default(),
             grab: None,
             moves: Moves::default(),
+            opening: None,
             problem: None,
             restarts: Vec::new(),
             needs_letters: false,
@@ -167,9 +177,30 @@ impl App {
         &self.context
     }
 
-    /// Shows another file. When that does not work, the window says why.
+    /// Shows another file, but not at once. A large one takes minutes, and nothing moves in the
+    /// window meanwhile. So the next frame says what is being read, and the one after it does.
     pub fn open(&mut self, path: &Path) {
-        match World::open(path, &self.renderer) {
+        self.opening = Some(Opening {
+            path: path.to_owned(),
+            is_told: false,
+        });
+        // What was wrong with the last one is over.
+        self.problem
+            .take_if(|problem| matches!(problem, Problem::Opening(_)));
+    }
+
+    /// The name of the file that is being read.
+    pub(crate) fn opening(&self) -> Option<String> {
+        self.opening.as_ref().map(|opening| name_of(&opening.path))
+    }
+
+    /// Reads the file that somebody wants to see, if there is one. When that does not work, the
+    /// window says why.
+    pub fn read(&mut self) {
+        let Some(Opening { path, .. }) = self.opening.take() else {
+            return;
+        };
+        match World::open(&path, &self.renderer) {
             Ok(world) => {
                 self.problem = None;
                 self.selected = None;
@@ -238,11 +269,17 @@ impl App {
     /// Takes the input since the last frame, for a window of `size` pixels, and gives the
     /// card its work. Whatever has to wait for the screen comes after it.
     pub fn update(&mut self, input: RawInput, size: UVec2) -> Frame {
+        if self.opening.as_ref().is_some_and(|opening| opening.is_told) {
+            self.read();
+        }
         if let Some(dropped) = input.dropped_files.first() {
             self.open(dropped.path());
         }
         let context = self.context.clone();
         let mut output = context.run_ui(input, |ui| self.interface(ui, size));
+        if let Some(opening) = &mut self.opening {
+            opening.is_told = true;
+        }
         if !matches!(self.problem, Some(Problem::Drawing(_)))
             && let Err(error) = self.draw()
         {
@@ -274,7 +311,7 @@ impl App {
         let shown = &output.viewport_output[&ViewportId::ROOT];
         Frame {
             platform: output.platform_output,
-            again: if self.is_drawing() {
+            again: if self.is_drawing() || self.opening.is_some() {
                 Duration::ZERO
             } else {
                 shown.repaint_delay
@@ -411,7 +448,11 @@ impl App {
             let rect = ui.max_rect();
             self.area = pixels(rect * ui.ctx().pixels_per_point(), size);
             if self.world.is_none() {
-                ui.centered_and_justified(|ui| ui.weak("Drop a USD file here, or open one."));
+                let text = match self.opening() {
+                    Some(name) => format!("Reading {name}…"),
+                    None => "Drop a USD file here, or open one.".to_owned(),
+                };
+                ui.centered_and_justified(|ui| ui.weak(text));
                 return;
             }
             let picture = ui.allocate_rect(rect, Sense::click_and_drag());

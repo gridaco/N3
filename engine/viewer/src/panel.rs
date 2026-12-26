@@ -37,7 +37,8 @@ impl App {
 
     fn file(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let name = self.world.as_ref().map(World::name);
+            let reading = self.opening().map(|name| format!("Reading {name}…"));
+            let name = reading.or_else(|| self.world.as_ref().map(World::name));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.wants_file |= ui.button("Open…").clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

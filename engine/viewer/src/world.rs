@@ -43,8 +43,7 @@ impl World {
 
     /// The file's name.
     pub fn name(&self) -> String {
-        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
-        name.to_string_lossy().into_owned()
+        name_of(&self.path)
     }
 
     pub fn cameras(&self) -> &[Camera] {
@@ -106,6 +105,12 @@ impl World {
         }
         is_outdated
     }
+}
+
+/// A file's name without its folders.
+pub fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// Collects the paths that share a reason, in the order the reasons first came.

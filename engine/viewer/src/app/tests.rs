@@ -297,6 +297,7 @@ fn a_dropped_file_leaves_nothing_of_the_last_one() {
     window.drag(at, vec2(-40.0, 0.0));
     assert!(window.app.moves.can_undo());
     window.dropped = Some(fixture(CORNER));
+    window.frames(2);
     window.settle(1);
     assert_eq!(window.app.world.as_ref().unwrap().name(), "corner.usda");
     assert_eq!(selected(&window), None);
@@ -313,12 +314,39 @@ fn a_dropped_file_leaves_nothing_of_the_last_one() {
     }
 }
 
+/// The largest scenes take minutes, and nothing moves in the window meanwhile.
+#[test]
+fn the_window_says_what_it_reads_before_it_does() {
+    let mut window = TestWindow::open(ROOM);
+    let name = |window: &TestWindow| window.app.world.as_ref().map(World::name);
+    for before in [Some("room.usda".to_owned()), None] {
+        if before.is_some() {
+            window.dropped = Some(fixture(CORNER));
+        } else {
+            // As when the window has just begun, with the name of a file.
+            window.app.world = None;
+            window.app.canvas = None;
+            window.app.open(&fixture(CORNER));
+        }
+        let frame = window.frame([]);
+        window.text("Reading corner.usda…");
+        assert_eq!(name(&window), before);
+        assert!(frame.again.is_zero(), "it goes on by itself");
+        window.frame([]);
+        assert!(!window.has_text("Reading"));
+        assert_eq!(name(&window).as_deref(), Some("corner.usda"));
+    }
+}
+
 #[test]
 fn a_file_that_cannot_be_opened_leaves_the_last_one() {
     let mut window = TestWindow::open(ROOM);
     window.app.open(&fixture("there-is-no-such-file.usda"));
+    window.app.read();
     assert!(matches!(window.app.problem, Some(Problem::Opening(_))));
     assert_eq!(window.app.world.as_ref().unwrap().name(), "room.usda");
+    window.app.open(&fixture(CORNER));
+    assert_eq!(window.app.problem, None);
 }
 
 #[test]

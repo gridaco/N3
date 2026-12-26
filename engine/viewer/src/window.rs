@@ -177,6 +177,8 @@ impl OpenWindow {
     /// Draws a frame. Returns when the next one is due, if there is one.
     fn draw(&mut self) -> Result<Option<Instant>, Error> {
         if self.is_hidden {
+            // Nobody could see that it is being read.
+            self.app.read();
             return Ok(None);
         }
         let input = self.input.take_egui_input(&self.window);
