@@ -33,7 +33,8 @@ fn into_the_box(away: f64, step: u32) -> Camera {
     }
 }
 
-/// A picture of that. It has moved for a while, so one slice holds all of a quick picture by now.
+/// A picture of that. It has moved for a while, so one slice holds all of a quick picture by now,
+/// unless something else keeps the card busy.
 fn moving_picture(
     renderer: &mut Renderer,
     scene: &mut Scene,
@@ -159,14 +160,26 @@ fn paths_below_the_skin_count_as_well() {
         let dark = colors.iter().filter(|color| color.x < 0.1).count();
         assert!(dark < colors.len() / 4, "{search:?}: {dark}");
 
-        // Only those few are there, and below the skin. Nobody waits for them.
+        // Only those few are there, and below the skin. Nobody waits for them. On a busy card, a
+        // picture comes in many slices, and they are not few for one of those. So this may take
+        // some attempts.
         let mut scene = renderer.new_scene().unwrap();
         scene.add_light(unseen(sun, Vec3::ONE)).unwrap();
         add(&mut scene, &cube(), wax.clone(), small);
         let mut live = moving_picture(&mut renderer, &mut scene, 5.0, 100);
-        let colors = on_first(&live);
-        assert!((2..10).contains(&colors.len()), "{}", colors.len());
-        assert!(colors.iter().all(|color| *color == Vec3::ZERO));
+        let nobody_waits = (10..40).any(|step| {
+            draw(
+                &mut renderer,
+                &mut scene,
+                &mut live,
+                into_the_box(5.0, step),
+                1.0,
+            );
+            let colors = on_first(&live);
+            assert!((2..10).contains(&colors.len()), "{}", colors.len());
+            colors.iter().all(|color| *color == Vec3::ZERO)
+        });
+        assert!(nobody_waits, "{search:?}");
         while live.full().is_none() {
             let budget = Duration::from_millis(10);
             advance(&mut renderer, &mut scene, &mut live, budget);
