@@ -87,10 +87,12 @@ impl<T> Remover<T> {
     /// Lost work can be repeated. Everything else would only happen again. Without the device
     /// nothing works any more, so the caller has to hear of that.
     fn failed(&mut self, error: n3_denoise::Error) -> Result<(), Error> {
-        if matches!(error, n3_denoise::Error::DeviceLost) {
-            return Err(Error::DeviceLost);
+        match error {
+            n3_denoise::Error::DeviceLost => return Err(Error::DeviceLost),
+            // The card had given up a part of our own picture.
+            n3_denoise::Error::NotPainted => return Ok(()),
+            _ => self.trouble += 2,
         }
-        self.trouble += 2;
         if self.trouble > MOST_TROUBLE || !matches!(error, n3_denoise::Error::LostWork) {
             self.tool = Err(error);
         }
@@ -178,16 +180,21 @@ impl CleanPicture {
         self.live.keep_guides(quick, full)
     }
 
-    /// Why some pictures keep their noise, if they do. Each is a sentence.
+    /// Why some pictures keep their noise or miss some light, if they do. Each is a sentence.
     pub fn problems(&self) -> impl Iterator<Item = String> {
         let moving = self.moving.tool.as_ref().err();
         let still = self.still.tool.as_ref().err();
         let problem = |what, error: Option<&n3_denoise::Error>| {
             error.map(|error| format!("{what} keep their noise: {error}."))
         };
+        let broken = self.live.broken_samples();
+        let missing = (broken > 0).then(|| {
+            format!("Some light is missing: {broken} samples went wrong and are left out.")
+        });
         [
             problem("Pictures in motion", moving),
             problem("Pictures that stand still", still),
+            missing,
         ]
         .into_iter()
         .flatten()
@@ -256,9 +263,15 @@ impl CleanPicture {
             place_in_pixel: quick.place_in_pixel().unwrap_or_default().into(),
             is_cut: before.is_none(),
         };
-        let clean = moving.next(frame, |layer, encoder, target, format| {
-            paint(renderer, quick, layer, encoder, target, format);
-        });
+        let mut paint =
+            |layer, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, format| {
+                paint(renderer, quick, layer, encoder, target, format);
+            };
+        let clean = match moving.next(frame, &mut paint) {
+            // That was about an earlier picture, and this one is not painted yet.
+            Err(n3_denoise::Error::NotPainted) => moving.next(frame, &mut paint),
+            clean => clean,
+        };
         match clean {
             Ok(Some(clean)) => {
                 self.shown = Shown::Moving(clean.create_view(&Default::default()));
@@ -286,9 +299,12 @@ impl CleanPicture {
             Err(error) => return self.still_failed(error),
         };
         self.still.went_well();
-        // The large picture may be gone since then, or show something else.
+        // The large picture may be gone since then, or show something else. But an older clean one
+        // has to go now, because the next one is painted over it.
         let edition = self.live.full().map(Picture::edition);
-        if let Some(state) = self.given.filter(|given| Some(given.edition) == edition) {
+        let is_newer = matches!(self.shown, Shown::Still(..));
+        let wanted = |given: &State| is_newer || Some(given.edition) == edition;
+        if let Some(state) = self.given.filter(wanted) {
             self.shown = Shown::Still(clean, state);
         }
         Ok(())
@@ -318,12 +334,8 @@ impl CleanPicture {
         if state.samples < wanted || still.is_busy() {
             return Ok(());
         }
-        let quality = if state.samples < CAREFUL {
-            Quality::Fast
-        } else {
-            Quality::High
-        };
         let size = full.size().into();
+        let quality = quality_for(state.samples);
         let started = still.start(size, quality, |layer, encoder, target, format| {
             paint(renderer, full, layer, encoder, target, format);
         });
@@ -367,6 +379,15 @@ impl CleanPicture {
         let blitter = blitter.or_insert_with(|| TextureBlitter::new(device, format));
         blitter.copy(device, encoder, clean, target);
         true
+    }
+}
+
+/// How much care is worth it for a picture with so many samples.
+fn quality_for(samples: u32) -> Quality {
+    if samples < CAREFUL {
+        Quality::Fast
+    } else {
+        Quality::High
     }
 }
 

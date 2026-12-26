@@ -755,7 +755,7 @@ fn what_is_lost_on_the_way_is_told_once() {
         let missing = [2, 3].contains(&time).then_some(Layer::Depth);
         match hand_in(&mut moving, frame(time), &points, missing) {
             Ok(_) => {}
-            Err(Error::LostWork) => losses += 1,
+            Err(Error::NotPainted) => losses += 1,
             Err(error) => panic!("{error}"),
         }
     }
@@ -798,13 +798,16 @@ fn what_changes_no_size_disturbs_nothing() {
 }
 
 #[test]
-fn painting_that_never_arrived_is_noticed() {
+fn what_nobody_paints_is_noticed() {
     let Some(mut moving) = open() else { return };
     let good = film(&mut moving, 0..3, true, |place, _| room(place));
     let wall = points(frame(3), Some(3), |_| WALL);
     for (missing, ..) in stage::LAYERS {
         let texture = hand_in(&mut moving, frame(3), &wall, Some(missing)).unwrap();
-        assert!(matches!(moving.wait(), Err(Error::LostWork)), "{missing:?}");
+        assert!(
+            matches!(moving.wait(), Err(Error::NotPainted)),
+            "{missing:?}"
+        );
         // The caller may be showing it, so it had better be the picture before.
         assert!(test_gpu().read(&texture) == good, "{missing:?}");
         assert!(moving.is_fresh);

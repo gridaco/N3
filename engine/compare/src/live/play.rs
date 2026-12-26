@@ -53,8 +53,8 @@ pub struct Film {
     pub leaves_out: Vec<Note>,
     /// Whether the noise was to stay in the pictures.
     pub shows_noise: bool,
-    /// Why some of them keep it anyway, if they do. Each is a sentence.
-    pub keeps_noise: Vec<String>,
+    /// See [`CleanPicture::problems`](n3_live::CleanPicture::problems).
+    pub problems: Vec<String>,
     #[serde(skip)]
     pictures: Vec<RgbImage>,
 }
@@ -185,7 +185,7 @@ impl Watcher<'_> {
             exposure,
             leaves_out: self.scene.leaves_out(),
             shows_noise,
-            keeps_noise: self.window.problems(),
+            problems: self.window.problems(),
             pictures,
         })
     }

@@ -171,7 +171,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             film.write(&out)?;
             println!("{}", out.display());
             eprintln!("{:.0} new pictures a second.", film.new_pictures_a_second);
-            for problem in &film.keeps_noise {
+            for problem in &film.problems {
                 eprintln!("{problem}");
             }
             return Ok(true);

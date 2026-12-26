@@ -23,6 +23,10 @@ pub enum Error {
     /// restarted. Start again.
     #[error("the graphics card lost work it had accepted")]
     LostWork,
+    /// The caller has left out some pixels, for example because its own picture was not finished
+    /// yet. Start again when it is.
+    #[error("the picture was not painted everywhere")]
+    NotPainted,
     /// The caller closed the device, or the card failed for good. Open another one and
     /// everything of ours again.
     #[error("the graphics device is gone")]

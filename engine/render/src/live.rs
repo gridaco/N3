@@ -184,6 +184,12 @@ impl LivePicture {
     pub fn full(&self) -> Option<&Picture> {
         Some(&self.full).filter(|picture| picture.samples() > 0)
     }
+
+    /// See [`Picture::broken_samples`]. These are those of both.
+    pub fn broken_samples(&self) -> u32 {
+        let broken = |picture: &Picture| picture.broken_samples();
+        broken(&self.quick).saturating_add(broken(&self.full))
+    }
 }
 
 /// Where in its pixels a picture looks, seen from the middle. Any 32 pictures that follow each

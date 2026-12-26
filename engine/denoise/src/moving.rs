@@ -157,8 +157,9 @@ impl Moving {
     /// next call sees this picture. Its format is [`wgpu::TextureFormat::Rgba32Float`], which
     /// most devices do not filter. Alpha is 1.
     ///
-    /// [`Error::LostWork`] is about an earlier picture. Nothing is painted then, and the next
-    /// one starts afresh.
+    /// [`Error::LostWork`] and [`Error::NotPainted`] are about an earlier picture. Instead of
+    /// that one, the clean picture before it has stayed. Nothing is painted then, and the next one
+    /// starts afresh.
     ///
     /// This keeps the caller for about a millisecond, nearly all of it in Apple's code.
     pub fn next(

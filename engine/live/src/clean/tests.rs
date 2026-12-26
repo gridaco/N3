@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 
 use glam::{DAffine3, DVec3, UVec2, Vec3, dvec3, uvec2, vec3};
 use n3_render::{
-    Camera, Light, LightForm, Material, Needs, Object, ObjectId, Projection, RaySearch, Shape,
-    ShapeId,
+    Binary, Camera, Light, LightForm, Material, Needs, Network, Object, ObjectId, Projection,
+    RaySearch, Setting, Shape, ShapeId, Sky, Space, Step,
 };
 
 use super::*;
@@ -72,15 +72,19 @@ fn new_scene(renderer: &Renderer) -> (Scene, ShapeId) {
 impl Window {
     /// Nothing is in it yet.
     fn open(intel: &Path) -> Self {
+        Self::of_size(SIZE, intel)
+    }
+
+    fn of_size(size: UVec2, intel: &Path) -> Self {
         let (device, queue) = gpu();
         let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
         let (scene, sheet) = new_scene(&renderer);
-        let live = renderer.new_live_picture(SIZE, camera()).unwrap();
+        let live = renderer.new_live_picture(size, camera()).unwrap();
         let screen = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screen"),
             size: wgpu::Extent3d {
-                width: SIZE.x,
-                height: SIZE.y,
+                width: size.x,
+                height: size.y,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -209,7 +213,7 @@ impl Window {
         moving.is_ok_and(|moving| moving.wait().is_ok())
     }
 
-    fn frames_until(&mut self, is_there: impl Fn(&CleanPicture) -> bool) {
+    fn frames_until(&mut self, mut is_there: impl FnMut(&CleanPicture) -> bool) {
         for _ in 0..3_000 {
             self.frame(Duration::from_millis(5));
             if is_there(&self.clean) {
@@ -221,10 +225,11 @@ impl Window {
 
     /// What is on the screen.
     fn colors(&self) -> Vec<Vec3> {
-        let row = (16 * SIZE.x).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let (width, height) = (self.screen.width(), self.screen.height());
+        let row = (16 * width).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let copy = gpu().0.create_buffer(&wgpu::BufferDescriptor {
             label: Some("copy to read"),
-            size: u64::from(row * SIZE.y),
+            size: u64::from(row * height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -247,7 +252,7 @@ impl Window {
         let bytes = copy.get_mapped_range(..).unwrap();
         bytes
             .chunks_exact(row as usize)
-            .flat_map(|row| bytemuck::cast_slice::<u8, [f32; 4]>(&row[..16 * SIZE.x as usize]))
+            .flat_map(|row| bytemuck::cast_slice::<u8, [f32; 4]>(&row[..16 * width as usize]))
             .map(|&[red, green, blue, _]| vec3(red, green, blue))
             .collect()
     }
@@ -484,6 +489,260 @@ fn a_change_shows_as_soon_as_there_is_a_picture_of_it() {
     assert!(off < 0.05, "{off}");
 }
 
+/// When the card gives up a part of the large picture, that is another one from then on. The clean
+/// picture that was on its way takes the memory of the one that is shown, and gives it back to be
+/// painted.
+#[test]
+fn what_is_shown_is_never_painted_over() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.has_apple();
+    window.frames_until(|clean| samples_of(clean) >= FIRST);
+    let mut before = (samples_of(&window.clean), window.colors());
+    let mut others = 0;
+    for _ in 0..200 {
+        window.frame(Duration::from_millis(5));
+        let now = (samples_of(&window.clean), window.colors());
+        assert!(now.0 != before.0 || now.1 == before.1);
+        before = now;
+        if let Some(given) = &mut window.clean.given
+            && given.edition != 0
+        {
+            others += 1;
+            // No two of them say the same.
+            *given = State {
+                edition: 0,
+                samples: 1_000_000 + others,
+            };
+        }
+    }
+    assert!(others > 3, "{others}");
+}
+
+/// To find out how gray this is takes almost as long as a material may take.
+fn laborious_gray() -> Material {
+    let mut network = Network::default();
+    let place = network.add(Step::Position(Space::Shape));
+    let lacunarity = network.add(Step::value(2.0));
+    let diminish = network.add(Step::value(0.5));
+    let gray = network.add(Step::value(0.5));
+    let mut darkest = gray;
+    for _ in 0..250 {
+        let noise = network.add(Step::Noise {
+            place,
+            octaves: 16,
+            lacunarity,
+            diminish,
+        });
+        darkest = network.add(Step::Binary(Binary::Minimum, darkest, noise));
+    }
+    let color = network.add(Step::Binary(Binary::Maximum, darkest, gray));
+    network.set(Setting::BaseColor, color);
+    Material {
+        network,
+        ..Material::matte(Vec3::ONE)
+    }
+}
+
+/// Somebody looks at the sky, and then at something that is so much work that the card gives it up
+/// at first. The noise remover had already got that picture, and there was nothing to see in it.
+#[test]
+fn a_surprise_in_motion_shows_no_noise() {
+    let mut window = Window::of_size(uvec2(1024, 768), &CleanPicture::intel());
+    window.scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    let large = DAffine3::from_scale(dvec3(90.0, 1.0, 90.0));
+    window.add(laborious_gray(), large);
+    if !window.has_apple() {
+        return;
+    }
+    let turned = |step: u32, turn: f64| Camera {
+        to_world: DAffine3::from_translation(dvec3(0.001 * f64::from(step), 1.0, 0.0))
+            * DAffine3::from_rotation_x(turn),
+        ..camera()
+    };
+    let down = -std::f64::consts::FRAC_PI_2;
+    window.look_through(turned(0, down));
+    window.frames_until(|clean| clean.is_finished(FIRST));
+    let mut surprises = 0;
+    for step in 1..40 {
+        let turn = if step / 4 % 2 == 0 { 1.0 } else { down };
+        let camera = turned(step, turn);
+        window.clean.live_mut().set_camera(camera);
+        let mut editions = Vec::new();
+        window.frames_until(|clean| {
+            let quick = clean.live().quick();
+            let Some(quick) = quick.filter(|quick| *quick.camera() == camera) else {
+                return false;
+            };
+            assert!(!matches!(clean.shown, Shown::Noisy { .. }), "{step}");
+            editions.push(quick.edition());
+            // The card has finished it by the next frame.
+            editions.len() > 2 && editions[editions.len() - 2] == quick.edition()
+        });
+        surprises += editions.windows(2).filter(|two| two[0] != two[1]).count();
+    }
+    assert!(surprises > 0, "the card did everything at once");
+    assert_eq!(window.clean.problems().next(), None);
+    assert_eq!(window.clean.moving.trouble, 0);
+}
+
+/// Losses are forgotten after a while, or four of them in a whole day would be too many.
+#[test]
+fn what_goes_well_makes_up_for_losses() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    let has_apple = window.has_apple();
+    window.clean.moving.trouble = MOST_TROUBLE;
+    window.clean.still.trouble = MOST_TROUBLE;
+    for step in 1..5 {
+        window.look_through(camera_at(0.01 * f64::from(step)));
+    }
+    window.frames_until(|clean| clean.is_finished(64));
+    if has_apple {
+        assert!(window.clean.moving.trouble < MOST_TROUBLE - 1);
+    }
+    assert!(window.clean.still.trouble < MOST_TROUBLE - 1);
+}
+
+/// Nobody waits until there are twice as many samples.
+#[test]
+fn a_picture_that_was_lost_is_made_again_at_once() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    window.has_apple();
+    window.frames_until(|clean| samples_of(clean) >= 32);
+    let samples = window.clean.given.unwrap().samples;
+    window.clean.still.tool.as_mut().unwrap().wait().unwrap();
+    window
+        .clean
+        .still_failed(n3_denoise::Error::LostWork)
+        .unwrap();
+    window.frame(Duration::ZERO);
+    let given = window.clean.given.unwrap();
+    assert!((samples..2 * samples).contains(&given.samples), "{given:?}");
+}
+
+#[test]
+fn pictures_with_many_samples_are_worth_more_care() {
+    assert_eq!(quality_for(FIRST), Quality::Fast);
+    assert_eq!(quality_for(1024), Quality::High);
+}
+
+/// What had no room at the old size may have some now.
+#[test]
+fn another_size_is_another_chance() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    let has_apple = window.has_apple();
+    let no_room = || n3_denoise::Error::OutOfMemory { what: "a picture" };
+    window.clean.moving.failed(no_room()).unwrap();
+    window.clean.still.failed(no_room()).unwrap();
+    assert_eq!(window.clean.problems().count(), 2);
+    let smaller = window.renderer.new_live_picture(SIZE / 2, camera());
+    window.clean.go_on_with(smaller.unwrap()).unwrap();
+    let still_wrong = window.clean.problems().count();
+    assert_eq!(still_wrong, if has_apple { 0 } else { 1 });
+}
+
+/// The noise removers get what they ask for, each in its own layer.
+#[test]
+fn layers_show_what_they_are_called() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.scene.set_sky(Sky::even(Vec3::splat(0.5))).unwrap();
+    let mut metal = Material::matte(vec3(0.9, 0.4, 0.2));
+    metal.settings.base_metalness = 1.0;
+    metal.settings.specular_weight = 1.0;
+    // Not rough enough to pass for something matte.
+    metal.settings.specular_roughness = 0.1;
+    window.add(metal, DAffine3::from_scale(dvec3(9.0, 1.0, 9.0)));
+    // Three meters above the floor.
+    let to_world = DAffine3::from_translation(3.0 * DVec3::Y)
+        * DAffine3::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+    let camera = Camera {
+        to_world,
+        ..camera()
+    };
+    let mut picture = window.renderer.new_picture(SIZE, camera).unwrap();
+    picture.set_guides(Guides::Moving).unwrap();
+    window
+        .renderer
+        .finish(&mut window.scene, &mut picture, 4)
+        .unwrap();
+    let mut middle = |layer| {
+        let mut encoder = gpu().0.create_command_encoder(&Default::default());
+        let screen = window.screen.create_view(&Default::default());
+        paint(
+            &mut window.renderer,
+            &picture,
+            layer,
+            &mut encoder,
+            &screen,
+            FORMAT,
+        );
+        gpu().1.submit([encoder.finish()]);
+        let colors = window.colors();
+        colors[colors.len() / 2 + SIZE.x as usize / 2]
+    };
+    let near = |shown: Vec3, right: Vec3, layer| {
+        assert!(
+            shown.distance(right) < 0.02,
+            "{layer:?}: {shown} instead of {right}"
+        );
+    };
+    near(
+        middle(Layer::Color),
+        0.5 * vec3(0.9, 0.4, 0.2),
+        Layer::Color,
+    );
+    near(middle(Layer::SurfaceColor), Vec3::ZERO, Layer::SurfaceColor);
+    near(
+        middle(Layer::MirrorColor),
+        vec3(0.9, 0.4, 0.2),
+        Layer::MirrorColor,
+    );
+    near(middle(Layer::Normal), Vec3::Y, Layer::Normal);
+    let first = |shown: Vec3| Vec3::splat(shown.x);
+    near(
+        first(middle(Layer::Roughness)),
+        Vec3::splat(0.1),
+        Layer::Roughness,
+    );
+    near(first(middle(Layer::Depth)), Vec3::splat(3.0), Layer::Depth);
+    near(middle(Layer::Motion), Vec3::ZERO, Layer::Motion);
+}
+
+/// The first sum of two such lights is no number any more.
+#[test]
+fn light_that_is_missing_is_told() {
+    let mut window = Window::open(&CleanPicture::intel());
+    let bright = Vec3::splat(3e38);
+    window.scene.set_sky(Sky::even(bright)).unwrap();
+    let all_around = LightForm::Sun {
+        direction: Vec3::X,
+        angle: std::f32::consts::TAU,
+    };
+    let light = Light {
+        form: all_around,
+        radiance: bright,
+        beam: None,
+        seen_by_camera: false,
+    };
+    window.scene.add_light(light).unwrap();
+    window.add(
+        Material::matte(Vec3::ONE),
+        DAffine3::from_scale(dvec3(9.0, 1.0, 9.0)),
+    );
+    window.frames_until(|clean| clean.live().full().is_some_and(|full| full.samples() > 1));
+    window.frame(Duration::ZERO);
+    let problems: Vec<String> = window.clean.problems().collect();
+    let last = problems.last().unwrap();
+    assert!(last.starts_with("Some light is missing: "), "{problems:?}");
+    let live = window.clean.live();
+    let broken = [live.quick(), live.full()].map(|it| it.unwrap().broken_samples());
+    assert!(broken.iter().all(|broken| *broken > 0), "{broken:?}");
+    assert_eq!(live.broken_samples(), broken[0] + broken[1]);
+}
+
 /// Pictures keep their noise then, and somebody hears why.
 #[test]
 fn without_noise_removers_there_are_pictures_too() {
@@ -530,7 +789,7 @@ fn without_noise_removers_there_are_pictures_too() {
 /// fails.
 #[test]
 fn a_noise_remover_may_fail_now_and_then() {
-    use n3_denoise::Error::{DeviceLost, LostWork, OutOfMemory};
+    use n3_denoise::Error::{DeviceLost, LostWork, NotPainted, OutOfMemory};
     let mut remover = Remover::new(Ok(()));
     for _ in 0..10 {
         for _ in 0..3 {
@@ -541,6 +800,11 @@ fn a_noise_remover_may_fail_now_and_then() {
             remover.went_well();
         }
     }
+    // It was not its fault.
+    for _ in 0..100 {
+        remover.failed(NotPainted).unwrap();
+    }
+    assert!(remover.tool.is_ok());
     for _ in 0..4 {
         remover.failed(LostWork).unwrap();
     }
@@ -583,11 +847,18 @@ fn a_picture_is_finished_when_metal_looks_like_metal() {
     window.add_room();
     let mut metal = Material::matte(Vec3::splat(0.9));
     metal.settings.base_metalness = 1.0;
+    metal.settings.specular_weight = 1.0;
     metal.settings.specular_roughness = 0.1;
     let upright = DAffine3::from_rotation_x(std::f64::consts::FRAC_PI_2);
     let above = DAffine3::from_translation(dvec3(0.0, 1.0, -0.8));
     window.add(metal, above * upright);
-    window.frames_until(|clean| clean.is_finished(FIRST));
+    window.frames_until(|clean| {
+        // This Mac may still know the programs from the last time. Then it never is.
+        if clean.live().full().is_some_and(Picture::is_provisional) {
+            assert!(!clean.is_finished(1));
+        }
+        clean.is_finished(16)
+    });
     let right = blurred(&window.right(camera()));
     let off = difference(&blurred(&window.colors()), &right);
     assert!(off < 0.05, "{off}");

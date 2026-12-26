@@ -116,7 +116,7 @@ impl Desk {
         job.marked.end()?;
         job.looked.end()?;
         if !job.check.is_all_painted() {
-            return Err(Error::LostWork);
+            return Err(Error::NotPainted);
         }
         let [color, surface, normal] = &job.sheets;
         // This thread has no pool that Apple's code could leave its things in.

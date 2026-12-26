@@ -250,6 +250,6 @@ pub(super) fn read(found: &Memory) -> Result<bool, Error> {
     if found.is_left == 0 {
         Ok(found.is_off != 0)
     } else {
-        Err(Error::LostWork)
+        Err(Error::NotPainted)
     }
 }

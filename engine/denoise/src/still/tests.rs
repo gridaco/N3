@@ -271,22 +271,22 @@ fn numbers_that_are_not_finite_stay_where_they_are() {
 }
 
 #[test]
-fn painting_that_never_arrived_is_noticed() {
+fn what_nobody_paints_is_noticed() {
     let mut still = open();
     let layers = Layers::room([64, 48]);
     // The second time around, the memory still holds the picture before.
     for _ in 0..2 {
         clean(&mut still, &layers, Quality::Fast);
-        for lost in [Layer::Color, Layer::SurfaceColor, Layer::Normal] {
+        for left_out in [Layer::Color, Layer::SurfaceColor, Layer::Normal] {
             still
                 .start([64, 48], Quality::Fast, |layer, encoder, view, format| {
-                    if layer != lost {
+                    if layer != left_out {
                         test_gpu().paint(layers.of(layer), encoder, view, format);
                     }
                 })
                 .unwrap();
             let answer = still.wait();
-            assert!(matches!(answer, Err(Error::LostWork)), "{lost:?}");
+            assert!(matches!(answer, Err(Error::NotPainted)), "{left_out:?}");
         }
     }
 }
