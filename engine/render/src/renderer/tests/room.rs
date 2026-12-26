@@ -1,6 +1,8 @@
 //! Things that come, go and grow need room on the card.
 
+use super::floor::floor;
 use super::lights::unseen;
+use super::materials::add;
 use super::*;
 use crate::{Error, LightForm};
 
@@ -49,6 +51,54 @@ fn what_is_gone_makes_room() {
         scene.remove_object(object).unwrap();
         scene.remove_shape(shape_id).unwrap();
     }
+}
+
+/// Whatever a shape has no room for, nothing has changed then: also not that the thing glows, and
+/// not where rays meet it.
+#[test]
+fn a_shape_that_does_not_fit_changes_nothing() {
+    let gpu = open_gpu(|limits| wgpu::Limits {
+        max_storage_buffer_binding_size: 1 << 20,
+        ..limits
+    });
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, RaySearch::Software).unwrap();
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 5.0),
+        target: DVec3::ZERO,
+        half_width: 0.4,
+        size: uvec2(16, 16),
+    };
+    let mut missing = Vec::new();
+    for around in (40..=160).step_by(20) {
+        let mut scene = renderer.new_scene().unwrap();
+        let glowing = Material::unlit(Vec3::ONE);
+        let id = add(&mut scene, &cube(), glowing, DAffine3::IDENTITY);
+        // Something that it shines on, so that somebody looks for its light.
+        let below = DAffine3::from_translation(-3.0 * DVec3::Y);
+        add(&mut scene, &floor(), Material::matte(Vec3::ONE), below);
+        let before = shot.draw(&mut renderer, &mut scene, 1, 1);
+
+        let shape = scene.object(id).unwrap().shape;
+        let (points, triangles) = ball(around);
+        let ball = Shape {
+            points: &points,
+            triangles: &triangles,
+            normals: None,
+            named: &[],
+        };
+        let changed = scene.set_shape(shape, &ball);
+        // Now the search has to look at everything again.
+        let far_behind = DAffine3::from_translation(50.0 * DVec3::Z);
+        add(&mut scene, &cube(), Material::matte(Vec3::ONE), far_behind);
+        let after = shot.draw(&mut renderer, &mut scene, 1, 1);
+        assert_eq!(before == after, changed.is_err(), "{around}: {changed:?}");
+        match changed {
+            Err(Error::OutOfMemory { what }) => missing.push(what),
+            other => other.unwrap(),
+        }
+    }
+    // Everything else about it was there already when this did not fit.
+    assert!(missing.contains(&"light trees"), "{missing:?}");
 }
 
 /// The lists in which paths wait are as long as the largest picture so far needs them.

@@ -332,12 +332,15 @@ impl Scene {
         let Shape {
             points, triangles, ..
         } = shape;
-        let mut known = self
-            .tracer
-            .set_shape(gpu, index, &stored, points, triangles);
-        if glows && known.is_ok() {
-            known = (self.geometry).grow_light_tree(gpu, &mut stored, points, triangles);
-        }
+        let known = if glows {
+            (self.geometry).grow_light_tree(gpu, &mut stored, points, triangles)
+        } else {
+            Ok(())
+        };
+        // The search comes last. It forgets the shape that was there before, and nothing may fail
+        // after that.
+        let known =
+            known.and_then(|()| (self.tracer).set_shape(gpu, index, &stored, points, triangles));
         if let Err(error) = known {
             self.geometry.remove(stored);
             return Err(error);
