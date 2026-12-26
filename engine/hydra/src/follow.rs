@@ -599,7 +599,9 @@ fn can_be_shown(prim: &Prim, purposes: Purposes) -> bool {
     match prim.kind.as_str() {
         // Groups, and things that only count for something else.
         "" | "instancer" | "material" | "geomSubset" | "renderSettings" | "renderProduct"
-        | "renderVar" => false,
+        | "renderVar" | "renderPass" => false,
+        // What OpenUSD's own programs keep next to a scene, to draw it.
+        "task" | "renderBuffer" => false,
         // A camera takes pictures even when it is hidden itself.
         "camera" => true,
         _ => prim.visible && purposes.include(&prim.purpose),

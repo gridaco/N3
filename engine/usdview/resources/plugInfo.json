@@ -1,0 +1,20 @@
+{
+  "Plugins": [
+    {
+      "Info": {
+        "Types": {
+          "N3RendererPlugin": {
+            "bases": ["HdRendererPlugin"],
+            "displayName": "N3",
+            "priority": 50
+          }
+        }
+      },
+      "LibraryPath": "../libn3_usdview.dylib",
+      "Name": "n3_usdview",
+      "ResourcePath": ".",
+      "Root": ".",
+      "Type": "library"
+    }
+  ]
+}

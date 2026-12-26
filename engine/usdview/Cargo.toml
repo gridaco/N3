@@ -1,0 +1,25 @@
+[package]
+name = "n3-usdview"
+description = "The renderer as a plug-in for Pixar's usdview and other programs that show USD with Hydra."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bytemuck.workspace = true
+cxx.workspace = true
+glam.workspace = true
+n3-hydra = { path = "../hydra" }
+n3-live = { path = "../live" }
+n3-render = { path = "../render" }
+pollster.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true

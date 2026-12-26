@@ -37,6 +37,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   scene or lie on something without a gap, keeps its exact colors, and lights nothing. Smooth masks
   say how much of each pixel a thing covers. [A small example](render/examples/host.rs) does all of
   it.
+- **Inside other USD programs.** Whatever draws through Hydra can use it instead of its own
+  renderer. Pixar's `usdview` and `usdrecord` do: `just engine setup-usdview` builds them once, and
+  `just engine usdview FILE` opens a file. Nothing can be selected by clicking in the picture there.
 
 ## What is missing
 

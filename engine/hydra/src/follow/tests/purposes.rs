@@ -2,7 +2,8 @@
 
 use super::live::{Live, Work};
 use super::{follow_text, say};
-use crate::follow::Purposes;
+use crate::bridge::Prim;
+use crate::follow::{Purposes, can_be_shown};
 
 const SHELF: &str = r#"
 def Xform "Shelf"
@@ -67,4 +68,24 @@ fn whoever_follows_a_scene_decides_which_purposes_count() {
     live.following.show(Purposes::default());
     live.follow().unwrap();
     assert_eq!(shown(&live), ["Finished"]);
+}
+
+/// Nobody misses what a program keeps next to a scene, to draw it.
+#[test]
+fn not_everything_in_hydra_is_a_thing() {
+    let can_be_shown = |kind: &str| {
+        let prim = Prim {
+            kind: kind.to_owned(),
+            visible: true,
+            purpose: "geometry".to_owned(),
+            ..Default::default()
+        };
+        can_be_shown(&prim, Purposes::default())
+    };
+    for kind in ["", "task", "renderBuffer", "renderPass", "renderSettings"] {
+        assert!(!can_be_shown(kind), "{kind}");
+    }
+    for kind in ["mesh", "camera", "basisCurves", "anything else"] {
+        assert!(can_be_shown(kind), "{kind}");
+    }
 }

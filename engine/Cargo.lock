@@ -1334,6 +1334,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "n3-usdview"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "cxx",
+ "cxx-build",
+ "glam",
+ "n3-hydra",
+ "n3-live",
+ "n3-render",
+ "pollster",
+ "thiserror 2.0.24",
+ "wgpu",
+]
+
+[[package]]
 name = "n3-viewer"
 version = "0.0.0"
 dependencies = [

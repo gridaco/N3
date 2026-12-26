@@ -14,6 +14,7 @@ section, about the repository's boundaries, applies here.
 | `denoise/` | Taking the noise out of pictures, with a library of Intel's and one of Apple's       | How light is computed, whose picture it is              |
 | `live/`    | Pictures for a window: what draws when, whose noise is taken out by whom             | How either of the two does it, windows, USD             |
 | `viewer/`  | A window: looking around, selecting, moving things, how bright the picture is shown  | How light is computed; it uses the public doors only    |
+| `usdview/` | A plug-in with which other programs that use Hydra can draw, such as Pixar's usdview | How light is computed; it uses the public doors only    |
 
 `openpbr/` is no part of any program. It turns Adobe's code for materials into files of
 `render/`.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["compare", "denoise", "hydra", "live", "render", "viewer"]
+members = ["compare", "denoise", "hydra", "live", "render", "usdview", "viewer"]
 
 [workspace.package]
 version = "0.0.0"
