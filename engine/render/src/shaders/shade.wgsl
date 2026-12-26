@@ -284,7 +284,7 @@ fn send_on(
         let is_behind = dot((*to_light).direction, surface.facing) < 0.0;
         let kinds = select((*to_light).goal >> 24u, RAYS_SHADOW, (*to_light).goal == 0u);
         let around_ray = seen_around(around_which(is_behind, around, behind), kinds);
-        let way = (*to_light).distance + behind_wall(surface, (*to_light).direction);
+        let way = (*to_light).distance + gap_to_lamp(surface, (*to_light).direction);
         (*to_light).light *= left_of_light(medium_of(around_ray, turned).extinction, way);
         insides[index].of_shadow_ray = around_ray.objects;
     }
@@ -348,6 +348,14 @@ fn behind_wall(surface: Surface, direction: vec3f) -> f32 {
         return 0.0;
     }
     return clearance(surface) / max(abs(dot(direction, surface.facing)), FLATTEST);
+}
+
+// A lamp is so much farther away from the wall itself than from where the ray to it starts.
+fn gap_to_lamp(surface: Surface, direction: vec3f) -> f32 {
+    if IN_CLOUD {
+        return 0.0;
+    }
+    return clearance(surface) * abs(dot(direction, surface.facing));
 }
 
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not

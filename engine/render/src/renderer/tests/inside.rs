@@ -378,6 +378,49 @@ fn a_floor_in_colored_glass() {
     }
 }
 
+/// On a wide plain, rays start a little above the ground. What is in that gap takes its share of the
+/// light, too.
+#[test]
+fn light_fades_right_above_a_wide_plain() {
+    let drink = Block::around(
+        dvec3(0.0, 0.3, 0.0),
+        dvec3(3.0, 1.0, 3.0),
+        vec3(1.0, 8.0, 20.0),
+    );
+    let (center, radius) = (dvec3(0.0, 0.5, 0.0), 0.1);
+    let shot = Shot {
+        eye: dvec3(0.3, 0.3, 0.3),
+        target: DVec3::ZERO,
+        half_width: 0.3,
+        size: uvec2(64, 48),
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    let plain = DAffine3::from_scale(DVec3::splat(10.0));
+    let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, plain);
+    drink.add_to(&mut scene, drink.settings());
+    let lamp = LightForm::Ball {
+        center,
+        radius: radius as f32,
+    };
+    scene.add_light(unseen(lamp, Vec3::splat(100.0))).unwrap();
+    let right = FloorPicture::new(&shot, |point| {
+        let arriving = from_a_ball(point, center, radius).into_iter();
+        let light = arriving
+            .map(|(direction, way, share)| share * left_of_light(&[drink], point, direction, way));
+        let to_eye = shot.eye - point;
+        let way = to_eye.length();
+        100.0 * light.sum::<Vec3>() * left_of_light(&[drink], point, to_eye / way, way)
+    });
+    let (colors, _) = shot.draw(&mut renderer, &mut scene, 1, 1024);
+    let off = right.compare(&colors);
+    let limits = Off {
+        total: 0.01,
+        typical: 0.01,
+        worst: 0.02,
+    };
+    assert!(off.within(&limits), "{off:?}");
+}
+
 /// Rough glass finds lamps on both sides of its surface, and what is between them takes its share
 /// of the light. It has to be the same if paths only meet the lamps by chance.
 #[test]
