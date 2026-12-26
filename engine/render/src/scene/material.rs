@@ -105,6 +105,21 @@ impl Material {
         self.settings.geometry_opacity < 1.0 || self.network.sets(Setting::GeometryOpacity)
     }
 
+    /// How light may get to the other side of the surface.
+    pub(super) fn way_through(&self) -> WayThrough {
+        let settings = &self.settings;
+        let lets_in = |weight: f32, setting| weight > 0.0 || self.network.sets(setting);
+        if settings.geometry_thin_walled {
+            WayThrough::Sheet
+        } else if lets_in(settings.transmission_weight, Setting::TransmissionWeight)
+            || self.has_skin()
+        {
+            WayThrough::Body
+        } else {
+            WayThrough::Closed
+        }
+    }
+
     /// Whether some light may change on its way through what is below the surface.
     pub(super) fn has_inside(&self) -> bool {
         let settings = &self.settings;
@@ -192,6 +207,18 @@ impl Material {
         }
         self.network.check()
     }
+}
+
+/// How light gets to the other side of a surface. The numbers are those in `roles.wgsl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub(super) enum WayThrough {
+    /// Not at all.
+    Closed,
+    /// Into a body, like glass, a drink or skin.
+    Body,
+    /// Through a sheet, like a pane or a leaf. Behind it, light is outside again.
+    Sheet,
 }
 
 /// What the numbers in a texture with a drawing mean, for [`Material::artwork`].
@@ -492,6 +519,8 @@ pub(crate) struct Demands {
     pub roles: bool,
     /// Some surfaces are in front of others in the same place.
     pub orders: bool,
+    /// Light gets to the other side of some surfaces, so it matters what touches them.
+    pub touch: bool,
     /// The kinds of those things that glow and that surfaces can choose like lamps.
     pub glow: Kinds,
     /// Light changes on its way through some of them, and paths remember what they are in.
@@ -508,6 +537,7 @@ impl Demands {
             holes: self.holes && other.holes,
             roles: self.roles && other.roles,
             orders: self.orders && other.orders,
+            touch: self.touch && other.touch,
             glow: self.glow.and(other.glow),
             insides: self.insides && other.insides,
             skin: self.skin && other.skin,

@@ -7,6 +7,7 @@
 const GOES_ON = true;
 const HAS_ROLES = true;
 const ORDERED = false;
+const TOUCHES = false;
 
 // Up, where there is usually the least, and a little to the side, because walls are upright.
 const AWAY = vec3f(0.0599, 0.9974, 0.0402);

@@ -59,6 +59,9 @@ struct View {
     max_turns: u32,
     // How often it may turn when it goes below the skin of something, see `walk_below.wgsl`.
     max_turns_below: u32,
+    // 1: something lets light through, so it matters what touches what. `start_of` knows on what
+    // the rays of each path start.
+    has_starts: u32,
 }
 
 // The part of the picture these passes work on.
@@ -93,9 +96,12 @@ struct Path {
     found: vec3f,
     // How much of the pixel's guides it has still to find, as a color in the lowest 24 bits.
     // Zero: they are complete, or nobody wants them. The bits above say which rays it is one
-    // of, once it has met something.
+    // of, once it has met something, and the last one is for IN_A_CROWD.
     guides: u32,
 }
+
+// Where the path has stopped last, there may be other surfaces in the same place. See `starts.wgsl`.
+const IN_A_CROWD = 0x80000000u;
 
 // Its cell lies beyond the edge of the picture.
 const OUTSIDE = 0xffffffffu;
@@ -155,8 +161,6 @@ struct WayBelow {
     weights: vec2f,
 }
 
-const NOBODY = 0xffffffffu;
-
 fn is_among(objects: vec4u, object: u32) -> bool {
     return any(objects == vec4u(object));
 }
@@ -198,7 +202,7 @@ struct Waiting {
     // Several lists, each as long as the slice has paths. The first two name paths, and those that
     // are below the skin of something from the end on. The others, one for each kind of material,
     // say which of this round's paths have met it. The last ones, for clouds and for skin, are only
-    // there if there is any.
+    // there if there is any. Behind them all is a `Start` for each path, if there `has_starts`.
     list: array<u32>,
 }
 
@@ -289,6 +293,11 @@ fn list_of(kind: u32) -> u32 {
     return (2u + kind) * slice.count;
 }
 
+// See `starts.wgsl`.
+fn first_word_of_start(path: u32) -> u32 {
+    return (2u + KINDS) * slice.count + 2u * path;
+}
+
 fn path_goes_on(path: u32) {
     waiting.list[(1u - waiting.half) * slice.count + next_number(NEXT_PATHS)] = path;
 }
@@ -372,7 +381,7 @@ fn stops_of(path: Path) -> u32 {
 
 // Which rays a path is one of, as in `roles.wgsl`.
 fn rays_of(path: Path) -> u32 {
-    return select(path.guides >> 24u, RAYS_CAMERA, path.stops == 0u);
+    return select(extractBits(path.guides, 24u, 7u), RAYS_CAMERA, path.stops == 0u);
 }
 
 fn ray_of(index: u32, path: Path) -> Ray {

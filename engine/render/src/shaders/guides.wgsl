@@ -34,7 +34,7 @@ fn still_to_find(path: Path) -> vec3f {
 
 fn start_notes(path: ptr<function, Path>, index: u32) {
     let rows = guide_settings.rows;
-    (*path).guides = select(0u, 0xffffffffu, rows > 0u);
+    (*path).guides = select(0u, 0xffffffu, rows > 0u);
     for (var row = 0u; row < rows; row++) {
         notes[index * rows + row] = vec4f(0.0);
     }
@@ -83,7 +83,7 @@ fn note_surface(path: ptr<function, Path>, index: u32, surface: Surface, traits:
         notes[first + 1u] = vec4f(traits.normal, traits.roughness);
         notes[first + 2u] = vec4f(traits.sharp, 0.0);
         notes[first + 3u] = vec4f(motion_of(surface), 0.0, 0.0);
-        (*path).guides = 0u;
+        (*path).guides &= IN_A_CROWD;
         return;
     }
     let even = average(traits.even);
@@ -91,7 +91,8 @@ fn note_surface(path: ptr<function, Path>, index: u32, surface: Surface, traits:
     let here = smoothstep(0.0, 0.5, select(1.0, even / all, all > 0.0));
     notes[first] += vec4f(here * to_find * traits.even, 0.0);
     notes[first + 1u] += vec4f(here * average(to_find) * traits.normal, 0.0);
-    (*path).guides = pack4x8unorm(vec4f((1.0 - here) * to_find * traits.sharp, 0.0));
+    let left = pack4x8unorm(vec4f((1.0 - here) * to_find * traits.sharp, 0.0));
+    (*path).guides = left | ((*path).guides & IN_A_CROWD);
 }
 
 fn motion_of(surface: Surface) -> vec2f {

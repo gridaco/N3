@@ -34,9 +34,7 @@ fn is_in_cloud(receiver: Receiver) -> bool {
 // What a path has to remember of a surface, together with a position, in 24 bits. So the next ray
 // can ask which lights the surface would have chosen.
 fn packed_receiver(facing: vec3f, is_open: bool) -> u32 {
-    // Upright and level directions stay exactly what they are.
-    let steps = vec2u(round((clamp(flattened(facing), vec2f(-1.0), vec2f(1.0)) + 1.0) * MIDDLE_STEP));
-    return steps.x | (steps.y << 12u) | (u32(is_open) << 23u);
+    return packed_facing(facing) | (u32(is_open) << 23u);
 }
 
 // The same for a place in a cloud. No direction has these steps.
@@ -46,11 +44,8 @@ fn receiver_from(position: vec3f, word: u32) -> Receiver {
     if HAS_CLOUDS && word == FROM_ALL_SIDES {
         return Receiver(position, vec3f(0.0), false, true);
     }
-    let steps = vec2u(word & 0xfffu, (word >> 12u) & 0x7ffu);
-    return Receiver(position, unfolded(vec2f(steps) / MIDDLE_STEP - 1.0), (word >> 23u) == 1u, false);
+    return Receiver(position, facing_in(word), (word >> 23u) == 1u, false);
 }
-
-const MIDDLE_STEP = vec2f(2047.0, 1023.0);
 
 struct Pick {
     // What its leaf says: `LightNode.what`.

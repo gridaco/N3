@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use super::material::WayThrough;
+
 /// Who sees an object, what it is in front of, and in which layer it is shown. An ordinary object
 /// has the default: everybody sees it, it is in front of what is farther away, and it belongs to
 /// the scene. As long as all objects have it, roles take no time at all. A scene in which some rays
@@ -39,8 +41,10 @@ pub struct Role {
     /// could move into the same place counts as being there: a few micrometers when all numbers
     /// are of the size of a room, and more the larger they are.
     ///
-    /// Light that has gone through glass does not meet what else is in the same place. So what
-    /// lies under glass, without a gap, needs a greater order than the glass.
+    /// What lets light through needs no order, like a glass that touches a table, or a drink that
+    /// touches the glass. If all of them have the same one, light leaves one thing before it meets
+    /// the next. With another order, light that has gone through glass only meets what is in the same
+    /// place if that is in front of the glass.
     pub order: i32,
     /// Only matters for pictures that [keep layers](crate::Picture::keep_layers).
     pub layer: Layer,
@@ -157,10 +161,14 @@ impl Roles {
 pub(super) struct Ranks(Vec<i32>);
 
 impl Ranks {
-    /// A role together with its rank.
-    pub fn word(&self, role: &Role) -> u32 {
+    /// There is no room for more. Nobody needs 16 million orders, and from there on, all are the
+    /// same.
+    const LAST: usize = (1 << 24) - 1;
+
+    /// What the search has to know about an object with this role.
+    pub fn word(&self, role: &Role, way: WayThrough) -> u32 {
         let rank = self.0.partition_point(|greater| *greater > role.order);
-        role.word_with(rank as u32)
+        role.word_with(way as u32 | (rank.min(Self::LAST) as u32) << 2)
     }
 }
 
@@ -192,7 +200,8 @@ mod tests {
                 order,
                 layer: Layer::Artwork,
             };
-            assert_eq!(ranks.word(&role), 1 | 16 | 32 | rank << 6, "{order}");
+            let word = ranks.word(&role, WayThrough::Sheet);
+            assert_eq!(word, 1 | 16 | 32 | 2 << 6 | rank << 8, "{order}");
         }
     }
 
@@ -235,6 +244,7 @@ mod tests {
             seen_by: Rays::from_bits_retain(0xff),
             ..Default::default()
         };
-        assert_eq!(with_orders([0]).ranks().word(&role), 31);
+        let ranks = with_orders([0]).ranks();
+        assert_eq!(ranks.word(&role, WayThrough::Closed), 31);
     }
 }

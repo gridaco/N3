@@ -203,3 +203,41 @@ fn what_glowed_before_a_change_leaves_no_trace() {
     ];
     check(box_in_the_dark, &changes);
 }
+
+/// The search knows of everything whether light goes through it, and so what it has to look for
+/// where things touch.
+#[test]
+fn what_lets_light_through_after_a_change_does_so_where_it_touches() {
+    fn glass(is_thin: bool) -> Material {
+        made_of(OpenPbr {
+            transmission_weight: 1.0,
+            geometry_thin_walled: is_thin,
+            ..Default::default()
+        })
+    }
+    let changes: [Change; 6] = [
+        ("sky", |stage| {
+            stage.scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        }),
+        ("place", |stage| {
+            let on_the_floor = Object {
+                to_world: DAffine3::from_translation(dvec3(0.5, 0.5, 0.0)),
+                ..stage.object()
+            };
+            stage.scene.set_object(stage.object, on_the_floor).unwrap();
+        }),
+        ("glass", |stage| stage.paint(glass(false))),
+        ("panes", |stage| stage.paint(glass(true))),
+        ("wood", |stage| {
+            stage.paint(Material::matte(vec3(0.5, 0.3, 0.1)))
+        }),
+        ("material", |stage| {
+            let of_glass = Object {
+                material: stage.scene.add_material(glass(false)).unwrap(),
+                ..stage.object()
+            };
+            stage.scene.set_object(stage.object, of_glass).unwrap();
+        }),
+    ];
+    check(box_in_the_dark, &changes);
+}

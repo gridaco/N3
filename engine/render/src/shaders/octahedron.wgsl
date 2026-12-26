@@ -16,3 +16,18 @@ fn unfolded(p: vec2f) -> vec3f {
     }
     return normalize(direction);
 }
+
+// A direction in 23 bits.
+fn packed_facing(facing: vec3f) -> u32 {
+    // Upright and level directions stay exactly what they are.
+    let steps = vec2u(round((clamp(flattened(facing), vec2f(-1.0), vec2f(1.0)) + 1.0) * MIDDLE_STEP));
+    return steps.x | (steps.y << 12u);
+}
+
+// There may be something else in the other bits.
+fn facing_in(word: u32) -> vec3f {
+    let steps = vec2u(word & 0xfffu, (word >> 12u) & 0x7ffu);
+    return unfolded(vec2f(steps) / MIDDLE_STEP - 1.0);
+}
+
+const MIDDLE_STEP = vec2f(2047.0, 1023.0);

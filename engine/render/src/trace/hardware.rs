@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, GrowingBuffer, storage_entries};
 use crate::scene::{Geometry, Stored};
 
 use super::{Placement, put, rows};
@@ -22,6 +22,9 @@ pub(crate) struct Hardware {
     shapes: Vec<Option<Shape>>,
     objects: wgpu::Tlas,
     capacity: usize,
+    placed: GrowingBuffer<PlacedShape>,
+    /// The points and triangles of all shapes.
+    corners: [wgpu::Buffer; 2],
     /// The object list changed and is not built yet.
     stale: bool,
 }
@@ -35,14 +38,30 @@ struct Shape {
     built: bool,
 }
 
+/// Matches `PlacedShape` in `trace_hardware.wgsl`.
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct PlacedShape {
+    to_shape: [f32; 12],
+    first_point: u32,
+    first_triangle: u32,
+    role: u32,
+    padding: u32,
+}
+
 impl Hardware {
     pub fn new(gpu: &Gpu, layout: &wgpu::BindGroupLayout) -> Self {
         let capacity = 16;
+        let placed = GrowingBuffer::new(gpu, "placed shapes", wgpu::BufferUsages::empty());
+        // As long as nothing is placed, nobody looks for corners.
+        let nothing = placed.buffer().clone();
         Self {
             layout: layout.clone(),
             shapes: Vec::new(),
             objects: object_list(gpu, capacity),
             capacity,
+            placed,
+            corners: [nothing.clone(), nothing],
             stale: true,
         }
     }
@@ -102,18 +121,29 @@ impl Hardware {
             self.capacity = self.capacity.max(objects.len().next_power_of_two());
             self.objects = object_list(gpu, self.capacity);
         }
+        let numbers = objects.iter().map(|object| object.object as usize + 1);
+        let mut placed: Vec<PlacedShape> =
+            vec![bytemuck::Zeroable::zeroed(); numbers.max().unwrap_or(0)];
         for (slot, object) in objects.iter().enumerate() {
             let shape = self.shapes[object.shape as usize].as_ref();
-            let blas = &shape.expect("placed shapes are not removed").blas;
+            let shape = shape.expect("placed shapes are not removed");
+            placed[object.object as usize] = PlacedShape {
+                to_shape: rows(&object.to_world.inverse()),
+                first_point: shape.first_point,
+                first_triangle: shape.first_triangle,
+                role: object.role,
+                padding: 0,
+            };
             let mut instance =
-                wgpu::TlasInstance::from_blas_transformed(blas, rows(&object.to_world));
+                wgpu::TlasInstance::from_blas_transformed(&shape.blas, rows(&object.to_world));
             instance.custom_data = object.object;
             // The rays that see it are in the lowest bits. No ray has any of the others.
             instance.mask = object.role as u8;
             self.objects[slot] = Some(instance);
         }
         self.stale = true;
-        Ok(())
+        self.corners = [geometry.points.buffer(), geometry.triangles.buffer()].map(Clone::clone);
+        self.placed.replace(gpu, &placed)
     }
 
     /// Has to be followed by a pass that searches, in the same encoder.
@@ -159,29 +189,42 @@ impl Hardware {
     }
 
     pub fn bind_group(&self, gpu: &Gpu) -> wgpu::BindGroup {
+        let [points, triangles] = &self.corners;
+        let buffers = [self.placed.buffer(), points, triangles];
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: self.objects.as_binding(),
+        }];
+        entries.extend(
+            (1..)
+                .zip(buffers)
+                .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: buffer.as_entire_binding(),
+                }),
+        );
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ray search"),
             layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.objects.as_binding(),
-            }],
+            entries: &entries,
         })
     }
 }
 
 pub(super) fn layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
+    let mut entries = vec![wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::AccelerationStructure {
+            vertex_return: false,
+        },
+        count: None,
+    }];
+    entries.extend(storage_entries(1..4, true));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ray search"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::AccelerationStructure {
-                    vertex_return: false,
-                },
-                count: None,
-            }],
+            entries: &entries,
         })
 }
 

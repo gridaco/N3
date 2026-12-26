@@ -19,6 +19,7 @@ struct Walk {
 const WALK: &str = "
 const GOES_ON = true;
 const HAS_ROLES = true;
+const TOUCHES = false;
 struct Question { ray: Ray, rays: u32, padding: array<u32, 3> }
 alias Answer = array<u32, 8>;
 
@@ -50,7 +51,7 @@ impl World {
 
 /// A role as `roles.wgsl` reads it.
 fn role(seen_by: u32, rank: u32) -> u32 {
-    seen_by | rank << 6
+    seen_by | rank << 8
 }
 
 fn walk(ray: Ray, rays: u32) -> Walk {
@@ -91,7 +92,7 @@ fn rays_only_meet_what_sees_them() {
 }
 
 impl Dice {
-    fn double(&mut self) -> f64 {
+    pub(super) fn double(&mut self) -> f64 {
         self.roll().into()
     }
 
@@ -107,18 +108,18 @@ impl Dice {
 }
 
 /// Cards in one plane, and a way to look at a place that all of them cover.
-struct Stack {
-    middle: DVec3,
-    plane: DQuat,
+pub(super) struct Stack {
+    pub middle: DVec3,
+    pub plane: DQuat,
     /// How large the smallest one is.
     size: f64,
-    cards: Vec<Affine3A>,
+    pub cards: Vec<Affine3A>,
 }
 
 impl Stack {
     /// They are as different as they can be: small and large ones, stretched, turned and shifted
     /// in their plane, so that each is rounded in its own way.
-    fn random(dice: &mut Dice, count: usize) -> Self {
+    pub fn random(dice: &mut Dice, count: usize) -> Self {
         let far = dice.size(-1.0, 2.0);
         let middle = far * dvec3(dice.double(), dice.double(), dice.double());
         let plane = dice.turn();
@@ -144,7 +145,7 @@ impl Stack {
     }
 
     /// A ray from one side or the other to somewhere near the middle.
-    fn ray(&self, dice: &mut Dice) -> Ray {
+    pub fn ray(&self, dice: &mut Dice) -> Ray {
         let near = 0.3 * self.size * dvec3(dice.double() - 0.5, dice.double() - 0.5, 0.0);
         let target = self.middle + self.plane * near;
         // From upright to rather flat.
@@ -158,10 +159,10 @@ impl Stack {
 }
 
 /// Which rays see the stacks of a world. So there can be several that do not disturb each other.
-const KINDS: usize = 5;
+pub(super) const KINDS: usize = 5;
 
 /// The same as [`card`], but in small pieces. So there is a tree of boxes in it that are as flat.
-fn tiles() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+pub(super) fn tiles() -> (Vec<Vec3>, Vec<[u32; 3]>) {
     const SIDE: u32 = 16;
     let place = |i: u32| i as f32 / SIDE as f32 - 0.5;
     let row = |y: u32| (0..=SIDE).map(move |x| vec3(place(x), place(y), 0.0));

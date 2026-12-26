@@ -70,6 +70,7 @@ impl Renderer {
                 paths: 1,
                 rows: 1,
                 insides: false,
+                starts: false,
                 skin: false,
             };
             Ok(Self {
@@ -314,6 +315,7 @@ impl Renderer {
             rows: picture.rows_of_notes(),
             insides: !bound.insides.is_empty(),
             skin: bound.skin,
+            starts: bound.touch,
         });
         if room != self.waiting.room {
             self.waiting = self.gpu.checked("the waiting paths", || {

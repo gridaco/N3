@@ -16,6 +16,7 @@
 const GOES_ON = false;
 const HAS_ROLES = false;
 const ORDERED = false;
+const TOUCHES = false;
 
 const STEERED = 0.75;
 
@@ -131,7 +132,7 @@ fn take_path(task: ptr<function, Task>) -> bool {
     (*task).at = at;
     (*task).carries = path.carries;
     (*task).turns = max(view.max_turns_below >> min(stops_of(path), 31u), LEAST_TURNS);
-    (*task).dice = mix_bits(mix_bits(dice_of(path.pixel).pixel ^ mix_bits(slice.sample)) + path.stops);
+    (*task).dice = mix_bits(mix_bits(dice_of(path.pixel).pixel ^ mix_bits(slice.sample)) + stops_of(path));
     begin_steering(task, way.albedo);
     (*task).is_steered = false;
     (*task).favor = 1.0;
@@ -323,6 +324,10 @@ fn come_out(task: ptr<function, Task>, hit: Hit, outside: vec3f) {
     paths[index].direction = -outside;
     paths[index].carries = (*task).carries;
     hits[(*task).at] = Hit(0.0, hit.object, hit.triangle, 0u, hit.weights);
+    if view.has_starts == 1u {
+        // This walk did not see what else is there.
+        set_start(index, hit.object, false, ways_below[index].clear);
+    }
     waiting.list[list_of(EXIT) + next_number(MET + EXIT)] = (*task).at;
 }
 

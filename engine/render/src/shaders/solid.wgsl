@@ -5,6 +5,8 @@
 const GOES_ON = false;
 const HAS_ROLES = false;
 const ORDERED = false;
+// Whether something lets light through. Then it matters what touches what.
+override TOUCHES = false;
 
 // Nothing gets past the first thing in the way of a lamp, wherever it is on that way.
 const ANYTHING_STOPS_LIGHT = true;

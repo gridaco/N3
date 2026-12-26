@@ -818,7 +818,12 @@ fn every_program_that_searches_finds_the_same_inside() {
         for (opacity, role, right_demands) in cases {
             let (ours, demands) = draw(Some((opacity, role)));
             assert_eq!(demands, right_demands);
-            assert!(ours == right, "{search:?}, {demands:?}");
+            // Where some rays see more than others, each begins a little earlier and so rounds
+            // differently.
+            let rounding = if demands[1] { 1e-4 } else { 0.0 };
+            let mut pairs = ours.iter().zip(&right);
+            let is_same = pairs.all(|(a, b)| a.abs_diff_eq(*b, rounding));
+            assert!(is_same, "{search:?}, {demands:?}");
         }
     }
 }

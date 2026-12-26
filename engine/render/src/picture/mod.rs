@@ -188,7 +188,8 @@ struct ViewRow {
     is_in_something: u32,
     max_turns: u32,
     max_turns_below: u32,
-    padding: [u32; 2],
+    has_starts: u32,
+    padding: u32,
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -705,7 +706,8 @@ impl Picture {
             is_in_something: self.may_be_in_something(scene).into(),
             max_turns: slice.turns_in(scene),
             max_turns_below: slice.turns_below(),
-            padding: [0; 2],
+            has_starts: scene.touch.into(),
+            padding: 0,
         };
         let part = slice.ticket.part;
         let row = SliceRow {

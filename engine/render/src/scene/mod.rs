@@ -38,6 +38,7 @@ pub(crate) use light::SHADER as LIGHT_SHADER;
 pub(crate) use light::known;
 use light::tree::{LightTree, Source};
 pub use light::{Beam, Light, LightForm};
+use material::WayThrough;
 pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Encoding, Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
@@ -53,6 +54,7 @@ pub use texture::Texture;
 
 /// The scene's tables. Goes before everything that uses them.
 pub(crate) const TABLES_SHADER: &str = concat!(
+    include_str!("../shaders/octahedron.wgsl"),
     include_str!("../shaders/material.wgsl"),
     include_str!("../shaders/scene.wgsl"),
 );
@@ -61,7 +63,6 @@ pub(crate) const TABLES_SHADER: &str = concat!(
 /// [`TABLES_SHADER`], in a module that starts with [`ENABLE_TEXTURES`]. It also needs
 /// [`LOOK_SHADER`] or [`HOLES_SHADER`], which say what the network is asked for.
 pub(crate) const SURFACE_SHADER: &str = concat!(
-    include_str!("../shaders/octahedron.wgsl"),
     include_str!("../shaders/surface.wgsl"),
     include_str!("../shaders/texture.wgsl"),
     include_str!("../shaders/noise.wgsl"),
@@ -243,6 +244,8 @@ pub(crate) struct Bound {
     pub insides: Arc<[Bounds]>,
     /// Light goes below the skin of some things.
     pub skin: bool,
+    /// Light gets to the other side of some things, and paths remember on what they start.
+    pub touch: bool,
 }
 
 impl Bound {
@@ -442,16 +445,25 @@ impl Scene {
             return Ok(());
         }
         let [glowed, glows] = [before, &material].map(Material::glow_kind);
+        let [was, is] = [before, &material].map(Material::way_through);
         let stored = self.store_material(material)?;
         let shared = self.materials.change(id.0).expect("it was just there");
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
         if used {
             self.glow_changed(glowed, glows);
+            self.moved |= was != is;
         }
         self.forget_material(before);
         self.changed(used);
         Ok(())
+    }
+
+    /// The search has to know this of every object.
+    fn way_through(&self, id: MaterialId) -> WayThrough {
+        let material = self.material(id);
+        let material = material.expect("what an object uses stays in the scene");
+        material.way_through()
     }
 
     pub fn material(&self, id: MaterialId) -> Option<&Material> {
@@ -516,6 +528,8 @@ impl Scene {
             self.count_users(&before.object, -1);
             self.moved |= before.object.shape != object.shape;
             self.moved |= before.object.to_world != object.to_world;
+            self.moved |=
+                self.way_through(before.object.material) != self.way_through(object.material);
             let now = StoredObject { object, ..before };
             self.glow_changed(self.glow_kind(&before), self.glow_kind(&now));
             *self.objects.change(id.0).expect("it was just there") = now;
@@ -714,6 +728,7 @@ impl Scene {
                     let material = &shared.thing.material;
                     demands.kinds.insert(Kind::of(material));
                     demands.holes |= material.has_holes();
+                    demands.touch |= material.way_through() != WayThrough::Closed;
                     demands.insides |= material.has_inside();
                     if material.is_cloudy() {
                         demands.kinds.insert(Kind::Cloud);
@@ -783,7 +798,7 @@ impl Scene {
                 object: key.index,
                 shape: stored.object.shape.0.index,
                 to_world: to_world(&stored.object),
-                role: ranks.word(&stored.role),
+                role: ranks.word(&stored.role, self.way_through(stored.object.material)),
             };
             let placed: Vec<Placement> = self.objects.things.iter().map(place).collect();
             self.tracer.place(gpu, &self.geometry, &placed)?;
@@ -878,6 +893,7 @@ impl Scene {
                 Arc::default()
             },
             skin: demands.and(ready).skin,
+            touch: demands.and(ready).touch,
         };
         self.bound = Some(bound.clone());
         Ok(bound)

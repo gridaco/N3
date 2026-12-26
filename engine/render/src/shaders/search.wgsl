@@ -147,6 +147,30 @@ fn has_other_light(path: u32) -> bool {
     return false;
 }
 
+// What the ray of a path starts on.
+fn start_of_ray(path: u32) -> Start {
+    if !TOUCHES || view.has_starts == 0u {
+        return start_in(ANYWHERE);
+    }
+    if (paths[path].guides & IN_A_CROWD) == 0u {
+        // Where some rays see more than others, every walk has to be careful. See `note_start`.
+        return start_in(select(IN_THE_AIR, ANYWHERE, HAS_ROLES));
+    }
+    return start_of(path);
+}
+
+// Where the walk has ended, the next rays of the path will start.
+fn note_start(path: u32, walk: Walk) {
+    // Other rays can meet things there that this one did not.
+    let is_crowded = walk.best.distance >= 0.0 && (HAS_ROLES || walk.is_crowded);
+    if is_crowded {
+        let place = place_of(walk);
+        set_start(path, walk.best.object, deed_of(place.order) == LEAVES, place.rounding * length(walk.ray.direction));
+    } else if walk.start != IN_THE_AIR {
+        paths[path].guides &= ~IN_A_CROWD;
+    }
+}
+
 // Begins with the next ray of this round. False: there are no more.
 fn take_ray(task: ptr<function, Task>) -> bool {
     let taken = next_number(select(TAKEN_PATHS, TAKEN_SHADOW_RAYS, TO_LAMPS));
@@ -175,7 +199,7 @@ fn take_ray(task: ptr<function, Task>) -> bool {
             rays = goal >> 24u;
         }
     }
-    (*task).walk = begin_walk(ray, rays, NO_PLACE);
+    (*task).walk = begin_walk(ray, rays, start_of_ray(path));
     (*task).passage = Passage(chance_of(path), 1.0, 0u);
     (*task).lets_light_through = false;
     return true;
@@ -183,8 +207,11 @@ fn take_ray(task: ptr<function, Task>) -> bool {
 
 // The ray goes on behind what it met, or this was the end, and others will use what it found.
 fn end_walk(task: ptr<function, Task>) {
-    let hit = (*task).walk.best;
     let ray = ray_to_follow(task);
+    if looks_again(&(*task).walk, ray) {
+        return;
+    }
+    let hit = hit_of((*task).walk);
     let rays = (*task).walk.rays;
     (*task).lets_light_through |= HAS_ROLES && !throws_shadow(hit);
     var is_there = false;
@@ -196,7 +223,7 @@ fn end_walk(task: ptr<function, Task>) {
         }
     }
     if !is_there && hit.distance >= 0.0 && !is_held(task, hit.object) && goes_through(&(*task).passage, ray, hit) {
-        (*task).walk = begin_walk(ray, rays, (*task).walk.place);
+        begin_again(&(*task).walk, ray, rays, place_of((*task).walk));
         return;
     }
     if is_exhausted() {
@@ -228,10 +255,13 @@ fn end_walk(task: ptr<function, Task>) {
             met = Hit(turn, NOBODY, 0u, 0u, vec2f(0.0));
             (*task).lets_light_through |= has_other_light(path);
         }
+        if TOUCHES && view.has_starts == 1u {
+            note_start(path, (*task).walk);
+        }
         hits[(*task).ray] = with_reach_of_light(met, reach_of(met));
         if (*task).lets_light_through && (rays & RAYS_SHADOW) != 0u {
             (*task).is_for_light = true;
-            (*task).walk = begin_walk(ray_to_follow(task), RAYS_SHADOW, NO_PLACE);
+            begin_again(&(*task).walk, ray_to_follow(task), RAYS_SHADOW, NO_PLACE);
             (*task).passage = Passage(chance_of(path), 1.0, 0u);
             return;
         }
@@ -279,6 +309,10 @@ fn is_at_goal(ray: Ray, hit: Hit, goal: Hit) -> bool {
     let is_nothing = hit.distance < 0.0;
     if !is_nothing && hit.object == goal.object && hit.triangle == goal.triangle {
         return true;
+    }
+    if TOUCHES && !is_nothing && hit.object != goal.object && way_through(role_of(hit.object)) != CLOSED {
+        // Glass that touches the goal is still in front of it.
+        return false;
     }
     // Of several triangles in the same place, rays only ever meet one. But at the edge of a
     // triangle, rounding may take the ray to its neighbor, or past both of them.

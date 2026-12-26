@@ -1,5 +1,6 @@
 // Who sees an object, and what it is in front of: one word for each object. `Role` in
-// `scene/role.rs` says what it means for a scene. The upper bits are a rank, see `places.wgsl`.
+// `scene/role.rs` says what it means for a scene. For the search, the next two bits say how light
+// gets to the other side of its surface, and all above them are a rank, see `places.wgsl`.
 
 // The lowest bits say which rays meet the object. A ray may be of several kinds at once.
 const RAYS_CAMERA = 1u;
@@ -10,6 +11,20 @@ const RAYS_SHADOW = 16u;
 
 // The object's own light belongs to the layer of artwork.
 const ARTWORK = 32u;
+
+// How light gets to the other side: not at all, into a body like glass, a drink or skin, or
+// through a sheet like a pane or a leaf, and then it is outside again.
+const CLOSED = 0u;
+const BODY = 1u;
+const SHEET = 2u;
+
+fn way_through(role: u32) -> u32 {
+    return (role >> 6u) & 3u;
+}
+
+fn rank_of(role: u32) -> u32 {
+    return role >> 8u;
+}
 
 // Light on matte things comes from all sides. Whatever throws a shadow takes some of it away, and
 // if matte things do not see it, it is black for them.

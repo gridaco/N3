@@ -7,6 +7,7 @@ use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask, searches, test_gpu};
 
 mod roles;
+mod touching;
 
 /// Matches `Ray` in `ray.wgsl`.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -36,6 +37,7 @@ const ANSWER: &str = "
 const GOES_ON = false;
 const HAS_ROLES = false;
 const ORDERED = false;
+const TOUCHES = false;
 alias Question = Ray;
 struct Answer { closest: Hit, blocked: u32, padding: u32 }
 

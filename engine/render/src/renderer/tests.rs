@@ -43,6 +43,7 @@ mod skin;
 mod slices;
 mod surfaces;
 mod textures;
+mod touching;
 
 fn renderer(search: RaySearch) -> Renderer {
     let gpu = test_gpu();

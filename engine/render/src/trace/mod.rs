@@ -36,9 +36,9 @@ pub enum RaySearch {
     /// M4 Pro under macOS 26.6, which disturbs every program on the computer, and the
     /// cause is not known.
     ///
-    /// It also does less than the other one: of things in the same place it finds any, whatever
-    /// their [order](crate::Role::order) is, and pictures still show what they should
-    /// [leave out](crate::Picture::leave_out).
+    /// It also does less than the other one: pictures still show what they should
+    /// [leave out](crate::Picture::leave_out). And nobody has seen yet whether it finds things in the
+    /// same place in the right [order](crate::Role::order). That is only written down.
     Hardware,
 }
 

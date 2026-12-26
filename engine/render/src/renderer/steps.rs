@@ -16,6 +16,7 @@ const TRAITS: &str = include_str!("../shaders/traits.wgsl");
 const NOTES: &str = include_str!("../shaders/notes.wgsl");
 const GUIDES: &str = include_str!("../shaders/guides.wgsl");
 const VOLUME: &str = include_str!("../shaders/volume.wgsl");
+const STARTS: &str = include_str!("../shaders/starts.wgsl");
 const INSIDES: &str = include_str!("../shaders/insides.wgsl");
 const SKIN: &str = include_str!("../shaders/skin.wgsl");
 const STOP_AT_SURFACE: &str = include_str!("../shaders/stop_at_surface.wgsl");
@@ -56,14 +57,13 @@ pub(super) struct Steps {
     pub sort: wgpu::ComputePipeline,
     pub finish: wgpu::ComputePipeline,
     searching: Searching,
-    /// One for each [`Knowledge`].
-    searches: [Later<Searches>; Knowledge::ALL.len()],
+    searches: Known<Searches>,
     shading: Shading,
     /// For each kind of material, one for each of `Skills::ALL`.
     shades: [[Later<wgpu::ComputePipeline>; Skills::ALL.len()]; Kind::ALL.len()],
-    /// The steps that only scenes need in which surfaces can choose what glows. There is one of
-    /// `seeks` for each [`Knowledge`]. The first of `glows` is for things whose glow nothing covers.
-    seeks: [Later<wgpu::ComputePipeline>; Knowledge::ALL.len()],
+    /// The steps that only scenes need in which surfaces can choose what glows. The first of `glows`
+    /// is for things whose glow nothing covers.
+    seeks: Known<wgpu::ComputePipeline>,
     glows: [Later<wgpu::ComputePipeline>; 2],
     /// Finds out what the camera is in. Only for scenes in which light changes in things.
     look_around: Later<wgpu::ComputePipeline>,
@@ -79,10 +79,35 @@ pub(super) struct Searches {
     pub shadow: wgpu::ComputePipeline,
 }
 
-/// What a program that searches has to look for. Each knows everything that the ones before it know,
-/// too, and takes longer. So most scenes have programs that do not know all of it.
+/// What a program that searches has to look for. Whoever needs less is better off with a program
+/// that knows less.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Knowledge {
+    rays: RayKnowledge,
+    /// Light gets to the other side of some surfaces, so it matters what touches them.
+    touch: bool,
+}
+
+impl Knowledge {
+    /// The least that is enough.
+    fn enough_for(demands: Demands) -> Self {
+        Self {
+            rays: RayKnowledge::enough_for(demands),
+            touch: demands.touch,
+        }
+    }
+
+    fn constants(self) -> Vec<(&'static str, f64)> {
+        let mut constants = self.rays.constants();
+        constants.push(("TOUCHES", f64::from(u8::from(self.touch))));
+        constants
+    }
+}
+
+/// What a program that searches knows about the ways of rays. Each knows everything that the ones
+/// before it know, too, and takes longer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Knowledge {
+enum RayKnowledge {
     /// Rays stop at the first thing.
     Solid,
     /// They go on through holes.
@@ -93,10 +118,9 @@ enum Knowledge {
     Orders,
 }
 
-impl Knowledge {
+impl RayKnowledge {
     const ALL: [Self; 4] = [Self::Solid, Self::Holes, Self::Roles, Self::Orders];
 
-    /// The least that is enough.
     fn enough_for(demands: Demands) -> Self {
         match demands {
             Demands { orders: true, .. } => Self::Orders,
@@ -119,9 +143,30 @@ impl Knowledge {
     }
 }
 
-/// The first of these programs that is ready and knows enough.
-fn first_with<T: Send + 'static>(all: &[Later<T>], knowledge: Knowledge) -> Option<&T> {
-    all[knowledge as usize..].iter().find_map(Later::get)
+/// A program for each [`Knowledge`]: first those that do not know what touches what.
+#[derive(Debug)]
+struct Known<T>([[Later<T>; RayKnowledge::ALL.len()]; 2]);
+
+impl<T: Send + 'static> Known<T> {
+    fn new() -> Self {
+        Self([(); 2].map(|()| RayKnowledge::ALL.map(|_| Later::Missing)))
+    }
+
+    /// The one that knows this and nothing else.
+    fn exactly(&mut self, knowledge: Knowledge) -> &mut Later<T> {
+        &mut self.0[usize::from(knowledge.touch)][knowledge.rays as usize]
+    }
+
+    /// The first that is ready and knows enough.
+    fn enough(&self, knowledge: Knowledge) -> Option<&T> {
+        let all = self.0[usize::from(knowledge.touch)..].iter();
+        let enough = all.flat_map(|programs| &programs[knowledge.rays as usize..]);
+        enough.filter_map(Later::get).next()
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Later<T>> {
+        self.0.iter_mut().flatten()
+    }
 }
 
 /// What a program that shades can do, besides knowing one kind of material. Whoever needs less is
@@ -237,6 +282,12 @@ impl Steps {
             groups: [paths, scene, search.layout()].map(Clone::clone),
         };
         let shading = Shading::new(gpu, [paths, scene, guides], sources.shade);
+        let solid = Knowledge {
+            rays: RayKnowledge::Solid,
+            touch: false,
+        };
+        let mut searches = Known::new();
+        *searches.exactly(solid) = Later::Ready(searching.searches(solid));
         Self {
             start: counting.step(gpu, "start", &[]),
             count: counting.step(gpu, "count", &[]),
@@ -245,10 +296,7 @@ impl Steps {
             note: shading.matte.step(gpu, "note", &[]),
             sort: sorting.step(gpu, "sort", &[]),
             finish: shading.matte.step(gpu, "finish", &[]),
-            searches: Knowledge::ALL.map(|knowledge| match knowledge {
-                Knowledge::Solid => Later::Ready(searching.searches(knowledge)),
-                _ => Later::Missing,
-            }),
+            searches,
             searching,
             shades: Kind::ALL.map(|kind| {
                 Skills::ALL.map(|skills| match (kind, skills.index()) {
@@ -256,7 +304,7 @@ impl Steps {
                     _ => Later::Missing,
                 })
             }),
-            seeks: Knowledge::ALL.map(|_| Later::Missing),
+            seeks: Known::new(),
             glows: [Later::Missing, Later::Missing],
             look_around: Later::Missing,
             walk_below: Later::Missing,
@@ -270,7 +318,8 @@ impl Steps {
         let gpu = &self.shading.gpu;
         let knowledge = Knowledge::enough_for(demands);
         let searching = self.searching.clone();
-        self.searches[knowledge as usize].start(gpu, move || searching.searches(knowledge));
+        let program = self.searches.exactly(knowledge);
+        program.start(gpu, move || searching.searches(knowledge));
         let glow = !demands.glow.is_empty();
         let needed = Skills {
             glow,
@@ -291,7 +340,8 @@ impl Steps {
         }
         if glow {
             let searching = self.searching.clone();
-            self.seeks[knowledge as usize].start(gpu, move || searching.seek(knowledge));
+            let program = self.seeks.exactly(knowledge);
+            program.start(gpu, move || searching.seek(knowledge));
             let shading = self.shading.clone();
             let is_covered = !is_bare(demands.glow);
             self.glows[usize::from(is_covered)].start(gpu, move || shading.glow(is_covered));
@@ -306,7 +356,7 @@ impl Steps {
             let searching = self.searching.clone();
             self.walk_below.start(gpu, move || searching.walk_below());
         }
-        for searches in &mut self.searches {
+        for searches in self.searches.iter_mut() {
             searches.receive(wait)?;
         }
         let shades = self.shades.iter_mut().flatten();
@@ -335,14 +385,18 @@ impl Steps {
             let only_this = std::iter::once(*kind).collect();
             can_choose && self.glow(only_this).is_some()
         });
-        let know = |knowledge| first_with(&self.searches, knowledge).is_some();
+        let know = |rays, touch| {
+            let knowledge = Knowledge { rays, touch };
+            self.searches.enough(knowledge).is_some()
+        };
         Ok(Demands {
             kinds: all
                 .filter(|kind| self.shade(*kind, none).is_some())
                 .collect(),
-            holes: know(Knowledge::Holes),
-            roles: know(Knowledge::Roles),
-            orders: know(Knowledge::Orders),
+            holes: know(RayKnowledge::Holes, false),
+            roles: know(RayKnowledge::Roles, false),
+            orders: know(RayKnowledge::Orders, false),
+            touch: self.searches(demands).is_some(),
             glow: bright.collect(),
             insides,
             skin,
@@ -361,7 +415,7 @@ impl Steps {
 
     /// Does what the search for shadow rays does, also for those that lead to things that glow.
     pub fn seek(&self, demands: Demands) -> Option<&wgpu::ComputePipeline> {
-        first_with(&self.seeks, Knowledge::enough_for(demands))
+        self.seeks.enough(Knowledge::enough_for(demands))
     }
 
     /// For things of these kinds that glow.
@@ -384,7 +438,7 @@ impl Steps {
 
     /// The steps that search. More knowledge than necessary does not hurt.
     pub fn searches(&self, demands: Demands) -> Option<&Searches> {
-        first_with(&self.searches, Knowledge::enough_for(demands))
+        self.searches.enough(Knowledge::enough_for(demands))
     }
 }
 
@@ -434,6 +488,7 @@ impl Searching {
             FILM_SHADER,
             VOLUME,
             PATHS,
+            STARTS,
             DICE,
             &self.walk_below,
         ];
@@ -454,10 +509,11 @@ impl Searching {
             FILM_SHADER,
             VOLUME,
             PATHS,
+            STARTS,
             include_str!("../shaders/glowing_triangles.wgsl"),
             &self.source,
         ];
-        if knowledge == Knowledge::Solid {
+        if knowledge.rays == RayKnowledge::Solid {
             parts.push(include_str!("../shaders/solid.wgsl"));
         } else {
             parts.insert(0, scene::ENABLE_TEXTURES);

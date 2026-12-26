@@ -34,6 +34,8 @@ pub(super) struct Room {
     pub insides: bool,
     /// Whether they can go below the skin of things.
     pub skin: bool,
+    /// Whether they can remember on what they start.
+    pub starts: bool,
 }
 
 impl Room {
@@ -44,17 +46,19 @@ impl Room {
             rows: self.rows.max(other.rows),
             insides: self.insides || other.insides,
             skin: self.skin || other.skin,
+            starts: self.starts || other.starts,
         }
     }
 }
 
-/// The sizes of `Path`, `Hit`, `ShadowRay`, `Insides`, `WayBelow` and the start of `Waiting` in the
-/// shaders.
+/// The sizes of `Path`, `Hit`, `ShadowRay`, `Insides`, `WayBelow`, `Start` and the beginning of
+/// `Waiting` in the shaders.
 const PATH: u64 = 64;
 const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
 const INSIDES: u64 = 176;
 const WAY_BELOW: u64 = 64;
+const START: u64 = 8;
 const ROUND: u64 = 36 + 4 * (6 + KINDS);
 
 const KINDS: u64 = Kind::ALL.len() as u64;
@@ -76,11 +80,13 @@ impl Waiting {
         let none = wgpu::BufferUsages::empty();
         // They name paths: for this round, for the next, and for each kind. The last kind is for skin,
         // and the one before it is a cloud, which is nowhere if paths do not know what they are in.
-        let kinds = match (room.skin, room.insides) {
+        // What paths start on stands behind all of them.
+        let kinds = match (room.skin || room.starts, room.insides) {
             (true, _) => KINDS,
             (false, true) => KINDS - 1,
             (false, false) => KINDS - 2,
         };
+        let lists = (2 + kinds) * 4 + if room.starts { START } else { 0 };
         let size = (4 + KINDS) * THREE;
         let workgroups = buffer("workgroups", size, wgpu::BufferUsages::INDIRECT);
         Self {
@@ -102,7 +108,7 @@ impl Waiting {
                 WAY_BELOW * if room.skin { paths } else { 1 },
                 none,
             ),
-            round: buffer("round", ROUND + (2 + kinds) * 4 * paths, none),
+            round: buffer("round", ROUND + lists * paths, none),
             count: gpu.bind_group("count", count_layout, &[&workgroups]),
             workgroups,
             room,

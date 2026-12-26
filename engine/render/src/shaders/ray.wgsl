@@ -8,6 +8,10 @@ struct Ray {
     t_max: f32,
 }
 
+// Rays start a little off the surfaces that they leave. The flatter a ray is, the longer it takes
+// until it is that far off. For one that goes along the surface, there is no end to it.
+const FLATTEST = 1.0 / 256.0;
+
 // As far as a ray can go.
 const FARTHEST = 3.4028234e38;
 
@@ -25,6 +29,9 @@ struct Hit {
 }
 
 const NOTHING_MET = Hit(-1.0, 0u, 0u, 0u, vec2f(0.0));
+
+// No object of the scene.
+const NOBODY = 0xffffffffu;
 
 // Where to look on after a surface. The same ray always meets a triangle at exactly the same
 // distance, so the next larger number is enough.

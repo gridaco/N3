@@ -64,9 +64,15 @@ struct Walk {
     // Which rays it is one of.
     rays: u32,
     best: Hit,
-    // Where that is, and the surface that the ray has gone through before. Only if it `GOES_ON`.
-    place: Place,
-    last: Place,
+    // Whether something else may be in the same place, and whether it finds out more about that. Only
+    // in a program that knows what else is there.
+    is_crowded: bool,
+    is_careful: bool,
+    // The surface that the ray has gone through before. Only if it `GOES_ON`.
+    last: Met,
+    // The object that the ray starts on, and how far before that the walk begins. See `Start`.
+    start: u32,
+    back: f32,
     is_done: bool,
     // What comes next, and how many branches wait on the stack.
     branch: u32,
@@ -83,26 +89,24 @@ struct Walk {
     shear: Shear,
 }
 
-fn begin_walk(ray: Ray, rays: u32, last: Place) -> Walk {
+fn begin_walk(ray: Ray, rays: u32, start: Start) -> Walk {
     var walk: Walk;
-    walk.ray = ray;
-    walk.rays = rays;
-    walk.best = NOTHING_MET;
-    walk.place = NO_PLACE;
-    if GOES_ON {
-        walk.last = last;
-        // What is in the same place may be behind the last surface though it looks a little closer.
-        walk.ray.t_min = max(ray.t_min, last.distance - widest_gap(ray, last));
-    }
-    walk.origin = ray.origin;
-    walk.inverse = safe_inverse(ray.direction);
+    set_out(&walk, ray, start);
+    begin_again(&walk, ray, rays, NO_PLACE);
     return walk;
+}
+
+fn begin_again(walk: ptr<function, Walk>, ray: Ray, rays: u32, last: Place) {
+    set_out_again(walk, ray, rays, last);
+    (*walk).branch = 0u;
+    (*walk).origin = (*walk).ray.origin;
+    (*walk).inverse = safe_inverse(ray.direction);
 }
 
 // This one only meets the triangles of one object.
 fn begin_walk_in(ray: Ray, object: u32) -> Walk {
-    var walk = begin_walk(ray, 0u, NO_PLACE);
-    enter_shape(&walk, placed_shapes[placed_shapes[object].place]);
+    var walk = begin_walk(ray, 0u, start_in(ANYWHERE));
+    enter_shape(&walk, shape_of(object));
     return walk;
 }
 
@@ -193,15 +197,23 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         if met.x < ray.t_min || !is_near {
             continue;
         }
-        if GOES_ON {
-            let corners = array(triangle.a, triangle.b, triangle.c);
-            let found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, (*walk).inverse, corners);
-            if !comes_next(found, (*walk).last, (*walk).place) {
+        if TOUCHES && met.x < (*walk).back && (*walk).object == (*walk).start {
+            continue;
+        }
+        if GOES_ON || KNOWS_PLACES {
+            var is_next = false;
+            if KNOWS_PLACES && (*walk).is_careful {
+                let corners = array(triangle.a, triangle.b, triangle.c);
+                let found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, 1.0 / (*walk).inverse, corners);
+                is_next = comes_next(walk, found);
+            } else {
+                is_next = is_closest(walk, Met(met.x, (*walk).object));
+            }
+            if !is_next {
                 continue;
             }
-            (*walk).place = found;
             // What is in the same place may be in front though it looks a little farther away.
-            (*walk).ray.t_max = min(met.x + widest_gap(ray, found), ray.t_max);
+            (*walk).ray.t_max = min(met.x + widest_gap(ray, met.x), ray.t_max);
         } else {
             (*walk).ray.t_max = met.x;
         }
@@ -212,6 +224,14 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         }
     }
     go_back(walk);
+}
+
+fn shape_of(object: u32) -> PlacedShape {
+    return placed_shapes[placed_shapes[object].place];
+}
+
+fn role_of(object: u32) -> u32 {
+    return placed_shapes[placed_shapes[object].place].role;
 }
 
 fn enter_shape(walk: ptr<function, Walk>, placed: PlacedShape) {

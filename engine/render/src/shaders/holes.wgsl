@@ -8,6 +8,8 @@ const GOES_ON = true;
 override HAS_ROLES = false;
 // Whether some surfaces are in front of others in the same place.
 override ORDERED = false;
+// Whether something lets light through. Then it matters what touches what.
+override TOUCHES = false;
 
 // All that matters here about how a surface looks.
 struct Look {

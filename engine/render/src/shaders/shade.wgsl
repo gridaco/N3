@@ -272,6 +272,14 @@ fn send_on(
     // From where the next ray starts if it does not go through, and with a direction as rough as
     // the path remembers it. So that ray knows exactly which lights could have been chosen here.
     let asks = asks_from(stop);
+    // Even if the path ends here, the ray to the light has to know what it starts on. And if there is
+    // more in that place, how far off it starts. Of two such numbers, the larger one also has the
+    // larger bits.
+    (*path).stops = (asks << 8u) | stops;
+    if ((*path).guides & IN_A_CROWD) != 0u {
+        let word = first_word_of_start(index) + 1u;
+        waiting.list[word] = max(waiting.list[word], bitcast<u32>(clearance(surface)));
+    }
     let receiver = receiver_from(leave(surface, surface.facing), asks);
     let pick = light_by_chance(receiver, choice.x);
     if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
@@ -323,8 +331,8 @@ fn send_on(
         return GOES_BELOW;
     }
     (*path).density = next.density;
-    (*path).stops = (asks << 8u) | (stops + 1u);
-    (*path).guides = ((*path).guides & 0xffffffu) | (next.rays << 24u);
+    (*path).stops += 1u;
+    (*path).guides = insertBits((*path).guides, next.rays, 24u, 7u);
     if HAS_INSIDES {
         let is_behind = dot(next.direction, surface.facing) < 0.0;
         let around_next = seen_around(around_which(is_behind, around, behind), next.rays);

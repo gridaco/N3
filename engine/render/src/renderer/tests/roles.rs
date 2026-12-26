@@ -26,7 +26,7 @@ pub(super) fn seen_by(seen_by: Rays) -> Role {
     }
 }
 
-fn order(order: i32) -> Role {
+pub(super) fn order(order: i32) -> Role {
     Role {
         order,
         ..Default::default()
