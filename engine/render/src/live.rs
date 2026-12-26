@@ -333,8 +333,6 @@ mod tests {
         assert_eq!((best.guides(), best.place_in_pixel()), (Guides::None, None));
     }
 
-    /// Somebody walks and the camera walks along. Some steps come while the picture of the one
-    /// before is still being drawn.
     /// What is random in one picture says nothing about the next one. So all of them together
     /// are as clean as a single one with that many samples.
     #[test]
@@ -396,6 +394,8 @@ mod tests {
         assert!(all < one / 6.0, "{one} in one picture, {all} in all");
     }
 
+    /// Somebody walks and the camera walks along. Some steps come while the picture of the one
+    /// before is still being drawn.
     #[test]
     fn a_camera_stays_with_what_it_follows() {
         let (mut renderer, mut scene, mut live) = open();

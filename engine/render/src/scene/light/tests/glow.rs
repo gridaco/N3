@@ -297,6 +297,58 @@ fn triangles_that_glow_are_chosen_as_often_as_they_say() {
     }
 }
 
+/// A thing can be stretched, so that some triangles grow much more than others. Those next to each
+/// other are chosen as if it had been made like that.
+#[test]
+fn stretched_triangles_are_as_easy_as_others() {
+    let mut dice = Dice(5);
+    // The top of a flat box and one of its ends, which is 40 times smaller.
+    let size = vec3(4.0, 0.1, 1.0);
+    let corners = [
+        vec3(0.0, 1.0, 0.0),
+        vec3(0.0, 1.0, 1.0),
+        vec3(1.0, 1.0, 1.0),
+        vec3(1.0, 1.0, 0.0),
+        vec3(1.0, 0.0, 1.0),
+        vec3(1.0, 0.0, 0.0),
+    ];
+    let triangles = vec![[0, 1, 2], [0, 2, 3], [3, 2, 4], [3, 4, 5]];
+    let places: Vec<Place> = (0..20)
+        .map(|_| {
+            let from = dice.within(vec3(0.5, 0.05, -1.0), vec3(3.0, 2.0, 1.0));
+            let position = size + from;
+            Place {
+                position: position.as_dvec3(),
+                facing: (0.5 * size - position).normalize(),
+                is_open: false,
+            }
+        })
+        .collect();
+    let [stretched, made] = [size, Vec3::ONE].map(|stretch| {
+        let points = corners.map(|corner| corner * size / stretch).to_vec();
+        let shape = Shape {
+            points: &points,
+            triangles: &triangles,
+            normals: None,
+            named: &[],
+        };
+        let mut scene = empty_scene();
+        let thing = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(glowing(1.0)).unwrap(),
+            to_world: DAffine3::from_scale(stretch.as_dvec3()),
+        };
+        scene.add_object(thing).unwrap();
+        let all = triangles_in(&scene, &[(thing.shape, points, triangles.clone())]);
+        let mut chances = |place| chances_at(&mut scene, &all, place, &mut dice);
+        places.iter().flat_map(&mut chances).collect::<Vec<f64>>()
+    });
+    for (stretched, made) in stretched.iter().zip(&made) {
+        let off = (stretched - made).abs();
+        assert!(off < 1e-3, "{stretched} instead of {made}");
+    }
+}
+
 /// Matches `PointQuestion` in the shader below.
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]

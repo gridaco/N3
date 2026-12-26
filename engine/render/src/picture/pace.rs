@@ -394,6 +394,20 @@ mod tests {
         }
     }
 
+    /// However much time there is. The windows of the computer have to wait for each one.
+    #[test]
+    fn no_slice_takes_longer_than_two_steps_of_a_screen() {
+        let pace = pace_for(QUIET, FOREST);
+        let paths = pace.next_slice(Load::default(), Duration::MAX).unwrap();
+        let toll = Toll {
+            passes: PASSES,
+            waited: FOREST.waited,
+            work: FOREST.work_per_path * paths,
+        };
+        let time = UNIT * toll.all();
+        assert!((0.02..0.034).contains(&time), "{time} s for {paths} paths");
+    }
+
     #[test]
     fn a_picture_fits_into_the_time_expected_for_it() {
         const PICTURE: u32 = 1 << 16;

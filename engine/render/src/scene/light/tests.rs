@@ -595,7 +595,7 @@ fn rectangles_are_as_large_as_they_look_from_everywhere() {
             // In front of it, and closer and closer to its plane.
             let points: Vec<DVec3> = (0..600)
                 .map(|i| {
-                    let angle = f64::from(dice.between(0.0, 6.28));
+                    let angle = TAU * f64::from(dice.between(0.0, 1.0));
                     let height = 10_f64.powf(-f64::from(i % 60) / 10.0);
                     size * far * dvec3(angle.cos(), -height, angle.sin())
                 })

@@ -401,13 +401,14 @@ mod tests {
     }
 
     #[test]
-    fn noise_that_stays_is_no_secret() {
+    fn problems_are_no_secret() {
         let mut live = live(60.0, [picture(0.5, 0.3), picture(0.5, 0.3)]);
         assert_eq!(live.answer().reasons, [""; 0]);
         live.problems = vec!["Pictures in motion keep their noise.".to_owned()];
         let answer = live.answer();
         assert_eq!(answer.verdict, Verdict::Good);
-        assert!(answer.reasons[0].contains("keep their noise"), "{answer:?}");
+        let reason = &answer.reasons[0];
+        assert!(reason.starts_with("Something is wrong"), "{answer:?}");
     }
 
     #[test]

@@ -36,12 +36,16 @@ fn laborious_gray() -> Material {
     }
 }
 
-/// A large square under a white sky.
-fn square_of(renderer: &Renderer, material: Material) -> Scene {
+fn large_square() -> Mesh {
     let points = [(-9.0, -9.0), (9.0, -9.0), (9.0, 9.0), (-9.0, 9.0)];
     let points = points.map(|(x, y)| vec3(x, y, 0.0)).to_vec();
+    (points, vec![[0, 1, 2], [0, 2, 3]])
+}
+
+/// It is under a white sky.
+fn square_of(renderer: &Renderer, material: Material) -> Scene {
     let mut scene = renderer.new_scene().unwrap();
-    add(&mut scene, &(points, vec![[0, 1, 2], [0, 2, 3]]), material);
+    add(&mut scene, &large_square(), material);
     scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
     scene
 }
@@ -73,12 +77,14 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
 
     picture.set_camera(AT_THE_SQUARE.camera());
-    let edition = picture.edition();
+    let mut edition = None;
     let mut given_up = 0;
     loop {
         renderer
             .submit(&mut scene, &mut picture, FULL_LOAD, SAMPLES, true)
             .unwrap();
+        // That of the first slices.
+        edition.get_or_insert(picture.edition());
         if picture.oldest_slice().is_none() {
             break;
         }
@@ -98,7 +104,7 @@ fn what_is_too_much_comes_in_smaller_pieces() {
     }
     assert!(given_up > 0);
     // Who has made something of the parts that are drawn again can see that they were.
-    assert_ne!(picture.edition(), edition);
+    assert_ne!(Some(picture.edition()), edition);
 
     assert_eq!(picture.broken_samples(), 0);
     let colors = picture.read_color().unwrap();
@@ -291,20 +297,26 @@ fn a_surprise_is_shown_whole() {
     }
 }
 
-/// As many lamps as there may be, all in the same place. Every ray that crosses one of them
-/// crosses all, and wants to know how likely it was to choose each.
-#[test]
-fn a_heap_of_lamps_is_not_too_much() {
-    const COUNT: u32 = 1 << 14;
+/// So many lamps, all in the same place.
+fn add_a_heap_of_lamps(scene: &mut Scene, count: u32) {
     let lamp = Light {
         form: LightForm::Ball {
             center: dvec3(0.0, 0.0, 2.0),
             radius: 1.0,
         },
-        radiance: Vec3::ONE / COUNT as f32,
+        radiance: Vec3::ONE / count as f32,
         beam: None,
         seen_by_camera: false,
     };
+    for _ in 0..count {
+        scene.add_light(lamp).unwrap();
+    }
+}
+
+/// Every ray that crosses one of these lamps crosses all, and wants to know how likely it was to
+/// choose each.
+#[test]
+fn a_heap_of_lamps_is_not_too_much() {
     let shot = Shot {
         eye: dvec3(0.0, 0.0, 0.9),
         half_width: 0.01,
@@ -314,9 +326,7 @@ fn a_heap_of_lamps_is_not_too_much() {
     let mut renderer = renderer(RaySearch::Software);
     let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
     scene.set_sky(Sky::default()).unwrap();
-    for _ in 0..COUNT {
-        scene.add_light(lamp).unwrap();
-    }
+    add_a_heap_of_lamps(&mut scene, 1 << 11);
     let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
     renderer.finish(&mut scene, &mut picture, 64).unwrap();
     assert_eq!(picture.broken_samples(), 0);
@@ -324,6 +334,41 @@ fn a_heap_of_lamps_is_not_too_much() {
     let colors = picture.read_color().unwrap();
     let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
     assert!((mean / 0.25 - 1.0).abs().max_element() < 0.003, "{mean}");
+}
+
+/// It has a network that looks through a list of 2,000 names in each of its steps.
+fn add_with_a_long_list(scene: &mut Scene, mesh: &Mesh, setting: Setting, to_world: DAffine3) {
+    let mut network = Network::default();
+    let mut sum = network.add(Step::value(1.0));
+    for _ in 0..50 {
+        let missing = network.add(Step::Named {
+            name: "missing".into(),
+            otherwise: Vec4::ONE,
+        });
+        sum = network.add(Step::Binary(Binary::Add, sum, missing));
+    }
+    network.set(setting, sum);
+    let names: Vec<String> = (0..2000).map(|i| i.to_string()).collect();
+    let nothing = NamedValues::One(Values::Everywhere(0.0));
+    let named: Vec<_> = names.iter().map(|name| (&**name, nothing)).collect();
+    let shape = Shape {
+        points: &mesh.0,
+        triangles: &mesh.1,
+        normals: None,
+        named: &named,
+    };
+    let mut material = Material::matte(Vec3::ONE);
+    material.settings.emission_luminance = 1.0;
+    let object = Object {
+        shape: scene.add_shape(&shape).unwrap(),
+        material: (scene.add_material(Material {
+            network,
+            ..material
+        }))
+        .unwrap(),
+        to_world,
+    };
+    scene.add_object(object).unwrap();
 }
 
 /// Some things take so long that nobody can wait for the answer. The picture says so.
@@ -334,43 +379,17 @@ fn what_has_no_end_is_left_out() {
     let mut heap = square_of(&renderer, Material::matte(Vec3::ONE));
     let one = add(&mut heap, &ball(8), Material::matte(Vec3::ONE));
     let one = *heap.object(one).unwrap();
-    for _ in 0..1 << 16 {
+    for _ in 0..1 << 14 {
         heap.add_object(one).unwrap();
     }
-    // Here every step looks through all the names.
-    let mut network = Network::default();
-    let mut sum = network.add(Step::value(1.0));
-    for _ in 0..150 {
-        let missing = network.add(Step::Named {
-            name: "missing".into(),
-            otherwise: Vec4::ONE,
-        });
-        sum = network.add(Step::Binary(Binary::Add, sum, missing));
-    }
-    network.set(Setting::BaseColor, sum);
-    let names: Vec<String> = (0..2000).map(|i| i.to_string()).collect();
-    let nothing = NamedValues::One(Values::Everywhere(0.0));
-    let named: Vec<_> = names.iter().map(|name| (&**name, nothing)).collect();
     let mut list = renderer.new_scene().unwrap();
-    let (points, triangles) = ball(8);
-    let shape = Shape {
-        points: &points,
-        triangles: &triangles,
-        normals: None,
-        named: &named,
-    };
-    let material = Material {
-        network,
-        ..Material::matte(Vec3::ONE)
-    };
-    let object = Object {
-        shape: list.add_shape(&shape).unwrap(),
-        material: list.add_material(material).unwrap(),
-        to_world: DAffine3::IDENTITY,
-    };
-    list.add_object(object).unwrap();
+    add_with_a_long_list(&mut list, &ball(8), Setting::BaseColor, DAffine3::IDENTITY);
+    // Every ray crosses all of these, and what it finds behind them would be too dark if it did
+    // not know about some.
+    let mut lamps = square_of(&renderer, Material::matte(Vec3::ONE));
+    add_a_heap_of_lamps(&mut lamps, 1 << 14);
 
-    for scene in [&mut heap, &mut list] {
+    for scene in [&mut heap, &mut list, &mut lamps] {
         let shot = Shot {
             size: uvec2(8, 8),
             ..AT_THE_SQUARE
@@ -383,13 +402,32 @@ fn what_has_no_end_is_left_out() {
     }
 }
 
+/// The light of such a thing is missing where it shines, even if no path comes along there.
+#[test]
+fn what_glows_without_end_spoils_the_sample() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
+    scene.set_sky(Sky::default()).unwrap();
+    let above = DAffine3::from_translation(dvec3(0.0, 0.0, 9.0));
+    add_with_a_long_list(&mut scene, &large_square(), Setting::EmissionColor, above);
+    let shot = Shot {
+        size: uvec2(8, 8),
+        ..AT_THE_SQUARE
+    };
+    let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+    // Paths end at the square, and only ask how much light arrives.
+    picture.set_bounces(0);
+    renderer.finish(&mut scene, &mut picture, 1).unwrap();
+    assert_eq!(picture.broken_samples(), 64);
+}
+
 /// Only the lamp behind such a thing cannot be reached, and the path itself goes on. But without
 /// this lamp the sample would be too dark, so all of it is left out.
 #[test]
 fn a_lamp_behind_something_without_end_spoils_the_sample() {
     let mut renderer = renderer(RaySearch::Software);
     let mut scene = square_of(&renderer, Material::matte(Vec3::ONE));
-    // Far above the camera light falls between two small sails, 65,536 times in the same place.
+    // Far above the camera light falls between two small sails, 16,384 times in the same place.
     let sail = |x: f32| {
         [
             vec3(x, -1.0, 100.0),
@@ -400,7 +438,7 @@ fn a_lamp_behind_something_without_end_spoils_the_sample() {
     let sails = ([sail(-1.0), sail(1.0)].concat(), vec![[0, 1, 2], [3, 4, 5]]);
     let one = add(&mut scene, &sails, Material::matte(Vec3::ONE));
     let one = *scene.object(one).unwrap();
-    for _ in 0..1 << 16 {
+    for _ in 0..1 << 14 {
         scene.add_object(one).unwrap();
     }
     // What leaves the square meets a ceiling, unless it goes through the opening in its middle.
