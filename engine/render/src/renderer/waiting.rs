@@ -55,7 +55,7 @@ const HIT: u64 = 24;
 const SHADOW_RAY: u64 = 48;
 const INSIDES: u64 = 176;
 const WAY_BELOW: u64 = 64;
-const ROUND: u64 = 32 + 4 * (6 + KINDS);
+const ROUND: u64 = 36 + 4 * (6 + KINDS);
 
 const KINDS: u64 = Kind::ALL.len() as u64;
 

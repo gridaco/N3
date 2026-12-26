@@ -1,10 +1,9 @@
 //! What pictures leave out that are only looked at for a moment.
 
-use super::lights::unseen;
 use super::materials::{add, made_of};
 use super::*;
 use crate::picture::Exposed;
-use crate::{LightForm, LivePicture, OpenPbr};
+use crate::{LivePicture, OpenPbr};
 
 /// The size of a picture for while things move.
 const QUICK: UVec2 = uvec2(256, 256);
@@ -85,7 +84,7 @@ fn the_last_paths_of_a_quick_picture_end_early() {
     for search in searches() {
         let mut renderer = renderer(search);
         let mut scene = open_white_box(&renderer);
-        // From far away, only a few paths meet the box, and none of them goes on.
+        // From far away, only a few paths meet the box. They are not the last of many.
         for (away, on_box) in [(2.0, 10_000..50_000), (100.0, 5..20)] {
             let mut live = moving_picture(&mut renderer, &mut scene, away, 100);
             let quick = live.quick().unwrap();
@@ -95,12 +94,12 @@ fn the_last_paths_of_a_quick_picture_end_early() {
             let colors = quick.read_color().unwrap();
             assert!(colors.iter().all(|color| color.max_element() < 0.500_001));
             let ended = colors.iter().filter(|color| color.x < 0.499).count();
-            let least = if away > 2.0 { hits / 2 } else { 1 };
-            let most = 64 * quick.samples() as usize;
-            assert!(
-                (least..most).contains(&ended),
-                "{search:?}, {away}: {ended}"
-            );
+            let as_expected = if away > 2.0 {
+                ended == 0
+            } else {
+                (1..64 * quick.samples() as usize).contains(&ended)
+            };
+            assert!(as_expected, "{search:?}, {away}: {ended}");
 
             while live.full().is_none() {
                 let budget = Duration::from_millis(10);
@@ -112,81 +111,102 @@ fn the_last_paths_of_a_quick_picture_end_early() {
     }
 }
 
-/// Paths below the skin of something take part in the same rounds as all others. So there have to
-/// be few of both together, and then all of them end.
+/// Most paths can end soon, and all that go on can be in one small thing. It does not turn dark, as
+/// long as it is no deeper than a hollow glass.
+#[test]
+fn small_things_with_long_paths_stay_bright() {
+    for (panes, brightness) in [(2, 0.5), (4, 0.0)] {
+        let mut renderer = renderer(RaySearch::default());
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::splat(0.5))).unwrap();
+        // From below, one sees the sky through a tiny hole in a ceiling, and through the panes on it.
+        for (x, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let place = DAffine3::from_translation(5.008 * dvec3(x, 0.0, z));
+            let size = DAffine3::from_scale(dvec3(10.0, 0.01, 10.0));
+            let white = Material::matte(Vec3::splat(0.9));
+            add(&mut scene, &cube(), white, place * size);
+        }
+        for pane in 0..panes {
+            let place = DAffine3::from_translation(0.1 * f64::from(pane + 1) * DVec3::Y);
+            let size = DAffine3::from_scale(dvec3(0.5, 0.01, 0.5));
+            add(&mut scene, &cube(), clear(), place * size);
+        }
+        wait_for_programs(&mut renderer, &mut scene, into_the_box(-2.0, 0));
+        let live = moving_picture(&mut renderer, &mut scene, -2.0, 100);
+        let quick = live.quick().unwrap();
+        assert!(!quick.is_provisional());
+        let colors = quick.read_color().unwrap();
+        let through = colors[colors.len() / 2 + QUICK.x as usize / 2];
+        assert!((through.x - brightness).abs() < 1e-3, "{panes}: {through}");
+    }
+}
+
+/// Paths below the skin of something take part in the same rounds as all others. As long as there
+/// are many of either kind, all go on.
 #[test]
 fn paths_below_the_skin_count_as_well() {
-    // Most light comes out where it went in, also if this is thin.
     let wax = made_of(OpenPbr {
         subsurface_weight: 1.0,
         subsurface_color: Vec3::ONE,
-        subsurface_radius: 0.0001,
+        subsurface_radius: 0.001,
         specular_weight: 0.0,
         ..Default::default()
     });
-    let size = |x, y, z| DAffine3::from_scale(dvec3(x, y, z));
-    let small = size(0.04, 0.001, 0.04);
-    let sun = LightForm::Sun {
-        direction: Vec3::NEG_Y,
-        angle: 1.0,
-    };
-    // The colors of the pixels that show the first thing.
-    let on_first = |live: &LivePicture| {
-        let quick = live.quick().unwrap();
-        assert!(!quick.is_provisional());
-        let hits = quick.read_first_hits().unwrap();
-        let first = hits[hits.len() / 2 + QUICK.x as usize / 2].seen;
-        assert!(first.is_some());
-        let colors = quick.read_color().unwrap().into_iter().zip(hits);
-        let on_first = colors.filter(|(_, hit)| hit.seen == first);
-        on_first.map(|(color, _)| color).collect::<Vec<_>>()
-    };
     for search in searches() {
         let mut renderer = renderer(search);
-        // A few paths meet something matte. The many others are below the wax behind it, and then
-        // all of them go on.
         let mut scene = renderer.new_scene().unwrap();
         scene.set_sky(Sky::even(Vec3::splat(0.5))).unwrap();
-        add(&mut scene, &cube(), Material::matte(Vec3::ONE), small);
-        let below = DAffine3::from_translation(-DVec3::Y) * size(20.0, 1.0, 20.0);
-        add(&mut scene, &cube(), wax.clone(), below);
-        // Until its programs are ready, wax is only matte.
-        let small_picture = renderer.new_picture(uvec2(8, 8), into_the_box(2.0, 0));
-        let mut small_picture = small_picture.unwrap();
-        renderer.finish(&mut scene, &mut small_picture, 1).unwrap();
+        // One half of the picture shows wax behind three panes. In the other half, all paths leave
+        // after their first stop, and none of them comes back to the panes.
+        let half = |side: f64, height: f64| {
+            let place = DAffine3::from_translation(dvec3(5.0 * side, height, 0.0));
+            place * DAffine3::from_scale(dvec3(10.0, 0.01, 10.0))
+        };
+        add(&mut scene, &cube(), clear(), half(-1.0, 0.1));
+        add(&mut scene, &cube(), clear(), half(-1.0, 0.2));
+        add(&mut scene, &cube(), clear(), half(-1.0, 0.3));
+        add(&mut scene, &cube(), wax.clone(), half(-1.0, 0.0));
+        let gray = Material::matte(Vec3::splat(0.2));
+        add(&mut scene, &cube(), gray, half(1.0, 0.4));
+        wait_for_programs(&mut renderer, &mut scene, into_the_box(2.0, 0));
+        let on_wax = |picture: &Picture| {
+            assert!(!picture.is_provisional());
+            let hits = picture.read_first_hits().unwrap();
+            let pane = hits[hits.len() / 2].seen;
+            assert!(pane.is_some());
+            let colors = picture.read_color().unwrap().into_iter().zip(hits);
+            let on_wax = colors.filter(|(_, hit)| hit.seen == pane);
+            let on_wax: Vec<f32> = on_wax.map(|(color, _)| color.y).collect();
+            assert!(on_wax.len() > 20_000, "{}", on_wax.len());
+            on_wax.iter().sum::<f32>() / on_wax.len() as f32
+        };
         let live = moving_picture(&mut renderer, &mut scene, 2.0, 100);
-        let colors = on_first(&live);
-        assert!((20..60).contains(&colors.len()), "{}", colors.len());
-        let dark = colors.iter().filter(|color| color.x < 0.1).count();
-        assert!(dark < colors.len() / 4, "{search:?}: {dark}");
-
-        // Only those few are there, and below the skin. Nobody waits for them. On a busy card, a
-        // picture comes in many slices, and they are not few for one of those. So this may take
-        // some attempts.
-        let mut scene = renderer.new_scene().unwrap();
-        scene.add_light(unseen(sun, Vec3::ONE)).unwrap();
-        add(&mut scene, &cube(), wax.clone(), small);
-        let mut live = moving_picture(&mut renderer, &mut scene, 5.0, 100);
-        let nobody_waits = (10..40).any(|step| {
-            draw(
-                &mut renderer,
-                &mut scene,
-                &mut live,
-                into_the_box(5.0, step),
-                1.0,
-            );
-            let colors = on_first(&live);
-            assert!((2..10).contains(&colors.len()), "{}", colors.len());
-            colors.iter().all(|color| *color == Vec3::ZERO)
-        });
-        assert!(nobody_waits, "{search:?}");
-        while live.full().is_none() {
-            let budget = Duration::from_millis(10);
-            advance(&mut renderer, &mut scene, &mut live, budget);
-        }
-        let colors = live.full().unwrap().read_color().unwrap();
-        assert!(colors.iter().any(|color| *color != Vec3::ZERO));
+        let quick = on_wax(live.quick().unwrap());
+        // It follows every path to its end.
+        let mut patient = renderer.new_picture(QUICK, into_the_box(2.0, 0)).unwrap();
+        patient.set_bounces(100);
+        renderer.finish(&mut scene, &mut patient, 4).unwrap();
+        let right = on_wax(&patient);
+        assert!(
+            (quick / right - 1.0).abs() < 0.01,
+            "{search:?}: {quick}, {right}"
+        );
     }
+}
+
+/// Glass that light goes through as if it was not there. It meets every side of it all the same.
+fn clear() -> Material {
+    made_of(OpenPbr {
+        transmission_weight: 1.0,
+        specular_ior: 1.0,
+        ..Default::default()
+    })
+}
+
+/// Until then, everything is matte.
+fn wait_for_programs(renderer: &mut Renderer, scene: &mut Scene, camera: Camera) {
+    let mut picture = renderer.new_picture(uvec2(8, 8), camera).unwrap();
+    renderer.finish(scene, &mut picture, 1).unwrap();
 }
 
 /// Another sample for only some of the pixels would take almost as long as for all of them.

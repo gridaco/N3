@@ -201,13 +201,18 @@ struct SliceRow {
     serial: u32,
     most_work: u32,
     given_up: u32,
+    patience: u32,
     few: u32,
 }
 
 /// Every pass takes some time even for a single path, and light between two mirrors, or inside
 /// of glass, goes on for long. In a picture that ends early, the last paths of a slice do not go
-/// on when fewer than one in so many is left.
+/// on when fewer than one in so many is left of those that have met something.
 const FEW: u32 = 1024;
+
+/// But not before so many rounds, because the last ones can all belong to one small thing, like a
+/// glass on a large table. In the fifth, one sees what is behind both of its walls.
+const PATIENCE: u32 = 6;
 
 /// One sample for some cells that follow each other. There is a path for each of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -710,6 +715,7 @@ impl Picture {
             serial: slice.ticket.serial,
             most_work: slice.ticket.most_work,
             given_up: slice.ticket.given_up,
+            patience: PATIENCE,
             few: if self.ends_early { FEW } else { u32::MAX },
         };
         let gpu = &self.gpu;

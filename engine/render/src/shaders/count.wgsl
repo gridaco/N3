@@ -24,6 +24,7 @@ fn start() {
     atomicStore(&waiting.work, select(NOT_STARTED, 0u, receipt.given_up == slice.given_up));
     atomicStore(&waiting.longest, 0u);
     waiting.waited = 0u;
+    waiting.rounds = 0u;
     waiting.fewest = 0u;
 }
 
@@ -34,11 +35,14 @@ fn count() {
     let paths = atomicLoad(&waiting.counts[NEXT_PATHS]);
     let below = atomicLoad(&waiting.counts[NEXT_BELOW]);
     // Those below the skin of something take part in the same rounds.
-    let is_over = given_up || paths + below < waiting.fewest;
+    let left = paths + below;
+    waiting.rounds += 1u;
+    if waiting.rounds == 2u {
+        waiting.fewest = left / slice.few;
+    }
+    let is_over = given_up || waiting.rounds > slice.patience && left < waiting.fewest;
     waiting.paths = select(paths, 0u, is_over);
     waiting.below = select(below, 0u, is_over);
-    // Only the first round has more.
-    waiting.fewest = max(waiting.fewest, (paths + below) / slice.few);
     waiting.shadow_rays = select(atomicLoad(&waiting.counts[NEXT_SHADOW_RAYS]), 0u, given_up);
     waiting.waited += atomicExchange(&waiting.longest, 0u);
     waiting.half = 1u - waiting.half;
