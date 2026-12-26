@@ -1,0 +1,53 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """A block that only turns light around and takes none of it away, under a white sky. So nobody can see it. For
+by_hand.rs."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    # It shows as much as the block is wide.
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 10
+        float verticalAperture = 10
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+    }
+
+    def Cube "Block" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </Scene/Cloud>
+        double size = 1
+    }
+
+    # It bends no light and has no shine. Its color says how much is left after ten meters, and `transmission_scatter` how much of
+    # what is gone was only turned around: here, that is all of it.
+    def Material "Cloud"
+    {
+        token outputs:mtlx:surface.connect = <OpenPBR.outputs:out>
+
+        def Shader "OpenPBR"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            float inputs:specular_ior = 1
+            float inputs:specular_roughness = 0
+            color3f inputs:transmission_color = (0.5, 0.8, 1)
+            float inputs:transmission_depth = 10
+            color3f inputs:transmission_scatter = (0.6931472, 0.2231436, 0)
+            float inputs:transmission_weight = 1
+            token outputs:out
+        }
+    }
+}

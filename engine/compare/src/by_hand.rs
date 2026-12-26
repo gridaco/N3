@@ -166,6 +166,21 @@ fn check_materials(draw: Draw) {
     check_squares(draw, "materials.usda", 4, expected);
 }
 
+/// Chance decides where light turns in a cloud, so this takes many pixels together. If the way were
+/// counted wrong, or what is turned also counted as lost, red would be up to 7% too dark.
+fn check_cloud(draw: Draw) {
+    let mut request = request("cloud.usda", [64, 64]);
+    request.samples = 64;
+    let (picture, left_out) = draw(&request);
+    let pixels = picture.pixels();
+    for color in 0..3 {
+        let sum: f32 = pixels.iter().map(|pixel| pixel[color]).sum();
+        let mean = sum / pixels.len() as f32;
+        assert!((mean - 1.0).abs() < 0.003, "{color}: {mean}");
+    }
+    assert_eq!(left_out, []);
+}
+
 #[test]
 #[ignore = "draws with Blender, a few seconds"]
 fn cycles_gives_as_much_light_as_there_is() {
@@ -181,6 +196,7 @@ fn cycles_gives_as_much_light_as_there_is() {
     check_colors(&mut draw);
     check_smooth(&mut draw);
     check_materials(&mut draw);
+    check_cloud(&mut draw);
 }
 
 #[test]
@@ -202,4 +218,5 @@ fn ours_gives_as_much_light_as_there_is() {
     check_colors(&mut draw);
     check_smooth(&mut draw);
     check_materials(&mut draw);
+    check_cloud(&mut draw);
 }
