@@ -140,6 +140,15 @@ CHANGES = [
                                 thin_wall_aware_tinted_trans_including_sss);
 """,
     ),
+    (
+        "impl/openpbr_volume_utils.h",
+        """\
+OPENPBR_CONSTEXPR_GLOBAL float OpenPBR_MinDistance = 1e-3f;
+""",
+        """\
+OPENPBR_CONSTEXPR_GLOBAL float OpenPBR_MinDistance = 1e-9f;
+""",
+    ),
 ]
 
 NOTICE = f"""\

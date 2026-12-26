@@ -270,7 +270,7 @@ const OpenPBR_ThinWallDiffuseTransLobeIndex: i32 = 4i;
 const OpenPBR_DiffuseLobeIndex: i32 = 5i;
 const OpenPBR_NumBaseLobes: i32 = 6i;
 const OpenPBR_MinColor: f32 = 0.001f;
-const OpenPBR_MinDistance: f32 = 0.001f;
+const OpenPBR_MinDistance: f32 = 0.000000001f;
 const OpenPBR_MaxAbsAnisotropy: f32 = 0.999f;
 
 override EnableSheenAndCoat: bool = true;
@@ -5602,7 +5602,7 @@ fn openpbr_clamp_input_color(color: vec3<f32>) -> vec3<f32> {
 }
 
 fn openpbr_clamp_input_distance(distance_: vec3<f32>) -> vec3<f32> {
-    return max(distance_, vec3(0.001f));
+    return max(distance_, vec3(0.000000001f));
 }
 
 fn openpbr_clamp_input_distance_1(distance_1: f32) -> f32 {

@@ -150,6 +150,12 @@ const DENSE: Plate = Plate {
     ior: 2.2,
     absorption: vec3(5.0, 0.0, 12.0),
 };
+/// Light notices every tenth of a millimeter in there.
+const DARK_FILM: Plate = Plate {
+    thickness: 0.002,
+    ior: 1.5,
+    absorption: vec3(200.0, 30.0, 100.0),
+};
 /// What the table gives off, where it glows.
 const GLOW: Vec3 = vec3(3.0, 2.0, 1.0);
 
@@ -184,8 +190,9 @@ fn stack_is_off(
 /// what it is in.
 #[test]
 fn plates_that_touch_let_as_much_light_through_as_they_should() {
-    let stacks: [(&str, &[Plate]); 4] = [
+    let stacks: [(&str, &[Plate]); 5] = [
         ("a block", &[CLEAR]),
+        ("a dark film", &[DARK_FILM]),
         ("a drink in a glass", &[GLASS, DRINK]),
         ("one glass on another", &[GLASS, GLASS]),
         ("many", &[GLASS, DRINK, DENSE, DRINK, GLASS]),

@@ -49,6 +49,10 @@ up to half of it, and at flat angles have more than there is, from a part that i
 glass. And what is seen through a rough pane is less blurred than what is seen in it, by another
 formula of Kulla and Conty.
 
+Glass may take on its color within less than a millimeter, like ink or a dark film. Adobe's code
+takes every way that is shorter than 0.001 for one of 0.001, to never divide by zero. It does not
+say in which unit, and here that is a millimeter. So it is a millionth of a millimeter now.
+
 `make.py` has all of these changes.
 
 ## What it cannot do
