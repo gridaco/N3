@@ -48,6 +48,8 @@ more on metal that is rough and brushed, 4 to 7% in white clouds and up to 6% be
 white wax. The white scenes are therefore judged by their known answer, not by Cycles.
 Nor is it the truth for skin and wax: where light hardly gets below a surface it should
 look matte, but in Cycles it is up to 10% darker, and more light gets through thin things.
+Through holes in a shell of skin or marble, Cycles loses the light that walks around below
+the surface, up to a quarter of it. Ours goes on into the open.
 
 [`shapes.usda`](n3/shapes.usda) holds the ball, box and card the scenes share. The
 scenes, shapes and pictures in `n3/` were made for N3 and use its MIT license.
