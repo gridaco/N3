@@ -6,9 +6,9 @@ use wgpu::TextureFormat;
 use super::floor::{floor, floor_shot};
 use super::glow::{floor_below, placed, square};
 use super::lights::{Way, renderer_that_finds, unseen};
-use super::materials::add;
+use super::materials::{add, made_of};
 use super::*;
-use crate::{Beyond, LightForm, ObjectId, Setting, Space, Step, Texture};
+use crate::{Beyond, LightForm, ObjectId, OpenPbr, Rays, Role, Setting, Space, Step, Texture};
 
 /// So many surfaces a ray can go through that are there in part: `MOST_VEILS` in `holes.wgsl`.
 const MOST_VEILS: usize = 64;
@@ -170,6 +170,73 @@ fn every_veil_takes_its_share_of_a_lamp() {
                     all.x > 0.0 && dimmed.abs_diff_eq(right, 1e-5 * all.x),
                     "{search:?}, turned by {turn}: {dimmed}, not {right}"
                 );
+            }
+        }
+    }
+}
+
+/// A veil takes nothing from light that goes away from it, whatever else is in the scene. Where
+/// things may touch, or some rays see more than others, rays look at what is a little behind them.
+#[test]
+fn veils_do_not_shade_themselves() {
+    let (height, radius) = (12.0, 4.0);
+    let lamp = LightForm::Ball {
+        center: height * DVec3::Y,
+        radius: radius as f32,
+    };
+    // How bright something white is there, right below the lamp.
+    let lit = |above: f64| (radius / (height - above)).powi(2) as f32;
+    let shot = Shot {
+        half_width: 0.05,
+        size: uvec2(16, 16),
+        ..floor_shot()
+    };
+    let half = OpenPbr {
+        geometry_opacity: 0.5,
+        ..Material::matte(Vec3::ONE).settings
+    };
+    // Cut out with a pattern, and that says that all of it is there.
+    let mut leaf = Material::matte(Vec3::ONE);
+    let there = leaf.network.add(Step::value(1.0));
+    leaf.network.set(Setting::GeometryOpacity, there);
+    let glass = OpenPbr {
+        transmission_weight: 1.0,
+        ..Default::default()
+    };
+    let unseen_by_cameras = Role {
+        seen_by: Rays::all() - Rays::CAMERA,
+        ..Default::default()
+    };
+    for search in searches() {
+        let mut renderer = renderer(search);
+        for (has_glass, has_roles) in [(false, false), (true, false), (false, true), (true, true)] {
+            for above in [0.1, 0.001] {
+                for (what, material, right) in [
+                    ("a veil", made_of(half), 0.5 * lit(above) + 0.25 * lit(0.0)),
+                    ("a leaf", leaf.clone(), lit(above)),
+                ] {
+                    let mut scene =
+                        scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
+                    scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
+                    let to_world = DAffine3::from_translation(above * DVec3::Y)
+                        * DAffine3::from_scale(DVec3::splat(0.1));
+                    add(&mut scene, &floor(), material, to_world);
+                    let far = |x: f64| DAffine3::from_translation(dvec3(x, 3.0, 45.0));
+                    if has_glass {
+                        add(&mut scene, &cube(), made_of(glass), far(0.0));
+                    }
+                    if has_roles {
+                        let id = add(&mut scene, &cube(), Material::matte(Vec3::ONE), far(30.0));
+                        scene.set_role(id, unseen_by_cameras).unwrap();
+                    }
+                    let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 64);
+                    let ours = colors.iter().sum::<Vec3>() / colors.len() as f32;
+                    assert!(
+                        ours.abs_diff_eq(Vec3::splat(right), 0.01 * right),
+                        "{search:?}, {what} {above} above the floor, glass {has_glass}, roles \
+                         {has_roles}: {ours}, not {right}"
+                    );
+                }
             }
         }
     }

@@ -255,10 +255,6 @@ fn comes_next(walk: ptr<function, Walk>, found: Place) -> bool {
     let last = (*walk).last;
     let best = (*walk).best;
     let gap = widest_gap(ray, found.distance);
-    let is_at_start = (*walk).start != IN_THE_AIR && found.distance - (*walk).back <= gap;
-    if is_at_start && has_left(walk, found) {
-        return false;
-    }
     let stretch = stretch_of(ray, found);
     if GOES_ON && last.distance >= 0.0 {
         let place = kept(LAST, last);
@@ -271,7 +267,8 @@ fn comes_next(walk: ptr<function, Walk>, found: Place) -> bool {
     if !is_alone && abs(found.distance - best.distance) <= gap {
         (*walk).is_crowded |= found.object != best.object || is_shared_wall(ray, found, rival);
     } else if is_alone || found.distance < best.distance {
-        (*walk).is_crowded = is_at_start;
+        // What is this close to the start may be in the same place as that.
+        (*walk).is_crowded = (*walk).start != IN_THE_AIR && found.distance - (*walk).back <= gap;
     }
     var next = found;
     next.until = min(stretch.y, bitcast<f32>(aside[BEST + UNTIL]));
@@ -293,8 +290,20 @@ fn comes_next(walk: ptr<function, Walk>, found: Place) -> bool {
     return true;
 }
 
-// Whether a ray had a surface behind it already when it started, though it is in the same place as the
-// one that the ray starts on, or close to it.
+// Whether a ray had a surface behind it already when it started. The walk may begin before that, and
+// comes by there.
+fn is_behind_start(walk: ptr<function, Walk>, found: Place) -> bool {
+    if (*walk).start == IN_THE_AIR {
+        return false;
+    }
+    let ahead = found.distance - (*walk).back;
+    if TOUCHES && ahead < 0.0 && found.object == (*walk).start && !enters_next_part(walk, found) {
+        return true;
+    }
+    return ahead <= widest_gap((*walk).ray, found.distance) && has_left(walk, found);
+}
+
+// The same for something in the same place as the surface that the ray starts on, or close to it.
 fn has_left(walk: ptr<function, Walk>, found: Place) -> bool {
     if found.object == (*walk).start {
         // Nobody asks about what it has behind it of this object. See `enters_next_part`.

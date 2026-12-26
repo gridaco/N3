@@ -116,8 +116,7 @@ fn look_at_all(walk: ptr<function, Walk>, distance: f32) {
         let direction = transform_by_rows(shape.to_shape, vec4f(ray.direction, 0.0));
         let corners = corners_of(shape, met.primitive_index);
         let found = place_on(ray, met.t, shape.role, object, origin, direction, corners);
-        let is_behind = TOUCHES && met.t < (*walk).back && object == (*walk).start;
-        if (!is_behind || enters_next_part(walk, found)) && comes_next(walk, found) {
+        if !is_behind_start(walk, found) && comes_next(walk, found) {
             (*walk).best = Hit(met.t, object, met.primitive_index, 0u, met.barycentrics);
         }
     }

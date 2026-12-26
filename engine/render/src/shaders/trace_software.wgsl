@@ -205,6 +205,15 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         if met.x < ray.t_min || !is_near {
             continue;
         }
+        var found: Place;
+        if KNOWS_PLACES && (*walk).is_careful {
+            let corners = array(triangle.a, triangle.b, triangle.c);
+            found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, 1.0 / (*walk).inverse, corners);
+            if is_behind_start(walk, found) {
+                // Nobody asks about that. A veil would take its share of light that leaves it.
+                continue;
+            }
+        }
         if ASKS && !(i == 0u && (*walk).is_told) && may_have_hole((*walk).object) {
             // Goes on with this triangle.
             (*walk).branch += i - (i << COUNT_SHIFT);
@@ -215,10 +224,7 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         if GOES_ON || KNOWS_PLACES {
             var is_next = false;
             if KNOWS_PLACES && (*walk).is_careful {
-                let corners = array(triangle.a, triangle.b, triangle.c);
-                let found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, 1.0 / (*walk).inverse, corners);
-                let is_behind = TOUCHES && met.x < (*walk).back && (*walk).object == (*walk).start;
-                is_next = (!is_behind || enters_next_part(walk, found)) && comes_next(walk, found);
+                is_next = comes_next(walk, found);
             } else {
                 is_next = is_closest(walk, Met(met.x, (*walk).object));
             }
