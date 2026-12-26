@@ -5,10 +5,10 @@ use wgpu::TextureFormat;
 
 use super::artwork::camera;
 use super::holes::sheet;
-use super::lights::unseen;
+use super::lights::{seen, unseen};
 use super::materials::add;
 use super::*;
-use crate::{Encoding, Error, Layer, LightForm, SceneError, Texture, TextureId};
+use crate::{Encoding, Error, FirstHit, Layer, LightForm, SceneError, Seen, Texture, TextureId};
 
 /// One that the host can draw into and the scene can read, after `change` went over it.
 fn texture_of(
@@ -83,6 +83,49 @@ fn picture_of(renderer: &mut Renderer, scene: &mut Scene, size: UVec2, samples: 
     renderer.finish(scene, &mut picture, samples).unwrap();
     assert_eq!(picture.broken_samples(), 0);
     picture.read_layer(Layer::Artwork).unwrap()
+}
+
+/// For example the host makes a new one for its window that has another size now, and forgets to tell.
+#[test]
+fn a_destroyed_texture_is_an_error_until_there_is_another() {
+    let gpu = test_gpu();
+    let mut renderer = renderer(RaySearch::Software);
+    let size = uvec2(4, 2);
+    let theirs = || {
+        let texture = texture_of(&gpu, size, TextureFormat::R8Unorm, |_| {});
+        draw_into(&texture, &[255; 8]);
+        texture
+    };
+    let gone = theirs();
+    let mut scene = renderer.new_scene().unwrap();
+    let id = scene.add_texture_of(&gone).unwrap();
+    hang_up(&mut scene, id, Encoding::Linear);
+    let before = picture_of(&mut renderer, &mut scene, size, 1);
+
+    gone.destroy();
+    let mut picture = renderer.new_picture(size, camera()).unwrap();
+    let mut fails = |scene: &mut Scene, picture: &mut Picture| {
+        let error = renderer.finish(scene, picture, 1).unwrap_err();
+        let is_known = matches!(&error, Error::Device(what) if what.contains("destroyed"));
+        assert!(is_known, "{error}");
+    };
+    // First the card has everything already, and then there is something new for it.
+    fails(&mut scene, &mut picture);
+    let lamp = LightForm::Disk {
+        center: DVec3::Z,
+        right: 3.0 * Vec3::NEG_X,
+        up: 3.0 * Vec3::Y,
+    };
+    let lamp = scene.add_light(seen(lamp, Vec3::ONE)).unwrap();
+    fails(&mut scene, &mut picture);
+
+    scene.set_texture_of(id, &theirs()).unwrap();
+    renderer.finish(&mut scene, &mut picture, 1).unwrap();
+    let hits = picture.read_first_hits().unwrap();
+    let is_lamp = |hit: &FirstHit| hit.seen == Some(Seen::Light(lamp));
+    assert!(hits.iter().any(is_lamp), "{hits:?}");
+    scene.remove_light(lamp).unwrap();
+    assert_eq!(picture_of(&mut renderer, &mut scene, size, 1), before);
 }
 
 #[test]

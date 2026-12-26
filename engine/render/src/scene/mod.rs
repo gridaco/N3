@@ -366,6 +366,10 @@ impl Scene {
     /// It has to be flat, with one layer, one sample for each pixel, a format whose numbers shaders
     /// can read as fractions, and [`wgpu::TextureUsages::TEXTURE_BINDING`]. Only the first of its
     /// levels counts. After drawing into it, tell the scene with [`Self::texture_has_changed`].
+    ///
+    /// The scene keeps it, so the caller may let go of it at any time. But if somebody
+    /// [destroys](wgpu::Texture::destroy) it, nothing can be drawn until the scene gets another one
+    /// with [`Self::set_texture_of`], and until then drawing ends with [`Error::Device`].
     pub fn add_texture_of(&mut self, texture: &wgpu::Texture) -> Result<TextureId, Error> {
         check_room(&self.textures, 1)?;
         let view = texture::view_of(&self.gpu, texture)?;
@@ -909,10 +913,12 @@ impl Scene {
         ];
         let textures = (0..self.textures.places())
             .map(|index| self.textures.at(index).map(|(_, shared)| &shared.thing));
+        // The host may have destroyed a texture of its own.
+        let tables = gpu.checked("the scene", || self.common.bind(gpu, buffers, textures))?;
         let bound = Bound {
             origin,
             search: self.tracer.bind_group(gpu),
-            tables: self.common.bind(gpu, buffers, textures),
+            tables,
             objects: self.objects.rows.buffer().clone(),
             kinds,
             insides: if demands.and(ready).insides {

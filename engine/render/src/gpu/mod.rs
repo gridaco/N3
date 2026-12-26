@@ -123,11 +123,14 @@ impl Gpu {
 
     /// Hands in everything that was written, for commands that the caller will submit.
     pub fn hand_in(&self) -> Result<(), Error> {
-        let mut uploads = self.uploads();
-        let Some(first) = uploads.record(&self.device) else {
+        self.hand_in_all(&mut self.uploads())
+    }
+
+    fn hand_in_all(&self, uploads: &mut Uploads) -> Result<(), Error> {
+        let Some(commands) = uploads.record(&self.device) else {
             return Ok(());
         };
-        let submission = self.queue.submit([first]);
+        let submission = self.queue.submit([commands]);
         submission.map(drop).ok_or(Error::DeviceLost)
     }
 
@@ -138,11 +141,16 @@ impl Gpu {
 
     /// Hands in commands, after everything that was written.
     pub fn submit(&self, encoder: wgpu::CommandEncoder) -> Result<wgpu::SubmissionIndex, Error> {
-        // Nobody may come in between, or older data could arrive after newer.
+        // Nobody may come in between, or older data could arrive after newer. And it goes apart from
+        // the commands, so that it also arrives when these are refused.
         let mut uploads = self.uploads();
-        let first = uploads.record(&self.device);
-        let commands = first.into_iter().chain([encoder.finish()]);
-        self.queue.submit(commands).ok_or(Error::DeviceLost)
+        self.hand_in_all(&mut uploads)?;
+        let mistakes = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let submission = self.queue.submit([encoder.finish()]);
+        match pollster::block_on(mistakes.pop()) {
+            Some(mistake) => Err(Error::Device(mistake.to_string())),
+            None => submission.ok_or(Error::DeviceLost),
+        }
     }
 
     /// Hands in commands and waits until the card has done them.

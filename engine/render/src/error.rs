@@ -26,7 +26,8 @@ pub enum Error {
     /// make everything again.
     #[error("the graphics device is gone")]
     DeviceLost,
-    /// The device cannot run the renderer, or the renderer has a mistake.
+    /// The device cannot run the renderer, or something that it has to work with is not as it should
+    /// be: a texture of the caller that somebody has destroyed, or a mistake of the renderer.
     #[error("the graphics device refused: {0}")]
     Device(String),
     /// Scenes and pictures belong to the renderer that made them.
