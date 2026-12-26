@@ -4,8 +4,8 @@
     doc = """Four balls with the color of skin. Light does not get below the first one. In the others it travels one, six and thirty
 centimeters on average before it turns, red the furthest. A bar in front of the lamp throws a shadow over all of them.
 
-Compare with Cycles, but it is not the truth here: its three balls are 8 to 12% darker. Where light hardly gets below, skin
-has to look like something matte in the same color. In Cycles, the second ball is 7% too dark in green and 9% in blue.
+Compare with Cycles. In both, the second ball is a little darker than the first, although light hardly gets below it: the
+surface bends light on its way in, so it goes deeper, and more of it is lost.
 
 Look for: the shadow of the bar gets softer from left to right, first in red and last in blue, and so does the edge between the
 lit and the dark side. The last ball is the least red, because red light gets through it and leaves on its other side."""

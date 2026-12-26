@@ -35,19 +35,19 @@ text, and `/Render/Settings` names its camera and size. One unit is one meter.
 | [Neon](n3/neon.usda)                              | Nothing gives light but meshes that glow                | Its noise fades as fast as in Cycles                                |
 | [Glass](n3/glass.usda)                            | Clear, frosted, colored and thin glass                  | It matches Cycles                                                   |
 | [Glass, white](n3/glass-white.usda)               | Glass keeps its light                                   | Every pixel is 0.5                                                  |
-| [Inside](n3/inside.usda)                          | A drink, cloudy glass, wax and a frosted pane           | It matches Cycles, but for wax and clouds, as its text explains     |
+| [Inside](n3/inside.usda)                          | A drink, cloudy glass, wax and a frosted pane           | It matches Cycles, but for clouds, as its text explains             |
 | [Inside, white](n3/inside-white.usda)             | Things that light goes into give all of it back         | Every pixel is 0.5                                                  |
 | [Skin](n3/skin.usda)                              | Light that gets below a surface, and how far            | Shadows get softer from left to right, red the most                 |
 | [Lens blur](n3/lens-blur.usda)                    | Depth of field                                          | The discs have the sizes given in the file                          |
-| [Drink](n3/drink.usda)                            | Glass and lens blur in their real size                  | It matches Cycles, but for wax and clouds, as its text explains     |
+| [Drink](n3/drink.usda)                            | Glass and lens blur in their real size                  | It matches Cycles, but for clouds, as its text explains             |
 | [Chess set](n3/chess-set.usda)                    | A product picture with full materials; needs a download | It matches Cycles                                                   |
 | [A million shapes](n3/million.usda)               | Copies of copies of copies                              | Every block is complete; time and memory are measured               |
 
 Cycles itself loses up to 3% of the light on rough coats, 1.6% in half-frosted glass,
 more on metal that is rough and brushed, 4 to 7% in white clouds and up to 6% below
 white wax. The white scenes are therefore judged by their known answer, not by Cycles.
-Nor is it the truth for skin and wax: where light hardly gets below a surface it should
-look matte, but in Cycles it is up to 10% darker, and more light gets through thin things.
+Skin and wax look up to 10% darker than the color in their file, here as in Cycles: the
+surface bends light on its way in, so it goes deeper, and more of it is lost.
 Through holes in a shell of skin or marble, Cycles loses the light that walks around below
 the surface, up to a quarter of it. Ours goes on into the open.
 

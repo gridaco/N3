@@ -46,7 +46,7 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - Some of MaterialX: hair, flakes, cells, materials put together from single layers, and bumps
   that move the surface itself.
 - Curves, points and volumes.
-- Glass that touches a drink. Light bends at every surface as if there was air on its other side.
+- Glass that touches a drink. Light bends there as if a thin layer of air was between them.
 - The last turns of light in deep milk or fog. It turns there as often as it may bounce, 16 times if
   nobody says anything else, and then leaves straight. So a cloud that is 60 turns wide and swallows
   some of the light is up to a third too bright.

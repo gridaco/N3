@@ -122,15 +122,14 @@ fn white_skin_vanishes() {
     }
 }
 
-/// Where light hardly gets below, skin looks like something matte in the same color, whatever is on
-/// top of it.
+/// Where light hardly gets below, white skin looks like something matte, whatever is on top of it.
+/// How dark other skin is depends on how light goes in.
 #[test]
-fn skin_with_short_ways_is_matte() {
-    let color = vec3(0.9, 0.5, 0.2);
+fn white_skin_with_short_ways_is_matte() {
     let bare = OpenPbr {
         base_color: vec3(0.1, 0.2, 0.8),
         specular_roughness: 0.4,
-        ..skin(color, Vec3::ONE)
+        ..skin(Vec3::ONE, Vec3::ONE)
     };
     let shiny = OpenPbr {
         specular_weight: 1.0,
@@ -244,20 +243,69 @@ fn skin_with_short_ways_is_matte() {
             );
         }
         let short = draw(5e-4, bounces, 2048);
-        // The formula that turns the color of skin into what light meets below is off by so much.
-        let most = 0.005 + 0.0021 / color;
         for (at, (ours, right)) in short.into_iter().zip(matte).enumerate() {
-            let off = ours / right - 1.0;
             assert!(
-                off.abs().cmplt(most).all(),
+                (ours / right).abs_diff_eq(Vec3::ONE, 0.005),
                 "{bounces} bounces, {at}: {ours}, not {right}"
             );
         }
     }
 }
 
-/// How light gets out of a flat thick block after it has gone in, found by walks that know no
-/// tricks.
+/// Numbers by chance. After Steele, Lea and Flood, "Fast Splittable Pseudorandom Number Generators"
+/// (2014).
+struct Dice(u64);
+
+impl Dice {
+    fn toss(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let bits = (self.0 ^ self.0 >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let bits = (bits ^ bits >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((bits ^ bits >> 31) >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    /// The height of a direction, if all of them are as likely.
+    fn turn(&mut self) -> f64 {
+        2.0 * self.toss() - 1.0
+    }
+
+    /// How many ways light goes until it turns.
+    fn way(&mut self) -> f64 {
+        -(1.0 - self.toss()).ln()
+    }
+}
+
+/// Which part of the light is lost at every turn below skin of this color.
+fn lost_below(color: f32) -> f64 {
+    let color = f64::from(color);
+    let root = 9.59217 + 41.6808 * color + 17.7126 * color * color;
+    (4.09712 + 4.20863 * color - root.sqrt()).powi(2)
+}
+
+/// How light goes on that a surface with an index bends. Both are cosines.
+fn bent(cosine: f64, index: f64) -> f64 {
+    (1.0 - (1.0 - cosine * cosine) / (index * index)).sqrt()
+}
+
+/// Which part of it a smooth surface lets in, after Fresnel.
+fn let_in(cosine: f64, index: f64) -> f64 {
+    let inside = bent(cosine, index);
+    let one = (cosine - index * inside) / (cosine + index * inside);
+    let other = (index * cosine - inside) / (index * cosine + inside);
+    1.0 - (one * one + other * other) / 2.0
+}
+
+/// How much more of the light that comes out of something goes straight up, compared with all other
+/// directions, because a smooth surface lets out as much as it lets in.
+fn let_straight_out(index: f64) -> f64 {
+    const STEPS: u32 = 1000;
+    let cosines = (0..STEPS).map(|i| (f64::from(i) + 0.5) / f64::from(STEPS));
+    let all = cosines.map(|cosine| 2.0 * cosine * let_in(cosine, index));
+    let_in(1.0, index) * f64::from(STEPS) / all.sum::<f64>()
+}
+
+/// How light gets out of a flat thick block after it has gone straight down into it, found by walks
+/// that know no tricks.
 struct Walks {
     /// Which part of the light is lost where it would turn.
     lost: f64,
@@ -267,28 +315,18 @@ struct Walks {
 
 impl Walks {
     fn below(color: f32) -> Self {
-        let color = f64::from(color);
-        let root = 9.59217 + 41.6808 * color + 17.7126 * color * color;
-        let lost = (4.09712 + 4.20863 * color - root.sqrt()).powi(2);
-        let mut state = 5_u64;
-        // Steele, Lea and Flood, "Fast Splittable Pseudorandom Number Generators" (2014).
-        let mut toss = || {
-            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let bits = (state ^ state >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            let bits = (bits ^ bits >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
-            ((bits ^ bits >> 31) >> 11) as f64 / (1_u64 << 53) as f64
-        };
+        let lost = lost_below(color);
+        let mut dice = Dice(5);
         let mut ends = Vec::new();
         for _ in 0..200_000 {
             let (mut place, mut carries) = (DVec3::ZERO, 1.0);
-            // Down is where most of it goes at first, like from something matte.
-            let mut height = -toss().sqrt();
+            let mut height = -1.0_f64;
             // What is left after so many turns would not show.
             for _ in 0..20_000 {
-                let (sine, cosine) = (std::f64::consts::TAU * toss()).sin_cos();
+                let (sine, cosine) = (std::f64::consts::TAU * dice.toss()).sin_cos();
                 let across = (1.0 - height * height).sqrt();
                 let direction = dvec3(across * cosine, height, across * sine);
-                let next = place - (1.0 - toss()).ln() * direction;
+                let next = place + dice.way() * direction;
                 if next.y > 0.0 {
                     let end = place - place.y / height * direction;
                     ends.extend([(end.x, carries), (end.z, carries)]);
@@ -296,7 +334,7 @@ impl Walks {
                 }
                 place = next;
                 carries *= 1.0 - lost;
-                height = 2.0 * toss() - 1.0;
+                height = dice.turn();
             }
         }
         ends.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -319,10 +357,11 @@ impl Walks {
 /// At the edge of a shadow, light gets below the skin into it, for every color as far as it should.
 #[test]
 fn light_gets_below_the_skin_into_a_shadow() {
+    // From far above, so that light goes straight down.
     let shot = Shot {
-        eye: dvec3(0.0, 2.0, 0.0),
+        eye: dvec3(0.0, 40.0, 0.0),
         target: dvec3(0.0, 0.0, -1e-3),
-        half_width: 0.5,
+        half_width: 0.025,
         size: uvec2(96, 64),
     };
     let sun = LightForm::Sun {
@@ -365,7 +404,9 @@ fn light_gets_below_the_skin_into_a_shadow() {
             add(&mut scene, &cube(), made_of(settings), block);
             let shade = DAffine3::from_translation(dvec3(20.0, 3.0, 0.0))
                 * DAffine3::from_scale(dvec3(40.0, 0.01, 80.0));
-            add(&mut scene, &cube(), Material::matte(Vec3::ZERO), shade);
+            let shade = add(&mut scene, &cube(), Material::matte(Vec3::ZERO), shade);
+            // It is between the camera and the skin.
+            scene.set_role(shade, seen_by(!Rays::CAMERA)).unwrap();
             let (colors, _) = shot.draw(&mut renderer, &mut scene, bounces, 1024);
             let off = FloorPicture::new(&shot, right).compare(&colors);
             let limits = Off {
@@ -433,51 +474,119 @@ fn parts_of_skin_become_one() {
     }
 }
 
-/// How much light gets through white plates is known from tables for heat between two black walls:
-/// Heaslet and Warming, "Radiative transport and wall temperature slip in an absorbing planar
-/// medium" (1965). The rest comes back. Where many turns are left out, that must not change.
+/// How much light gets through a white plate, found by walks that know no tricks. Its thickness is
+/// counted in ways, and `goes_in` says how steeply light goes in.
+fn through_plate(thickness: f64, goes_in: impl Fn(&mut Dice) -> f64) -> f64 {
+    const ALL: usize = 200_000;
+    let mut dice = Dice(7);
+    let gets_through = |_: &usize| {
+        let mut cosine = goes_in(&mut dice);
+        let mut depth = 0.0;
+        loop {
+            depth += dice.way() * cosine;
+            if !(0.0..thickness).contains(&depth) {
+                return depth > 0.0;
+            }
+            cosine = dice.turn();
+        }
+    };
+    (0..ALL).filter(gets_through).count() as f64 / ALL as f64
+}
+
+/// Tables for heat between two black walls say how much light gets through if it goes in like from
+/// something matte: Heaslet and Warming, "Radiative transport and wall temperature slip in an
+/// absorbing planar medium" (1965).
 #[test]
-fn light_gets_through_a_plate() {
-    // Their thickness, counted in ways. For the last two it is 4 / 3 of a way in so many of them,
-    // and Hopf's constant twice.
-    let thick = |thickness: f32| 4.0 / 3.0 / (thickness + 2.0 * 0.71045);
+fn walks_through_plates_are_right() {
     let known = [
-        (vec3(0.1, 0.5, 1.0), vec3(0.9157, 0.7040, 0.5532)),
-        (vec3(2.0, 3.0, 5.0), vec3(0.3900, 0.3016, 0.2077)),
-        (vec3(10.0, 20.0, 40.0), vec3(10.0, 20.0, 40.0).map(thick)),
+        (0.1, 0.9157),
+        (0.5, 0.7040),
+        (1.0, 0.5532),
+        (2.0, 0.3900),
+        (3.0, 0.3016),
+        (5.0, 0.2077),
     ];
-    let above = Shot {
-        eye: dvec3(0.0, 5.0, 3.0),
+    for (thickness, right) in known {
+        let through = through_plate(thickness, |dice| dice.toss().sqrt());
+        assert!(
+            (through - right).abs() < 0.003,
+            "{thickness}: {through}, not {right}"
+        );
+    }
+}
+
+/// How steeply the cameras of the tests below look at something flat, as a cosine.
+const LOOK: f64 = 0.8;
+
+fn look_at_flat(from_above: bool) -> Shot {
+    let height = if from_above { 4.0 } else { -4.0 };
+    Shot {
+        eye: dvec3(0.0, height, 3.0),
         target: DVec3::ZERO,
-        half_width: 0.05,
+        half_width: 0.03,
         size: uvec2(48, 48),
-    };
-    let below = Shot {
-        eye: dvec3(0.0, -5.0, 3.0),
-        ..above
-    };
+    }
+}
+
+/// How bright a plate of skin looks from above and from below. A sun is above it, as bright as a
+/// white sky.
+fn plate_in_the_sun(renderer: &mut Renderer, settings: OpenPbr, bounces: u32) -> [Vec3; 2] {
+    let mut scene = renderer.new_scene().unwrap();
     let sun = LightForm::Sun {
         direction: Vec3::NEG_Y,
         angle: 0.5,
     };
     let brightness = (0.25_f32).sin().powi(-2);
+    let sun = unseen(sun, Vec3::splat(brightness));
+    scene.add_light(sun).unwrap();
+    let plate = DAffine3::from_scale(dvec3(60.0, 0.2, 60.0));
+    add(&mut scene, &cube(), made_of(settings), plate);
+    [true, false].map(|from_above| {
+        let shot = look_at_flat(from_above);
+        let (colors, _) = shot.draw(renderer, &mut scene, bounces, 256);
+        colors.iter().sum::<Vec3>() / colors.len() as f32
+    })
+}
+
+/// Skin below a surface that bends light. An index of 1 does not.
+fn skin_below(index: f64, roughness: f32, color: Vec3, ways: Vec3) -> OpenPbr {
+    OpenPbr {
+        specular_weight: if index == 1.0 { 0.0 } else { 1.0 },
+        specular_ior: index as f32,
+        specular_roughness: roughness,
+        ..skin(color, ways)
+    }
+}
+
+/// What does not get through a white plate comes back. Where many turns are left out, that must not
+/// change.
+#[test]
+fn light_gets_through_a_plate() {
+    let thick = [
+        vec3(0.1, 0.5, 1.0),
+        vec3(2.0, 3.0, 5.0),
+        vec3(10.0, 20.0, 40.0),
+    ];
     for search in searches() {
         let mut renderer = renderer(search);
-        for (thickness, through) in known {
-            let mut scene = renderer.new_scene().unwrap();
-            scene
-                .add_light(unseen(sun, Vec3::splat(brightness)))
-                .unwrap();
-            let settings = skin(Vec3::ONE, 0.2 / thickness);
-            let plate = DAffine3::from_scale(dvec3(60.0, 0.2, 60.0));
-            add(&mut scene, &cube(), made_of(settings), plate);
-            for bounces in [1, USUAL] {
-                for (shot, right) in [(&above, 1.0 - through), (&below, through)] {
-                    let (colors, _) = shot.draw(&mut renderer, &mut scene, bounces, 256);
-                    let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+        for thickness in thick {
+            for index in [1.0, 1.5] {
+                let goes_in = bent(LOOK, index);
+                let all = let_in(LOOK, index) * let_straight_out(index);
+                let through = thickness.to_array().map(|thickness| {
+                    let through = through_plate(f64::from(thickness), |_| goes_in);
+                    (all * through) as f32
+                });
+                let through = Vec3::from_array(through);
+                let back = Vec3::splat(all as f32) - through;
+                let settings = skin_below(index, 0.0, Vec3::ONE, 0.2 / thickness);
+                for bounces in [1, USUAL] {
+                    let ours = plate_in_the_sun(&mut renderer, settings, bounces);
+                    let is_right = |i: usize, right| ours[i].abs_diff_eq(right, 0.005);
                     assert!(
-                        mean.abs_diff_eq(right, 0.005),
-                        "{search:?}, {thickness} thick, {bounces} bounces: {mean}, not {right}"
+                        is_right(0, back) && is_right(1, through),
+                        "{search:?}, {thickness} thick, index {index}, {bounces} bounces: \
+                         {ours:?}, not {back} and {through}"
                     );
                 }
             }
@@ -486,42 +595,63 @@ fn light_gets_through_a_plate() {
 }
 
 /// Light gets through black skin, too, where that is thin. It never turns in there, so what is left
-/// of it is known.
+/// of it says exactly how it has gone in.
 #[test]
 fn light_gets_through_black_skin() {
     // Counted in ways.
     let thickness = vec3(0.2, 0.5, 1.5);
-    // Light goes in like it leaves something matte.
-    let through = thickness.to_array().map(|thickness| {
-        const STEPS: u32 = 10_000;
-        let cosines = (0..STEPS).map(|i| (f64::from(i) + 0.5) / f64::from(STEPS));
-        let left = cosines.map(|cosine| 2.0 * cosine * (-f64::from(thickness) / cosine).exp());
-        (left.sum::<f64>() / f64::from(STEPS)) as f32
-    });
-    let below = Shot {
-        eye: dvec3(0.0, -5.0, 3.0),
-        target: DVec3::ZERO,
-        half_width: 0.05,
-        size: uvec2(48, 48),
+    let left = |cosine: f64| {
+        let left = |thickness: f32| (-f64::from(thickness) / cosine).exp();
+        DVec3::from_array(thickness.to_array().map(left))
     };
-    let sun = LightForm::Sun {
-        direction: Vec3::NEG_Y,
-        angle: 0.5,
-    };
-    let brightness = (0.25_f32).sin().powi(-2);
     let mut renderer = renderer(RaySearch::Software);
-    for color in [Vec3::ZERO, Vec3::splat(1e-6)] {
-        let mut scene = renderer.new_scene().unwrap();
-        scene
-            .add_light(unseen(sun, Vec3::splat(brightness)))
-            .unwrap();
-        let settings = skin(color, 0.2 / thickness);
-        let plate = DAffine3::from_scale(dvec3(60.0, 0.2, 60.0));
-        add(&mut scene, &cube(), made_of(settings), plate);
-        let (colors, _) = below.draw(&mut renderer, &mut scene, USUAL, 256);
-        let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
-        let is_right = mean.abs_diff_eq(Vec3::from_array(through), 0.005);
-        assert!(is_right, "{color}: {mean}, not {through:?}");
+    let mut draw = |index, roughness, color| {
+        let settings = skin_below(index, roughness, color, 0.2 / thickness);
+        plate_in_the_sun(&mut renderer, settings, USUAL)[1]
+    };
+    for (index, color) in [
+        (1.0, Vec3::ZERO),
+        (1.0, Vec3::splat(1e-6)),
+        (1.5, Vec3::ZERO),
+        (2.4, Vec3::ZERO),
+    ] {
+        let through = draw(index, 0.0, color);
+        let all = let_in(LOOK, index) * let_straight_out(index);
+        let right = all * left(bent(LOOK, index));
+        assert!(
+            through.abs_diff_eq(right.as_vec3(), 0.004),
+            "{index}, {color}: {through}, not {right}"
+        );
+    }
+
+    // Rough surfaces are made of small smooth ones. Of the light in a direction, each takes as much
+    // as it is seen from there. As in Cycles, light goes straight on where it would bend the other
+    // way.
+    for (index, roughness) in [(1.5_f64, 0.5_f32), (1.5, 1.0), (0.8, 0.0)] {
+        let alpha = f64::from(roughness).powi(2);
+        let to_viewer = dvec3((1.0 - LOOK * LOOK).sqrt(), LOOK, 0.0);
+        let mut dice = Dice(11);
+        let (mut sum, mut all) = (DVec3::ZERO, 0.0);
+        for _ in 0..200_000 {
+            let u = dice.toss();
+            let height = ((1.0 - u) / (1.0 + (alpha * alpha - 1.0) * u)).sqrt();
+            let (sine, cosine) = (std::f64::consts::TAU * dice.toss()).sin_cos();
+            let across = (1.0 - height * height).sqrt();
+            let facet = dvec3(across * cosine, height, across * sine);
+            let seen = to_viewer.dot(facet).max(0.0) / height;
+            let inwards = (-to_viewer).refract(facet, 1.0 / index.max(1.0));
+            if seen > 0.0 && inwards.y < 0.0 {
+                sum += seen * left(-inwards.y);
+                all += seen;
+            }
+        }
+        // How much gets in is only known for smooth surfaces that bend it this way.
+        let (right, through) = (sum / all, draw(index, roughness, Vec3::ZERO));
+        let (right, ours) = (right / right.x, through / through.x);
+        assert!(
+            ours.abs_diff_eq(right.as_vec3(), 0.004),
+            "index {index}, {roughness} rough: {ours}, not {right}"
+        );
     }
 }
 
@@ -558,7 +688,7 @@ fn light_out_of_the_skin_is_like_light_on_matte_things() {
                 let id = add(&mut scene, &cube(), made_of(black), plate);
                 scene.set_role(id, seen_by(rays)).unwrap();
             }
-            let (colors, _) = shot.draw(&mut renderer, &mut scene, USUAL, 64);
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, USUAL, 256);
             let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
             (mean, colors)
         };
@@ -574,39 +704,90 @@ fn light_out_of_the_skin_is_like_light_on_matte_things() {
     }
 }
 
-/// A thick block has the color that its skin should have, also where light turns by small angles
-/// only, or goes back most of the time.
+/// A thick block that loses a part of the light at every turn. What comes out of it is known:
+/// Chandrasekhar, "Radiative Transfer" (1950).
+struct ThickBlock {
+    lost: f64,
+    /// His function H at so many cosines between 0 and 1.
+    known: Vec<f64>,
+}
+
+impl ThickBlock {
+    fn new(color: f32) -> Self {
+        let mut block = Self {
+            lost: lost_below(color),
+            known: vec![1.0; 100],
+        };
+        for _ in 0..400 {
+            block.known = block.cosines().map(|cosine| block.h(cosine)).collect();
+        }
+        block
+    }
+
+    fn cosines(&self) -> impl Iterator<Item = f64> {
+        let steps = self.known.len();
+        (0..steps).map(move |at| (at as f64 + 0.5) / steps as f64)
+    }
+
+    fn h(&self, cosine: f64) -> f64 {
+        let known = self.cosines().zip(&self.known);
+        let sum = known.map(|(other, h)| other * h / (cosine + other));
+        let mean = sum.sum::<f64>() / self.known.len() as f64;
+        1.0 / (self.lost.sqrt() + (1.0 - self.lost) / 2.0 * mean)
+    }
+
+    /// Which part of the light comes out again, if it goes in with this cosine.
+    fn comes_out(&self, cosine: f64) -> f64 {
+        1.0 - self.lost.sqrt() * self.h(cosine)
+    }
+}
+
+/// Under an even sky, a thick block without a surface has the color that its skin should have.
+#[test]
+fn thick_blocks_are_right() {
+    for color in [0.02, 0.1, 0.35, 0.5, 0.8, 0.95] {
+        let block = ThickBlock::new(color);
+        let seen = |cosine| 2.0 * cosine * block.comes_out(cosine);
+        let all = block.cosines().map(seen).sum::<f64>() / block.known.len() as f64;
+        assert!((all as f32 - color).abs() < 0.0025, "{color}: {all}");
+    }
+}
+
+/// Also where light turns by small angles only, or goes back most of the time.
 #[test]
 fn thick_blocks_have_the_right_color() {
-    let shot = Shot {
-        eye: dvec3(0.0, 5.0, 3.0),
-        target: DVec3::ZERO,
-        half_width: 0.05,
-        size: uvec2(48, 48),
-    };
     for search in searches() {
         let mut renderer = renderer(search);
-        for (color, ways, anisotropy) in [
-            (vec3(0.8, 0.5, 0.35), vec3(0.4, 0.2, 0.1), 0.0),
-            (vec3(0.95, 0.1, 0.02), vec3(0.1, 0.4, 0.01), 0.0),
-            (vec3(0.95, 0.9, 0.7), vec3(0.03, 0.03, 0.03), 0.9),
-            (vec3(0.6, 0.0, 0.3), vec3(0.2, 0.2, 0.2), -0.5),
+        for (color, ways, anisotropy, index) in [
+            (vec3(0.8, 0.5, 0.35), vec3(0.4, 0.2, 0.1), 0.0, 1.0),
+            (vec3(0.8, 0.5, 0.35), vec3(0.4, 0.2, 0.1), 0.0, 1.5),
+            (vec3(0.95, 0.1, 0.02), vec3(0.1, 0.4, 0.01), 0.0, 1.5),
+            (vec3(0.95, 0.9, 0.7), vec3(0.03, 0.03, 0.03), 0.9, 1.0),
+            (vec3(0.6, 0.0, 0.3), vec3(0.2, 0.2, 0.2), -0.5, 2.0),
         ] {
             let mut scene = renderer.new_scene().unwrap();
             scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
             let settings = OpenPbr {
                 subsurface_scatter_anisotropy: anisotropy,
-                ..skin(color, ways)
+                ..skin_below(index, 0.0, color, ways)
             };
             let block = DAffine3::from_translation(dvec3(0.0, -50.0, 0.0))
                 * DAffine3::from_scale(dvec3(100.0, 100.0, 100.0));
             add(&mut scene, &cube(), made_of(settings), block);
+            let right = color.to_array().map(|color| {
+                let below = ThickBlock::new(color).comes_out(bent(LOOK, index));
+                let let_in = let_in(LOOK, index);
+                // The surface mirrors the white sky.
+                (1.0 - let_in + let_in * below) as f32
+            });
+            let right = Vec3::from_array(right);
             for bounces in [1, USUAL] {
+                let shot = look_at_flat(true);
                 let (colors, _) = shot.draw(&mut renderer, &mut scene, bounces, 256);
                 let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
                 assert!(
-                    mean.abs_diff_eq(color, 0.004),
-                    "{search:?}, {anisotropy}: {mean}, not {color}"
+                    mean.abs_diff_eq(right, 0.004),
+                    "{search:?}, {color}, {anisotropy}, index {index}: {mean}, not {right}"
                 );
             }
         }

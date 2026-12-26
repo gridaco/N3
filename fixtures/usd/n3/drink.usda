@@ -7,8 +7,8 @@ further away, and small lamps hang more than a meter behind.
 
 Compare with Cycles. In both, light bends at every surface as if there was air on its other side. The drink reaches a tenth
 of a millimeter into the glass, so that no air is between them, and the glass stands as far above the table, so that no two
-surfaces are in the same place. Two things differ, as in inside.usda: the candle is 7% darker than in Cycles, which lets more
-light through wax, and the marble about 4% brighter, because there every turn of the light counts as a bounce.
+surfaces are in the same place. One thing differs, as in inside.usda: the marble is about 4% brighter than in Cycles, where
+every turn of the light in it counts as a bounce.
 
 Look for: stones that seem to float in the thick bottom of the glass, amber light on the table, wax that glows around its
 flame, and lamps that turn into round discs, also those that are seen through the glass."""

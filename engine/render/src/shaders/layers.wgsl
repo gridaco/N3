@@ -206,11 +206,29 @@ fn chance_below(scattering: Scattering) -> f32 {
     return 0.0;
 }
 
+// A direction below the skin, by chance. Light bends there as if it went into rough glass, so it goes
+// in more upright than from something matte, and gets deeper.
+fn into_skin(scattering: Scattering, u: vec2f) -> vec3f {
+    let matte = scattering.prepared.fuzz_lobe.coating_lobe.base_lobe.diffuse_lobe;
+    let axes = basis_around(matte.normal_ff);
+    let viewer = scattering.prepared.view_direction * axes;
+    if viewer.z > 0.0 {
+        let facet = openpbr_sample_aniso_ggx_smith_vndf(vec2f(matte.specular_alpha), viewer, u);
+        let bend = 1.0 / max(matte.specular_eta_t_over_eta_i, 1.0);
+        let inwards = axes * refract(-viewer, facet, bend);
+        if dot(inwards, scattering.facing) < 0.0 {
+            return normalize(inwards);
+        }
+    }
+    // The normal is only painted on, and light would not get in.
+    return on_matte_hemisphere(u, -scattering.facing);
+}
+
 // A direction for a path to go on, by chance.
 fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
     let chance = chance_below(scattering);
     if u.x < chance {
-        let inwards = on_matte_hemisphere(u.yz, -scattering.facing);
+        let inwards = into_skin(scattering, u.yz);
         return Scattered(inwards, scattering.below / chance, 1.0, RAYS_FROM_MATTE, true);
     }
     let rest = min((u.x - chance) / (1.0 - chance), 0.99999994);
