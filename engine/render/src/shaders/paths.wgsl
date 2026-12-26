@@ -143,6 +143,8 @@ struct Insides {
     reach: f32,
     // How often it has done that.
     turns: u32,
+    // The path has left a wall, and starts so many meters behind it. That is a part of its way.
+    behind_wall: f32,
 }
 
 // A path that goes below the skin of something. `walk_below.wgsl` finds out where it comes out

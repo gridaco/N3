@@ -70,6 +70,13 @@ fn around_which(is_behind: bool, around: Around, behind: Around) -> Around {
     return around;
 }
 
+fn behind_wall_of(path: u32) -> f32 {
+    if HAS_INSIDES {
+        return insides[path].behind_wall;
+    }
+    return 0.0;
+}
+
 // How often the path has turned in clouds so far.
 fn turns_of(path: u32) -> u32 {
     if HAS_INSIDES && view.max_turns > 0u {

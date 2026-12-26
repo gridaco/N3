@@ -318,9 +318,13 @@ fn a_deep_cloud_has_the_right_color() {
     });
     for search in searches() {
         let mut renderer = renderer(search);
-        // Rays start a few micrometers behind a wall. That would show in a denser cloud: where light
-        // gets no further than 7 millimeters, red is a quarter of a percent too dark.
-        for extinction in [Vec3::splat(50.0), vec3(50.0, 33.0, 23.0)] {
+        // In the last one, light gets no further than a millimeter, and rays start a hundredth of that
+        // behind a wall.
+        for extinction in [
+            Vec3::splat(50.0),
+            vec3(50.0, 33.0, 23.0),
+            vec3(1000.0, 1200.0, 900.0),
+        ] {
             let cloud = Block {
                 scattering: shares * extinction,
                 ..Block::around(

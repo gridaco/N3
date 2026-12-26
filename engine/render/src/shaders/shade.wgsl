@@ -69,6 +69,7 @@ fn begin_inside(index: u32, path: Path, dice: Dice) {
     insides[index].objects = vec4u(NOBODY);
     insides[index].reach = FARTHEST;
     insides[index].turns = 0u;
+    insides[index].behind_wall = 0.0;
     if view.is_in_something == 0u {
         return;
     }
@@ -155,7 +156,7 @@ fn follow(
     let medium = medium_of(around, turns);
     let chances = chances_of_colors(medium, (*path).carries);
     // The camera sees nothing before its rays begin, and their directions are longer than others.
-    let begins = ray.t_min;
+    let begins = ray.t_min - behind_wall_of(index);
     let meters = length(ray.direction);
     if from_camera {
         let in_sight = light_in_sight(ray, reach_of(hit));
@@ -198,7 +199,7 @@ fn follow(
             to_lamps.t_max = FARTHEST;
         }
         let asks = (*path).stops >> 8u;
-        var light = light_on_the_way(to_lamps, reach, (*path).density, asks, medium_of_light, chances_of_light);
+        var light = light_on_the_way(to_lamps, begins, reach, (*path).density, asks, medium_of_light, chances_of_light);
         if reach == FARTHEST {
             light += left_by_chance(medium_of_light, chances_of_light, FARTHEST) * surroundings.sky;
         }
@@ -299,7 +300,8 @@ fn send_on(
         let is_behind = dot((*to_light).direction, surface.facing) < 0.0;
         let kinds = select((*to_light).goal >> 24u, RAYS_SHADOW, (*to_light).goal == 0u);
         let around_ray = seen_around(around_which(is_behind, around, behind), kinds);
-        (*to_light).light *= left_of_light(medium_of(around_ray, turned).extinction, (*to_light).distance);
+        let way = (*to_light).distance + behind_wall(surface, (*to_light).direction);
+        (*to_light).light *= left_of_light(medium_of(around_ray, turned).extinction, way);
         insides[index].of_shadow_ray = around_ray.objects;
     }
 
@@ -337,10 +339,13 @@ fn send_on(
         let is_behind = dot(next.direction, surface.facing) < 0.0;
         let around_next = seen_around(around_which(is_behind, around, behind), next.rays);
         remember(index, around_next);
+        let behind = behind_wall(surface, next.direction);
+        insides[index].behind_wall = behind;
         if view.max_turns > 0u {
             let medium = medium_of(around_next, turned);
             let u = roll(dice, ROLL_WAY_TO_TURN + stops + 1u).x;
-            insides[index].reach = way_by_chance(medium, chances_of_colors(medium, (*path).carries), u);
+            let way = way_by_chance(medium, chances_of_colors(medium, (*path).carries), u);
+            insides[index].reach = max(way - behind, 0.0);
             insides[index].turns = turned;
         }
     }
@@ -352,10 +357,28 @@ fn is_black(hit: Hit, rays: u32) -> bool {
     return (objects[hit.object].role_and_glow & rays & ~RAYS_SHADOW) == 0u;
 }
 
+// Rays start a little off the wall that they leave, see `clearance`. So many meters of their way are
+// behind them then.
+fn behind_wall(surface: Surface, direction: vec3f) -> f32 {
+    if IN_CLOUD {
+        return 0.0;
+    }
+    return clearance(surface) / max(abs(dot(direction, surface.facing)), FLATTEST);
+}
+
 // Light from the lamps a bounced ray crosses before it reaches a surface. They do not
 // stop it. The path has just left a stop that could have asked them itself, as `asks_from` says.
-// `density` is that of the path, and `chances` are those of the colors on this way.
-fn light_on_the_way(ray: Ray, reach: f32, density: f32, asks: u32, medium: Medium, chances: vec3f) -> vec3f {
+// `density` is that of the path, and `chances` are those of the colors on this way, which `begins` a
+// little before the ray.
+fn light_on_the_way(
+    ray: Ray,
+    begins: f32,
+    reach: f32,
+    density: f32,
+    asks: u32,
+    medium: Medium,
+    chances: vec3f,
+) -> vec3f {
     var sum = vec3f(0.0);
     var next = next_crossing(ray, reach, surroundings.first_light_node);
     if next.row == NO_LIGHT {
@@ -368,7 +391,8 @@ fn light_on_the_way(ray: Ray, reach: f32, density: f32, asks: u32, medium: Mediu
         // `light_from_lamp` could have found it as well.
         let chance = chance_of_light(receiver, light.leaf, &way);
         let other = chance * light_density(light, receiver, ray.direction, next.distance);
-        let arrives = left_by_chance(medium, chances, next.distance) * radiance_against(light, ray.direction);
+        let left = left_by_chance(medium, chances, next.distance - begins);
+        let arrives = left * radiance_against(light, ray.direction);
         sum += trust_in(light, density, other) * arrives;
         next = next_crossing(ray, reach, next.after);
     }
