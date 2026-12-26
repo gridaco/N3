@@ -86,8 +86,8 @@ fn answer(q: Question) -> Answer {
 }
 ";
 
-/// The directions that `side` times `side` evenly spread numbers lead to.
-fn directions_to(form: LightForm, point: DVec3, side: u32) -> Vec<Answer> {
+/// The directions that `side` times `side` evenly spread numbers lead to, from each of the points.
+fn directions_to(form: LightForm, points: &[DVec3], side: u32) -> Vec<Vec<Answer>> {
     let light = Light {
         form,
         radiance: Vec3::ONE,
@@ -100,16 +100,19 @@ fn directions_to(form: LightForm, point: DVec3, side: u32) -> Vec<Answer> {
         index: 0,
         serial: 1,
     };
-    let questions: Vec<Question> = (0..side * side)
-        .map(|i| Question {
+    let each = side * side;
+    let from = |&point: &DVec3| {
+        (0..each).map(move |i| Question {
             light: LightRow::new(name, &light, None, point),
             position: Vec3::ZERO,
             padding: 0,
             u: vec2((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / side as f32,
             padding_too: Vec2::ZERO,
         })
-        .collect();
-    ask_about(&mut empty_scene(), QUESTION, &questions)
+    };
+    let questions: Vec<Question> = points.iter().flat_map(from).collect();
+    let answers = ask_about(&mut empty_scene(), QUESTION, &questions);
+    answers.chunks(each as usize).map(<[_]>::to_vec).collect()
 }
 
 fn rectangle(center: DVec3, right: Vec3, up: Vec3) -> LightForm {
@@ -240,7 +243,7 @@ fn points_on_a_light_are_spread_evenly() {
         ("the whole sky", sun(Vec3::X, 360.0), DVec3::ZERO),
     ];
     for (name, form, point) in cases {
-        let answers = directions_to(form, point, 128);
+        let answers = directions_to(form, &[point], 128).remove(0);
         let mut covered = 0.0;
         let mut arrived = DVec3::ZERO;
         for answer in &answers {
@@ -339,7 +342,7 @@ fn from_behind_or_inside_there_is_no_light() {
     ];
     for (form, point) in cases {
         assert!(outline(&form, point, 128).is_empty());
-        for answer in directions_to(form, point, 4) {
+        for answer in directions_to(form, &[point], 4).concat() {
             assert_eq!(answer.density, 0.0, "{form:?}");
         }
     }
@@ -575,4 +578,60 @@ fn a_beam_follows_the_rules() {
             "{name}: only {bright} directions say something"
         );
     }
+}
+
+/// A lamp that is seen from the side covers next to nothing. When rounding makes more of that, its
+/// density is far too small, and the little light that comes from there far too bright.
+#[test]
+fn rectangles_are_as_large_as_they_look_from_everywhere() {
+    let up_to = |x: f64, y: f64, height: f64| {
+        let distance = (x * x + y * y + height * height).sqrt();
+        (x * y).atan2(height * distance)
+    };
+    let mut dice = choices::Dice(9);
+    let mut worst = 0.0_f64;
+    for size in [1e-3, 0.1, 3.0] {
+        for far in [0.6, 2.0, 30.0, 5000.0] {
+            // In front of it, and closer and closer to its plane.
+            let points: Vec<DVec3> = (0..600)
+                .map(|i| {
+                    let angle = f64::from(dice.between(0.0, 6.28));
+                    let height = 10_f64.powf(-f64::from(i % 60) / 10.0);
+                    size * far * dvec3(angle.cos(), -height, angle.sin())
+                })
+                .collect();
+            let lamp = rectangle(
+                DVec3::ZERO,
+                size as f32 * Vec3::Z,
+                0.7 * size as f32 * Vec3::X,
+            );
+            for (point, answers) in points.iter().zip(directions_to(lamp, &points, 3)) {
+                let (x, y, height) = (point.x.abs(), point.z.abs(), -point.y);
+                let (half_x, half_y) = (0.35 * size, 0.5 * size);
+                let covered = up_to(x + half_x, y + half_y, height)
+                    - up_to(x + half_x, y - half_y, height)
+                    - up_to(x - half_x, y + half_y, height)
+                    + up_to(x - half_x, y - half_y, height);
+                for answer in answers {
+                    let area = 0.7 * size * size;
+                    let cosine = f64::from(answer.direction.y);
+                    let spread = f64::from(answer.distance).powi(2) / (cosine * area);
+                    // Either is right. But close to large lamps only the first one has little noise.
+                    let mut right = vec![1.0 / covered];
+                    if covered < 2e-3 {
+                        right.push(spread);
+                    }
+                    let density = f64::from(answer.density);
+                    let off = right.iter().map(|right| (density / right - 1.0).abs());
+                    let off = off.fold(f64::INFINITY, f64::min);
+                    worst = worst.max(off);
+                    assert!(
+                        off < 5e-3,
+                        "{size} m from {point}: {density} instead of one of {right:?}"
+                    );
+                }
+            }
+        }
+    }
+    println!("at most {worst:.1e} off");
 }

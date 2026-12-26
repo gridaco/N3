@@ -20,8 +20,9 @@ fn cross_flat(light: Light, ray: Ray) -> f32 {
 
 // A rectangle as seen from a point: the piece of the sphere of directions it covers. After
 // Ureña, Fajardo and King, "An Area-Preserving Parametrization for Spherical Rectangles"
-// (2013). Angles come from arcsines, as in Blender's Cycles, because the paper's arccosines
-// lose all their digits when the light is far away.
+// (2013). Angles come from arctangents. The paper's arccosines lose all their digits when the
+// light is far away, and the arcsines of Blender's Cycles half of theirs when it is seen from
+// the side.
 struct SeenRectangle {
     // Edges along `right` and `up`, relative to the point.
     low: vec2f,
@@ -49,17 +50,18 @@ fn seen_from(light: Light, position: vec3f) -> SeenRectangle {
     if seen.height <= 0.0 {
         return seen;
     }
-    let low = seen.low / sqrt(seen.low * seen.low + seen.height * seen.height);
-    let high = seen.high / sqrt(seen.high * seen.high + seen.height * seen.height);
-    let right_below = asin(clamp(low.y * high.x, -1.0, 1.0));
-    let right_above = asin(clamp(-high.x * high.y, -1.0, 1.0));
-    let left_above = asin(clamp(high.y * low.x, -1.0, 1.0));
-    let left_below = asin(clamp(-low.x * low.y, -1.0, 1.0));
-    seen.lower = low.y;
-    seen.upper = high.y;
-    seen.turn = left_above + left_below;
-    seen.solid_angle = -(right_below + right_above + left_above + left_below);
+    let right = seen_up_to(seen.high, seen.height) - seen_up_to(vec2f(seen.high.x, seen.low.y), seen.height);
+    seen.turn = seen_up_to(vec2f(seen.low.x, seen.high.y), seen.height) - seen_up_to(seen.low, seen.height);
+    seen.solid_angle = right - seen.turn;
+    seen.lower = seen.low.y / sqrt(seen.low.y * seen.low.y + seen.height * seen.height);
+    seen.upper = seen.high.y / sqrt(seen.high.y * seen.high.y + seen.height * seen.height);
     return seen;
+}
+
+// The solid angle of a rectangle from the place right in front of the point to this corner,
+// negative when only one of its sides goes backwards.
+fn seen_up_to(corner: vec2f, height: f32) -> f32 {
+    return atan2(corner.x * corner.y, height * sqrt(dot(corner, corner) + height * height));
 }
 
 // Spread evenly over what can be seen of the rectangle.
