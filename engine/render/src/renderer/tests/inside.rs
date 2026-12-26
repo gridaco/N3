@@ -3,12 +3,13 @@
 use glam::DQuat;
 
 use super::floor::{FloorPicture, Off, floor};
+use super::holes::{glowing, sheet};
 use super::lights::{Way, renderer_that_finds, seen, unseen};
 use super::materials::{add, made_of};
 use super::roles::seen_by;
 use super::skin::both;
 use super::*;
-use crate::{Lens, LightForm, ObjectId, OpenPbr, Projection, Rays, Role, Setting, Step};
+use crate::{Lens, LightForm, ObjectId, OpenPbr, Projection, Rays, Role, Setting, Space, Step};
 
 /// A box of colored or cloudy glass. Its surface neither mirrors nor bends light, so that everybody
 /// knows where the light goes.
@@ -767,6 +768,49 @@ fn glass_that_is_half_there() {
             worst: 0.15,
         };
         assert!(off.within(&limits), "{search:?}: {off:?}");
+    }
+}
+
+/// Light that came in through the front of the glass is in it until it meets its surface again,
+/// also where that has a hole.
+#[test]
+fn walls_have_no_holes_from_inside() {
+    // Green loses nothing, so no path ends early, and nothing is noisy.
+    let block = Block::around(DVec3::ZERO, DVec3::ONE, vec3(0.4, 0.0, 0.9));
+    let mut glass = made_of(block.settings());
+    // The front is there, and the back is not.
+    let network = &mut glass.network;
+    let place = network.add(Step::Position(Space::Shape));
+    let nothing = network.add(Step::value(0.0));
+    let front_only = Step::Choose {
+        this: network.add(Step::Pick(place, [2; 4])),
+        that: nothing,
+        then: network.add(Step::value(1.0)),
+        otherwise: nothing,
+    };
+    let there = network.add(front_only);
+    network.set(Setting::GeometryOpacity, there);
+    let shot = Shot {
+        eye: 5.0 * DVec3::Z,
+        target: DVec3::ZERO,
+        half_width: 0.01,
+        size: uvec2(16, 16),
+    };
+    let right = block.left(shot.eye, DVec3::NEG_Z, 10.0);
+    for search in searches() {
+        let mut renderer = renderer(search);
+        let mut scene = renderer.new_scene().unwrap();
+        add(&mut scene, &cube(), glass.clone(), DAffine3::IDENTITY);
+        // Two meters behind the glass.
+        let behind = DAffine3::from_translation(-2.5 * DVec3::Z);
+        add(&mut scene, &sheet(), glowing(Vec3::ONE, 1.0), behind);
+        let (colors, _) = shot.draw(&mut renderer, &mut scene, 8, 4);
+        for color in colors {
+            assert!(
+                color.abs_diff_eq(right, 1e-3),
+                "{search:?}: {color}, not {right}"
+            );
+        }
     }
 }
 
