@@ -59,8 +59,13 @@ formula of Kulla and Conty.
 - Light has only three wavelengths: 620, 540 and 450 nanometers for red, green and blue. A
   prism splits it into these three and not into a whole rainbow, and a film of more than about a
   micrometer has stronger colors than a real one.
-- White plastic under a thin film loses up to 4% of the light at a flat angle. All other
-  white materials keep it within about 2%.
+- White plastic under a thin film loses up to 4% of the light at a flat angle, and wax and leaves
+  under one up to 3%.
+- Long highlights, as on brushed metal, make light out of nothing: at a
+  `specular_roughness_anisotropy` of 0.9, white glass gives back up to 7% too much, and panes and
+  metal up to 3%. The light that a rough surface gives back again only depends on how rough it is on
+  average.
+- All other white materials keep it within about 2.5%.
 
 ## Licenses
 

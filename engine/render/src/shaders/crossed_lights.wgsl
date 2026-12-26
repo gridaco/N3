@@ -45,7 +45,7 @@ fn misses(branch: LightNode, origin: vec3f, inverse: vec3f, farthest: f32) -> bo
     let middle = (branch.middle - origin) * inverse;
     let half = branch.half * abs(inverse);
     let near = middle - half;
-    // A little farther than computed, as in `distance_to_box`.
+    // A little farther than computed, so that rounding never hides a box.
     let far = (middle + half) * 1.0000005;
     let enter = max(max(near.x, near.y), max(near.z, 0.0));
     let leave = min(min(far.x, far.y), min(far.z, farthest));

@@ -47,6 +47,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   that move the surface itself.
 - Curves, points and volumes.
 - Glass that touches a drink. Light bends at every surface as if there was air on its other side.
+- The last turns of light in deep milk or fog. It turns there as often as it may bounce, 16 times if
+  nobody says anything else, and then leaves straight. So a cloud that is 60 turns wide and swallows
+  some of the light is up to a third too bright.
 - Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet. On the first
   two, pictures keep their noise while something moves.
 

@@ -256,8 +256,8 @@ impl Slice {
     }
 
     /// How often they may turn when they go below the skin of something that the camera sees. There,
-    /// turns are quick, and nothing is lost after the last one: 16 of them put 1 % of the light in a
-    /// wrong place, and after 64 it hardly shows.
+    /// turns are quick. After the last one, light gets out as if the surface was flat. So near the
+    /// edges of a box that is 50 ways wide, 2 % of it are missing after 64 turns, and 1 % after 256.
     fn turns_below(&self) -> u32 {
         (4 * self.turns).min(256)
     }
@@ -364,8 +364,11 @@ impl Picture {
     }
 
     /// How often light may turn inside of cloudy things, besides its bounces. After that, it
-    /// goes on straight until it is out, and only loses what it would lose anyway. Without a
-    /// number, this is as often as it may bounce. More than 120 count as 120.
+    /// goes on straight until it is out, and only loses what it would lose anyway. That is a
+    /// shorter way than it should be, so deep clouds that swallow some light are too bright: one
+    /// that is 60 turns wide by 11 to 34 % if light may turn 16 times, and by up to 5 % after 120.
+    ///
+    /// Without a number, this is as often as it may bounce. More than 120 count as 120.
     pub fn set_turns(&mut self, turns: Option<u32>) {
         if turns != self.turns {
             self.turns = turns;

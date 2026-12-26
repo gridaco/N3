@@ -601,12 +601,14 @@ fn thick_blocks_have_the_right_color() {
             let block = DAffine3::from_translation(dvec3(0.0, -50.0, 0.0))
                 * DAffine3::from_scale(dvec3(100.0, 100.0, 100.0));
             add(&mut scene, &cube(), made_of(settings), block);
-            let (colors, _) = shot.draw(&mut renderer, &mut scene, USUAL, 256);
-            let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
-            assert!(
-                mean.abs_diff_eq(color, 0.004),
-                "{search:?}, {anisotropy}: {mean}, not {color}"
-            );
+            for bounces in [1, USUAL] {
+                let (colors, _) = shot.draw(&mut renderer, &mut scene, bounces, 256);
+                let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+                assert!(
+                    mean.abs_diff_eq(color, 0.004),
+                    "{search:?}, {anisotropy}: {mean}, not {color}"
+                );
+            }
         }
     }
 }

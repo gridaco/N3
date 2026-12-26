@@ -162,7 +162,13 @@ fn white_clouds_vanish() {
                 add(&mut scene, &ball(96), made_of(*settings), *to_world);
             }
             let colors = draw(&mut renderer, &mut scene, &shot, *limits, 256);
-            let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+            // Nothing else is in the middle of the picture.
+            let middles = (0..colors.len()).map(|i| shot.middle_of(i));
+            let on_it = middles
+                .zip(&colors)
+                .filter(|(at, _)| at.distance(vec2(24.0, 24.0)) < 15.0);
+            let on_it: Vec<Vec3> = on_it.map(|(_, color)| *color).collect();
+            let mean = on_it.iter().sum::<Vec3>() / on_it.len() as f32;
             let off = (mean - 1.0).abs().max_element();
             assert!(off < 0.005, "{search:?}, {name}, {limits:?}: {mean}");
         }
@@ -265,7 +271,13 @@ fn light_gets_out_after_its_last_turn() {
         let mut scene = renderer.new_scene().unwrap();
         scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
         add(&mut scene, &ball(96), made_of(glass), DAffine3::IDENTITY);
-        let colors = draw(&mut renderer, &mut scene, &shot, [16, 1], 256);
+        let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+        // What was drawn with more turns does not count any more.
+        for turns in [None, Some(1)] {
+            picture.set_turns(turns);
+            renderer.finish(&mut scene, &mut picture, 256).unwrap();
+        }
+        let colors = picture.read_color().unwrap();
         let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
         assert!(
             mean.abs_diff_eq(right, 0.004),
@@ -640,4 +652,64 @@ fn masks_know_the_fog() {
         };
         assert!(sees(&stone, 0.05, 0.4) > 40 && sees(&fog, 0.6, 0.95) > 40);
     }
+}
+
+/// Of several fogs in the same place, the camera sees the one that turns most of the light.
+#[test]
+fn masks_know_the_strongest_fog() {
+    let [weak, strong] = [2.0, 6.0].map(|scattering| Block {
+        scattering: Vec3::splat(scattering),
+        ..Block::around(DVec3::ZERO, DVec3::splat(8.0), Vec3::ZERO)
+    });
+    let shot = Shot {
+        eye: DVec3::ZERO,
+        target: DVec3::X,
+        half_width: 0.8,
+        size: uvec2(32, 32),
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    for is_weak_first in [true, false] {
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        let mut fogs = [(weak, false), (strong, true)];
+        if !is_weak_first {
+            fogs.reverse();
+        }
+        let fogs = fogs.map(|(fog, is_strong)| (fog.add_to(&mut scene, fog.settings()), is_strong));
+        let (strong, _) = fogs.into_iter().find(|(_, is_strong)| *is_strong).unwrap();
+        let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+        picture.keep_masks(true).unwrap();
+        renderer.finish(&mut scene, &mut picture, 16).unwrap();
+        let mask = picture.read_mask(&[Seen::Object(strong)]).unwrap();
+        assert!(mask.iter().all(|mask| *mask == 1.0), "{is_weak_first}");
+    }
+}
+
+/// The walls of milk keep light in as often as it may bounce, no matter how often it has turned in
+/// between. Otherwise too much would get out, and nothing of that would be lost any more.
+#[test]
+fn turns_do_not_count_as_bounces() {
+    let milk = OpenPbr {
+        transmission_weight: 1.0,
+        transmission_color: vec3(-0.65, -0.52, -0.55).exp(),
+        transmission_depth: 0.1,
+        transmission_scatter: vec3(0.6, 0.5, 0.5),
+        specular_roughness: 0.0,
+        ..Default::default()
+    };
+    let shot = Shot {
+        eye: dvec3(0.0, 0.0, 20.0),
+        target: DVec3::ZERO,
+        half_width: 0.04,
+        size: uvec2(32, 32),
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    add(&mut scene, &ball(96), made_of(milk), DAffine3::IDENTITY);
+    let [right, ours] = [120, 12].map(|bounces| {
+        let colors = draw(&mut renderer, &mut scene, &shot, [bounces, 120], 1024);
+        colors.iter().sum::<Vec3>() / colors.len() as f32
+    });
+    assert!(ours.abs_diff_eq(right, 0.005), "{ours}, not {right}");
 }

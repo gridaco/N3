@@ -596,4 +596,34 @@ mod tests {
         material.network.set(Setting::CoatWeight, nothing);
         assert_eq!(Kind::of(&material), Kind::Layered);
     }
+
+    #[test]
+    fn whatever_is_painted_may_be_colored_or_cloudy() {
+        let clear = OpenPbr {
+            transmission_weight: 1.0,
+            transmission_depth: 1.0,
+            ..Default::default()
+        };
+        let painted = |settings, setting| {
+            let mut material = Material {
+                settings,
+                ..Default::default()
+            };
+            let nothing = material.network.add(Step::value(0.0));
+            material.network.set(setting, nothing);
+            (material.has_inside(), material.is_cloudy())
+        };
+        assert_eq!(painted(clear, Setting::CoatWeight), (false, false));
+        assert_eq!(painted(clear, Setting::TransmissionColor), (true, false));
+        assert_eq!(painted(clear, Setting::TransmissionScatter), (true, true));
+        // The color is that of the surface then.
+        let shallow = OpenPbr {
+            transmission_depth: 0.0,
+            ..clear
+        };
+        assert_eq!(
+            painted(shallow, Setting::TransmissionScatter),
+            (false, false)
+        );
+    }
 }

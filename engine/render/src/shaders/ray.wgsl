@@ -43,23 +43,9 @@ fn beyond(distance: f32) -> f32 {
 // that gets this far has reached its lamp. The same share as in pbrt.
 const ALMOST_THERE = 0.9999;
 
-// Further than any box.
-const MISSED = FARTHEST;
-
 // A direction component of zero would divide zero by zero on a box's own plane.
 fn safe_inverse(direction: vec3f) -> vec3f {
     let tiny = select(vec3f(1e-20), vec3f(-1e-20), direction < vec3f(0.0));
     return 1.0 / select(direction, tiny, abs(direction) < vec3f(1e-20));
 }
 
-// How far away the ray enters the box, or MISSED.
-fn distance_to_box(low: vec3f, high: vec3f, origin: vec3f, inverse: vec3f, t_min: f32, t_max: f32) -> f32 {
-    let a = (low - origin) * inverse;
-    let b = (high - origin) * inverse;
-    let near = min(a, b);
-    // A little farther than computed, so rounding never hides a box.
-    let far = max(a, b) * 1.0000005;
-    let enter = max(max(near.x, near.y), max(near.z, t_min));
-    let leave = min(min(far.x, far.y), min(far.z, t_max));
-    return select(MISSED, enter, enter <= leave);
-}

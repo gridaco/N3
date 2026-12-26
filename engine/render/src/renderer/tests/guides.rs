@@ -5,6 +5,7 @@ use std::time::Duration;
 use glam::DVec2;
 
 use super::holes::sheet;
+use super::inside::Block;
 use super::lights::{change, seen};
 use super::materials::{add, made_of};
 use super::*;
@@ -731,6 +732,27 @@ fn a_picture_looks_where_it_is_told() {
     );
 }
 
+/// The color of fog is the part of the light that is not lost when it turns there.
+#[test]
+fn fog_has_the_color_of_its_light() {
+    let color = vec3(0.9, 0.6, 0.2);
+    let fog = Block {
+        scattering: 20.0 * color,
+        ..Block::around(DVec3::ZERO, DVec3::splat(10.0), 20.0 * (1.0 - color))
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    fog.add_to(&mut scene, fog.settings());
+    for guides in [Guides::Still, Guides::Moving] {
+        let mut picture = picture(&renderer, camera(DVec3::ZERO), guides);
+        renderer.finish(&mut scene, &mut picture, 4).unwrap();
+        let colors = picture.read_guide(Guide::SurfaceColor).unwrap();
+        let is_right = |ours: &Vec3| ours.abs_diff_eq(color, 0.01);
+        assert!(colors.iter().all(is_right), "{guides:?}: {colors:?}");
+    }
+}
+
 /// Somebody who does not want them gets the same picture, bit by bit.
 #[test]
 fn guides_change_nothing_else() {
@@ -743,6 +765,14 @@ fn guides_change_nothing_else() {
     add(&mut scene, &sheet(), coated, in_front);
     let white = Material::matte(Vec3::ONE);
     add(&mut scene, &cube(), white, moved(-DVec3::Z));
+    // The first thing that the camera sees may touch another one.
+    let pane = OpenPbr {
+        transmission_weight: 1.0,
+        geometry_thin_walled: true,
+        ..Default::default()
+    };
+    let on_white = moved(dvec3(-0.7, 0.2, -0.5));
+    add(&mut scene, &sheet(), made_of(pane), on_white);
     let mut picture = renderer.new_picture(SIZE, camera(DVec3::Z)).unwrap();
     let colors = [Guides::None, Guides::Still, Guides::Moving, Guides::None].map(|guides| {
         picture.set_guides(guides).unwrap();
