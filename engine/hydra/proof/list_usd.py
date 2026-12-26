@@ -451,10 +451,9 @@ class Reader:
             up = place[1, :3] - place[1, :3] @ back * back
             up /= np.linalg.norm(up)
             axes = np.array([np.cross(up, back), up, -back])
-            # USD takes the world to the camera by the inverse of its whole transform, so its
-            # size counts too. Here two corners of the picture go the other way, to the world.
-            low, high = (axes @ (np.array([*corner, -1.0]) @ place[:3, :3]) for corner in (window.min, window.max))
-            wide, high_up, deep = (abs(axis @ row) for axis, row in zip(axes, place[:3, :3]))
+            # All of its lengths are in the unit of the file, however large the camera itself is. So OpenUSD's
+            # own frustum leaves its size out as well. But if it is mirrored, so is the picture.
+            size = np.array([np.sign(axes[0] @ place[0, :3]), 1.0]) * (self.meters if flat else 1.0)
             opening = lens.focalLength * Gf.Camera.FOCAL_LENGTH_UNIT / lens.fStop if blurs and not flat else 0
             self.line(
                 "camera",
@@ -463,13 +462,13 @@ class Reader:
                 numbers(axes[0]),
                 numbers(axes[1]),
                 "orthographic" if flat else "perspective",
-                numbers(low[:2] if flat else low[:2] / low[2]),
-                numbers(high[:2] if flat else high[:2] / high[2]),
-                number(clip.min * deep),
-                number(clip.max * deep),
+                numbers(np.array(window.min) * size),
+                numbers(np.array(window.max) * size),
+                number(clip.min * self.meters),
+                number(clip.max * self.meters),
                 number(camera.ComputeLinearExposureScale(self.time)),
-                number(opening / 2 * np.sqrt(wide * high_up)),
-                number(lens.focusDistance * deep if opening else 0),
+                number(opening / 2 * self.meters),
+                number(lens.focusDistance * self.meters if opening else 0),
             )
 
     def picture(self):
