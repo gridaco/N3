@@ -32,8 +32,9 @@ fn into_the_box(away: f64, step: u32) -> Camera {
     }
 }
 
-/// A picture of that. It has moved for a while, so one slice holds all of a quick picture by now,
-/// unless something else keeps the card busy.
+/// A picture of that. It has moved for a while and gets more time than it needs, so one slice holds
+/// all of a quick picture by now. With just as much, there would be many small ones whenever the card
+/// seems to be a little slower than the last time.
 fn moving_picture(
     renderer: &mut Renderer,
     scene: &mut Scene,
@@ -45,7 +46,7 @@ fn moving_picture(
         .unwrap();
     live.set_bounces(bounces);
     for step in 0..10 {
-        draw(renderer, scene, &mut live, into_the_box(away, step), 1.0);
+        draw(renderer, scene, &mut live, into_the_box(away, step), 1.5);
     }
     live
 }
