@@ -173,37 +173,36 @@ impl App {
         };
         let step = self.step();
         let decimals = FEWEST_DECIMALS.max((-step.log10()).round() as usize);
-        ui.columns(3, |fields| {
-            for (axis, (ui, name)) in fields.iter_mut().zip(["X", "Y", "Z"]).enumerate() {
-                let mut to = place;
-                let field = DragValue::new(&mut to.translation[axis])
-                    .prefix(format!("{name} "))
-                    .suffix(" m")
-                    .speed(step)
-                    .fixed_decimals(decimals)
-                    .update_while_editing(false);
-                let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
-                let field = ui.add_sized(size, field);
-                let shown = round_to_decimals(place.translation[axis], decimals);
-                if field.drag_started() {
-                    self.moves.begin(path, place);
-                }
-                if field.dragged() && field.changed() {
-                    self.moves.put(to);
-                } else if field.changed() && to.translation[axis] != shown {
-                    // Typed. It arrives when the keys may already belong to another field, so
-                    // it is a move by itself. Who only looks into a field leaves behind what
-                    // it shows.
-                    self.moves.begin(path, place);
-                    self.moves.put(to);
-                    self.moves.finish();
-                }
-                if field.drag_stopped() {
-                    self.moves.finish();
-                }
-                field.on_hover_text("In meters. Y points up.");
+        let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        // One below the other. Beside each other, long numbers would make the panel wider.
+        for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+            let mut to = place;
+            let field = DragValue::new(&mut to.translation[axis])
+                .prefix(format!("{name} "))
+                .suffix(" m")
+                .speed(step)
+                .fixed_decimals(decimals)
+                .update_while_editing(false);
+            let field = ui.add_sized(size, field);
+            let shown = round_to_decimals(place.translation[axis], decimals);
+            if field.drag_started() {
+                self.moves.begin(path, place);
             }
-        });
+            if field.dragged() && field.changed() {
+                self.moves.put(to);
+            } else if field.changed() && to.translation[axis] != shown {
+                // Typed. It arrives when the keys may already belong to another field, so it
+                // is a move by itself. Who only looks into a field leaves behind what it
+                // shows.
+                self.moves.begin(path, place);
+                self.moves.put(to);
+                self.moves.finish();
+            }
+            if field.drag_stopped() {
+                self.moves.finish();
+            }
+            field.on_hover_text("In meters. Y points up.");
+        }
     }
 
     /// Everything the picture does not show as the file has it.

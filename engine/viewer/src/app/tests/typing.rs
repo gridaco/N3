@@ -1,6 +1,7 @@
 //! Places that somebody types.
 
 use super::*;
+use crate::testing::PICTURE;
 
 /// The room with its box selected, and where that is.
 fn open() -> (TestWindow, DVec3) {
@@ -69,4 +70,18 @@ fn looking_into_a_field_moves_nothing() {
         window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         assert_eq!(place_of(&mut window, BOX), place, "{leave:?}");
     }
+}
+
+/// If the panel got wider with them, the picture would get another size and start over.
+#[test]
+fn long_numbers_leave_the_picture_its_size() {
+    let (mut window, _) = open();
+    for name in ["X ", "Y ", "Z "] {
+        click_field(&mut window, name);
+        write(&mut window, "-12345.678");
+        window.key(Modifiers::NONE, Key::Enter);
+    }
+    window.settle(1);
+    assert_eq!(place_of(&mut window, BOX), DVec3::splat(-12345.678));
+    assert_eq!(window.app.size(), PICTURE);
 }
