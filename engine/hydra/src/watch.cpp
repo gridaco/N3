@@ -103,7 +103,10 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
          {UsdImagingUsdRenderSettingsSchema::GetDefaultLocator(),
           HdSceneGlobalsSchema::GetActiveRenderSettingsPrimLocator()}},
         {MATERIAL, {HdMaterialSchema::GetDefaultLocator()}},
-        {FACES, {HdGeomSubsetSchema::GetDefaultLocator()}},
+        // When the faces of a part change, OpenUSD forgets to say of what they are.
+        {FACES,
+         {HdGeomSubsetSchema::GetDefaultLocator(), HdDataSourceLocator(HdGeomSubsetSchemaTokens->indices),
+          HdDataSourceLocator(HdGeomSubsetSchemaTokens->type)}},
     };
     unsigned topics = 0;
     for (const auto &[topic, locators] : table) {

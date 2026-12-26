@@ -5,7 +5,9 @@
 #include <pxr/base/tf/envSetting.h>
 #include <pxr/imaging/hd/aov.h>
 #include <pxr/imaging/hd/camera.h>
+#include <pxr/imaging/hd/changeTracker.h>
 #include <pxr/imaging/hd/instancer.h>
+#include <pxr/imaging/hd/sprim.h>
 #include <pxr/imaging/hd/tokens.h>
 
 #include "n3-usdview/src/bridge.rs.h"
@@ -29,6 +31,20 @@ const TfToken REMOVE_NOISE("n3:removeNoise");
 
 // After that many failures in a row, another one is not worth it.
 constexpr int MOST_FAILURES = 3;
+
+// Some faces of a mesh, with a material of their own. We read them from the scene. But whenever such a part
+// comes, changes or goes, OpenUSD wants to mark its mesh, and complains because it has no meshes of ours. It
+// does not if it may keep the part.
+class Part final : public HdSprim {
+  public:
+    using HdSprim::HdSprim;
+
+    void Sync(HdSceneDelegate *, HdRenderParam *, HdDirtyBits *changes) override {
+        *changes = HdChangeTracker::Clean;
+    }
+
+    HdDirtyBits GetInitialDirtyBitsMask() const override { return HdChangeTracker::Clean; }
+};
 
 } // namespace
 
@@ -81,7 +97,7 @@ const TfTokenVector &Delegate::GetSupportedRprimTypes() const {
 }
 
 const TfTokenVector &Delegate::GetSupportedSprimTypes() const {
-    static const TfTokenVector types = {HdPrimTypeTokens->camera};
+    static const TfTokenVector types = {HdPrimTypeTokens->camera, HdPrimTypeTokens->geomSubset};
     return types;
 }
 
@@ -131,6 +147,9 @@ HdInstancer *Delegate::CreateInstancer(HdSceneDelegate *scene, const SdfPath &pa
 void Delegate::DestroyInstancer(HdInstancer *instancer) { delete instancer; }
 
 HdSprim *Delegate::CreateSprim(const TfToken &type, const SdfPath &path) {
+    if (type == HdPrimTypeTokens->geomSubset) {
+        return new Part(path);
+    }
     return type == HdPrimTypeTokens->camera ? new HdCamera(path) : nullptr;
 }
 

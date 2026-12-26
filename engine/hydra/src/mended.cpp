@@ -256,15 +256,7 @@ void Mended::_PrimsRemoved(const HdSceneIndexBase &, const Observer::RemovedPrim
 }
 
 void Mended::_PrimsDirtied(const HdSceneIndexBase &, const Observer::DirtiedPrimEntries &entries) {
-    static const HdDataSourceLocatorSet nameless = {HdDataSourceLocator(HdGeomSubsetSchemaTokens->indices),
-                                                    HdDataSourceLocator(HdGeomSubsetSchemaTokens->type)};
-    Observer::DirtiedPrimEntries named = entries;
-    for (Observer::DirtiedPrimEntry &entry : named) {
-        if (entry.dirtyLocators.Intersects(nameless)) {
-            entry.dirtyLocators.insert(HdGeomSubsetSchema::GetDefaultLocator());
-        }
-    }
-    _SendPrimsDirtied(named);
+    _SendPrimsDirtied(entries);
 }
 
 } // namespace n3::hydra

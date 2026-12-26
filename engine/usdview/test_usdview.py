@@ -29,7 +29,7 @@ if __name__ == "__main__" and "PXR_PLUGINPATH_NAME" not in os.environ:
     os.execve(start.PYTHON, [str(start.PYTHON), *sys.argv], start.environment(start.build()) | settings)
 
 from PySide6.QtGui import QImage  # noqa: E402
-from pxr import Gf, Usd, UsdAppUtils, UsdGeom, UsdLux, UsdUtils, Vt  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdAppUtils, UsdGeom, UsdLux, UsdShade, UsdUtils, Vt  # noqa: E402
 
 # On things, and in pictures.
 RED, GREEN = (1, 0, 0), (0, 1, 0)
@@ -160,6 +160,31 @@ class Drawn(Scene):
         self.assert_all(self.draw(), ALL_RED)
         self.stage.RemovePrim("/Copies")
         self.assert_all(self.draw(), WHITE)
+
+    def test_parts_of_a_mesh_have_their_own_materials(self):
+        both = UsdGeom.Mesh.Define(self.stage, "/Both")
+        both.CreatePointsAttr([(x, y, 0) for y in (-3, 3) for x in (-6, 0, 6)])
+        both.CreateFaceVertexCountsAttr([4, 4])
+        both.CreateFaceVertexIndicesAttr([0, 1, 4, 3, 1, 2, 5, 4])
+        parts = [UsdGeom.Subset.CreateGeomSubset(both, name, "face", [face], "materialBind") for face, name in enumerate("AB")]
+        for part, color in zip(parts, (RED, GREEN)):
+            material = UsdShade.Material.Define(self.stage, f"/Material{part.GetPath().name}")
+            shader = UsdShade.Shader.Define(self.stage, material.GetPath().AppendChild("Shader"))
+            shader.CreateIdAttr("UsdPreviewSurface")
+            shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(color)
+            material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+            UsdShade.MaterialBindingAPI.Apply(part.GetPrim()).Bind(material)
+
+        def colors():
+            row = self.draw()[16]
+            return ["red" if red > 2 * green else "green" if green > 2 * red else "none" for red, green, *_ in (row[16], row[48])]
+
+        self.assertEqual(colors(), ["red", "green"])
+        for part, face in zip(parts, (1, 0)):
+            part.GetIndicesAttr().Set([face])
+        self.assertEqual(colors(), ["green", "red"])
+        self.stage.RemovePrim(parts[0].GetPath())
+        self.assertEqual(colors(), ["green", "none"])
 
     def test_time_passes(self):
         square = self.square("/Square", RED)

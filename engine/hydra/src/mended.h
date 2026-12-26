@@ -15,9 +15,8 @@ namespace n3::hydra {
 // the paths that they have in the file. These things are wrong there:
 //
 // - It keeps the list of faces of a part of a mesh open in the file from when it first looked. When
-//   another layer has a list of its own later, nobody hears of it. And it says neither in which
-//   schema the lists are when they change, nor that they are animated. Behind this, every question
-//   gets a new answer, and what changes has its full name.
+//   another layer has a list of its own later, nobody hears of it. Nor does it say that such lists
+//   are animated. Behind this, every question gets a new answer.
 // - It moves the color space of a `UsdUVTexture` over to the texture's file, and forgets it when the
 //   file is named elsewhere, such as in an input of the material. Behind this, the color space is
 //   also where the file has it.
