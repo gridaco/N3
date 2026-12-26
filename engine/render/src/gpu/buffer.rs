@@ -17,6 +17,10 @@ pub(crate) struct GrowingBuffer<T> {
     item: PhantomData<T>,
 }
 
+/// A list with more bytes than this grows by a quarter, and not to twice its size. It is copied more
+/// often then, but what a large scene needs may be all the memory that there is.
+const LARGE: usize = 1 << 24;
+
 impl<T: NoUninit> GrowingBuffer<T> {
     const ITEM: usize = size_of::<T>();
 
@@ -53,7 +57,13 @@ impl<T: NoUninit> GrowingBuffer<T> {
             if len > most {
                 return Err(Error::OutOfMemory { what: self.label });
             }
-            let room = len.next_power_of_two().min(most);
+            let room = if len * Self::ITEM <= LARGE {
+                len.next_power_of_two()
+            } else {
+                let before = self.buffer.size() as usize / Self::ITEM;
+                len.max(before + before / 4)
+            };
+            let room = room.min(most);
             let larger = gpu.checked(self.label, || {
                 Self::allocate(gpu, self.label, self.usage, room)
             })?;
@@ -104,5 +114,34 @@ impl<T: NoUninit> GrowingBuffer<T> {
             usage,
             mapped_at_creation: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::testing::test_gpu;
+
+    #[test]
+    fn only_a_small_list_has_much_room_to_spare() {
+        let gpu = test_gpu();
+        let mut list = GrowingBuffer::<u32>::new(&gpu, "test", wgpu::BufferUsages::empty());
+        let mut lens = vec![1, 17, 1000, 100_000, 5_000_000];
+        lens.extend((1..=8).map(|step| 5_000_000 + step * 400_000));
+        let mut moves = 0;
+        for len in lens {
+            let before = list.buffer().clone();
+            list.resize(&gpu, len).unwrap();
+            let room = list.buffer().size() as usize / 4;
+            let most = if 4 * len <= LARGE {
+                2 * len.max(16)
+            } else {
+                len + len / 4
+            };
+            assert!((len..=most).contains(&room), "{room} for {len}");
+            moves += u32::from(before != *list.buffer());
+        }
+        // From 5 to 8.2 million, it goes over 6.25 and 7.8 million.
+        assert_eq!(moves, 4 + 3);
     }
 }

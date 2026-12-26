@@ -67,8 +67,13 @@ impl ObjectTrees {
     /// For all objects of a scene, with their numbers and in order. Neither tree will ever have more
     /// than `most_waiting` branches that wait for a ray.
     pub fn over(objects: impl Iterator<Item = (u32, Cuboid)>, most_waiting: u32) -> Self {
-        let (numbers, bounds): (Vec<u32>, Vec<Cuboid>) = objects.unzip();
+        // With millions of them, it matters that these lists never have to move.
+        let most = objects.size_hint().1.unwrap_or(0);
+        let mut both = (Vec::with_capacity(most), Vec::with_capacity(most));
+        both.extend(objects);
+        let (numbers, bounds) = both;
         let tree = Forks::over_objects(&bounds, most_waiting);
+        drop(bounds);
         let rows = tree.order.iter().map(|&place| Row {
             object: numbers[place as usize],
             holder: NONE,
