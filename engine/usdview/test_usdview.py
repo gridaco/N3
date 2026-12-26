@@ -5,11 +5,16 @@
 Needs `python3 hydra/openusd.py --usdview` once.
 """
 
+import ctypes
+import functools
+import math
 import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -18,11 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import start  # noqa: E402
 
 if __name__ == "__main__" and "PXR_PLUGINPATH_NAME" not in os.environ:
-    # Again, in the Python that knows OpenUSD.
-    os.execve(start.PYTHON, [str(start.PYTHON), *sys.argv], start.environment(start.build()))
+    # Again, in the Python that knows OpenUSD. There is no noise in these pictures, and what removes it
+    # changes even colors by a percent or two.
+    settings = {"N3_REMOVE_NOISE": "0", "N3_SAMPLES": "64"}
+    os.execve(start.PYTHON, [str(start.PYTHON), *sys.argv], start.environment(start.build()) | settings)
 
 from PySide6.QtGui import QImage  # noqa: E402
-from pxr import Gf, Usd, UsdAppUtils, UsdGeom, UsdLux, Vt  # noqa: E402
+from pxr import Gf, Usd, UsdAppUtils, UsdGeom, UsdLux, UsdUtils, Vt  # noqa: E402
 
 # On things, and in pictures.
 RED, GREEN = (1, 0, 0), (0, 1, 0)
@@ -38,21 +45,43 @@ def pixels(file):
     return [[picture.pixelColor(x, y).getRgb() for x in range(size.width())] for y in range(size.height())]
 
 
-class Drawn(unittest.TestCase):
+@functools.cache
+def host_library():
+    """test_host.cpp, compiled and loaded."""
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    library = Path(folder.name) / "host.so"
+    usd = start.openusd.USDVIEW.destination
+    includes = ["-isystem", usd / "include", "-isystem", sysconfig.get_path("include")]
+    options = ["-std=c++17", "-O1", "-w", "-shared", "-fPIC", "-L", usd / "lib", "-lusd_ms", "-ltbb"]
+    if sys.platform == "darwin":
+        # Python itself is not in any library.
+        options += ["-undefined", "dynamic_lookup"]
+    source = Path(__file__).with_name("test_host.cpp")
+    command = [os.environ.get("CXX", "c++"), source, *includes, *options, f"-Wl,-rpath,{usd / 'lib'}", "-o", library]
+    subprocess.run(command, check=True)
+    host = ctypes.CDLL(str(library))
+    pointer, text, number = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int
+    floats = ctypes.POINTER(ctypes.c_float)
+    host.host_open.restype, host.host_open.argtypes = pointer, [ctypes.c_long, text]
+    host.host_close.argtypes = [pointer]
+    host.host_wants.argtypes = [pointer, text, number, number]
+    host.host_shows.argtypes = [pointer, floats, ctypes.c_bool]
+    host.host_switch.argtypes = [pointer, text, ctypes.c_bool]
+    host.host_number.argtypes = [pointer, text, number]
+    host.host_draw.restype, host.host_draw.argtypes = ctypes.c_bool, [pointer]
+    host.host_read.restype, host.host_read.argtypes = ctypes.c_bool, [pointer, text, floats, ctypes.c_size_t]
+    return host
+
+
+class Scene(unittest.TestCase):
     """A camera that looks along -Z at things under a sky, whose light is as bright as white."""
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.folder = Path(temporary.name)
         self.stage = Usd.Stage.CreateInMemory()
         UsdGeom.SetStageMetersPerUnit(self.stage, 1)
         self.sky = UsdLux.DomeLight.Define(self.stage, "/Sky")
         self.camera = self.camera_above("/Camera", x=0)
-        self.recorder = UsdAppUtils.FrameRecorder("N3RendererPlugin", False)
-        self.recorder.SetCameraLightEnabled(False)
-        self.recorder.SetDomeLightVisibility(True)
-        self.recorder.SetImageWidth(64)
 
     def camera_above(self, path, x):
         """Sees four meters of the width where the things are, and two of the height."""
@@ -74,6 +103,20 @@ class Drawn(unittest.TestCase):
         square.CreateDisplayColorAttr(Vt.Vec3fArray([color]))
         square.AddTranslateOp().Set(Gf.Vec3d(x, y, 0))
         return square
+
+
+class Drawn(Scene):
+    """The pictures that OpenUSD's programs make."""
+
+    def setUp(self):
+        super().setUp()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.recorder = UsdAppUtils.FrameRecorder("N3RendererPlugin", False)
+        self.recorder.SetCameraLightEnabled(False)
+        self.recorder.SetDomeLightVisibility(True)
+        self.recorder.SetImageWidth(64)
 
     def draw(self, time=1):
         file = self.folder / "picture.png"
@@ -148,6 +191,132 @@ class Drawn(unittest.TestCase):
         self.assertEqual((picture[4][32], picture[28][32]), (ALL_GREEN, NOTHING))
 
 
+class Hosted(Scene):
+    """What a program gets that has buffers of its own, and asks for one thing after the other."""
+
+    # Of the square, for a camera that begins to see after one meter.
+    DEPTH = 0.8
+
+    def setUp(self):
+        super().setUp()
+        self.thing = self.square("/Square", RED, size=20)
+        self.library = host_library()
+        number = UsdUtils.StageCache.Get().Insert(self.stage).ToLongInt()
+        self.addCleanup(UsdUtils.StageCache.Get().Erase, self.stage)
+        self.host = self.library.host_open(number, b"/Camera")
+        self.addCleanup(self.library.host_close, self.host)
+        self.wants("color,depth", 32, 16)
+        self.library.host_number(self.host, b"convergedSamplesPerPixel", 16)
+        self.library.host_switch(self.host, b"n3:removeNoise", False)
+
+    def wants(self, outputs, width, height):
+        self.size = width, height
+        self.library.host_wants(self.host, outputs.encode(), width, height)
+
+    def shows(self, background=NOTHING, guides=False):
+        self.library.host_shows(self.host, (ctypes.c_float * 4)(*background), guides)
+
+    def draw(self):
+        until = time.monotonic() + 60
+        while not self.library.host_draw(self.host):
+            self.assertLess(time.monotonic(), until, "the picture is never finished")
+            time.sleep(0.001)
+
+    def read(self, output):
+        """All pixels, the lowest row first."""
+        parts = {"color": 4, "depth": 1}[output]
+        numbers = (ctypes.c_float * (parts * self.size[0] * self.size[1]))()
+        self.assertTrue(self.library.host_read(self.host, output.encode(), numbers, len(numbers)))
+        return [tuple(numbers[i : i + parts]) for i in range(0, len(numbers), parts)]
+
+    def assert_all(self, output, right):
+        for i, found in enumerate(self.read(output)):
+            off = max(abs(a - b) for a, b in zip(found, right))
+            self.assertLess(off, 0.001, f"{output} of pixel {i}: {found}, not {right}")
+
+    def test_pictures_of_every_size_arrive(self):
+        for size in (33, 17), (34, 17), (3, 3), (1, 1):
+            with self.subTest(size=size):
+                self.wants("color,depth", *size)
+                self.draw()
+                self.assert_all("color", (*RED, 1))
+                self.assert_all("depth", (self.DEPTH,))
+
+    def test_new_buffers_get_the_picture_again(self):
+        self.draw()
+        self.wants("color,depth", 33, 16)
+        self.wants("color,depth", 32, 16)
+        self.draw()
+        self.assert_all("color", (*RED, 1))
+        self.assert_all("depth", (self.DEPTH,))
+
+    def test_some_only_want_depth(self):
+        self.wants("depth", 32, 16)
+        self.draw()
+        self.assert_all("depth", (self.DEPTH,))
+        self.wants("color", 32, 16)
+        self.draw()
+        self.assert_all("color", (*RED, 1))
+
+    def test_cameras_may_see_everything_ahead(self):
+        ends = self.camera.CreateClippingRangeAttr()
+        for near, far in (0, 1000), (1, math.inf), (0, math.inf), (0.0001, 1e30):
+            with self.subTest(near=near, far=far):
+                ends.Set(Gf.Vec2f(near, far))
+                self.draw()
+                self.assert_all("color", (*RED, 1))
+
+    def test_where_nothing_is_seen_is_the_background(self):
+        blue = (0.25, 0.5, 0.75, 1)
+        self.shows(background=blue)
+        self.draw()
+        self.assert_all("color", (*RED, 1))
+        with self.subTest("a camera without a width"):
+            width = self.camera.GetHorizontalApertureAttr()
+            width.Set(0)
+            self.draw()
+            self.assert_all("color", blue)
+            self.assert_all("depth", (1,))
+            width.Set(8)
+            self.draw()
+            self.assert_all("color", (*RED, 1))
+        with self.subTest("a picture that no graphics card can make"):
+            self.wants("color,depth", 100_000, 1)
+            self.draw()
+            self.assert_all("color", blue)
+            self.wants("color,depth", 32, 16)
+            self.draw()
+            self.assert_all("color", (*RED, 1))
+        with self.subTest("nothing there"):
+            self.library.host_switch(self.host, b"domeLightCameraVisibility", False)
+            self.stage.RemovePrim("/Square")
+            self.draw()
+            self.assert_all("color", blue)
+            self.assert_all("depth", (1,))
+
+    def test_guides_are_shown_if_the_program_wants_them(self):
+        self.thing.CreatePurposeAttr("guide")
+        self.draw()
+        self.assert_all("color", (1, 1, 1, 1))
+        self.shows(guides=True)
+        self.draw()
+        self.assert_all("color", (*RED, 1))
+
+    def test_noise_can_be_removed(self):
+        # Under it, some of the sky is hidden, and few samples do not find out how much.
+        self.square("/Roof", GREEN, x=3.5).GetOrderedXformOps()[0].Set(Gf.Vec3d(3.5, 0, 1))
+        self.library.host_number(self.host, b"convergedSamplesPerPixel", 4)
+        rough = {}
+        for is_removed in False, True:
+            self.library.host_switch(self.host, b"n3:removeNoise", is_removed)
+            self.draw()
+            reds = [color[0] for color in self.read("color")]
+            rows = [reds[i : i + 14] for i in range(0, len(reds), 32)]
+            steps = [abs(a - b) for row in rows for a, b in zip(row, row[1:])]
+            rough[is_removed] = sum(steps) / len(steps)
+        self.assertLess(rough[True], 0.5 * rough[False])
+
+
 class Programs(unittest.TestCase):
     def test_usdrecord_draws_with_it(self):
         scene = start.ENGINE.parent / "fixtures/usd/n3/white-ball.usda"
@@ -162,6 +331,19 @@ class Programs(unittest.TestCase):
         self.assertEqual({len(set(color[:3])) for color in colors}, {1}, "a white ball is gray at most")
         middle, corner = picture[len(picture) // 2][len(picture[0]) // 2], picture[0][0]
         self.assertTrue(middle[0] > 0 and middle[3] == 255 and corner == NOTHING, (middle, corner))
+
+    def test_programs_say_what_is_not_shown_right(self):
+        stage = Usd.Stage.CreateInMemory()
+        light = UsdLux.SphereLight.Define(stage, "/Light")
+        UsdLux.ShadowAPI.Apply(light.GetPrim()).CreateShadowEnableAttr(False)
+        with tempfile.TemporaryDirectory() as folder:
+            scene, file = Path(folder) / "scene.usda", Path(folder) / "picture.png"
+            stage.Export(str(scene))
+            options = ["--renderer", "N3", "--disableGpu", "--disableCameraLight", "--imageWidth", "8"]
+            command = [sys.executable, start.PROGRAMS / "usdrecord", *options, scene, file]
+            done = subprocess.run(command, check=True, capture_output=True, text=True)
+        said = (done.stdout + done.stderr).count("N3: /Light: It should cast no shadows, but does.")
+        self.assertEqual(said, 1, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

@@ -29,10 +29,12 @@ class Buffer final : public pxr::HdRenderBuffer {
     bool IsConverged() const override { return is_finished_; }
 
     void set_finished(bool is_finished) { is_finished_ = is_finished; }
-    // Shows something until there is a picture. After that this does nothing.
-    void fill(const pxr::VtValue &color);
+    // Whether it has no picture.
+    bool is_empty() const { return is_empty_; }
     // For a picture.
     rust::Slice<uint8_t> bytes();
+    // Shows this instead of a picture.
+    void fill(const pxr::VtValue &color);
 
   protected:
     void _Deallocate() override;

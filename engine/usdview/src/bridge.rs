@@ -31,12 +31,13 @@ pub mod ffi {
 
         fn begin(scene: UniquePtr<Hydra>) -> Result<Box<Drawing>>;
 
-        /// Goes on for a moment. False when there is nothing new to copy.
+        /// Goes on for a moment. False when the host has everything already.
         fn draw(&mut self, view: &View) -> Result<bool>;
-        /// Linear colors with their alpha, as half floats, the lowest row first.
-        fn copy_colors(&self, to: &mut [u8]) -> Result<()>;
+        /// Linear colors with their alpha, as half floats, the lowest row first. False when there is
+        /// nothing to see.
+        fn copy_colors(&self, to: &mut [u8]) -> bool;
         /// From 0 to 1, as a graphics card keeps them.
-        fn copy_depths(&self, to: &mut [u8]) -> Result<()>;
+        fn copy_depths(&self, to: &mut [u8]) -> bool;
         /// How many samples each pixel has.
         fn samples(&self) -> u32;
         fn is_finished(&self) -> bool;

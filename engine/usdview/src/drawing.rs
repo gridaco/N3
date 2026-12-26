@@ -10,6 +10,7 @@ use n3_render::{Camera, Needs, Projection, RaySearch, Renderer, Scene, wgpu};
 
 use crate::bridge::ffi::View;
 use crate::handover::Handover;
+use crate::view;
 
 /// A Hydra scene, and the picture of it that is being made.
 pub struct Drawing {
@@ -21,6 +22,8 @@ pub struct Drawing {
     canvas: Option<Canvas>,
     /// What the picture shows, or will show soon.
     asked: Option<View>,
+    /// Why there is no picture of that, and will not be one.
+    why_nothing: Option<String>,
     /// How often the card has lost work without anything new to show for it.
     losses: u32,
     /// The scene has changed since somebody looked at what is missing.
@@ -43,8 +46,6 @@ pub enum Error {
     Read(#[from] n3_hydra::Error),
     #[error(transparent)]
     Render(#[from] n3_render::Error),
-    #[error("the buffer has another size than the picture")]
-    OtherSize,
     #[error("this is a mistake in N3: {0}")]
     Panic(String),
 }
@@ -100,6 +101,7 @@ fn open(scene: UniquePtr<HostScene>) -> Result<Box<Drawing>, Error> {
         follower: HostFollower::new(scene),
         canvas: None,
         asked: None,
+        why_nothing: None,
         losses: 0,
         has_news: false,
         told: HashSet::new(),
@@ -107,7 +109,7 @@ fn open(scene: UniquePtr<HostScene>) -> Result<Box<Drawing>, Error> {
 }
 
 impl Drawing {
-    /// Goes on for a moment. False when there is nothing new to copy. After an error, this has to
+    /// Goes on for a moment. False when the host has everything already. After an error, this has to
     /// be made again.
     pub fn draw(&mut self, view: &View) -> Result<bool, Error> {
         guarded(|| self.try_to_draw(view))
@@ -115,8 +117,12 @@ impl Drawing {
 
     fn try_to_draw(&mut self, view: &View) -> Result<bool, Error> {
         let size = uvec2(view.width, view.height);
-        if size.min_element() == 0 {
-            return Ok(false);
+        let widest = self.device.limits().max_texture_dimension_2d;
+        if size.min_element() == 0 || size.max_element() > widest {
+            self.canvas = None;
+            let UVec2 { x, y } = size;
+            let why = format!("this graphics card cannot make a picture of {x} by {y} pixels");
+            return Ok(self.show_nothing(view, why));
         }
         let is_new = self
             .canvas
@@ -137,7 +143,8 @@ impl Drawing {
             if is_there {
                 self.losses = 0;
             }
-            if is_there || !is_new || started.elapsed() > FIRST_PICTURE {
+            let is_worth_it = is_new && self.why_nothing.is_none();
+            if is_there || !is_worth_it || started.elapsed() > FIRST_PICTURE {
                 return Ok(is_there);
             }
         }
@@ -178,36 +185,46 @@ impl Drawing {
         let mut cameras = self.follower.cameras().iter();
         let known = cameras.find(|camera| camera.path == view.camera);
         let Some(camera) = view.through(known) else {
-            return Ok(false);
+            let why = "nothing can be seen through this camera".to_owned();
+            return Ok(self.show_nothing(view, why));
         };
         let exposure = known.map_or(1.0, |camera| camera.exposure);
         self.asked = Some(view.clone());
+        self.why_nothing = None;
         picture.show_noise(!view.removes_noise);
         picture.live_mut().set_camera(camera);
         let budget = picture.live().usual_budget(&self.scene);
         picture.advance(&mut self.renderer, &mut self.scene, budget)?;
         let background = Vec4::from(view.background);
         let handover = &mut canvas.handover;
-        let depth = view.depth();
+        let depth = view::depth(&camera);
         canvas.is_handed_over =
             handover.take(&mut self.renderer, picture, background, exposure, depth);
         Ok(canvas.is_handed_over)
     }
 
-    pub fn copy_colors(&self, to: &mut [u8]) -> Result<(), Error> {
-        let done = self
-            .canvas
-            .as_ref()
-            .is_some_and(|canvas| canvas.handover.copy_colors(to));
-        done.then_some(()).ok_or(Error::OtherSize)
+    /// Until the host asks for something else. False when it knows that already.
+    fn show_nothing(&mut self, view: &View, why: String) -> bool {
+        self.asked = Some(view.clone());
+        let is_new = self.why_nothing.as_ref() != Some(&why);
+        self.has_news |= is_new;
+        self.why_nothing = Some(why);
+        is_new
     }
 
-    pub fn copy_depths(&self, to: &mut [u8]) -> Result<(), Error> {
-        let done = self
-            .canvas
-            .as_ref()
-            .is_some_and(|canvas| canvas.handover.copy_depths(to));
-        done.then_some(()).ok_or(Error::OtherSize)
+    /// False when there is nothing to see.
+    pub fn copy_colors(&self, to: &mut [u8]) -> bool {
+        let shown = self.shown();
+        shown.is_some_and(|canvas| canvas.handover.copy_colors(to))
+    }
+
+    pub fn copy_depths(&self, to: &mut [u8]) -> bool {
+        let shown = self.shown();
+        shown.is_some_and(|canvas| canvas.handover.copy_depths(to))
+    }
+
+    fn shown(&self) -> Option<&Canvas> {
+        self.canvas.as_ref().filter(|_| self.why_nothing.is_none())
     }
 
     pub fn samples(&self) -> u32 {
@@ -218,12 +235,13 @@ impl Drawing {
         best.map_or(0, |picture| picture.samples())
     }
 
-    /// Whether the picture that was asked for last has all its samples.
+    /// Whether the picture that was asked for last has all its samples, or there is nothing to see.
     pub fn is_finished(&self) -> bool {
-        let (Some(canvas), Some(asked)) = (&self.canvas, &self.asked) else {
-            return false;
+        let is_done = |canvas: &Canvas| {
+            let asked = self.asked.as_ref();
+            asked.is_some_and(|asked| canvas.is_finished(asked))
         };
-        canvas.is_finished(asked)
+        self.why_nothing.is_some() || self.canvas.as_ref().is_some_and(is_done)
     }
 
     /// What is not shown, or not as the scene has it, as far as nobody was told yet.
@@ -235,7 +253,8 @@ impl Drawing {
         let noise = canvas.flat_map(|canvas| canvas.picture.problems());
         let missing = self.follower.missing().into_iter();
         let missing = missing.map(|missing| format!("{}: {}", missing.path, missing.what));
-        let news: Vec<_> = missing.chain(noise).collect();
+        let nothing = self.why_nothing.clone();
+        let news: Vec<_> = missing.chain(noise).chain(nothing).collect();
         let is_new = |text: &String| self.told.insert(text.clone());
         news.into_iter().filter(is_new).collect()
     }

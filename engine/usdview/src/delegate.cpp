@@ -39,6 +39,12 @@ Delegate::Delegate(const HdRenderSettingsMap &settings) : HdRenderDelegate(setti
 Delegate::~Delegate() = default;
 
 bool Delegate::draw(const View &view) {
+    const GfVec2i size(view.width, view.height);
+    if (size != size_) {
+        // What was too much for the card may fit now.
+        size_ = size;
+        failures_ = 0;
+    }
     if (!scene_ || failures_ >= MOST_FAILURES) {
         return false;
     }

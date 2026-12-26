@@ -3,7 +3,7 @@
 
 struct Terms {
     background: vec4f,
-    // See `View::depth`.
+    // See `depth` in view.rs.
     depth: vec4f,
     size: vec2u,
     // What the camera's settings multiply the light by.

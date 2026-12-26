@@ -21,12 +21,17 @@ std::array<double, 16> Rows(const GfMatrix4d &matrix) {
     return out;
 }
 
+// A buffer that the host wants to be filled, and what it wants to see where nothing is.
+struct Wanted {
+    Buffer *buffer = nullptr;
+    VtValue nothing;
+};
+
 } // namespace
 
 void Pass::_Execute(const HdRenderPassStateSharedPtr &state, const TfTokenVector &purposes) {
-    Buffer *colors = nullptr;
-    Buffer *depths = nullptr;
-    GfVec4f background(0.0f);
+    Wanted colors;
+    Wanted depths;
     for (const HdRenderPassAovBinding &binding : state->GetAovBindings()) {
         HdBprim *found = binding.renderBuffer;
         if (!found) {
@@ -36,44 +41,53 @@ void Pass::_Execute(const HdRenderPassStateSharedPtr &state, const TfTokenVector
         if (!buffer) {
             continue;
         }
-        buffer->fill(binding.clearValue);
         if (binding.aovName == HdAovTokens->color && buffer->GetFormat() == HdFormatFloat16Vec4) {
-            colors = buffer;
-            background = binding.clearValue.GetWithDefault<GfVec4f>(background);
+            colors = {buffer, binding.clearValue};
         } else if (binding.aovName == HdAovTokens->depth && buffer->GetFormat() == HdFormatFloat32) {
-            depths = buffer;
+            depths = {buffer, binding.clearValue};
         } else {
             TF_WARN("N3 does not draw `%s` in this format.", binding.aovName.GetText());
+            buffer->fill(binding.clearValue);
         }
     }
-    if (!colors) {
+    const Buffer *const any = colors.buffer ? colors.buffer : depths.buffer;
+    if (!any) {
         return;
     }
 
     const auto shows = [&](const TfToken &purpose) {
         return std::find(purposes.begin(), purposes.end(), purpose) != purposes.end();
     };
+    const GfVec4f background = colors.nothing.GetWithDefault<GfVec4f>(GfVec4f(0.0f));
     View view;
     view.to_camera = Rows(state->GetWorldToViewMatrix());
     view.to_picture = Rows(state->GetProjectionMatrix());
     view.camera = state->GetCamera() ? state->GetCamera()->GetId().GetString() : std::string();
-    view.width = colors->GetWidth();
-    view.height = colors->GetHeight();
+    view.width = any->GetWidth();
+    view.height = any->GetHeight();
     std::copy_n(background.data(), 4, view.background.begin());
     view.shows_render = shows(HdRenderTagTokens->render);
     view.shows_proxy = shows(HdRenderTagTokens->proxy);
     view.shows_guide = shows(HdRenderTagTokens->guide);
-    if (delegate_.draw(view)) {
-        delegate_.drawing().copy_colors(colors->bytes());
-        if (depths && depths->GetWidth() == view.width && depths->GetHeight() == view.height) {
-            delegate_.drawing().copy_depths(depths->bytes());
+    const bool is_new = delegate_.draw(view);
+
+    const Drawing *const drawing = delegate_.drawing();
+    const auto hand_over = [&](const Wanted &wanted, auto copy) {
+        Buffer *const buffer = wanted.buffer;
+        if (!buffer) {
+            return;
         }
-    }
-    for (Buffer *const buffer : {colors, depths}) {
-        if (buffer) {
-            buffer->set_finished(delegate_.is_finished());
+        // A host may make its buffers anew though the picture stays the same.
+        if (is_new || buffer->is_empty()) {
+            const bool fits = buffer->GetWidth() == view.width && buffer->GetHeight() == view.height;
+            if (!fits || !drawing || !(drawing->*copy)(buffer->bytes())) {
+                buffer->fill(wanted.nothing);
+            }
         }
-    }
+        buffer->set_finished(delegate_.is_finished());
+    };
+    hand_over(colors, &Drawing::copy_colors);
+    hand_over(depths, &Drawing::copy_depths);
 }
 
 } // namespace n3::usdview

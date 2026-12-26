@@ -131,7 +131,7 @@ impl Handover {
     }
 
     /// Brings the best picture there is to the processor, and waits for it. `depth` is what
-    /// [`View::depth`](crate::bridge::ffi::View::depth) says.
+    /// [`depth`](crate::view::depth) says.
     ///
     /// False: there is none, or the card has lost it. The last one is gone then as well.
     pub fn take(
@@ -189,9 +189,9 @@ impl Handover {
 
     /// When the card loses work, nobody says so. Then the receipt is not the right one.
     fn has_arrived(&self) -> bool {
-        let end = self.copies[1].size();
-        let last = self.copies[1].slice(end - 4..).get_mapped_range();
-        last.is_ok_and(|last| last[..] == self.receipt.to_ne_bytes())
+        // Not only the end, because parts may only begin at every eighth byte.
+        let depths = self.copies[1].slice(..).get_mapped_range();
+        depths.is_ok_and(|depths| depths.ends_with(&self.receipt.to_ne_bytes()))
     }
 
     /// Half floats for red, green, blue and alpha. False when `to` has another size, or nothing is

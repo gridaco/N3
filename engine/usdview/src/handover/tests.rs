@@ -41,60 +41,67 @@ fn colors_and_depths_arrive_as_the_host_wants_them() {
     };
     scene.add_object(object).unwrap();
 
-    let size = uvec2(16, 8);
-    let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 1.0, 2.0);
-    let live = renderer.new_live_picture(size, camera).unwrap();
-    let mut picture = CleanPicture::new(&device, &queue, live, &CleanPicture::intel()).unwrap();
-    picture.show_noise(true);
-    let mut handover = Handover::new(&device, &queue, size);
-    let pixels = size.element_product() as usize;
-    let (mut colors, mut depths) = (vec![0; 8 * pixels], vec![0; 4 * pixels]);
-    let background = vec4(0.1, 0.2, 0.3, 0.4);
-    let terms = [0.3, 0.1, 0.5, 1.0];
-    let mut take = |picture: &mut CleanPicture, renderer: &mut Renderer| {
-        let is_there = handover.take(renderer, picture, background, 2.0, terms);
-        assert_eq!(handover.copy_colors(&mut colors), is_there);
-        assert_eq!(handover.copy_depths(&mut depths), is_there);
-        assert!(!handover.copy_colors(&mut [0; 8]), "that is too small");
-        is_there
-    };
-    assert!(
-        !take(&mut picture, &mut renderer),
-        "there is no picture yet"
-    );
-    let has_enough = |picture: &CleanPicture| {
-        let full = picture.live().full();
-        full.is_some_and(|full| full.samples() >= 64 && !full.is_provisional())
-    };
-    while !has_enough(&picture) {
-        let budget = picture.live().usual_budget(&scene);
-        picture.advance(&mut renderer, &mut scene, budget).unwrap();
-        take(&mut picture, &mut renderer);
-    }
-    assert!(take(&mut picture, &mut renderer), "it is still there");
-    assert!(handover.has_arrived());
-    // If the card loses the next one, this is what is still there.
-    handover.receipt += 1;
-    assert!(!handover.has_arrived());
-
-    let halves: Vec<f32> = (colors.as_chunks().0.iter())
-        .map(|half| from_half(*half))
-        .collect();
-    let depths: &[[u8; 4]] = depths.as_chunks().0;
-    for (i, (found, depth)) in halves.as_chunks().0.iter().zip(depths).enumerate() {
-        let (x, y) = (i as u32 % size.x, i as u32 / size.x);
-        let found = Vec4::from(*found);
-        // Pixels also see a little of what is around them.
-        let covered = (found.w - background.w) / (1.0 - background.w);
-        if !(7..9).contains(&x) && !(3..5).contains(&y) {
-            let is_covered = f32::from(x > 7 && y > 3);
-            assert!((covered - is_covered).abs() < 1e-3, "{x}, {y}: {found}");
+    // The second one has an odd number of pixels.
+    for size in [uvec2(16, 8), uvec2(15, 7)] {
+        let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 1.0, 2.0);
+        let live = renderer.new_live_picture(size, camera).unwrap();
+        let mut picture = CleanPicture::new(&device, &queue, live, &CleanPicture::intel()).unwrap();
+        picture.show_noise(true);
+        let mut handover = Handover::new(&device, &queue, size);
+        let pixels = size.element_product() as usize;
+        let (mut colors, mut depths) = (vec![0; 8 * pixels], vec![0; 4 * pixels]);
+        let background = vec4(0.1, 0.2, 0.3, 0.4);
+        let terms = [0.3, 0.1, 0.5, 1.0];
+        let mut take = |picture: &mut CleanPicture, renderer: &mut Renderer| {
+            let is_there = handover.take(renderer, picture, background, 2.0, terms);
+            assert_eq!(handover.copy_colors(&mut colors), is_there);
+            assert_eq!(handover.copy_depths(&mut depths), is_there);
+            assert!(!handover.copy_colors(&mut [0; 8]), "that is too small");
+            is_there
+        };
+        assert!(
+            !take(&mut picture, &mut renderer),
+            "there is no picture yet"
+        );
+        let has_enough = |picture: &CleanPicture| {
+            let full = picture.live().full();
+            full.is_some_and(|full| full.samples() >= 64 && !full.is_provisional())
+        };
+        while !has_enough(&picture) {
+            let budget = picture.live().usual_budget(&scene);
+            picture.advance(&mut renderer, &mut scene, budget).unwrap();
+            take(&mut picture, &mut renderer);
         }
-        let right = covered * (2.0 * color).extend(1.0) + (1.0 - covered) * background;
-        let off = (found - right).abs().max_element();
-        assert!(off < 0.02, "{x}, {y}: {found}, not {right}");
-        let depth = f32::from_ne_bytes(*depth);
-        let right = if x > 7 && y > 3 { 0.35 } else { 1.0 };
-        assert!((depth - right).abs() < 1e-5, "{x}, {y}: {depth}");
+        assert!(take(&mut picture, &mut renderer), "it is still there");
+        assert!(handover.has_arrived());
+        // If the card loses the next one, this is what is still there.
+        handover.receipt += 1;
+        assert!(!handover.has_arrived());
+
+        let halves: Vec<f32> = (colors.as_chunks().0.iter())
+            .map(|half| from_half(*half))
+            .collect();
+        let depths: &[[u8; 4]] = depths.as_chunks().0;
+        for (i, (found, depth)) in halves.as_chunks().0.iter().zip(depths).enumerate() {
+            let at = uvec2(i as u32 % size.x, i as u32 / size.x);
+            let from_middle = at.as_vec2() + 0.5 - 0.5 * size.as_vec2();
+            let is_there = from_middle.min_element() > 0.0;
+            let to_edge = from_middle.abs().min_element();
+            let found = Vec4::from(*found);
+            // Pixels also see a little of what is around them.
+            let covered = (found.w - background.w) / (1.0 - background.w);
+            if to_edge >= 1.5 {
+                let right = f32::from(is_there);
+                assert!((covered - right).abs() < 1e-3, "{size}, {at}: {found}");
+            }
+            let right = covered * (2.0 * color).extend(1.0) + (1.0 - covered) * background;
+            let off = (found - right).abs().max_element();
+            assert!(off < 0.02, "{size}, {at}: {found}, not {right}");
+            if to_edge > 0.0 {
+                let depth = f32::from_ne_bytes(*depth);
+                let right = if is_there { 0.35 } else { 1.0 };
+                assert!((depth - right).abs() < 1e-5, "{size}, {at}: {depth}");
+            }
+        }
     }
 }

@@ -85,7 +85,7 @@ fn in_ours(view: &View, point: DVec3) -> [f64; 3] {
     };
     let (low, high) = (camera.window_low.as_dvec2(), camera.window_high.as_dvec2());
     let place = (across - low) / (high - low);
-    let [x, y, z, w] = view.depth().map(f64::from);
+    let [x, y, z, w] = depth(&camera).map(f64::from);
     [place.x, place.y, (x * ahead + y) / (z * ahead + w)]
 }
 
@@ -145,6 +145,42 @@ fn what_is_near_and_far_stays_out() {
     }
 }
 
+/// The host's matrix has no number for the end of such a camera, or none for anything along the view.
+#[test]
+fn cameras_may_see_everything_ahead() {
+    let endless = f32::MAX;
+    for (near, far, without, with) in [
+        (0.0, 1000.0, [0.0, endless], [0.0, 1000.0]),
+        (2.0, f64::INFINITY, [0.0, endless], [2.0, endless]),
+        (0.0001, 1e30, [0.0001, endless], [0.0001, 1e30]),
+        // Only the sky is left of what this sees.
+        (2.0, 2.0, [0.0, endless], [2.0, 2.0]),
+    ] {
+        let to_picture = frustum([-0.2, -0.1], [0.2, 0.1], near, far);
+        let view = view(DMat4::IDENTITY, to_picture);
+        let known = n3_hydra::Camera {
+            near: near as f32,
+            far: far as f32,
+            ..scene_camera()
+        };
+        for (known, right) in [(None, without), (Some(&known), with)] {
+            let camera = view.through(known).unwrap();
+            assert_eq!([camera.near, camera.far], right, "{near} to {far}");
+            let [x, y, z, w] = depth(&camera);
+            let depth = (5.0 * x + y) / (5.0 * z + w);
+            let right = 1.0 - camera.near / 5.0;
+            let is_right = near == far || (depth - right).abs() < 0.01;
+            assert!(is_right, "{near} to {far}: {depth}, not {right}");
+        }
+    }
+    let nothing = view(DMat4::IDENTITY, DMat4::from_cols_array(&[f64::NAN; 16]));
+    assert!(nothing.through(None).is_none());
+    // As the scene has it, only wider, because the picture is.
+    let camera = nothing.through(Some(&scene_camera())).unwrap();
+    assert_eq!(camera.window_low, vec2(-2.0, -1.0));
+    assert_eq!([camera.near, camera.far], [1.0, 2.0]);
+}
+
 #[test]
 fn our_cameras_only_turn_and_move() {
     let mirrored =
@@ -177,9 +213,8 @@ fn a_view_of_nothing_is_no_camera() {
     assert!(narrow.through(None).is_none());
 }
 
-#[test]
-fn the_lens_is_that_of_the_scene() {
-    let mut known = n3_hydra::Camera {
+fn scene_camera() -> n3_hydra::Camera {
+    n3_hydra::Camera {
         path: "/Camera".to_owned(),
         to_world: DAffine3::IDENTITY,
         projection: n3_hydra::Projection::Perspective,
@@ -189,7 +224,12 @@ fn the_lens_is_that_of_the_scene() {
         far: 2.0,
         exposure: 1.0,
         lens: None,
-    };
+    }
+}
+
+#[test]
+fn the_lens_is_that_of_the_scene() {
+    let mut known = scene_camera();
     let view = view(
         DMat4::IDENTITY,
         frustum([-0.2, -0.1], [0.2, 0.1], 0.5, 50.0),

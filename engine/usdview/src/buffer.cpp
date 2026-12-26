@@ -42,9 +42,7 @@ rust::Slice<uint8_t> Buffer::bytes() {
 }
 
 void Buffer::fill(const VtValue &color) {
-    if (!is_empty_) {
-        return;
-    }
+    is_empty_ = true;
     const auto repeat = [&](const auto &pixel) {
         for (size_t at = 0; at + sizeof(pixel) <= bytes_.size(); at += sizeof(pixel)) {
             std::memcpy(&bytes_[at], &pixel, sizeof(pixel));

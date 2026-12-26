@@ -25,8 +25,8 @@ class Delegate final : public pxr::HdRenderDelegate {
 
     // Goes on with the picture for a moment. False when there is nothing new.
     bool draw(const View &view);
-    // Only while there is one.
-    const Drawing &drawing() const { return **drawing_; }
+    // Nothing if that has failed.
+    const Drawing *drawing() const { return drawing_ ? &**drawing_ : nullptr; }
     // Whether it is no use to ask again.
     bool is_finished() const;
 
@@ -57,8 +57,9 @@ class Delegate final : public pxr::HdRenderDelegate {
   private:
     pxr::HdSceneIndexBaseRefPtr scene_;
     std::unique_ptr<rust::Box<Drawing>> drawing_;
-    // How often it had to be made anew without a picture in between.
+    // How often it had to be made anew without a picture in between, and for a picture of which size.
     int failures_ = 0;
+    pxr::GfVec2i size_{0};
     pxr::HdResourceRegistrySharedPtr resources_ = std::make_shared<pxr::HdResourceRegistry>();
 };
 
