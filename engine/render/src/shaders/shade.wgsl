@@ -64,24 +64,6 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     share_work(WORK_PER_PATH, 0u);
 }
 
-// Writes down what the camera is in, and how far the path gets there.
-fn begin_inside(index: u32, path: Path, dice: Dice) {
-    insides[index].objects = vec4u(NOBODY);
-    insides[index].reach = FARTHEST;
-    insides[index].turns = 0u;
-    insides[index].behind_wall = 0.0;
-    if view.is_in_something == 0u {
-        return;
-    }
-    let row = arrayLength(&insides) - 1u;
-    insides[index].objects = insides[row].objects;
-    insides[index].things = insides[row].things;
-    let medium = medium_of(around_row(row), 0u);
-    let way = way_by_chance(medium, chances_of_colors(medium, path.carries), roll(dice, ROLL_WAY_TO_TURN).x);
-    let reach = view.near + way / length(path.direction);
-    insides[index].reach = select(FARTHEST, reach, way < FARTHEST);
-}
-
 fn spread_by_filter(u: f32) -> f32 {
     let steps = f32(arrayLength(&pixel_filter) - 1u);
     let at = u * steps;

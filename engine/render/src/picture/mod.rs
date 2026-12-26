@@ -223,6 +223,17 @@ pub(crate) struct Part {
     sample: u32,
 }
 
+/// Where paths begin among the things that change light on its way through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Starts {
+    InNothing,
+    /// All of them begin in the same place.
+    InTheSame,
+    /// The camera sees in parallel, or through a lens, or only what is some way ahead. So one path
+    /// can begin in something and another one beside it.
+    Apart,
+}
+
 /// What the card gets to do at a time.
 #[derive(Debug)]
 pub(crate) struct Slice {
@@ -676,10 +687,15 @@ impl Picture {
         part
     }
 
-    /// Whether the camera is close enough to something that changes light on its way through it.
-    pub(crate) fn may_be_in_something(&self, scene: &Bound) -> bool {
-        let start = self.camera.start_of_sight();
-        scene.insides.iter().any(|bounds| bounds.contains(start))
+    pub(crate) fn starts_in(&self, scene: &Bound) -> Starts {
+        let starts = self.camera.starts_of_sight();
+        if !scene.insides.iter().any(|bounds| bounds.meets(&starts)) {
+            Starts::InNothing
+        } else if starts.low == starts.high {
+            Starts::InTheSame
+        } else {
+            Starts::Apart
+        }
     }
 
     /// Prepares the buffers for a slice.
@@ -709,7 +725,7 @@ impl Picture {
             one_by_focus: self.camera.lens.map_or(0.0, |lens| 1.0 / lens.focus),
             first_light_left_out: self.marks.first_light,
             has_insides: (!scene.insides.is_empty()).into(),
-            is_in_something: self.may_be_in_something(scene).into(),
+            is_in_something: (self.starts_in(scene) != Starts::InNothing).into(),
             max_turns: slice.turns_in(scene),
             max_turns_below: slice.turns_below(),
             has_starts: scene.touch.into(),

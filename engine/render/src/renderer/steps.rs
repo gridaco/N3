@@ -65,8 +65,8 @@ pub(super) struct Steps {
     /// is for things whose glow nothing covers.
     seeks: Known<wgpu::ComputePipeline>,
     glows: [Later<wgpu::ComputePipeline>; 2],
-    /// Finds out what the camera is in. Only for scenes in which light changes in things.
-    look_around: Later<wgpu::ComputePipeline>,
+    /// Only for scenes in which light changes in things.
+    look_around: Later<LookAround>,
     /// Follows light below the skin of things. Only for scenes with skin.
     walk_below: Later<wgpu::ComputePipeline>,
 }
@@ -77,6 +77,15 @@ pub(super) struct Searches {
     pub look: wgpu::ComputePipeline,
     pub search: wgpu::ComputePipeline,
     pub shadow: wgpu::ComputePipeline,
+}
+
+/// The steps that find out what paths are in when they begin.
+#[derive(Debug)]
+pub(super) struct LookAround {
+    /// What is around the camera.
+    pub eye: wgpu::ComputePipeline,
+    /// What is around the start of each path, once this is known.
+    pub starts: wgpu::ComputePipeline,
 }
 
 /// What a program that searches has to look for. Whoever needs less is better off with a program
@@ -361,10 +370,10 @@ impl Steps {
         }
         let shades = self.shades.iter_mut().flatten();
         let others = self.seeks.iter_mut().chain(&mut self.glows);
-        let last = [&mut self.look_around, &mut self.walk_below];
-        for step in shades.chain(others).chain(last) {
+        for step in shades.chain(others).chain([&mut self.walk_below]) {
             step.receive(wait)?;
         }
+        self.look_around.receive(wait)?;
         let can = |needed: Skills| {
             let mut kinds = demands.kinds.iter().filter(|kind| needed.meet(*kind));
             kinds.all(|kind| self.shade(kind, needed).is_some())
@@ -428,7 +437,7 @@ impl Steps {
         }
     }
 
-    pub fn look_around(&self) -> Option<&wgpu::ComputePipeline> {
+    pub fn look_around(&self) -> Option<&LookAround> {
         self.look_around.get()
     }
 
@@ -575,7 +584,7 @@ impl Shading {
         &self,
         (enables, search): (&str, &str),
         group: &wgpu::BindGroupLayout,
-    ) -> wgpu::ComputePipeline {
+    ) -> LookAround {
         let [paths, scene, _] = &self.groups;
         let before = [
             scene::ENABLE_TEXTURES,
@@ -591,6 +600,7 @@ impl Shading {
             FILM_SHADER,
             VOLUME,
             PATHS,
+            DICE,
             TRAITS,
             INSIDES,
             SKIN,
@@ -598,7 +608,11 @@ impl Shading {
         let last = include_str!("../shaders/around_eye.wgsl");
         let parts = [&before[..], &LAYERS, &[last]].concat();
         let program = Program::new(&self.gpu, "look around", &[paths, scene, group], &parts);
-        program.step(&self.gpu, "look_around", &switches(Kind::Glass))
+        let step = |entry| program.step(&self.gpu, entry, &switches(Kind::Glass));
+        LookAround {
+            eye: step("look_around"),
+            starts: step("go_to_start"),
+        }
     }
 
     fn step(&self, entry: &str, kind: Kind, skills: Skills) -> wgpu::ComputePipeline {

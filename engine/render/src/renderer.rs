@@ -3,7 +3,7 @@ use std::time::Duration;
 use glam::UVec2;
 
 use crate::gpu::Gpu;
-use crate::picture::{FULL_LOAD, Slice};
+use crate::picture::{FULL_LOAD, Slice, Starts};
 use crate::scene::{Bound, Common, Demands};
 use crate::trace::Search;
 use crate::{Camera, Error, Guide, Layer, LivePicture, Picture, RaySearch, Scene, Seen, filter};
@@ -363,8 +363,8 @@ impl Renderer {
                 guides: &self.bind_guides(picture),
                 sorts: sorts.as_ref(),
             };
-            let looks_around = picture.may_be_in_something(&bound);
-            let passes = self.record(&mut encoder, &slice, looks_around, &bound, usable, groups);
+            let starts = picture.starts_in(&bound);
+            let passes = self.record(&mut encoder, &slice, starts, &bound, usable, groups);
             picture.submit(slice, encoder, passes)?;
         }
         Ok(())
@@ -428,7 +428,7 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         slice: &Slice,
-        looks_around: bool,
+        starts: Starts,
         scene: &Bound,
         usable: Demands,
         groups: Groups,
@@ -480,12 +480,17 @@ impl Renderer {
         });
 
         run(&steps.start, count, Visits::Once);
-        if looks_around {
-            let look_around = steps.look_around();
-            let look_around = look_around.expect("paths only know what they are in when it is");
-            run(look_around, search, Visits::Once);
+        let look_around = (starts != Starts::InNothing).then(|| {
+            let steps = steps.look_around();
+            steps.expect("paths only know what they are in when it is ready")
+        });
+        if let Some(look_around) = look_around {
+            run(&look_around.eye, search, Visits::Once);
         }
         run(&steps.begin, guides, Visits::Slice);
+        if let (Some(look_around), Starts::Apart) = (look_around, starts) {
+            run(&look_around.starts, search, Visits::Slice);
+        }
         if slice.looks() {
             run(&searches.look, search, Visits::Slice);
             run(&steps.note, guides, Visits::Slice);

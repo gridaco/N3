@@ -1,7 +1,7 @@
-use glam::{DAffine3, DVec3, UVec2, Vec2, vec2};
+use glam::{DAffine3, UVec2, Vec2, vec2};
 
-use crate::Error;
 use crate::range::{all_fit, is_usable};
+use crate::{Bounds, Error};
 
 /// Where the picture is taken from. The camera looks along its own −Z, with Y up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,15 +57,30 @@ impl Camera {
         }
     }
 
-    /// Where the line of sight through the middle of the picture begins.
-    pub(crate) fn start_of_sight(&self) -> DVec3 {
-        let middle = (self.window_low + self.window_high) / 2.0;
+    /// The box around all places where lines of sight begin. Often they all begin in the same one.
+    pub(crate) fn starts_of_sight(&self) -> Bounds {
         let near = self.near.max(0.0);
-        let start = match self.projection {
-            Projection::Perspective => (near * middle).extend(-near),
-            Projection::Parallel => middle.extend(-near),
+        let window = match self.projection {
+            Projection::Perspective => near,
+            Projection::Parallel => 1.0,
         };
-        self.to_world.transform_point3(start.as_dvec3())
+        // Lines from all over the lens come closer to each other on the way to what is sharp.
+        let lens = |lens: Lens| lens.radius * (1.0 - near / lens.focus).abs();
+        let lens = Vec2::splat(self.lens.map_or(0.0, lens));
+        let low = (window * self.window_low).min(window * self.window_high) - lens;
+        let high = (window * self.window_low).max(window * self.window_high) + lens;
+        let corners = [low, vec2(low.x, high.y), vec2(high.x, low.y), high];
+        let corners = corners.map(|corner| {
+            let place = self
+                .to_world
+                .transform_point3(corner.extend(-near).as_dvec3());
+            Bounds {
+                low: place,
+                high: place,
+            }
+        });
+        let all = corners.into_iter().reduce(Bounds::and);
+        all.expect("there are four corners")
     }
 
     /// A camera that sees equally far to both sides: `half_width` meters, one meter in
@@ -107,7 +122,7 @@ impl Camera {
 
 #[cfg(test)]
 mod tests {
-    use glam::uvec2;
+    use glam::{DVec3, uvec2};
 
     use super::*;
 
@@ -134,6 +149,54 @@ mod tests {
             window(low, high, uvec2(400, 100)),
             [vec2(-4.0, -1.0), vec2(4.0, 1.0)]
         );
+    }
+
+    /// Lines of sight through any corner of the picture and any place on the lens begin in the box, and
+    /// it is no larger than it has to be.
+    #[test]
+    fn sight_starts_in_its_box() {
+        let turned = DAffine3::from_rotation_y(0.7) * DAffine3::from_translation(DVec3::ONE);
+        let lens = |radius, focus| Some(Lens { radius, focus });
+        for projection in [Projection::Perspective, Projection::Parallel] {
+            for near in [0.0, 0.5, 3.0] {
+                for lens in [None, lens(0.1, 1.0), lens(0.2, f32::INFINITY)] {
+                    let camera = Camera {
+                        window_low: vec2(0.5, -1.0),
+                        window_high: vec2(-1.5, 0.2),
+                        near,
+                        lens,
+                        ..Camera::centered(turned, projection, 1.0, 1.0)
+                    };
+                    let mut all = Vec::new();
+                    for i in 0..256 {
+                        let share = vec2((i % 2) as f32, (i / 2 % 2) as f32);
+                        let turn = std::f32::consts::TAU * (i / 4) as f32 / 64.0;
+                        let (radius, bend) =
+                            lens.map_or((0.0, 0.0), |lens| (lens.radius, 1.0 / lens.focus));
+                        let spot = radius * vec2(turn.cos(), turn.sin());
+                        let window =
+                            camera.window_low + (camera.window_high - camera.window_low) * share;
+                        let (start, slope) = match projection {
+                            Projection::Perspective => (spot, window),
+                            Projection::Parallel => (spot + window, Vec2::ZERO),
+                        };
+                        let start = start + near * (slope - bend * spot);
+                        all.push(turned.transform_point3(start.extend(-near).as_dvec3()));
+                    }
+                    let low = all.iter().copied().reduce(DVec3::min).unwrap();
+                    let high = all.iter().copied().reduce(DVec3::max).unwrap();
+                    let Bounds { low: l, high: h } = camera.starts_of_sight();
+                    assert!(
+                        l.abs_diff_eq(low, 0.01) && h.abs_diff_eq(high, 0.01),
+                        "{camera:?}"
+                    );
+                    assert!(l.cmple(low + 1e-6).all() && h.cmpge(high - 1e-6).all());
+                }
+            }
+        }
+        // Most cameras see everything from one place.
+        let start = Camera::centered(turned, Projection::Perspective, 1.0, 1.0).starts_of_sight();
+        assert_eq!(start.low, start.high);
     }
 
     #[test]

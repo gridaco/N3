@@ -62,6 +62,27 @@ fn remember(path: u32, around: Around) {
     }
 }
 
+// What is around the camera is around a path that begins there.
+fn begin_inside(index: u32, path: Path, dice: Dice) {
+    insides[index].objects = vec4u(NOBODY);
+    insides[index].reach = FARTHEST;
+    insides[index].turns = 0u;
+    insides[index].behind_wall = 0.0;
+    if view.is_in_something == 1u {
+        let row = arrayLength(&insides) - 1u;
+        insides[index].objects = insides[row].objects;
+        insides[index].things = insides[row].things;
+        insides[index].reach = first_reach(index, path, dice);
+    }
+}
+
+// How far a path gets from where it begins until it turns for the first time, if nothing stops it.
+fn first_reach(index: u32, path: Path, dice: Dice) -> f32 {
+    let medium = medium_of(around_row(index), 0u);
+    let way = way_by_chance(medium, chances_of_colors(medium, path.carries), roll(dice, ROLL_WAY_TO_TURN).x);
+    return select(FARTHEST, view.near + way / length(path.direction), way < FARTHEST);
+}
+
 // What is around light on one side of a surface.
 fn around_which(is_behind: bool, around: Around, behind: Around) -> Around {
     if is_behind {

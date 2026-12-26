@@ -8,7 +8,7 @@ use super::materials::{add, made_of};
 use super::roles::seen_by;
 use super::skin::both;
 use super::*;
-use crate::{LightForm, ObjectId, OpenPbr, Rays, Role, Setting, Step};
+use crate::{Lens, LightForm, ObjectId, OpenPbr, Projection, Rays, Role, Setting, Step};
 
 /// A box of colored or cloudy glass. Its surface neither mirrors nor bends light, so that everybody
 /// knows where the light goes.
@@ -499,6 +499,139 @@ fn a_camera_in_water_without_walls() {
             }
         }
     }
+}
+
+/// Not all paths of a picture begin in the same place, and some can begin in what others begin beside.
+#[test]
+fn paths_are_in_what_is_around_their_own_start() {
+    const SIZE: UVec2 = uvec2(96, 96);
+    let block = |x: f64, size: f64, absorption: Vec3| {
+        Block::around(dvec3(x, 0.1, 0.0), DVec3::splat(size), absorption)
+    };
+    let red = vec3(0.4, 0.0, 1.5);
+    let blue = vec3(1.2, 0.0, 0.3);
+    // One is beside the middle, and one around it. Two are in each other, and one is far to the left.
+    let scenes = [
+        vec![block(0.8, 1.2, red)],
+        vec![
+            block(0.4, 1.0, red),
+            block(0.5, 0.64, blue),
+            block(-0.9, 0.7, blue),
+        ],
+    ];
+    let to_world = DAffine3::from_translation(0.2 * DVec3::Z);
+    let flat = Camera::centered(to_world, Projection::Parallel, 1.5, 1.0);
+    let ahead = Camera {
+        near: 0.5,
+        ..Camera::centered(to_world, Projection::Perspective, 2.0, 1.0)
+    };
+    let flat_and_ahead = Camera { near: 0.4, ..flat };
+    // Lines through the edge of the lens begin half a meter away from its middle.
+    let blurred = Camera {
+        lens: Some(Lens {
+            radius: 0.5,
+            focus: 1.0,
+        }),
+        ..Camera::centered(to_world, Projection::Perspective, 0.6, 1.0)
+    };
+    let blurred_ahead = Camera {
+        near: 0.3,
+        ..blurred
+    };
+    // From the middle of the lens and from all over it.
+    let spots: Vec<Vec2> = (0..400)
+        .map(|i| {
+            let turn = 2.399_963 * i as f32;
+            ((i as f32 + 0.5) / 400.0).sqrt() * vec2(turn.cos(), turn.sin())
+        })
+        .collect();
+    let shot = Shot {
+        eye: DVec3::ZERO,
+        target: DVec3::NEG_Z,
+        half_width: 1.0,
+        size: SIZE,
+    };
+    for blocks in &scenes {
+        let mut renderer = renderer(RaySearch::Software);
+        let mut scene = renderer.new_scene().unwrap();
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        for block in blocks {
+            block.add_to(&mut scene, block.settings());
+        }
+        for camera in [flat, ahead, flat_and_ahead, blurred, blurred_ahead] {
+            let mut picture = renderer.new_picture(SIZE, camera).unwrap();
+            picture.set_bounces(12);
+            let samples = if camera.lens.is_some() { 256 } else { 16 };
+            renderer.finish(&mut scene, &mut picture, samples).unwrap();
+            let colors = picture.read_color().unwrap();
+            let light_of = |place: Vec2, spot: Vec2| {
+                let share = place / SIZE.as_vec2();
+                let share = vec2(share.x, 1.0 - share.y);
+                let window = camera.window_low + (camera.window_high - camera.window_low) * share;
+                let bent = camera.lens.map_or(Vec2::ZERO, |lens| spot / lens.focus);
+                let (start, ahead) = match camera.projection {
+                    Projection::Parallel => (window, Vec2::ZERO),
+                    Projection::Perspective => (spot, window - bent),
+                };
+                let start = to_world.transform_point3(start.extend(0.0).as_dvec3());
+                let ahead = to_world.transform_vector3(ahead.extend(-1.0).as_dvec3());
+                let start = start + f64::from(camera.near) * ahead;
+                left_of_light(blocks, start, ahead.normalize(), f64::INFINITY)
+            };
+            let right = |place: Vec2| {
+                let Some(lens) = camera.lens else {
+                    return light_of(place, Vec2::ZERO);
+                };
+                let all = spots.iter().map(|spot| light_of(place, lens.radius * spot));
+                all.sum::<Vec3>() / spots.len() as f32
+            };
+            let allowed = if camera.lens.is_some() { 0.06 } else { 0.01 };
+            let (compared, wrong) = compare(&shot, &colors, right, allowed);
+            assert!(compared > 7000, "{camera:?}: only {compared} pixels");
+            assert!(wrong.is_empty(), "{camera:?}: {wrong:?}");
+        }
+    }
+}
+
+/// Light that turns in a cloud does so from where its own path begins.
+#[test]
+fn half_of_a_flat_view_begins_in_a_cloud() {
+    let mut cloud = Block::around(0.8 * DVec3::X, DVec3::splat(1.2), vec3(0.4, 0.2, 0.0));
+    cloud.scattering = vec3(1.0, 2.0, 3.0);
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    cloud.add_to(&mut scene, cloud.settings());
+    let whole = Camera::centered(DAffine3::IDENTITY, Projection::Parallel, 1.6, 1.0);
+    // A quarter of its width, all of it in the cloud.
+    let part = Camera {
+        window_low: vec2(0.4, -0.4),
+        window_high: vec2(1.2, 0.4),
+        ..whole
+    };
+    let mut draw = |camera, size, samples| {
+        let mut picture = renderer.new_picture(size, camera).unwrap();
+        picture.set_bounces(24);
+        renderer.finish(&mut scene, &mut picture, samples).unwrap();
+        picture.read_color().unwrap()
+    };
+    let colors = draw(whole, uvec2(64, 64), 512);
+    let expected = draw(part, uvec2(16, 16), 512).into_iter().sum::<Vec3>() / 256.0;
+    let part_from = |x: usize| {
+        let pixels = (24..40).flat_map(move |y| (x..x + 16).map(move |x| 64 * y + x));
+        pixels.map(|pixel| colors[pixel])
+    };
+    let inside = part_from(40).sum::<Vec3>() / 256.0;
+    assert!(
+        inside.abs_diff_eq(expected, 0.01),
+        "{inside}, not {expected}"
+    );
+    assert!(
+        expected.x < 0.8,
+        "{expected} is hardly less than there is around it"
+    );
+    // Nothing is there but the sky.
+    assert!(part_from(8).all(|color| color.abs_diff_eq(Vec3::ONE, 1e-5)));
 }
 
 /// Around a level surface is no box that a camera could be in, so nobody tells it that it is in the
