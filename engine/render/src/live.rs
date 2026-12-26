@@ -2,12 +2,14 @@ use std::time::Duration;
 
 use glam::{UVec2, Vec2};
 
+use crate::picture::FULL_LOAD;
 use crate::{Camera, Error, Guides, Picture, Renderer, Scene, Seen};
 
 /// The time for the card when many pictures a second are possible. It leaves some of a
 /// sixtieth of a second to everything else.
 const SMOOTH: Duration = Duration::from_millis(10);
-/// The time for the card in heavy scenes, and at rest. About thirty pictures a second.
+/// The time for the card at rest, and the most for a small picture that should be there at once.
+/// About thirty pictures a second.
 const LONGEST: Duration = Duration::from_millis(25);
 
 /// A picture for a window. While things move it has half the width and height, and it
@@ -109,13 +111,13 @@ impl LivePicture {
     /// The time to give [`Self::advance`] next in a window that is painted up to sixty
     /// times a second. While things move, it is as much as the next picture needs, as far
     /// as known and within reason. So every frame shows a new picture if the scene allows it.
+    /// In a scene that does not, the card gets enough to go on with the picture until long
+    /// after the next call.
     pub fn usual_budget(&self, scene: &Scene) -> Duration {
-        if self.asked == Some((self.camera, scene.version())) {
+        if self.quick.shows((self.camera, scene.version())) {
             return LONGEST;
         }
-        // A small surprise should not cost a picture.
-        let needed = self.quick.time_after_a_change().mul_f64(1.1);
-        needed.clamp(SMOOTH, LONGEST)
+        budget_for(self.quick.time_after_a_change())
     }
 
     /// Like [`Renderer::advance`].
@@ -152,16 +154,8 @@ impl LivePicture {
                 self.quick.set_place_in_pixel(Some(place(self.begun)));
             }
         }
-        // Only whole samples. For a few pixels more, the card would need almost as long.
-        let needed = self.quick.time_after_a_change();
-        let samples = budget.as_secs_f64() / needed.as_secs_f64();
-        renderer.submit(
-            scene,
-            &mut self.quick,
-            budget,
-            (samples as u32).max(1),
-            false,
-        )
+        let samples = samples_in(budget, self.quick.time_after_a_change());
+        renderer.submit(scene, &mut self.quick, budget, samples, false)
     }
 
     /// The best picture there is. While there is none, keep showing the last one. The card may
@@ -191,6 +185,24 @@ impl LivePicture {
         let broken = |picture: &Picture| picture.broken_samples();
         broken(&self.quick).saturating_add(broken(&self.full))
     }
+}
+
+/// The time for a small picture that needs so long.
+fn budget_for(needed: Duration) -> Duration {
+    // A small surprise should not cost a picture.
+    let needed = needed.mul_f64(1.1);
+    if needed > LONGEST {
+        FULL_LOAD
+    } else {
+        needed.max(SMOOTH)
+    }
+}
+
+/// How many samples a small picture gets that needs so long for each. Only whole ones: for a few
+/// pixels more, the card would need almost as long. And no picture is late because of a second one.
+fn samples_in(budget: Duration, needed: Duration) -> u32 {
+    let samples = budget.min(LONGEST).as_secs_f64() / needed.as_secs_f64();
+    (samples as u32).max(1)
 }
 
 /// Where in its pixels a picture looks, seen from the middle. Any 32 pictures that follow each
@@ -280,6 +292,35 @@ mod tests {
         let is_new = |best: &Picture| best.read_color().unwrap()[0] == Vec3::X;
         draw_until((&mut renderer, &mut scene, &mut live), is_new);
         assert_eq!(live.best().unwrap().size(), SIZE / 2);
+    }
+
+    /// A light scene shows a new picture in every frame. In a heavy one, the card always has a
+    /// second slice waiting, and still draws only one sample for each picture.
+    #[test]
+    fn heavy_scenes_keep_the_card_busy() {
+        let ms = Duration::from_millis;
+        for (needed, budget, samples) in [
+            (ms(1), SMOOTH, 10),
+            (ms(10), ms(11), 1),
+            (ms(22), Duration::from_micros(24_200), 1),
+            (ms(26), FULL_LOAD, 1),
+            (ms(300), FULL_LOAD, 1),
+        ] {
+            assert_eq!(budget_for(needed), budget, "{needed:?}");
+            assert_eq!(samples_in(budget, needed), samples, "{needed:?}");
+        }
+
+        // Nobody knows yet that there is only sky, and this is a large window.
+        let (mut renderer, mut scene, _) = open();
+        let mut live = renderer
+            .new_live_picture(uvec2(1920, 1080), camera(0))
+            .unwrap();
+        assert_eq!(live.usual_budget(&scene), FULL_LOAD);
+        // It stays that way until the small picture is there, however often somebody asks.
+        let budget = Duration::from_nanos(1);
+        live.advance(&mut renderer, &mut scene, budget).unwrap();
+        assert!(live.quick().is_none());
+        assert_eq!(live.usual_budget(&scene), FULL_LOAD);
     }
 
     /// Each picture on the move looks through another place in its pixels, and together they look
