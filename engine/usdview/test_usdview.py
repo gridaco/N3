@@ -24,7 +24,7 @@ import start  # noqa: E402
 
 if __name__ == "__main__" and "PXR_PLUGINPATH_NAME" not in os.environ:
     # Again, in the Python that knows OpenUSD. There is no noise in these pictures, and what removes it
-    # changes even colors by a percent or two.
+    # changes even colors by up to half a percent.
     settings = {"N3_REMOVE_NOISE": "0", "N3_SAMPLES": "64"}
     os.execve(start.PYTHON, [str(start.PYTHON), *sys.argv], start.environment(start.build()) | settings)
 
