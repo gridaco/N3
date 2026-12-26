@@ -205,6 +205,42 @@ fn a_pixel_remembers_what_covers_the_most() {
     }
 }
 
+/// A sun is as far away as the sky, but somebody can point at it.
+#[test]
+fn a_sun_has_a_mask() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let sky = Sky {
+        light: Vec3::ZERO,
+        backdrop: None,
+    };
+    scene.set_sky(sky).unwrap();
+    let form = LightForm::Sun {
+        direction: vec3(0.1, 0.0, 1.0),
+        angle: 0.5,
+    };
+    let sun = Seen::Light(scene.add_light(seen(form, Vec3::ONE)).unwrap());
+    let before =
+        DAffine3::from_translation(dvec3(-0.4, 0.0, 1.0)) * DAffine3::from_scale(DVec3::splat(0.5));
+    let card = Seen::Object(add(&mut scene, &sheet(), glowing(Vec3::ZERO, 1.0), before));
+    let mut picture = picture_with_masks(&renderer, uvec2(32, 32));
+    for samples in [4, 16] {
+        renderer.finish(&mut scene, &mut picture, samples).unwrap();
+        let mask = picture.read_mask(&[sun]).unwrap();
+        let shown = picture.read_color().unwrap();
+        let is_smooth = picture.has_smooth_masks();
+        let mut parts = 0;
+        for (mask, color) in mask.iter().zip(&shown) {
+            parts += u32::from(*mask > 0.0 && *mask < 1.0);
+            assert!(!is_smooth || *mask == color.x, "{mask}, not {color}");
+        }
+        assert_eq!(parts > 20, is_smooth, "{parts} pixels");
+        assert!(mask.iter().sum::<f32>() > 50.0);
+        let both = picture.read_mask(&[sun, card]).unwrap();
+        assert!(both.iter().zip(&mask).any(|(both, sun)| both > sun));
+    }
+}
+
 /// Without shares, a mask is about the middle of each pixel.
 #[test]
 fn masks_of_ordinary_pictures_have_steps() {

@@ -179,6 +179,10 @@ fn follow(
                 light *= left_by_chance(medium, chances, FARTHEST);
             }
             (*path).found += light;
+            if in_sight.row != NO_LIGHT {
+                // A sun is a thing, although it is as far away as the sky.
+                note_thing(index, surroundings.lights[in_sight.row].serial, NO_ARTWORK);
+            }
             if has_guides {
                 note_end(path, index, light, SKY_DEPTH, vec4f(ray.direction, 0.0));
             }
