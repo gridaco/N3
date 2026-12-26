@@ -1,14 +1,13 @@
 # N3
 
-A 3D renderer for creative tools. The goal is to get as close as possible to Cycles, the
-renderer in Blender, at a speed you can work at. N3 follows light the way it really
-travels, and you can work in the picture while it draws: it keeps up as you move things
-and gets sharper as soon as you stop.
+A 3D renderer for creative tools. The goal is pictures that are true to your scene and to
+the way light really travels, at a speed you can work at. You can work in the picture while
+N3 draws it: it keeps up as you move things and gets sharper as soon as you stop.
 
 ![A chess set of stone, wood, metal and glass. A line runs down the middle, and the picture goes on across it without a visible change](docs/pictures/chess-set.webp)
 
-_One view, two renderers: N3 on the left of the line, Cycles on the right. Both followed
-512 paths of light through each pixel, and no noise was removed.
+_One view, two renderers: N3 on the left of the line, and on the right Cycles, the renderer
+in Blender. Both followed 512 paths of light through each pixel, and no noise was removed.
 [The Open Chess Set](https://github.com/usd-wg/assets/tree/091bb5c6f8eb665ad4cf9d6c10025cecc07eda88/full_assets/OpenChessSet)
 by Moeen and Mujtaba Sayed, Academy Software Foundation,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)._
@@ -20,9 +19,11 @@ N3 is open source and young, and it runs on Macs with Apple silicon.
 
 ## What it is
 
-- **Close to Cycles.** Cycles is what we measure against. One command draws a scene with
-  both and shows where they differ. In most of our test scenes, the whole picture is as
-  bright as in Cycles to within 1%.
+- **True to light.** Where physics gives the answer, N3 is tested against it: a white ball
+  under an even white sky has to vanish. For everything else, Cycles gives a second opinion.
+  One command draws a scene with both and shows where they differ. In most of our test
+  scenes, the whole picture is as bright as in Cycles to within 1%.
+  [What decides whether a picture is right](engine/AGENTS.md#what-decides-whether-a-picture-is-right)
 - **Quick enough to work in.** On an M4 Pro, most test scenes keep more than 30 pictures a
   second in a 1920×1080 view while something moves. Those are drawn at half the width and
   height. When it stops, about a second is enough for a picture close to the finished one.
@@ -43,8 +44,8 @@ by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
 
 ## What is missing
 
-- **Moving glass.** While something moves, glass looks visibly different from Cycles. It
-  settles when you stop.
+- **Moving glass.** While something moves, glass looks visibly different from the finished
+  picture. It settles when you stop.
 - **Some kinds of things:** curves, points, volumes, the blur of fast motion, and parts of
   MaterialX.
 - **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and

@@ -1,9 +1,10 @@
 # The N3 engine
 
 A 3D renderer for creative tools, and a viewer that shows what it can do. It follows light
-the way it travels, so its finished pictures should look like those of Cycles, the renderer in
-Blender. The first picture is there at once and gets sharper while you look, also while you move
-things around.
+the way it travels, and its finished pictures should be true to the file and to how light
+behaves. We check them against known answers first. Cycles, the renderer in Blender, gives us a
+second opinion. The first picture is there at once and gets sharper while you look, also while
+you move things around.
 
 It is young, and the N3 editor does not use it yet.
 
@@ -76,4 +77,6 @@ just engine compare sheet fixtures/usd/n3/room.usda    # draws it with Cycles to
 ```
 
 The first one takes about 20 minutes. `just engine` lists all commands. How the parts fit
-together, and the rules for changing them, are in [AGENTS.md](AGENTS.md).
+together, the rules for changing them, and
+[what decides whether a picture is right](AGENTS.md#what-decides-whether-a-picture-is-right) are
+in [AGENTS.md](AGENTS.md).

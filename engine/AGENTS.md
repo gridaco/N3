@@ -4,6 +4,30 @@ The engine is a standalone path tracing renderer, with the tools that prove it. 
 has its own workspace, versions and rules. From the root `AGENTS.md` only the last
 section, about the repository's boundaries, applies here.
 
+## What decides whether a picture is right
+
+A picture has to be true to two things: what the file says, and how light behaves. No other
+renderer is the goal. When something may be wrong, go down this list. The first that has an
+answer decides:
+
+1. **Known answers.** Where physics or arithmetic gives the result, nobody outranks it. A
+   white ball under an even white sky has to vanish.
+2. **Written rules.** USD decides what a scene means, MaterialX what its networks mean, and
+   OpenPBR what the settings of a material mean.
+3. **Other renderers, as a second opinion.** Cycles is one of them, and one of our tests. We
+   use it, but we do not trust it: it is [wrong in places](../fixtures/usd/README.md#where-cycles-is-wrong).
+4. **People's eyes**, for noise, for motion, and for what looks good.
+
+So a difference from Cycles is a question, not a verdict, and it stays open until it has an
+answer. A match is no proof either: we translate each scene for it, so both pictures can share
+a misunderstanding.
+
+- To find the answer, make a scene with nothing in it but that case, and go down the list.
+  Write it where the next one will look: in a test, or in the scene's `doc`.
+- Never change the renderer only to get closer to Cycles. Its methods are welcome when they
+  hold up without it.
+- Where physics and the rules leave something open, say in the code that it is a choice.
+
 ## Parts, and what each must not know
 
 | Folder     | Owns                                                                                 | Must not know                                           |
@@ -23,13 +47,12 @@ section, about the repository's boundaries, applies here.
 
 - Lengths are meters, coordinates are right-handed, Y is up. `hydra/` converts.
 - Colors are linear with Rec. 709 primaries. Light is radiance in nits.
-- USD's written rules decide what a scene means. OpenPBR decides what a material
-  setting means. Cycles is the reference for how light travels.
 
 ## Code
 
 - Clear names, small modules, plain words in comments. A comment says why, not what.
-- Tests sit beside the code. Known answers come first, comparisons with Cycles second.
+- Tests sit beside the code. What has a known answer is tested against that answer. A
+  comparison with another renderer does not replace it.
 - No dead code, no options nobody uses, no silent fallback. What cannot be shown is
   reported, not skipped.
 - Never loosen a check to make it pass. A new tolerance needs a reason next to it.

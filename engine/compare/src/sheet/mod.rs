@@ -178,10 +178,7 @@ fn headline(numbers: &Numbers) -> (Verdict, String) {
         .any(|spot| spot.verdict == Verdict::Off);
     let whole_off = [numbers.visible.verdict, numbers.light.verdict].contains(&Verdict::Off);
     if objects(Verdict::Off) > 0 || spot_off || whole_off {
-        return (
-            Verdict::Off,
-            "The picture does not match Cycles yet.".into(),
-        );
+        return (Verdict::Off, "The picture differs from Cycles.".into());
     }
     if is_too_noisy(numbers) {
         return (Verdict::Unclear, unsure(objects(Verdict::Unclear)));
