@@ -12,7 +12,7 @@ COPY --from=rust /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificat
 RUN apt-get update --snapshot 20260928T000000Z \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        --snapshot 20260928T000000Z \
-       build-essential ca-certificates git pkg-config python3 \
+       build-essential ca-certificates curl git pkg-config python3 unzip \
        libwayland-dev libxkbcommon-dev libx11-dev libxrandr-dev libxi-dev \
        libxcursor-dev libvulkan1 mesa-vulkan-drivers vulkan-tools \
     && rm -rf /var/lib/apt/lists/*
