@@ -118,6 +118,10 @@ fn path_of(ray: u32) -> u32 {
     return path_at(ray);
 }
 
+// Nothing gets past the first thing in the way of a lamp, wherever that is. Only if there are holes
+// and the walk does not ask about them, rays have to meet one thing after the other.
+const ANYTHING_STOPS_LIGHT = ASKS || !HAS_HOLES;
+
 // The ray that a thread follows for what it is doing.
 fn ray_to_follow(task: ptr<function, Task>) -> Ray {
     let number = (*task).ray;
@@ -205,13 +209,38 @@ fn take_ray(task: ptr<function, Task>) -> bool {
     return true;
 }
 
+// Says whether something has a hole where the ray meets it.
+fn answer(task: ptr<function, Task>, ray: Ray) {
+    let hit = asked_about(&(*task).walk);
+    let is_solid = is_held(task, hit.object);
+    if !TO_LAMPS || has_goal(task) {
+        hear(&(*task).walk, !is_solid && has_hole(ray, hit));
+        return;
+    }
+    // Every surface on the way to a lamp takes its share of the light, in whatever order.
+    let goes_on = !is_solid && goes_through(&(*task).passage, ray, hit);
+    if is_exhausted() {
+        // Nobody knows the share.
+        return;
+    }
+    if goes_on {
+        hear(&(*task).walk, true);
+    } else {
+        (*task).has_ray = false;
+    }
+}
+
 // The ray goes on behind what it met, or this was the end, and others will use what it found.
 fn end_walk(task: ptr<function, Task>) {
     let ray = ray_to_follow(task);
+    if (*task).walk.asks {
+        answer(task, ray);
+        return;
+    }
     if looks_again(&(*task).walk, ray) {
         return;
     }
-    let hit = hit_of((*task).walk);
+    let hit = hit_of(&(*task).walk);
     let rays = (*task).walk.rays;
     (*task).lets_light_through |= HAS_ROLES && !throws_shadow(hit);
     var is_there = false;
@@ -294,7 +323,7 @@ fn end_walk(task: ptr<function, Task>) {
 // there was nothing. Only through its surface can light get out again: its walls have no holes from
 // inside.
 fn is_held(task: ptr<function, Task>, object: u32) -> bool {
-    if ANYTHING_STOPS_LIGHT || view.has_insides == 0u {
+    if !HAS_HOLES || view.has_insides == 0u {
         return false;
     }
     let path = path_of((*task).ray);

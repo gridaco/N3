@@ -34,9 +34,12 @@ fn search_if_sound(ray: Ray, rays: u32, place: ptr<function, Place>, any: bool) 
         if !walk_on(&walk, any) {
             return NO_ANSWER;
         }
+        if walk.asks {
+            hear(&walk, has_hole(ray, asked_about(&walk)));
+        }
     }
     *place = place_of(walk);
-    return hit_of(walk);
+    return hit_of(&walk);
 }
 
 // For programs that only meet the walls of one object, and know nothing of places. Where two parts of
@@ -206,11 +209,16 @@ fn looks_again(walk: ptr<function, Walk>, ray: Ray) -> bool {
     return true;
 }
 
-// What a walk has found, as seen from the start of the ray.
-fn hit_of(walk: Walk) -> Hit {
-    var hit = walk.best;
+// What a walk has found.
+fn hit_of(walk: ptr<function, Walk>) -> Hit {
+    return seen_from_start(walk, (*walk).best);
+}
+
+// A walk may begin a little before the ray does.
+fn seen_from_start(walk: ptr<function, Walk>, met: Hit) -> Hit {
+    var hit = met;
     if TOUCHES && hit.distance >= 0.0 {
-        hit.distance = max(hit.distance - walk.back, 0.0);
+        hit.distance = max(hit.distance - (*walk).back, 0.0);
     }
     return hit;
 }

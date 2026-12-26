@@ -24,6 +24,9 @@ pub(crate) const RAY_SHADER: &str = concat!(
     include_str!("../shaders/roles.wgsl"),
 );
 
+/// Goes with every search, unless the program knows about holes itself.
+pub(crate) const WHOLE_SHADER: &str = include_str!("../shaders/whole.wgsl");
+
 /// How the renderer looks for what a ray meets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RaySearch {

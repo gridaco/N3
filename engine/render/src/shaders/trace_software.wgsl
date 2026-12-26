@@ -74,6 +74,10 @@ struct Walk {
     start: u32,
     back: f32,
     is_done: bool,
+    // What it has met may have a hole there. It waits until somebody says so, see `hear`.
+    asks: bool,
+    // The answer was that the next triangle has no hole there.
+    is_told: bool,
     // What comes next, and how many branches wait on the stack.
     branch: u32,
     height: u32,
@@ -201,6 +205,13 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         if met.x < ray.t_min || !is_near {
             continue;
         }
+        if ASKS && !(i == 0u && (*walk).is_told) && may_have_hole((*walk).object) {
+            // Goes on with this triangle.
+            (*walk).branch += i - (i << COUNT_SHIFT);
+            (*walk).asks = true;
+            (*walk).is_done = true;
+            return;
+        }
         if GOES_ON || KNOWS_PLACES {
             var is_next = false;
             if KNOWS_PLACES && (*walk).is_careful {
@@ -225,7 +236,34 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
             return;
         }
     }
+    (*walk).is_told = false;
     go_back(walk);
+}
+
+// A walk that began anew behind every hole would take most of its steps again and again: in a jungle
+// there are many leaves between one thing and the next. So it asks on the way.
+const ASKS = HAS_HOLES;
+
+// The surface that the walk asks about.
+fn asked_about(walk: ptr<function, Walk>) -> Hit {
+    let triangle = leaf_triangles[(*walk).branch & PLACE];
+    let origin = (*walk).origin;
+    let met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, (*walk).shear);
+    return seen_from_start(walk, Hit(met.x, (*walk).object, triangle.index, 0u, met.yz));
+}
+
+// The answer. The walk goes on, past the surface if it has met nothing but a hole in that.
+fn hear(walk: ptr<function, Walk>, has_hole: bool) {
+    (*walk).asks = false;
+    (*walk).is_done = false;
+    (*walk).is_told = !has_hole;
+    if has_hole {
+        (*walk).branch += 1u - (1u << COUNT_SHIFT);
+        if is_at_fork(walk) {
+            // Nothing is left of the leaf.
+            go_back(walk);
+        }
+    }
 }
 
 // Whether a ray in this direction leaves the object there.

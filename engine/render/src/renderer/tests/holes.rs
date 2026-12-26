@@ -10,8 +10,11 @@ use super::materials::add;
 use super::*;
 use crate::{Beyond, LightForm, ObjectId, Setting, Space, Step, Texture};
 
-/// So many surfaces a ray can go through: `MOST_HOLES` in `holes.wgsl`.
-const MOST_HOLES: usize = 64;
+/// So many surfaces a ray can go through that are there in part: `MOST_VEILS` in `holes.wgsl`.
+const MOST_VEILS: usize = 64;
+
+/// The opacity of a veil that nobody sees, but it is there.
+const HARDLY: f32 = 1e-7;
 
 /// Glows, and gives no other light back.
 pub(super) fn glowing(color: Vec3, opacity: f32) -> Material {
@@ -245,10 +248,10 @@ fn a_picture_cuts_holes() {
     }
 }
 
-/// Sheets that are not there hide nothing and take no light away, up to a number that keeps
-/// the card from looking on for too long.
+/// Sheets that are not there hide nothing and take no light away, however many there are. If they
+/// are there a little, that is so up to a number that keeps the card from looking on for too long.
 #[test]
-fn rays_go_through_many_holes_but_not_endlessly() {
+fn rays_go_through_all_holes_but_not_through_all_veils() {
     let shot = Shot {
         size: uvec2(16, 16),
         ..floor_shot()
@@ -258,8 +261,12 @@ fn rays_go_through_many_holes_but_not_endlessly() {
         radius: 4.0,
     };
     for search in searches() {
-        for (sheets, are_gone) in [(MOST_HOLES, true), (MOST_HOLES + 1, false)] {
-            let nothing = || std::iter::repeat_n(glowing(Vec3::X, 0.0), sheets);
+        for (opacity, sheets, are_gone) in [
+            (0.0, 1000, true),
+            (HARDLY, MOST_VEILS, true),
+            (HARDLY, MOST_VEILS + 1, false),
+        ] {
+            let nothing = || std::iter::repeat_n(glowing(Vec3::X, opacity), sheets);
             let mut renderer = renderer(search);
             let mut scene = renderer.new_scene().unwrap();
             scene.set_sky(Sky::even(Vec3::Y)).unwrap();
@@ -274,14 +281,15 @@ fn rays_go_through_many_holes_but_not_endlessly() {
             scene.add_light(unseen(lamp, Vec3::ONE)).unwrap();
             let (all, _) = shot.draw(&mut renderer, &mut scene, 0, 16);
             for (i, material) in nothing().enumerate() {
-                let height = 7.0 + 0.01 * i as f64;
+                let height = 7.0 + 0.001 * i as f64;
                 let to_world = DAffine3::from_translation(height * DVec3::Y);
                 add(&mut scene, &floor(), material, to_world);
             }
             let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 16);
+            let taken = 2.0 * opacity * sheets as f32;
             for (ours, all) in colors.into_iter().zip(all) {
                 let is_right = if are_gone {
-                    ours.abs_diff_eq(all, 1e-6)
+                    ours.abs_diff_eq(all, 1e-6 + taken)
                 } else {
                     // The last sheet glows, but only what is found by chance reaches it.
                     ours.y == 0.0
@@ -295,21 +303,21 @@ fn rays_go_through_many_holes_but_not_endlessly() {
 /// The last thing that a ray can meet is solid for it, also when that glows. Points on it that are
 /// chosen give as much light as those that a ray meets.
 #[test]
-fn what_glows_behind_too_many_holes_is_all_there() {
+fn what_glows_behind_too_many_veils_is_all_there() {
     let shot = Shot {
         size: uvec2(16, 16),
         ..floor_shot()
     };
     let height = |height: f64| DAffine3::from_translation(height * DVec3::Y);
     let lit = height(9.0) * DAffine3::from_scale(DVec3::splat(4.0));
-    for (sheets, share) in [(MOST_HOLES - 1, 0.5), (MOST_HOLES, 1.0)] {
+    for (sheets, share) in [(MOST_VEILS - 1, 0.5), (MOST_VEILS, 1.0)] {
         let right = floor_below(&shot, &placed(&square(), lit, Vec3::splat(share)), false);
         for way in [Way::Chosen, Way::Met] {
             let mut renderer = renderer_that_finds(way, RaySearch::Software);
             let mut scene = scene_with(&renderer, &floor(), None, Vec3::ONE, DAffine3::IDENTITY);
             for i in 0..sheets {
                 let to_world = height(7.0 + 0.01 * i as f64);
-                add(&mut scene, &floor(), glowing(Vec3::X, 0.0), to_world);
+                add(&mut scene, &floor(), glowing(Vec3::X, HARDLY), to_world);
             }
             add(&mut scene, &square(), glowing(Vec3::ONE, 0.5), lit);
             let (colors, _) = shot.draw(&mut renderer, &mut scene, 0, 256);

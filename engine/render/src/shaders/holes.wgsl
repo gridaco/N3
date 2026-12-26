@@ -3,6 +3,7 @@
 // see. Rays go through holes as if there was nothing, so that is no bounce.
 
 const GOES_ON = true;
+const HAS_HOLES = true;
 
 // Whether some rays do not meet everything.
 override HAS_ROLES = false;
@@ -32,19 +33,27 @@ fn opacity_at(ray: Ray, hit: Hit) -> f32 {
     return clamp(look.opacity, 0.0, 1.0);
 }
 
-// So many surfaces a ray can go through. The next one stops it, whatever it is. The same as
-// what we allow Cycles.
-const MOST_HOLES = 64u;
+// Whether a walk has to ask what is there when it meets this object.
+fn may_have_hole(object: u32) -> bool {
+    let material = objects[object].material;
+    return materials[material].hole_step_count > 0u || materials[material].settings.geometry_opacity < 1.0;
+}
 
-// Every surface on the way to a lamp takes its share, so rays have to meet them one after the
-// other.
-const ANYTHING_STOPS_LIGHT = false;
+// Whether the ray has met nothing but a hole in it.
+fn has_hole(ray: Ray, hit: Hit) -> bool {
+    return opacity_at(ray, hit) == 0.0;
+}
+
+// So many surfaces a ray can go through that are there in part. The next one stops it, whatever it
+// is. The same as what we allow Cycles, but that also counts holes.
+const MOST_VEILS = 64u;
 
 // Whether a ray goes on behind the surface that it met.
 fn goes_through(passage: ptr<function, Passage>, ray: Ray, hit: Hit) -> bool {
-    (*passage).left *= 1.0 - opacity_at(ray, hit);
-    (*passage).surfaces += 1u;
-    return (*passage).left > (*passage).chance && (*passage).surfaces <= MOST_HOLES;
+    let opacity = opacity_at(ray, hit);
+    (*passage).left *= 1.0 - opacity;
+    (*passage).surfaces += u32(opacity > 0.0);
+    return (*passage).left > (*passage).chance && (*passage).surfaces <= MOST_VEILS;
 }
 
 // Light from a lamp gets through until nothing is left of it.
@@ -59,7 +68,7 @@ fn chance_of(path: u32) -> f32 {
 // What is only partly there gives off that part of its light. The last thing that a ray can meet
 // stops it, so it counts as all there.
 fn arrive(passage: ptr<function, Passage>, ray: Ray, goal: Hit) {
-    if (*passage).surfaces < MOST_HOLES {
+    if (*passage).surfaces < MOST_VEILS {
         (*passage).left *= opacity_at(ray, goal);
     }
 }

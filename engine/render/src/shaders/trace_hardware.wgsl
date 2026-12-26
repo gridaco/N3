@@ -29,6 +29,7 @@ struct Walk {
     start: u32,
     back: f32,
     is_done: bool,
+    asks: bool,
     // Nothing else counts, unless this is NOBODY.
     only: u32,
 }
@@ -88,6 +89,16 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
     (*walk).best = Hit(met.t, met.instance_custom_data, met.primitive_index, 0u, met.barycentrics);
     (*walk).is_done = true;
 }
+
+// The hardware could ask too, but nobody has measured whether that is faster. So rays begin anew
+// behind every hole.
+const ASKS = false;
+
+fn asked_about(walk: ptr<function, Walk>) -> Hit {
+    return (*walk).best;
+}
+
+fn hear(walk: ptr<function, Walk>, has_hole: bool) {}
 
 // Of several surfaces in the same place, the hardware would find any. So this looks at everything
 // up to the one that it has found, and at whatever can be in the same place as that.

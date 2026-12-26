@@ -136,7 +136,14 @@ impl World {
         let bound = self.tracer.bind_group(&self.gpu);
         ask(
             &self.gpu,
-            &[enables, RAY_SHADER, LONELY_WORK_SHADER, functions, answer],
+            &[
+                enables,
+                RAY_SHADER,
+                WHOLE_SHADER,
+                LONELY_WORK_SHADER,
+                functions,
+                answer,
+            ],
             [None, None, Some((self.search.layout(), &bound))],
             |encoder| self.tracer.record_changes(encoder),
             questions,

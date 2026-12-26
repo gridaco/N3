@@ -7,7 +7,7 @@ use super::sampling;
 use crate::gpu::{Gpu, shader_module};
 use crate::picture::{FILM_SHADER, FIRST_HIT_SHADER, SHARES_SHADER, WORK_SHADER};
 use crate::scene::{self, Demands, Kind, Kinds};
-use crate::trace::{RAY_SHADER, Search};
+use crate::trace::{RAY_SHADER, Search, WHOLE_SHADER};
 use crate::{Error, openpbr};
 
 const PATHS: &str = include_str!("../shaders/paths.wgsl");
@@ -499,6 +499,7 @@ impl Searching {
             PATHS,
             STARTS,
             DICE,
+            WHOLE_SHADER,
             &self.walk_below,
         ];
         let program = Program::new(&self.gpu, "walk below", &self.groups.each_ref(), &parts);
@@ -523,7 +524,7 @@ impl Searching {
             &self.source,
         ];
         if knowledge.rays == RayKnowledge::Solid {
-            parts.push(include_str!("../shaders/solid.wgsl"));
+            parts.extend([include_str!("../shaders/solid.wgsl"), WHOLE_SHADER]);
         } else {
             parts.insert(0, scene::ENABLE_TEXTURES);
             parts.extend([DICE, scene::SURFACE_SHADER, scene::HOLES_SHADER]);
@@ -604,6 +605,7 @@ impl Shading {
             TRAITS,
             INSIDES,
             SKIN,
+            WHOLE_SHADER,
         ];
         let last = include_str!("../shaders/around_eye.wgsl");
         let parts = [&before[..], &LAYERS, &[last]].concat();
