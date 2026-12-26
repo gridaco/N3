@@ -9,6 +9,7 @@ use crate::{Layer, Picture, Seen};
 pub(super) struct Painter {
     paint: Brush,
     mask: Brush,
+    depth: Brush,
     guide: Brush,
 }
 
@@ -23,10 +24,16 @@ impl Painter {
             SHARES_SHADER,
             include_str!("../shaders/mask.wgsl"),
         ];
+        let depth = &[
+            cover,
+            FIRST_HIT_SHADER,
+            include_str!("../shaders/depth.wgsl"),
+        ];
         let guide = &[cover, FILM_SHADER, include_str!("../shaders/guide.wgsl")];
         Self {
             paint: Brush::new(gpu, "paint", paint, 2),
             mask: Brush::new(gpu, "mask", mask, 3),
+            depth: Brush::new(gpu, "depth", depth, 1),
             guide: Brush::new(gpu, "guide", guide, 2),
         }
     }
@@ -41,6 +48,11 @@ impl Painter {
         let content = [picture.film(), picture.artwork()];
         self.paint
             .cover(gpu, picture, &content, vec![("LAYER", number)], target);
+    }
+
+    pub fn depth(&mut self, gpu: &Gpu, picture: &Picture, target: Target) {
+        let content = [picture.first_hits()];
+        self.depth.cover(gpu, picture, &content, vec![], target);
     }
 
     pub fn guide(&mut self, gpu: &Gpu, picture: &Picture, place: Place, target: Target) {
@@ -357,6 +369,48 @@ mod tests {
                 let right = row(first.y).lerp(row(first.y + 1.0), part.y);
                 let off = (Vec4::from(painted) - right).abs().max_element();
                 assert!(off < 1e-4, "{scale}, pixel {i}: {painted:?}, not {right}");
+            }
+        }
+    }
+
+    /// Larger targets show the same pixels.
+    #[test]
+    fn depths_can_be_painted() {
+        let (mut renderer, mut scene) = open();
+        // Leans back, and covers the right half of the picture.
+        let points = [
+            vec3(0.0, -9.0, -1.0),
+            vec3(9.0, -9.0, -1.0),
+            vec3(9.0, 9.0, -4.0),
+            vec3(0.0, 9.0, -4.0),
+        ];
+        let shape = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let object = Object {
+            shape: scene.add_shape(&shape).unwrap(),
+            material: scene.add_material(Material::matte(Vec3::ONE)).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        scene.add_object(object).unwrap();
+        let picture = picture(&mut renderer, &mut scene, 1);
+        for scale in [1, 2] {
+            let size = scale * picture.size();
+            let painted = covered(size, |encoder, target| {
+                renderer.paint_depth(&picture, encoder, target, FORMAT)
+            });
+            for (i, painted) in painted.into_iter().enumerate() {
+                let pixel = uvec2(i as u32 % size.x, i as u32 / size.x) / scale;
+                let up = 0.375 - 0.25 * pixel.y as f32;
+                let right = match pixel.x {
+                    ..4 => f32::MAX,
+                    _ => 2.5 / (1.0 - up / 6.0),
+                };
+                let is_right = painted.map(|depth| (depth - right).abs() <= 1e-6 * right);
+                assert_eq!(is_right, [true; 4], "{pixel}: {painted:?}, not {right}");
             }
         }
     }

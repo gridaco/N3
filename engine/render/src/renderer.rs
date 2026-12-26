@@ -213,6 +213,23 @@ impl Renderer {
         self.painter.mask(&self.gpu, picture, things, target);
     }
 
+    /// Like [`Self::paint`], but paints how far away the middle of each pixel is, in all channels.
+    /// See [`FirstHit::depth`](crate::FirstHit::depth). Pixels are not blended.
+    pub fn paint_depth(
+        &mut self,
+        picture: &Picture,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        let target = Target {
+            encoder,
+            view: target,
+            format,
+        };
+        self.painter.depth(&self.gpu, picture, target);
+    }
+
     /// Like [`Self::paint`], but paints one of the picture's guides. Where that is a single
     /// number, all channels have it. Pixels are not blended, so `target` should have the size
     /// of the picture.
