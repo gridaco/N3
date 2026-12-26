@@ -125,14 +125,15 @@ impl LivePicture {
         scene: &mut Scene,
         budget: Duration,
     ) -> Result<(), Error> {
+        // The card may have given up a part of it.
+        renderer.collect(scene, &mut self.quick)?;
+        let can_do_better = renderer.can_do_better(scene, &self.quick)?;
         let asked = (self.camera, scene.version());
-        if self.asked != Some(asked) {
+        if self.asked != Some(asked) || can_do_better {
             self.asked = Some(asked);
             self.full.start_over();
         }
-        // The card may have given up a part of it.
-        renderer.collect(scene, &mut self.quick)?;
-        if self.quick.shows(asked) {
+        if self.quick.shows(asked) && !can_do_better {
             self.full.set_camera(self.camera);
             if !self.full.has_begun() {
                 self.full.learn_pace_from(&self.quick);
@@ -213,7 +214,9 @@ mod tests {
 
     use super::*;
     use crate::gpu::testing::test_gpu;
-    use crate::{Guide, Light, LightForm, Material, Object, Projection, Shape, Sky};
+    use crate::{
+        Guide, Layer, Light, LightForm, Material, Object, ObjectId, Projection, Role, Shape, Sky,
+    };
 
     /// The quick picture has five tiles.
     const SIZE: UVec2 = uvec2(320, 64);
@@ -333,16 +336,11 @@ mod tests {
         assert_eq!((best.guides(), best.place_in_pixel()), (Guides::None, None));
     }
 
-    /// What is random in one picture says nothing about the next one. So all of them together
-    /// are as clean as a single one with that many samples.
-    #[test]
-    fn noise_does_not_stay_in_its_place() {
-        const PICTURES: u32 = 64;
-        let (mut renderer, mut scene, mut live) = open();
-        scene.set_sky(Sky::even(Vec3::ZERO)).unwrap();
+    /// A white triangle with a tip above a wide side, five meters in front of the camera.
+    fn add_wall(scene: &mut Scene, half_width: f32, x: f64) -> ObjectId {
         let points = [
-            vec3(-60.0, -30.0, -5.0),
-            vec3(60.0, -30.0, -5.0),
+            vec3(-half_width, -30.0, -5.0),
+            vec3(half_width, -30.0, -5.0),
             vec3(0.0, 60.0, -5.0),
         ];
         let wall = Shape {
@@ -351,13 +349,76 @@ mod tests {
             normals: None,
             named: &[],
         };
-        let white = Material::matte(Vec3::ONE);
         let wall = Object {
             shape: scene.add_shape(&wall).unwrap(),
-            material: scene.add_material(white).unwrap(),
-            to_world: DAffine3::IDENTITY,
+            material: scene.add_material(Material::matte(Vec3::ONE)).unwrap(),
+            to_world: DAffine3::from_translation(dvec3(x, 0.0, 0.0)),
         };
-        scene.add_object(wall).unwrap();
+        scene.add_object(wall).unwrap()
+    }
+
+    /// Both pictures are told what to keep and what to show.
+    #[test]
+    fn the_quick_picture_shows_the_same_things() {
+        let (mut renderer, mut scene, mut live) = open();
+        // The camera sees both of them from everywhere.
+        let walls = [0.0, 4.0].map(|x| {
+            let wall = add_wall(&mut scene, 1.5, x);
+            let layer = Layer::Artwork;
+            let role = Role {
+                layer,
+                ..Default::default()
+            };
+            scene.set_role(wall, role).unwrap();
+            Seen::Object(wall)
+        });
+        live.keep_layers(true).unwrap();
+        live.keep_masks(true).unwrap();
+        let shown = |best: &Picture| {
+            let hits = best.read_first_hits().unwrap();
+            let drawn = best.read_layer(Layer::Artwork).unwrap();
+            // At their edges, a pixel has some of both, and light comes from up to two pixels away.
+            for (hits, drawn) in hits.windows(5).zip(drawn.windows(5)) {
+                let is_there = [0, 1, 2, 3, 4].map(|i| hits[i].seen.is_some());
+                if is_there == [true; 5] || is_there == [false; 5] {
+                    assert_eq!(drawn[2].w, f32::from(is_there[2]));
+                }
+            }
+            walls.map(|wall| hits.iter().any(|hit| hit.seen == Some(wall)))
+        };
+        type Change = fn(&mut LivePicture, &[Seen]);
+        let changes: [(Change, _); 3] = [
+            (|_, _| {}, [true, true]),
+            (LivePicture::show_only, [true, false]),
+            (LivePicture::leave_out, [false, true]),
+        ];
+        for (step, (change, right)) in (1..).zip(changes) {
+            change(&mut live, &walls[..1]);
+            live.set_camera(camera(step));
+            for size in [SIZE / 2, SIZE] {
+                let samples = if size == SIZE { 16 } else { 1 };
+                let is_there = |best: &Picture| {
+                    let is_new = *best.camera() == camera(step) && !best.is_provisional();
+                    is_new && best.size() == size && best.samples() >= samples
+                };
+                draw_until((&mut renderer, &mut scene, &mut live), is_there);
+                let best = live.best().unwrap();
+                assert_eq!(shown(best), right, "step {step}, {size}");
+                assert_eq!(best.has_smooth_masks(), size == SIZE);
+            }
+        }
+        live.keep_masks(false).unwrap();
+        assert!(!live.full().unwrap().keeps_masks());
+    }
+
+    /// What is random in one picture says nothing about the next one. So all of them together
+    /// are as clean as a single one with that many samples.
+    #[test]
+    fn noise_does_not_stay_in_its_place() {
+        const PICTURES: u32 = 64;
+        let (mut renderer, mut scene, mut live) = open();
+        scene.set_sky(Sky::even(Vec3::ZERO)).unwrap();
+        add_wall(&mut scene, 60.0, 0.0);
         let lamp = |x: f64, radiance: Vec3| Light {
             form: LightForm::Ball {
                 center: dvec3(x, 0.0, -4.0),

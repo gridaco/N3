@@ -270,6 +270,21 @@ impl Renderer {
         collected
     }
 
+    /// Whether a [provisional](Picture::is_provisional) picture would not be one any more if it
+    /// went on now.
+    pub(crate) fn can_do_better(
+        &mut self,
+        scene: &mut Scene,
+        picture: &Picture,
+    ) -> Result<bool, Error> {
+        if !picture.is_provisional() {
+            return Ok(false);
+        }
+        let demands = demands_of(scene, picture);
+        let ready = self.steps.prepare(demands, false)?;
+        Ok(demands.and(ready) == demands)
+    }
+
     fn poll(&self, how: wgpu::PollType) -> Result<(), Error> {
         self.gpu
             .device
@@ -306,13 +321,18 @@ impl Renderer {
         }
         picture.collect()?;
         picture.camera().check()?;
-        let mut demands = scene.demands();
-        // Whoever knows that some rays do not meet everything also knows what a picture leaves out.
-        demands.roles |= picture.leaves_something_out();
-        let ready = self.steps.prepare(demands, wait)?;
+        let mut demands = demands_of(scene, picture);
+        let mut ready = self.steps.prepare(demands, wait)?;
+        let is_provisional = demands.and(ready) != demands;
+        // When everything is ready, the picture starts over.
+        picture.set_provisional(is_provisional);
+        if is_provisional && demands != scene.demands() {
+            // Until then, this one leaves out nothing. So the scene looks the same to all of its
+            // pictures, and the others go on as if there was nothing to wait for.
+            demands = scene.demands();
+            ready = self.steps.prepare(demands, false)?;
+        }
         let usable = demands.and(ready);
-        // When more gets ready, the scene has a new version, and the picture starts over.
-        picture.set_provisional(usable != demands);
         let bound = scene.bind(picture.eye(), ready)?;
         let room = self.waiting.room.or(Room {
             paths: picture.most_paths(),
@@ -497,6 +517,14 @@ impl Renderer {
         run(&steps.finish, guides, Visits::Slice);
         started
     }
+}
+
+/// What the programs have to be able to do for this picture.
+fn demands_of(scene: &mut Scene, picture: &Picture) -> Demands {
+    let mut demands = scene.demands();
+    // Whoever knows that some rays do not meet everything also knows what a picture leaves out.
+    demands.roles |= picture.leaves_something_out();
+    demands
 }
 
 /// How the steps see a picture.

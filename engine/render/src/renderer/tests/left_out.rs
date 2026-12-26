@@ -261,3 +261,45 @@ fn what_is_left_out_stays_so_when_others_come_and_go() {
     picture.leave_out(&hidden);
     assert_eq!(color(&mut renderer, &mut other, &mut picture), Vec3::X);
 }
+
+/// The first picture of a renderer that leaves something out waits for programs that can do that. The
+/// others have all they need.
+#[test]
+fn a_picture_that_waits_does_not_disturb_others() {
+    let mut renderer = renderer(RaySearch::Software);
+    let Room {
+        mut scene, card, ..
+    } = room(&renderer);
+    let glass = made_of(OpenPbr {
+        transmission_weight: 1.0,
+        ..Default::default()
+    });
+    add(&mut scene, &ball(24), glass, at(0.0, 0.3, 0.5));
+    let mut pictures = [(); 2].map(|()| renderer.new_picture(SIZE, camera()).unwrap());
+    let [one, other] = &mut pictures;
+    renderer.finish(&mut scene, one, 2).unwrap();
+    let (edition, version) = (one.edition(), scene.version());
+
+    other.leave_out(&[Seen::Object(card)]);
+    let begin = std::time::Instant::now();
+    let mut calls = 0;
+    while calls == 0 || other.is_provisional() {
+        assert!(begin.elapsed().as_secs() < 60);
+        for picture in [&mut *other, &mut *one] {
+            let budget = std::time::Duration::from_millis(5);
+            renderer.advance(&mut scene, picture, budget).unwrap();
+        }
+        let everything = wgpu::PollType::wait_indefinitely();
+        test_gpu().device.poll(everything).unwrap();
+        assert!(!one.is_provisional());
+        assert_eq!((one.edition(), scene.version()), (edition, version));
+        calls += 1;
+    }
+    assert!(calls > 1, "nobody had to wait");
+    renderer.finish(&mut scene, other, 2).unwrap();
+    let is_card = |picture: &Picture| {
+        let hits = picture.read_first_hits().unwrap();
+        hits.iter().any(|hit| hit.seen == Some(Seen::Object(card)))
+    };
+    assert!(is_card(one) && !is_card(other));
+}
