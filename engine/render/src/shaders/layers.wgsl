@@ -67,7 +67,9 @@ fn open_skin(scattering: ptr<function, Scattering>, settings: OpenPbr, skin: f32
         others = openpbr_estimate_lobe_contribution_8(*coat, view, carries);
         others = mix(others, openpbr_max3_(carries * (*fuzz).tint), (*fuzz).view_reflected);
     }
-    let goes_in = openpbr_max3_(carries * below * color);
+    // About so much comes out again. If the skin is thin, that can be more than its color says, even
+    // where it is black.
+    let goes_in = openpbr_max3_(carries * below * max(color, vec3f(0.05)));
     (*scattering).below = below;
     (*scattering).chance_below = select(0.0, goes_in / (goes_in + others), goes_in > 0.0);
 }

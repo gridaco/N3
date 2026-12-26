@@ -485,6 +485,46 @@ fn light_gets_through_a_plate() {
     }
 }
 
+/// Light gets through black skin, too, where that is thin. It never turns in there, so what is left
+/// of it is known.
+#[test]
+fn light_gets_through_black_skin() {
+    // Counted in ways.
+    let thickness = vec3(0.2, 0.5, 1.5);
+    // Light goes in like it leaves something matte.
+    let through = thickness.to_array().map(|thickness| {
+        const STEPS: u32 = 10_000;
+        let cosines = (0..STEPS).map(|i| (f64::from(i) + 0.5) / f64::from(STEPS));
+        let left = cosines.map(|cosine| 2.0 * cosine * (-f64::from(thickness) / cosine).exp());
+        (left.sum::<f64>() / f64::from(STEPS)) as f32
+    });
+    let below = Shot {
+        eye: dvec3(0.0, -5.0, 3.0),
+        target: DVec3::ZERO,
+        half_width: 0.05,
+        size: uvec2(48, 48),
+    };
+    let sun = LightForm::Sun {
+        direction: Vec3::NEG_Y,
+        angle: 0.5,
+    };
+    let brightness = (0.25_f32).sin().powi(-2);
+    let mut renderer = renderer(RaySearch::Software);
+    for color in [Vec3::ZERO, Vec3::splat(1e-6)] {
+        let mut scene = renderer.new_scene().unwrap();
+        scene
+            .add_light(unseen(sun, Vec3::splat(brightness)))
+            .unwrap();
+        let settings = skin(color, 0.2 / thickness);
+        let plate = DAffine3::from_scale(dvec3(60.0, 0.2, 60.0));
+        add(&mut scene, &cube(), made_of(settings), plate);
+        let (colors, _) = below.draw(&mut renderer, &mut scene, USUAL, 256);
+        let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+        let is_right = mean.abs_diff_eq(Vec3::from_array(through), 0.005);
+        assert!(is_right, "{color}: {mean}, not {through:?}");
+    }
+}
+
 /// Light that comes out of the skin asks for more light with the same rays as matte things do, and
 /// goes past what those do not see. On its way below, it stays in the skin even if they do not see
 /// that.
