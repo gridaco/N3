@@ -48,17 +48,20 @@ class Drawn(unittest.TestCase):
         self.stage = Usd.Stage.CreateInMemory()
         UsdGeom.SetStageMetersPerUnit(self.stage, 1)
         self.sky = UsdLux.DomeLight.Define(self.stage, "/Sky")
-        camera = UsdGeom.Camera.Define(self.stage, "/Camera")
-        camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
-        # Four meters wide where the things are, and two high.
-        camera.CreateHorizontalApertureAttr(8)
-        camera.CreateVerticalApertureAttr(4)
-        camera.CreateFocalLengthAttr(10)
-        self.camera = camera
+        self.camera = self.camera_above("/Camera", x=0)
         self.recorder = UsdAppUtils.FrameRecorder("N3RendererPlugin", False)
         self.recorder.SetCameraLightEnabled(False)
         self.recorder.SetDomeLightVisibility(True)
         self.recorder.SetImageWidth(64)
+
+    def camera_above(self, path, x):
+        """Sees four meters of the width where the things are, and two of the height."""
+        camera = UsdGeom.Camera.Define(self.stage, path)
+        camera.AddTranslateOp().Set(Gf.Vec3d(x, 0, 5))
+        camera.CreateHorizontalApertureAttr(8)
+        camera.CreateVerticalApertureAttr(4)
+        camera.CreateFocalLengthAttr(10)
+        return camera
 
     def square(self, path, color, x=0.0, y=0.0, size=6.0):
         """Faces the camera, and reflects this share of the light."""
@@ -122,6 +125,13 @@ class Drawn(unittest.TestCase):
         place.Set(Gf.Vec3d(0, 0, 0), 11)
         self.assert_all(self.draw(1), WHITE)
         self.assert_all(self.draw(11), ALL_RED)
+
+    def test_another_camera_sees_something_else(self):
+        self.square("/Square", RED)
+        aside = self.camera_above("/Aside", x=9)
+        self.assert_all(self.draw(), ALL_RED)
+        self.camera = aside
+        self.assert_all(self.draw(), WHITE)
 
     def test_only_what_is_asked_for_is_shown(self):
         proxy = self.square("/Proxy", GREEN)

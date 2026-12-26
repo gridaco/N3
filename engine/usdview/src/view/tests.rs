@@ -171,6 +171,10 @@ fn a_view_of_nothing_is_no_camera() {
     let mut broken = view(DMat4::IDENTITY, to_picture);
     broken.to_camera[12] = f64::NAN;
     assert!(broken.through(None).is_none());
+    // So narrow that everything it could see is on one line.
+    let mut narrow = view(DMat4::IDENTITY, to_picture);
+    narrow.to_picture[0] = f64::INFINITY;
+    assert!(narrow.through(None).is_none());
 }
 
 #[test]

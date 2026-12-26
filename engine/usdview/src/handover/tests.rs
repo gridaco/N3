@@ -72,6 +72,10 @@ fn colors_and_depths_arrive_as_the_host_wants_them() {
         take(&mut picture, &mut renderer);
     }
     assert!(take(&mut picture, &mut renderer), "it is still there");
+    assert!(handover.has_arrived());
+    // If the card loses the next one, this is what is still there.
+    handover.receipt += 1;
+    assert!(!handover.has_arrived());
 
     let halves: Vec<f32> = (colors.as_chunks().0.iter())
         .map(|half| from_half(*half))
