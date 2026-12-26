@@ -7,6 +7,7 @@ use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask, searches, test_gpu};
 
 mod changes;
+mod everything;
 mod roles;
 mod touching;
 

@@ -120,8 +120,8 @@ fn a_veil_dims_a_lamp() {
     }
 }
 
-/// Light on its way from a lamp loses a share at each of them, whichever is found first. But a
-/// wall behind the lamp takes nothing.
+/// Light on its way from a lamp loses a share at each of them, whichever is found first, and however
+/// little is left. But a wall behind the lamp takes nothing.
 #[test]
 fn every_veil_takes_its_share_of_a_lamp() {
     const VEILS: u32 = 12;
@@ -162,10 +162,10 @@ fn every_veil_takes_its_share_of_a_lamp() {
             let (all, _) = shot.draw(&mut renderer, &mut scene, 0, 4);
             let to_world =
                 DAffine3::from_translation(7.0 * DVec3::Y) * DAffine3::from_rotation_x(turn);
-            add(&mut scene, veils, glowing(Vec3::ZERO, 0.2), to_world);
+            add(&mut scene, veils, glowing(Vec3::ZERO, 0.35), to_world);
             let (dimmed, _) = shot.draw(&mut renderer, &mut scene, 0, 4);
             for (dimmed, all) in dimmed.into_iter().zip(all) {
-                let right = all * 0.8_f32.powi(VEILS as i32);
+                let right = all * 0.65_f32.powi(VEILS as i32);
                 assert!(
                     all.x > 0.0 && dimmed.abs_diff_eq(right, 1e-5 * all.x),
                     "{search:?}, turned by {turn}: {dimmed}, not {right}"

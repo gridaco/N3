@@ -623,6 +623,24 @@ mod tests {
         assert_eq!((used.len(), pictures.ids(&used)), (3, vec![0, 1]));
     }
 
+    /// Whoever leaves open how a picture is meant gets the same one as those who say it.
+    #[test]
+    fn a_picture_is_there_once_for_each_meaning() {
+        let folder = written("meanings", &[("a.png", [1, 1], &[1, 2, 3])]);
+        let file = file(format!("{folder}/a.png"));
+        for (first, second) in [(Colors::Auto, Colors::Srgb), (Colors::Srgb, Colors::Auto)] {
+            let (mut pictures, mut target) = (Pictures::default(), Plain::default());
+            let mut finder = Finder::new(&mut pictures, &mut target);
+            let both = [first, second, Colors::Plain].map(|colors| {
+                let found = finder.find(&file, colors, 1);
+                found.unwrap().number
+            });
+            assert_eq!(both, [0, 0, 1]);
+            assert_eq!(target.pictures.len(), 2);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     /// The target gets them in the order in which somebody asked, although several are read at once.
     #[test]
     fn pictures_can_be_read_ahead() {

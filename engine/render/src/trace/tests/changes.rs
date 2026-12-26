@@ -94,12 +94,22 @@ fn whatever_changes_rays_meet_what_is_there() {
                 };
             }
             if step % 5 == 4 {
-                changed.push(things.len() as u32);
-                things.push(thing(&mut dice));
+                for _ in 0..3 {
+                    changed.push(things.len() as u32);
+                    things.push(thing(&mut dice));
+                }
             }
             if step % 4 == 3 {
-                // Nobody says which things have this shape.
+                // Nobody says which things have this shape. Some of them are gone at the same time.
                 let which = [RARE, 0, RARE, 1][step / 4];
+                let have_it = (1..things.len()).filter(|&number| {
+                    let thing = things[number];
+                    thing.is_some_and(|(shape, ..)| shape == which)
+                });
+                for number in have_it.take(3).collect::<Vec<_>>() {
+                    changed.push(number as u32);
+                    things[number] = None;
+                }
                 (shapes[which], others[which]) = (others[which].clone(), shapes[which].clone());
                 following.set_shape(which as u32, &shapes[which]);
             }

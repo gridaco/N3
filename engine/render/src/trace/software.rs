@@ -355,7 +355,54 @@ pub(super) fn layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
 
 #[cfg(test)]
 mod tests {
+    use glam::{Affine3A, vec3};
+
+    use super::super::Placement;
     use super::*;
+    use crate::gpu::testing::test_gpu;
+
+    /// However often things move, the trees take no more room than at first. And a ray that has gone
+    /// as deep as it can into a shape still has room for all that waits above.
+    #[test]
+    fn new_trees_take_the_room_of_old_ones() {
+        const THINGS: u32 = 2000;
+        let gpu = test_gpu();
+        let mut tracer = Software::new(&gpu, &layout(&gpu));
+        let stairs: Vec<Vec3> = (0..90)
+            .map(|i| vec3(i as f32, (i % 3) as f32, 0.0))
+            .collect();
+        let steps: Vec<[u32; 3]> = (0..30).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
+        tracer.set_shape(&gpu, 0, &stairs, &steps).unwrap();
+        let some: Vec<u32> = (0..THINGS).step_by(40).collect();
+        let mut room = 0;
+        for round in 0..200 {
+            let at = |number: u32| {
+                let floor = if some.contains(&number) { round % 7 } else { 0 };
+                let place = vec3(number as f32, 100.0 * floor as f32, 0.0);
+                Some(Placement {
+                    shape: 0,
+                    to_world: Affine3A::from_translation(place),
+                    role: 0,
+                })
+            };
+            let objects = Placements {
+                end: THINGS,
+                at: &at,
+            };
+            // New trees over everything now and then, otherwise only over what has moved.
+            let changed = (round % 10 != 0).then_some(&*some);
+            tracer.place(&gpu, &objects, changed).unwrap();
+            let taken = tracer.forks.buffer().size();
+            if round < 20 {
+                room = taken;
+            }
+            assert_eq!(taken, room, "after {round} rounds");
+        }
+        let in_shape = tracer.shape(0).most_waiting;
+        assert!(in_shape > 0 && in_shape + tracer.left_for_objects() < STACK);
+        // Nobody else wants what is still to be written.
+        gpu.read::<u32>(tracer.forks.buffer()).unwrap();
+    }
 
     /// If they were not, rays would write behind the end of their list, or leave out triangles.
     /// That shows only in huge scenes.
