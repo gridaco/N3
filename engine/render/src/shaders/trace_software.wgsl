@@ -193,11 +193,12 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         let origin = (*walk).origin;
         let met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, (*walk).shear);
         let ray = (*walk).ray;
-        let is_near = met.x < ray.t_max || (GOES_ON && met.x == ray.t_max);
-        if met.x < ray.t_min || !is_near {
-            continue;
+        var along = met.x;
+        if EXITS_FIRST && !is_exit(triangle, 1.0 / (*walk).inverse) {
+            along += lead_of_exits;
         }
-        if TOUCHES && met.x < (*walk).back && (*walk).object == (*walk).start {
+        let is_near = along < ray.t_max || (GOES_ON && along == ray.t_max);
+        if met.x < ray.t_min || !is_near {
             continue;
         }
         if GOES_ON || KNOWS_PLACES {
@@ -205,7 +206,8 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
             if KNOWS_PLACES && (*walk).is_careful {
                 let corners = array(triangle.a, triangle.b, triangle.c);
                 let found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, 1.0 / (*walk).inverse, corners);
-                is_next = comes_next(walk, found);
+                let is_behind = TOUCHES && met.x < (*walk).back && (*walk).object == (*walk).start;
+                is_next = (!is_behind || enters_next_part(walk, found)) && comes_next(walk, found);
             } else {
                 is_next = is_closest(walk, Met(met.x, (*walk).object));
             }
@@ -215,7 +217,7 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
             // What is in the same place may be in front though it looks a little farther away.
             (*walk).ray.t_max = min(met.x + widest_gap(ray, met.x), ray.t_max);
         } else {
-            (*walk).ray.t_max = met.x;
+            (*walk).ray.t_max = along;
         }
         (*walk).best = Hit(met.x, (*walk).object, triangle.index, 0u, met.yz);
         if any {
@@ -224,6 +226,11 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         }
     }
     go_back(walk);
+}
+
+// Whether a ray in this direction leaves the object there.
+fn is_exit(triangle: LeafTriangle, direction: vec3f) -> bool {
+    return dot(cross(triangle.b - triangle.a, triangle.c - triangle.a), direction) > 0.0;
 }
 
 fn shape_of(object: u32) -> PlacedShape {

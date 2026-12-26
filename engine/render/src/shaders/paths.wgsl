@@ -300,6 +300,21 @@ fn first_word_of_start(path: u32) -> u32 {
     return (2u + KINDS) * slice.count + 2u * path;
 }
 
+// Once somebody knows how far off the surface the next rays start.
+fn set_start_off(path: u32, off: f32) {
+    let word = first_word_of_start(path) + 1u;
+    let rounding = unpack2x16float(waiting.list[word]).y / LENGTHS_PER_METER;
+    waiting.list[word] = two_lengths(off, max(off, rounding));
+}
+
+fn two_lengths(off: f32, rounding: f32) -> u32 {
+    return pack2x16float(min(LENGTHS_PER_METER * vec2f(off, rounding), vec2f(65000.0)));
+}
+
+// That word has two lengths, in this part of a meter. So small numbers have room for that, from
+// a millionth of a meter to sixty of them.
+const LENGTHS_PER_METER = 1024.0;
+
 fn path_goes_on(path: u32) {
     waiting.list[(1u - waiting.half) * slice.count + next_number(NEXT_PATHS)] = path;
 }

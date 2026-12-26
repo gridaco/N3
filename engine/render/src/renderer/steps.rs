@@ -493,7 +493,7 @@ impl Searching {
             &self.walk_below,
         ];
         let program = Program::new(&self.gpu, "walk below", &self.groups.each_ref(), &parts);
-        program.step(&self.gpu, "walk", &[])
+        program.step(&self.gpu, "walk", &[("EXITS_FIRST", 1.0)])
     }
 
     fn program(&self, knowledge: Knowledge) -> Program {

@@ -3,11 +3,23 @@
 // If a scene is `ORDERED`, some of its surfaces are in front of others in the same place. And
 // things that let light through touch others: a glass stands on a table, and a drink fills it up to
 // its walls. Light has to leave the glass before it meets the table. So a program that knows what
-// `TOUCHES` puts these in the right order, too.
+// `TOUCHES` puts these in the right order, too. Parts of one thing that touch, like bricks in a wall,
+// are no different.
 //
-// Rounding keeps surfaces in the same place apart, and to find out what belongs together takes time.
-// If a program knows of neither, only what a ray meets at exactly the same distance is in the same
-// place, and nobody knows what comes first. But the ray goes through all of it.
+// Rounding keeps surfaces in the same place apart. So each of them can be anywhere in a stretch of
+// the ray, around the distance that was computed. If the stretch of one ends before that of another
+// begins, it is certainly in front of it. Of all that nothing is certainly in front of, the one with
+// the smallest order comes next. So a ray goes through everything, also where many surfaces lie so
+// close to each other that every order contradicts some distance.
+//
+// It goes through everything once, with an exception. The order can say that A is in front of B, and
+// that C is in front of A, while B is certainly in front of C. Then nothing is the first of them. A
+// ray goes through A, B and C, and then through A once more, for it only knows what the last surface
+// was, and how far it is.
+//
+// All this takes time. If a program knows of neither, only what a ray meets at exactly the same
+// distance is in the same place, and nobody knows what comes first. But the ray goes through all of
+// it.
 
 // Whether this program knows what else is in the same place.
 override KNOWS_PLACES = ORDERED || TOUCHES;
@@ -25,9 +37,11 @@ struct Place {
     // How much the ray gets away from the surface on its way: 1 for one that goes straight out of
     // the object, -1 for one that goes straight in, and 0 for one that goes along the surface.
     slope: f32,
+    // For what the ray goes through: when it came here, nothing was left that ends before this.
+    until: f32,
 }
 
-const NO_PLACE = Place(-1.0, 0u, 0u, 0.0, 1.0);
+const NO_PLACE = Place(-1.0, 0u, 0u, 0.0, 1.0, 0.0);
 
 // What light does at a surface. Two bodies that touch have their outsides there, and an endlessly
 // thin gap between them. So light first LEAVES a body, then it PASSES sheets, then something STOPS
@@ -81,11 +95,41 @@ fn place_on(
     let numbers = length(ray.origin) / length(ray.direction) + (length(origin) + farthest) / speed;
     let upright = cross(corners[1] - corners[0], corners[2] - corners[0]);
     let slope = dot(upright, direction) / max(length(upright) * speed, 1e-30);
-    return Place(along, object, order_of(role, slope), SAME_PLACE * numbers, slope);
+    return Place(along, object, order_of(role, slope), SAME_PLACE * numbers, slope, 0.0);
 }
 
-fn is_in_front(ray: Ray, a: Place, b: Place) -> bool {
-    if a.object != b.object && is_same_place(ray, a, b) {
+// Where on the ray a surface can be: from the first to the second distance. The flatter a ray meets
+// it, the more it changes the distance when rounding moves the surface up or down.
+fn stretch_of(ray: Ray, place: Place) -> vec2f {
+    let unsure = half_of_stretch(ray, place);
+    return vec2f(place.distance - unsure, place.distance + unsure);
+}
+
+fn half_of_stretch(ray: Ray, place: Place) -> f32 {
+    let upright = 0.5 * place.rounding;
+    return min(upright / max(abs(place.slope), 1e-30), 0.5 * widest_gap(ray, place.distance));
+}
+
+// Two parts of one object can have a wall in common as well: the ray leaves one there, and enters the
+// other at the same angle.
+fn is_shared_wall(ray: Ray, a: Place, b: Place) -> bool {
+    return abs(a.slope + b.slope) < SAME_ANGLE && is_next_part(ray, a, b);
+}
+
+// Whether a ray leaves one part of an object and enters another in the same place. A thin body has two
+// such walls, too, but the ray enters it first, and only their distance tells one from the other.
+// Within one shape, rounding moves surfaces much less than things that were placed on their own.
+fn is_next_part(ray: Ray, a: Place, b: Place) -> bool {
+    if !TOUCHES || a.object != b.object || a.order == b.order {
+        return false;
+    }
+    let unsure = half_of_stretch(ray, a) + half_of_stretch(ray, b);
+    return abs(a.distance - b.distance) <= SAME_WALL * unsure;
+}
+
+// Which of two surfaces comes first, if nobody knows which is in front.
+fn comes_before(ray: Ray, a: Place, b: Place) -> bool {
+    if a.object != b.object || is_shared_wall(ray, a, b) {
         if a.order != b.order {
             return a.order < b.order;
         }
@@ -97,14 +141,6 @@ fn is_in_front(ray: Ray, a: Place, b: Place) -> bool {
         }
     }
     return is_closer(Met(a.distance, a.object), Met(b.distance, b.object));
-}
-
-// Whether only rounding keeps them apart. The flatter a ray meets a surface, the more it changes
-// the distance when that moves up or down.
-fn is_same_place(ray: Ray, a: Place, b: Place) -> bool {
-    let apart = abs(a.distance - b.distance);
-    let is_close = apart <= widest_gap(ray, max(a.distance, b.distance));
-    return is_close && apart * max(abs(a.slope), abs(b.slope)) <= max(a.rounding, b.rounding);
 }
 
 // How far along the ray another surface in the same place can be at most.
@@ -121,6 +157,11 @@ fn widest_gap(ray: Ray, along: f32) -> f32 {
 // from everywhere: rounding kept them apart by up to 0.8e-6 of these numbers, and 999 of 1,000 by
 // less than 0.45e-6.
 const SAME_PLACE = 2e-6;
+// In one shape it is this part of that. Measured with 1.6 million pairs of triangles in one plane: up
+// to 0.18e-6 of the numbers, and 999 of 1,000 less than 0.09e-6.
+const SAME_WALL = 0.125;
+// The slopes of a wall from both sides add up to no more than this.
+const SAME_ANGLE = 1e-3;
 // Where a ray is so flat that rounding makes a greater difference, nobody can tell any more what
 // is in front.
 const WIDEST_GAP = 1.0 / 512.0;

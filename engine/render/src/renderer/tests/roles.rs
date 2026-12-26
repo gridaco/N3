@@ -494,6 +494,35 @@ fn glass_shows_what_it_stands_on() {
     assert!(error < 1e-5, "off by {error}");
 }
 
+/// Looking for roles and orders takes time, so it is only done where there are some.
+#[test]
+fn only_scenes_with_roles_look_for_them() {
+    let renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    // An order only matters if something else has another one.
+    wall(&mut scene, Vec3::Y, 0.0);
+    let mut asks_for = |role| {
+        let demands = |scene: &mut Scene| {
+            let demands = scene.demands();
+            (demands.roles, demands.orders)
+        };
+        let id = wall(&mut scene, Vec3::X, 0.0);
+        let without = demands(&mut scene);
+        scene.set_role(id, role).unwrap();
+        let with = demands(&mut scene);
+        scene.set_role(id, Role::default()).unwrap();
+        assert_eq!(demands(&mut scene), without);
+        scene.set_role(id, role).unwrap();
+        scene.remove_object(id).unwrap();
+        assert_eq!(demands(&mut scene), without);
+        (without, with)
+    };
+    let none = (false, false);
+    assert_eq!(asks_for(Role::default()), (none, none));
+    assert_eq!(asks_for(order(1)), (none, (false, true)));
+    assert_eq!(asks_for(seen_by(!Rays::CAMERA)), (none, (true, false)));
+}
+
 /// Pictures start over when somebody changes a role, and only then.
 #[test]
 fn a_new_role_is_a_change() {
@@ -521,4 +550,51 @@ fn a_new_role_is_a_change() {
     assert_eq!(scene.role(below), None);
     let gone = scene.set_role(below, Role::default());
     assert_eq!(gone, Err(SceneError::Unknown("object")));
+}
+
+/// So close to each other that some orders contradict distances which are certain, seen from both
+/// sides. Every sheet hides its share of what is behind it, and what is not there hides nothing.
+#[test]
+fn sheets_close_behind_each_other_all_count() {
+    let mut renderer = renderer(RaySearch::Software);
+    // Somewhere in a room, not at zero.
+    let place = dvec3(1.5, 1.6, -2.0);
+    for (count, opacity) in [(3, 0.3), (6, 0.3), (6, 0.0)] {
+        for (micrometers, away) in [(3.0, 2.0), (10.0, 2.0), (30.0, 8.0)] {
+            let mut scene = renderer.new_scene().unwrap();
+            let sky = Sky {
+                light: Vec3::ZERO,
+                backdrop: None,
+            };
+            scene.set_sky(sky).unwrap();
+            for i in 0..count {
+                let up = dvec3(0.0, 0.0, 1e-6 * micrometers * f64::from(i));
+                let to_world = DAffine3::from_scale_rotation_translation(
+                    dvec3(3.0, 3.0, 1.0),
+                    DQuat::IDENTITY,
+                    place + up,
+                );
+                let sheet = add(&mut scene, &sheet(), glowing(Vec3::ONE, opacity), to_world);
+                scene.set_role(sheet, order(i)).unwrap();
+            }
+            for side in [1.0, -1.0] {
+                let shot = Shot {
+                    eye: place + side * away * DVec3::Z,
+                    target: place,
+                    half_width: 0.01,
+                    size: uvec2(32, 32),
+                };
+                let mut picture = renderer.new_picture(shot.size, shot.camera()).unwrap();
+                renderer.finish(&mut scene, &mut picture, 16).unwrap();
+                assert_eq!(picture.broken_samples(), 0);
+                let alpha = picture.read_alpha().unwrap();
+                let mean = alpha.iter().sum::<f32>() / alpha.len() as f32;
+                let right = 1.0 - (1.0 - opacity).powi(count);
+                assert!(
+                    (mean - right).abs() < 0.02,
+                    "{count} sheets, {micrometers} micrometers apart, {side}: {mean}, not {right}"
+                );
+            }
+        }
+    }
 }

@@ -7,6 +7,7 @@ use super::floor::floor;
 use super::lights::unseen;
 use super::materials::{add, made_of};
 use super::roles::{order, seen_by};
+use super::skin::both;
 use super::*;
 use crate::{LightForm, ObjectId, OpenPbr, Rays, Role};
 
@@ -541,6 +542,95 @@ fn things_that_touch_look_as_if_they_were_a_little_apart() {
                     wrong.push(format!("{what} at {x}, {y}: {ours}, not {right}"));
                 }
             }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whether bricks are parts of one shape or things of their own makes no difference: light goes out
+/// of one and into the next. The same chances lead to the same paths, so this needs few samples.
+#[test]
+fn bricks_in_one_shape_look_like_things_of_their_own() {
+    let glass = clear_glass();
+    let green = OpenPbr {
+        transmission_color: vec3(0.3, 0.9, 0.5),
+        transmission_depth: 0.1,
+        ..glass
+    };
+    let milk = OpenPbr {
+        transmission_scatter: Vec3::splat(0.5),
+        ..green
+    };
+    let wax = skin(vec3(0.9, 0.6, 0.4), 0.05);
+    // They do not begin at the same place in each direction, so that not all walls end in a line.
+    let bricks: Vec<Vec3> = (0..18)
+        .map(|i| {
+            let row = (i / 3 % 3) as f32;
+            let across = (i % 3) as f32 + 0.5 * (row % 2.0);
+            vec3(0.2 * across - 0.25, 0.1 * row - 0.1, 0.1 * (i / 9) as f32)
+        })
+        .collect();
+    let brick = || -> Mesh {
+        let (points, triangles) = cube();
+        let size = vec3(0.2, 0.1, 0.1);
+        (
+            points.into_iter().map(|point| size * point).collect(),
+            triangles,
+        )
+    };
+    let nothing: Mesh = (Vec::new(), Vec::new());
+    let wall = bricks
+        .iter()
+        .fold(nothing, |wall, &place| both(wall, brick(), place));
+    let shot = Shot {
+        eye: dvec3(0.6, 0.4, 1.0),
+        target: DVec3::ZERO,
+        half_width: 0.3,
+        size: uvec2(96, 96),
+    };
+    let mut renderer = renderer(RaySearch::Software);
+    let mut wrong = Vec::new();
+    for (what, settings) in [
+        ("clear", glass),
+        ("green", green),
+        ("milk", milk),
+        ("wax", wax),
+    ] {
+        let [right, ours] = [false, true].map(|is_one| {
+            let mut scene = renderer.new_scene().unwrap();
+            scene.set_sky(Sky::even(vec3(0.5, 0.6, 0.7))).unwrap();
+            let gray = Material::matte(Vec3::splat(0.6));
+            add(
+                &mut scene,
+                &floor(),
+                gray,
+                DAffine3::from_translation(-0.15 * DVec3::Y),
+            );
+            let red = Material::matte(vec3(0.9, 0.2, 0.1));
+            add(
+                &mut scene,
+                &cube(),
+                red,
+                DAffine3::from_translation(dvec3(0.0, 0.0, -1.0)),
+            );
+            if is_one {
+                add(&mut scene, &wall, made_of(settings), DAffine3::IDENTITY);
+            } else {
+                for place in &bricks {
+                    let to_world = DAffine3::from_translation(place.as_dvec3());
+                    add(&mut scene, &brick(), made_of(settings), to_world);
+                }
+            }
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 32, 16);
+            colors
+        });
+        let off = right.iter().zip(&ours).filter(|(right, ours)| {
+            let off = (**right - **ours).abs() / right.max(Vec3::splat(0.05));
+            off.max_element() > 0.05
+        });
+        let off = off.count() as f32 / right.len() as f32;
+        if off > 0.01 {
+            wrong.push(format!("{what}: {off} of the pixels are not the same"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

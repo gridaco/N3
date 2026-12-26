@@ -41,6 +41,9 @@ pub struct Role {
     /// could move into the same place counts as being there: a few micrometers when all numbers
     /// are of the size of a room, and more the larger they are.
     ///
+    /// The more there are in one place, the longer a ray takes to go through them, and with [more
+    /// than about 60](crate::OpenPbr::geometry_opacity) it does not get to the end.
+    ///
     /// What lets light through needs no order, like a glass that touches a table, or a drink that
     /// touches the glass. If all of them have the same one, light leaves one thing before it meets
     /// the next. With another order, light that has gone through glass only meets what is in the same

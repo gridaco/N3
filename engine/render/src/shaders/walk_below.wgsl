@@ -155,6 +155,8 @@ fn begin_stretch(task: ptr<function, Task>, way: WayBelow, origin: vec3f, direct
         paths[(*task).path].stops = BROKEN;
         return;
     }
+    // Far less than the path stays clear of the walls, and much more than rounding.
+    lead_of_exits = way.clear / 8.0;
     (*task).walk = begin_walk_in(ray, way.object);
 }
 

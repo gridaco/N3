@@ -1,7 +1,7 @@
 //! What touches what: surfaces in the same place that light leaves, goes through or enters.
 
 use bytemuck::Zeroable;
-use glam::DVec3;
+use glam::{DAffine3, DQuat, DVec3, dvec3};
 
 use super::roles::{KINDS, Stack, tiles};
 use super::*;
@@ -158,7 +158,7 @@ fn has_orders(round: usize) -> bool {
     round >= 8
 }
 
-/// Follows a ray through everything, and writes down what it meets.
+/// Follows a ray through everything, and writes down what it meets, as `noted` says.
 const WALK: &str = "
 const HAS_ROLES = true;
 const TOUCHES = true;
@@ -168,7 +168,7 @@ alias Answer = array<u32, 4>;
 fn answer(question: Question) -> Answer {
     var objects = Answer(1000u, 1000u, 1000u, 1000u);
     let ray = question.ray;
-    var walk = begin_walk(ray, question.rays, Start(question.object, question.outside, question.rounding));
+    var walk = begin_walk(ray, question.rays, Start(question.object, question.outside, question.rounding, question.rounding));
     for (var i = 0u; i < 4u; i++) {
         while !walk.is_done || looks_again(&walk, ray) {
             if !walk_on(&walk, false) {
@@ -178,7 +178,7 @@ fn answer(question: Question) -> Answer {
         if walk.best.distance < 0.0 {
             break;
         }
-        objects[i] = walk.best.object;
+        objects[i] = noted(walk.best);
         if !GOES_ON {
             break;
         }
@@ -187,6 +187,11 @@ fn answer(question: Question) -> Answer {
     return objects;
 }
 ";
+
+fn walk(goes_on: bool, ordered: bool, noted: &str) -> String {
+    let consts = format!("const GOES_ON = {goes_on}; const ORDERED = {ordered};");
+    format!("{consts} fn noted(hit: Hit) -> u32 {{ return {noted}; }} {WALK}")
+}
 
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -227,7 +232,7 @@ fn light_leaves_one_thing_before_it_meets_the_next() {
             .collect();
         for goes_on in [false, true] {
             let ordered = has_orders(round);
-            let walk = format!("const GOES_ON = {goes_on}; const ORDERED = {ordered};{WALK}");
+            let walk = walk(goes_on, ordered, "hit.object");
             let answers: Vec<[u32; 4]> = world.ask_with(&walk, &questions);
             for (i, answer) in answers.iter().enumerate() {
                 let pile = &piles[i % KINDS];
@@ -295,7 +300,7 @@ fn rays_meet_what_touches_the_thing_they_start_on() {
         }
         for goes_on in [false, true] {
             let ordered = has_orders(round);
-            let walk = format!("const GOES_ON = {goes_on}; const ORDERED = {ordered};{WALK}");
+            let walk = walk(goes_on, ordered, "hit.object");
             let answers: Vec<[u32; 4]> = world.ask_with(&walk, &questions);
             for (i, answer) in answers.iter().enumerate() {
                 let pile = &piles[i % KINDS];
@@ -319,4 +324,164 @@ fn rays_meet_what_touches_the_thing_they_start_on() {
             }
         }
     }
+}
+
+/// Flat boxes in one shape, one on the other. A box is between two heights above a plane.
+struct Slabs {
+    points: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+    /// From the plane to the shape.
+    plane: DAffine3,
+    size: f64,
+    /// All walls from below to above: how high they are, and which side of the mesh.
+    walls: Vec<(f64, u32)>,
+}
+
+impl Slabs {
+    /// The boxes are as different as they can be, so that walls in the same place are not rounded
+    /// alike.
+    fn new(dice: &mut Dice, heights: &[[f64; 2]], size: f64, away: DVec3) -> Self {
+        let plane = DAffine3::from_rotation_translation(dice.turn(), away);
+        let mut slabs = Self {
+            points: Vec::new(),
+            triangles: Vec::new(),
+            plane,
+            size,
+            walls: Vec::new(),
+        };
+        for (i, &[low, high]) in (0..).zip(heights) {
+            let around = DQuat::from_rotation_z(6.3 * dice.double());
+            let wide = size * dvec3(3.0 + dice.double(), 3.0 + dice.double(), 0.0);
+            let first = slabs.points.len() as u32;
+            // Its first two sides are the one below and the one above.
+            let (points, triangles) = cube();
+            slabs.points.extend(points.into_iter().map(|point| {
+                let up = if point.z < 0.0 { low } else { high };
+                let place = around * (wide * point.as_dvec3()) + up * DVec3::Z;
+                plane.transform_point3(place).as_vec3()
+            }));
+            let moved = |corners: [u32; 3]| corners.map(|corner| first + corner);
+            slabs.triangles.extend(triangles.into_iter().map(moved));
+            slabs.walls.extend([(low, 6 * i), (high, 6 * i + 1)]);
+        }
+        slabs
+    }
+
+    /// The place of the wall next to a point, as far as the mesh knows.
+    fn on_wall(&self, side: u32, near: DVec3) -> DVec3 {
+        let corners = self.triangles[2 * side as usize];
+        let [a, b, c] = corners.map(|corner| self.points[corner as usize].as_dvec3());
+        let upright = (b - a).cross(c - a).normalize();
+        near + upright.dot(a - near) * upright
+    }
+}
+
+/// Boxes in one mesh can touch like things of their own, and then light goes out of one and into the
+/// other. The two sides of a thin plate look nearly the same, but light goes in there first.
+#[test]
+fn light_goes_from_one_part_of_a_thing_into_the_next() {
+    const RAYS: usize = 256;
+    let mut dice = Dice(31);
+    let mut lost = [0; 3];
+    for round in 0..16 {
+        let mut slabs = Vec::new();
+        let mut placed = Vec::new();
+        for kind in 0..KINDS {
+            let size = dice.size(-1.0, 1.0);
+            let far = size * dice.size(-1.0, 1.0);
+            let away = far * dvec3(dice.double(), dice.double(), dice.double());
+            let scale = dvec3(1.0, 1.0 + dice.double(), 1.0 + dice.double()) * dice.size(-1.0, 1.0);
+            let moved = 10.0 * dice.size(-2.0, 0.0) * dvec3(dice.double(), dice.double(), 1.0);
+            let to_world = DAffine3::from_scale_rotation_translation(scale, dice.turn(), moved);
+            let height = |dice: &mut Dice| size * dice.size(-3.0, -1.3);
+            let heights = if kind % 2 == 0 {
+                vec![[-height(&mut dice), 0.0], [0.0, height(&mut dice)]]
+            } else {
+                // Little more than what rounding can do to it.
+                let numbers = far + 12.0 * size + moved.length() / scale.min_element();
+                vec![[0.0, 2e-6 * numbers * dice.size(0.0, 2.0)]]
+            };
+            slabs.push(Slabs::new(&mut dice, &heights, size, away));
+            let way = Way::Body as u32;
+            placed.push((kind, to_world.as_affine3a(), 1 << kind | way << 6));
+        }
+        let shapes: Vec<_> = slabs
+            .iter()
+            .map(|slabs| (slabs.points.clone(), slabs.triangles.clone()))
+            .collect();
+        let mut world = World::new(RaySearch::Software, &shapes);
+        world.place_with_roles(&placed);
+        let mut questions = Vec::new();
+        let mut right = Vec::new();
+        for i in 0..KINDS * RAYS {
+            let kind = i % KINDS;
+            let (slabs, to_world) = (&slabs[kind], placed[kind].1);
+            let to_plane = to_world.as_daffine3() * slabs.plane;
+            let climb = dice.size(-1.0, 0.0) * if dice.double() < 0.5 { 1.0 } else { -1.0 };
+            let around = DQuat::from_rotation_z(6.3 * dice.double());
+            let ahead = around * dvec3((1.0 - climb * climb).sqrt(), 0.0, climb);
+            let direction = to_plane.transform_vector3(ahead).normalize();
+            let place = slabs.size * dvec3(dice.double() - 0.5, dice.double() - 0.5, 0.0);
+            let mut walls = slabs.walls.clone();
+            if climb < 0.0 {
+                walls.reverse();
+            }
+            let mut question = Question {
+                object: u32::MAX,
+                rays: 1 << kind,
+                ..Zeroable::zeroed()
+            };
+            // Some come from outside. The others start on one of the walls, and have that behind them.
+            let start = i / KINDS % (walls.len() + 1);
+            if let Some(&(height, side)) = start.checked_sub(1).and_then(|start| walls.get(start)) {
+                let place = slabs.plane.transform_point3(place + height * DVec3::Z);
+                let place = slabs.on_wall(side, place).as_vec3();
+                let outside = to_plane.matrix3.inverse().transpose() * DVec3::Z;
+                let outside = outside.normalize() * [-1.0, 1.0][side as usize % 2];
+                let off = clearance(&to_world, place);
+                let away = off * outside.dot(direction).signum() as f32 * outside.as_vec3();
+                question.ray = ray(to_world.transform_point3(place) + away, direction.as_vec3());
+                // A path does not remember this exactly.
+                let shaken = 5e-4 * (dice.turn() * DVec3::X);
+                question.outside = (outside + shaken).normalize().as_vec3();
+                question.rounding = off;
+                question.object = kind as u32;
+                walls.drain(..start);
+            } else {
+                let origin = place - slabs.size * dice.size(0.0, 1.0) * ahead;
+                let speed = dice.size(-1.0, 1.0);
+                let origin = to_plane.transform_point3(origin).as_vec3();
+                question.ray = ray(origin, (speed * direction).as_vec3());
+            }
+            questions.push(question);
+            right.push(walls);
+        }
+        for goes_on in [false, true] {
+            let walk = walk(goes_on, false, "hit.triangle / 2u");
+            let answers: Vec<[u32; 4]> = world.ask_with(&walk, &questions);
+            let count = if goes_on { 4 } else { 1 };
+            for (i, (answer, walls)) in answers.iter().zip(&right).enumerate() {
+                let mut all = [NOTHING; 4];
+                for (one, (_, side)) in all.iter_mut().zip(walls.iter().take(count)) {
+                    *one = *side;
+                }
+                let kind = if questions[i].object != u32::MAX {
+                    2
+                } else {
+                    i % KINDS % 2
+                };
+                if *answer != all {
+                    lost[kind] += 1;
+                    if lost[kind] < 6 {
+                        println!(
+                            "{round} {i} {goes_on} {:?}: {answer:?}, not {all:?}, {:?}",
+                            questions[i],
+                            slabs[i % KINDS].walls
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(lost, [0; 3]);
 }

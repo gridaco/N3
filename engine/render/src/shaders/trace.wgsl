@@ -30,7 +30,7 @@ fn search_if_sound(ray: Ray, rays: u32, place: ptr<function, Place>, any: bool) 
     if (*place).distance >= 0.0 {
         begin_again(&walk, ray, rays, *place);
     }
-    while !walk.is_done {
+    while !walk.is_done || (!any && looks_again(&walk, ray)) {
         if !walk_on(&walk, any) {
             return NO_ANSWER;
         }
@@ -39,13 +39,21 @@ fn search_if_sound(ray: Ray, rays: u32, place: ptr<function, Place>, any: bool) 
     return hit_of(walk);
 }
 
+// For programs that only meet the walls of one object, and know nothing of places. Where two parts of
+// it have a wall in common, a walk ends at the way out of one and not at the way into the other,
+// though rounding may have moved that closer by as much as this. The hardware does not do that.
+override EXITS_FIRST: bool = false;
+var<private> lead_of_exits: f32;
+
 // The surface that a ray starts on, if something else may be in the same place.
 struct Start {
     // Or IN_THE_AIR, or ANYWHERE.
     object: u32,
     // Upright on the surface, to the outside of the object.
     outside: vec3f,
-    // The ray starts no further off than this, and rounding moves the surface no further. In meters.
+    // How far off its surface the ray starts, in meters.
+    off: f32,
+    // The same or more, if rounding may have moved the surface further.
     rounding: f32,
 }
 
@@ -56,7 +64,7 @@ const ANYWHERE = NOBODY - 1u;
 
 // No surface that anything touches.
 fn start_in(place: u32) -> Start {
-    return Start(place, vec3f(0.0), 0.0);
+    return Start(place, vec3f(0.0), 0.0, 0.0);
 }
 
 // How every walk begins. If something may touch what the ray starts on, the walk begins a little
@@ -73,8 +81,20 @@ fn set_out(walk: ptr<function, Walk>, ray: Ray, start: Start) {
         let back = (4.0 * rounding + LOOKS_BACK / speed) / max(abs(slope), FLATTEST);
         (*walk).back = back;
         (*walk).ray.origin -= back * ray.direction;
-        keep(START, Place(0.0, start.object, order_of(role_of(start.object), slope), rounding, slope));
+        let order = order_of(role_of(start.object), slope);
+        let surface = back - start.off / speed / max(abs(slope), FLATTEST);
+        keep(START, Place(0.0, start.object, order, rounding, slope, surface));
     }
+}
+
+// Whether the ray enters another part of the object that it starts on, where it leaves one. Everything
+// else of this object that the ray has behind it, it has left.
+fn enters_next_part(walk: ptr<function, Walk>, found: Place) -> bool {
+    var start = kept(START, Met(0.0, found.object));
+    // The walk begins further back, but its surface is there. Its slope is the one in the world, and in
+    // a shape that was stretched, angles are others. So only the distance counts.
+    start.distance = start.until;
+    return deed_of(found.order) == ENTERS && is_next_part((*walk).ray, start, found);
 }
 
 // The same ray again, from its start or behind the `last` surface that it has gone through.
@@ -94,6 +114,10 @@ fn set_out_again(walk: ptr<function, Walk>, ray: Ray, rays: u32, last: Place) {
         // What is in the same place may be behind the last surface though it looks a little closer.
         (*walk).ray.t_min = max(ray.t_min, last.distance - widest_gap((*walk).ray, last.distance));
     }
+    if KNOWS_PLACES {
+        aside[BEST + UNTIL] = bitcast<u32>(FARTHEST);
+        aside[PASSED_OVER] = NOBODY_ELSE;
+    }
 }
 
 // The least that is always at hand about a surface.
@@ -106,9 +130,18 @@ struct Met {
 // without this rest in them, every step is faster. So it is kept aside, for three surfaces: the
 // best one, the last one, and the one that the ray starts on.
 const BEST = 0u;
-const LAST = 3u;
-const START = 6u;
-const WORDS_ASIDE = 9u;
+const LAST = 4u;
+const START = 8u;
+// Four words for each: its order, its rounding, its slope and this. For the best one, it is as far as
+// the walk knows, and counts before there is one. For the start, it is how far away its surface is.
+const UNTIL = 3u;
+// Whether a careful walk has passed over something because another thing comes before it.
+const PASSED_OVER = 12u;
+const NOBODY_ELSE = 0u;
+const SOMETHING = 1u;
+// That other thing does not come next either. So the walk has to look again.
+const PERHAPS_THE_NEXT = 2u;
+const WORDS_ASIDE = 13u;
 var<private> aside: array<u32, WORDS_ASIDE>;
 
 fn keep(which: u32, place: Place) {
@@ -116,40 +149,60 @@ fn keep(which: u32, place: Place) {
         aside[which] = place.order;
         aside[which + 1u] = bitcast<u32>(place.rounding);
         aside[which + 2u] = bitcast<u32>(place.slope);
+        aside[which + UNTIL] = bitcast<u32>(place.until);
     }
 }
 
-fn kept(which: u32, distance: f32, object: u32) -> Place {
+fn kept(which: u32, met: Met) -> Place {
     if !KNOWS_PLACES {
-        return Place(distance, object, 0u, 0.0, 1.0);
+        return alone_at(met);
     }
-    return Place(distance, object, aside[which], bitcast<f32>(aside[which + 1u]), bitcast<f32>(aside[which + 2u]));
+    let words = vec3u(aside[which + 1u], aside[which + 2u], aside[which + UNTIL]);
+    let rest = bitcast<vec3f>(words);
+    return Place(met.distance, met.object, aside[which], rest.x, rest.y, rest.z);
 }
 
 // Where a walk has ended.
 fn place_of(walk: Walk) -> Place {
+    let met = Met(walk.best.distance, walk.best.object);
     if KNOWS_PLACES && walk.is_careful {
-        return kept(BEST, walk.best.distance, walk.best.object);
+        return kept(BEST, met);
     }
-    return alone_at(Met(walk.best.distance, walk.best.object));
+    return alone_at(met);
 }
 
 // Nothing else is there, so nobody asks for more.
 fn alone_at(met: Met) -> Place {
-    return Place(met.distance, met.object, 0u, 0.0, 1.0);
+    return Place(met.distance, met.object, 0u, 0.0, 1.0, met.distance);
 }
 
 // If a walk that is done has found several surfaces close to each other, it looks again, and
-// carefully now. False: there is no need.
+// carefully now. A careful one may have to do that once more. False: there is no need.
 fn looks_again(walk: ptr<function, Walk>, ray: Ray) -> bool {
-    if !KNOWS_PLACES || (*walk).is_careful || !(*walk).is_crowded {
+    if !KNOWS_PLACES {
         return false;
     }
-    let closest = (*walk).best.distance;
-    begin_again(walk, ray, (*walk).rays, alone_at((*walk).last));
+    let is_careful = (*walk).is_careful;
+    let is_unsure = select((*walk).is_crowded, aside[PASSED_OVER] == PERHAPS_THE_NEXT, is_careful);
+    if !is_unsure {
+        return false;
+    }
+    let found = (*walk).best.distance;
+    let until = aside[BEST + UNTIL];
+    var last = alone_at((*walk).last);
+    if is_careful {
+        last = kept(LAST, (*walk).last);
+    }
+    begin_again(walk, ray, (*walk).rays, last);
+    if is_careful {
+        // Now this is known from the beginning, and says of everything whether it can be the next.
+        aside[BEST + UNTIL] = until;
+    }
     (*walk).is_careful = true;
-    // There is nothing before that.
-    (*walk).ray.t_min = max((*walk).ray.t_min, closest - widest_gap((*walk).ray, closest));
+    // The next one is no further away than that from what the walk has found.
+    let gap = widest_gap((*walk).ray, found);
+    (*walk).ray.t_min = max((*walk).ray.t_min, found - gap);
+    (*walk).ray.t_max = min((*walk).ray.t_max, found + gap);
     return true;
 }
 
@@ -171,9 +224,11 @@ fn is_closest(walk: ptr<function, Walk>, found: Met) -> bool {
     }
     let is_first = best.distance < 0.0 || is_closer(found, best);
     if KNOWS_PLACES {
-        let is_close = best.distance >= 0.0 && abs(found.distance - best.distance) <= widest_gap((*walk).ray, found.distance);
-        if is_close {
-            (*walk).is_crowded |= found.object != best.object;
+        let apart = abs(found.distance - best.distance);
+        let gap = widest_gap((*walk).ray, found.distance);
+        if best.distance >= 0.0 && apart <= gap {
+            // Parts of one object are in the same place only if they are closer than that.
+            (*walk).is_crowded |= found.object != best.object || (TOUCHES && apart <= SAME_WALL * gap);
         } else if is_first {
             (*walk).is_crowded = false;
         }
@@ -196,28 +251,47 @@ fn comes_next(walk: ptr<function, Walk>, found: Place) -> bool {
     if is_at_start && has_left(walk, found) {
         return false;
     }
-    if GOES_ON && last.distance >= 0.0 && found.distance - last.distance <= gap {
-        if !is_in_front(ray, kept(LAST, last.distance, last.object), found) {
+    let stretch = stretch_of(ray, found);
+    if GOES_ON && last.distance >= 0.0 {
+        let place = kept(LAST, last);
+        if stretch.y < place.until || (stretch.x <= place.until && !comes_before(ray, place, found)) {
             return false;
         }
     }
-    let is_close = best.distance >= 0.0 && abs(found.distance - best.distance) <= gap;
-    var is_first = best.distance < 0.0 || found.distance < best.distance;
-    if is_close {
-        is_first = is_in_front(ray, found, kept(BEST, best.distance, best.object));
-        (*walk).is_crowded |= found.object != best.object;
-    } else if is_first {
+    let is_alone = best.distance < 0.0;
+    let rival = kept(BEST, Met(best.distance, best.object));
+    if !is_alone && abs(found.distance - best.distance) <= gap {
+        (*walk).is_crowded |= found.object != best.object || is_shared_wall(ray, found, rival);
+    } else if is_alone || found.distance < best.distance {
         (*walk).is_crowded = is_at_start;
     }
-    if is_first {
-        keep(BEST, found);
+    var next = found;
+    next.until = min(stretch.y, bitcast<f32>(aside[BEST + UNTIL]));
+    aside[BEST + UNTIL] = bitcast<u32>(next.until);
+    if stretch.x > next.until {
+        return false;
     }
-    return is_first;
+    if !is_alone {
+        if stretch_of(ray, rival).x <= next.until {
+            aside[PASSED_OVER] = max(aside[PASSED_OVER], SOMETHING);
+            if comes_before(ray, rival, found) {
+                return false;
+            }
+        } else if aside[PASSED_OVER] == SOMETHING {
+            aside[PASSED_OVER] = PERHAPS_THE_NEXT;
+        }
+    }
+    keep(BEST, next);
+    return true;
 }
 
 // Whether a ray had a surface behind it already when it started, though it is in the same place as the
 // one that the ray starts on, or close to it.
 fn has_left(walk: ptr<function, Walk>, found: Place) -> bool {
+    if found.object == (*walk).start {
+        // Nobody asks about what it has behind it of this object. See `enters_next_part`.
+        return false;
+    }
     let ahead = found.distance - (*walk).back;
     // The flatter the ray is, the farther away along it something is that is a little higher.
     let unsure = found.rounding / max(abs(found.slope), FLATTEST);
@@ -230,7 +304,7 @@ fn has_left(walk: ptr<function, Walk>, found: Place) -> bool {
         return ORDERED;
     }
     // Rays start a little off their surfaces, to be clear of them.
-    let start = kept(START, 0.0, (*walk).start);
+    let start = kept(START, Met(0.0, (*walk).start));
     if ahead < -unsure - 2.0 * start.rounding / max(abs(start.slope), FLATTEST) {
         return true;
     }

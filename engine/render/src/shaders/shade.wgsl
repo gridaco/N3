@@ -278,12 +278,10 @@ fn send_on(
     // the path remembers it. So that ray knows exactly which lights could have been chosen here.
     let asks = asks_from(stop);
     // Even if the path ends here, the ray to the light has to know what it starts on. And if there is
-    // more in that place, how far off it starts. Of two such numbers, the larger one also has the
-    // larger bits.
+    // more in that place, how far off it starts.
     (*path).stops = (asks << 8u) | stops;
     if ((*path).guides & IN_A_CROWD) != 0u {
-        let word = first_word_of_start(index) + 1u;
-        waiting.list[word] = max(waiting.list[word], bitcast<u32>(clearance(surface)));
+        set_start_off(index, clearance(surface));
     }
     let receiver = receiver_from(leave(surface, surface.facing), asks);
     let pick = light_by_chance(receiver, choice.x);

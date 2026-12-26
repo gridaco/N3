@@ -1,6 +1,6 @@
 //! Which rays meet an object, and what is in front of what.
 
-use glam::{DAffine3, DQuat, DVec3, dvec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3, dvec3};
 
 use super::*;
 
@@ -97,11 +97,11 @@ impl Dice {
     }
 
     /// Evenly over the magnitudes between ten to the power of `low` and of `high`.
-    fn size(&mut self, low: f64, high: f64) -> f64 {
+    pub(super) fn size(&mut self, low: f64, high: f64) -> f64 {
         10f64.powf(low + (high - low) * self.double())
     }
 
-    fn turn(&mut self) -> DQuat {
+    pub(super) fn turn(&mut self) -> DQuat {
         let mut angle = || 6.3 * self.double();
         DQuat::from_euler(EulerRot::XYZ, angle(), angle(), angle())
     }
@@ -242,6 +242,147 @@ fn nothing_gets_lost_in_a_stack() {
             assert_eq!(met, right, "round {round}: {:?}", walks[i]);
         }
     }
+}
+
+/// A card as a ray meets it, computed with twice as many digits.
+#[derive(Debug, Clone, Copy)]
+struct Met {
+    rank: u32,
+    distance: f64,
+    /// So far off can the search believe it to be, at most.
+    unsure: f64,
+}
+
+impl Met {
+    /// The same as `place_on` and `stretch_of` in `places.wgsl` do.
+    fn new(ray: &Ray, card: &Affine3A, rank: u32) -> Self {
+        let card = card.as_daffine3();
+        let (origin, direction) = (ray.origin.as_dvec3(), ray.direction.as_dvec3());
+        let upright = card.matrix3.x_axis.cross(card.matrix3.y_axis);
+        let distance = upright.dot(card.translation - origin) / upright.dot(direction);
+        let to_card = card.inverse();
+        let start = to_card.transform_point3(origin);
+        let ahead = to_card.transform_vector3(direction);
+        let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+        let farthest = corners.map(|(x, y)| dvec3(x, y, 0.0).distance(start));
+        let farthest = farthest.into_iter().fold(0.0, f64::max);
+        let begins = origin.length() / direction.length();
+        let numbers = begins + (start.length() + farthest) / ahead.length();
+        let slope = ahead.normalize().z.abs();
+        let widest = (begins + distance) / 512.0;
+        Self {
+            rank,
+            distance,
+            unsure: 0.5 * (2e-6 * numbers / slope).min(widest),
+        }
+    }
+
+    /// Whether it is in front of the other one, if surfaces are off by this share of what the search
+    /// believes.
+    fn is_in_front(&self, other: &Self, share: f64) -> bool {
+        other.distance - self.distance > share * (self.unsure + other.unsure)
+    }
+}
+
+/// From some of these cards to others, the distance says what is in front, and from others only the
+/// order does. Often both contradict each other. The ray goes through all of them nevertheless, and
+/// only an order or a distance is a reason to go through one before another. If it goes through one
+/// twice, no card is the first of them.
+#[test]
+fn orders_that_contradict_distances_lead_nobody_in_circles() {
+    const HIGH: usize = 5;
+    let mut dice = Dice(21);
+    let (mut contradictions, mut again) = (0, 0);
+    for round in 0..24 {
+        let mut world = World::new(RaySearch::Software, &[card()]);
+        let mut stacks: Vec<Stack> = (0..KINDS).map(|_| Stack::random(&mut dice, HIGH)).collect();
+        let mut cards = Vec::new();
+        for i in 0..HIGH {
+            for (kind, stack) in stacks.iter_mut().enumerate() {
+                // As far apart as rounding can move them, or somewhat more or less.
+                let step = 4e-6 * (stack.middle.length() + 3.0 * stack.size) * dice.size(-0.7, 0.5);
+                let height = match kind {
+                    0 | 1 => i as f64,
+                    _ => HIGH as f64 * dice.double(),
+                };
+                let up = stack.plane * dvec3(0.0, 0.0, height * step);
+                let card = &mut stack.cards[i];
+                *card = Affine3A::from_translation(up.as_vec3()) * *card;
+                if kind == KINDS - 1 {
+                    // These cross each other near the middle.
+                    let around =
+                        stack.plane * DQuat::from_rotation_z(6.3 * dice.double()) * DVec3::X;
+                    let angle = 20.0 * step / stack.size * (dice.double() - 0.5);
+                    let turn = DQuat::from_axis_angle(around, angle);
+                    let place = card.as_daffine3();
+                    let shift = place.translation - stack.middle;
+                    *card = DAffine3 {
+                        matrix3: DMat3::from_quat(turn) * place.matrix3,
+                        translation: stack.middle + turn * shift,
+                    }
+                    .as_affine3a();
+                }
+                let rank = match kind {
+                    0 => i,
+                    1 => HIGH - i,
+                    _ => (dice.double() * HIGH as f64) as usize,
+                };
+                cards.push((0, *card, role(1 << kind, rank as u32)));
+            }
+        }
+        world.place_with_roles(&cards);
+        let walks: Vec<Walk> = (0..KINDS * 64)
+            .map(|i| walk(stacks[i % KINDS].ray(&mut dice), 1 << (i % KINDS)))
+            .collect();
+        for (i, objects) in world.walk(&walks, true).into_iter().enumerate() {
+            let what = format!(
+                "round {round}, stack {}: {objects:?}, {:?}",
+                i % KINDS,
+                walks[i]
+            );
+            let is_over = objects.iter().position(|object| *object == NOTHING);
+            let mut objects = objects[..is_over.expect(&what)].to_vec();
+            let met = |object: &u32| {
+                let (_, card, role) = cards[*object as usize];
+                Met::new(&walks[i].ray, &card, role >> 8)
+            };
+            while let Some(second) =
+                (1..objects.len()).find(|k| objects[..*k].contains(&objects[*k]))
+            {
+                let first = objects.iter().position(|object| *object == objects[second]);
+                let first = first.unwrap();
+                let between: Vec<Met> = objects[first..second].iter().map(met).collect();
+                let is_first = |one: &Met| {
+                    let may_be_earlier = |other: &Met| {
+                        let is_ordered = other.rank <= one.rank && !one.is_in_front(other, 1.5);
+                        other.is_in_front(one, 0.5) || is_ordered
+                    };
+                    let mut others = between.iter().filter(|other| !std::ptr::eq(*other, one));
+                    !others.any(may_be_earlier)
+                };
+                assert!(!between.iter().any(is_first), "{what}: {between:?}");
+                objects.remove(second);
+                again += 1;
+            }
+            let met: Vec<Met> = objects.iter().map(met).collect();
+            for (k, now) in met.iter().enumerate() {
+                for later in &met[k + 1..] {
+                    assert!(!later.is_in_front(now, 1.5), "{what}: {met:?}");
+                    if later.rank < now.rank {
+                        // There has to be a reason why it was not the turn of the later one.
+                        let is_reason = |other: &Met| other.is_in_front(later, 0.5);
+                        assert!(met[k..].iter().any(is_reason), "{what}: {met:?}");
+                        contradictions += 1;
+                    }
+                }
+            }
+            objects.sort();
+            let all = (0..HIGH).map(|card| (card * KINDS + i % KINDS) as u32);
+            assert_eq!(objects, all.collect::<Vec<_>>(), "{what}");
+        }
+    }
+    println!("{contradictions} contradictions, {again} twice");
+    assert!(contradictions > 5_000, "{contradictions}");
 }
 
 /// An order says nothing about things that are one behind the other, however thin the gap is.

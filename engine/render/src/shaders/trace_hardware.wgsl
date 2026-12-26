@@ -100,19 +100,21 @@ fn look_at_all(walk: ptr<function, Walk>, distance: f32) {
         // Nothing is ever confirmed, so the hardware shows all of them.
         let met = rayQueryGetCandidateIntersection(&query);
         let object = met.instance_custom_data;
-        if TOUCHES && met.t < (*walk).back && object == (*walk).start {
-            continue;
-        }
         let shape = placed_shapes[object];
         let origin = transform_by_rows(shape.to_shape, vec4f(ray.origin, 1.0));
         let direction = transform_by_rows(shape.to_shape, vec4f(ray.direction, 0.0));
         let corners = corners_of(shape, met.primitive_index);
-        if comes_next(walk, place_on(ray, met.t, shape.role, object, origin, direction, corners)) {
+        let found = place_on(ray, met.t, shape.role, object, origin, direction, corners);
+        let is_behind = TOUCHES && met.t < (*walk).back && object == (*walk).start;
+        if (!is_behind || enters_next_part(walk, found)) && comes_next(walk, found) {
             (*walk).best = Hit(met.t, object, met.primitive_index, 0u, met.barycentrics);
         }
     }
-    // If nothing of all that counts, the ray goes on behind it.
-    (*walk).is_done = (*walk).best.distance >= 0.0 || end >= ray.t_max;
+    // The ray goes on behind that if nothing of it counts, or if something there can be in the same
+    // place as what does.
+    let best = (*walk).best.distance;
+    let is_known = best >= 0.0 && best + widest_gap(ray, best) <= end;
+    (*walk).is_done = is_known || end >= ray.t_max;
     (*walk).ray.t_min = beyond(end);
 }
 

@@ -304,7 +304,9 @@ pub struct OpenPbr {
     pub emission_luminance: f32,
     pub emission_color: Vec3,
     /// How much of the surface is there. Light goes through the rest as if there was nothing,
-    /// but not through more than 64 surfaces in a row.
+    /// but not through more than 64 surfaces in a row. Of surfaces that are all in the same place,
+    /// only about 60 can have holes, and 40 if each has thousands of triangles. With more, samples
+    /// [go wrong](crate::Picture::broken_samples).
     pub geometry_opacity: f32,
     pub geometry_thin_walled: bool,
 }

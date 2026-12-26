@@ -553,7 +553,8 @@ impl Picture {
 
     /// Samples that went wrong since the picture was made, so that their light is not a
     /// number. They are left out. Anything but zero is a mistake in the renderer, or comes
-    /// from numbers in the scene that are too large to count with.
+    /// from numbers in the scene that are too large to count with, or from [too many
+    /// surfaces](crate::OpenPbr::geometry_opacity) in the same place.
     pub fn broken_samples(&self) -> u32 {
         self.receipts.broken_samples()
     }
