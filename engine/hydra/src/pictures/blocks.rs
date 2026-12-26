@@ -12,8 +12,8 @@ use glam::{UVec2, Vec3A};
 const SIDE: usize = 4;
 /// The bytes of a block.
 const BLOCK: usize = 16;
-/// Enough to be faster than what reads the files, without getting in the way of other programs.
-pub const THREADS: usize = 4;
+/// Enough to be about as fast as those who read the files.
+pub const THREADS: usize = 2;
 /// Whether a picture of this size consists of whole blocks.
 pub fn is_whole(size: UVec2) -> bool {
     size % SIDE as u32 == UVec2::ZERO

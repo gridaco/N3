@@ -9,7 +9,7 @@ use glam::{DAffine3, Vec3, Vec4};
 use n3_render::Error;
 
 use crate::material::{Axes, Library, Look, Network, Node, Surroundings, Wants, look};
-use crate::pictures::{Finder, Pictures};
+use crate::pictures::{Finder, Pictures, Wishes};
 use crate::shared::{Shared, remove_all};
 use crate::target::{Material, Target, if_there, refused};
 use crate::{bridge, networks};
@@ -247,60 +247,47 @@ impl<T: Target> Materials<T> {
         {
             self.read += 1;
         }
-        let mut known = Known {
-            look: None,
-            wants: Rc::default(),
-            pictures: Vec::new(),
-            missing: Vec::new(),
-            id: None,
-            users: 0,
-            shown: 0,
-        };
-        let networks = match hydra.networks(path) {
-            Ok(networks) => networks,
-            Err(error) => {
-                known.missing = vec![format!("It cannot be read: {error}.")];
-                return Ok(known);
-            }
-        };
-        let networks = match networks::choose(networks) {
-            Ok(networks) => networks,
-            Err(names) => {
-                let names = names.join("`, `");
-                known.missing = vec![format!("It is only made for other renderers: `{names}`.")];
-                return Ok(known);
-            }
-        };
-        if networks.is_empty() {
-            known.missing = vec!["It has no surface.".to_owned()];
-        }
-        for network in networks {
-            let (network, mut missing) = networks::read(network);
-            let without = Library::default();
-            let library = match library_for(&network) {
-                Ok(library) => library.unwrap_or(&without),
-                Err(why) => {
-                    known.missing.push(why);
-                    continue;
-                }
-            };
+        let mut pictures = Vec::new();
+        let (look, missing) = read(path, hydra, |network, library| {
             let mut finder = Finder::new(&mut self.pictures, target);
-            let (look, more) = look(&network, library, &mut finder, &self.surroundings);
+            let (look, mut missing) = look(network, library, &mut finder, &self.surroundings);
             if let Some(error) = finder.failed {
                 return Err(error);
             }
-            missing.extend(more);
             missing.extend(finder.missing);
-            missing.retain(|what| !what.is_empty());
-            known.missing.extend(missing);
-            if let Some(look) = look {
-                known.wants = Rc::new(look.wants());
-                known.pictures = finder.used;
-                known.look = Some(look);
-                break;
+            if look.is_some() {
+                pictures = finder.used;
             }
+            Ok((look, missing))
+        })?;
+        let wants = look.as_ref().map(Look::wants);
+        Ok(Known {
+            look,
+            wants: Rc::new(wants.unwrap_or_default()),
+            pictures,
+            missing,
+            id: None,
+            users: 0,
+            shown: 0,
+        })
+    }
+
+    /// Reads the pictures of materials that nobody has yet, but somebody will take soon. In large
+    /// scenes that is most of the work, and here several are read at the same time.
+    pub fn read_ahead<'a>(
+        &mut self,
+        paths: impl Iterator<Item = &'a str>,
+        hydra: &bridge::Hydra,
+        target: &mut T,
+    ) -> Result<(), Error> {
+        let mut wishes = Wishes::default();
+        for path in paths.filter(|path| !self.all.contains_key(*path)) {
+            let note = |network: &_, library: &_| {
+                Ok(look(network, library, &mut wishes, &self.surroundings))
+            };
+            read(path, hydra, note)?;
         }
-        Ok(known)
+        self.pictures.read_ahead(wishes, target)
     }
 
     /// The material for things that only have a color. Without one, it is the shape's own.
@@ -416,6 +403,48 @@ impl<T: Target> Known<T> {
     fn wants(&self) -> Option<Rc<Wants>> {
         self.look.is_some().then(|| self.wants.clone())
     }
+}
+
+/// Reads what a material looks like, and lists what is not shown of it. `look` gets its networks one
+/// after the other, until something is there to show.
+fn read(
+    path: &str,
+    hydra: &bridge::Hydra,
+    mut look: impl FnMut(&Network, &Library) -> Result<(Option<Look>, Vec<String>), Error>,
+) -> Result<(Option<Look>, Vec<String>), Error> {
+    let nothing = |why| Ok((None, vec![why]));
+    let networks = match hydra.networks(path) {
+        Ok(networks) => networks,
+        Err(error) => return nothing(format!("It cannot be read: {error}.")),
+    };
+    let networks = match networks::choose(networks) {
+        Ok(networks) if networks.is_empty() => return nothing("It has no surface.".to_owned()),
+        Ok(networks) => networks,
+        Err(names) => {
+            let names = names.join("`, `");
+            return nothing(format!("It is only made for other renderers: `{names}`."));
+        }
+    };
+    let mut missing = Vec::new();
+    for network in networks {
+        let (network, mut without) = networks::read(network);
+        let no_library = Library::default();
+        let library = match library_for(&network) {
+            Ok(library) => library.unwrap_or(&no_library),
+            Err(why) => {
+                missing.push(why);
+                continue;
+            }
+        };
+        let (look, more) = look(&network, library)?;
+        without.extend(more);
+        without.retain(|what| !what.is_empty());
+        missing.extend(without);
+        if look.is_some() {
+            return Ok((look, missing));
+        }
+    }
+    Ok((None, missing))
 }
 
 /// The nodes of MaterialX, for a material that has some of them.

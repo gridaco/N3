@@ -5,8 +5,9 @@ mod file;
 mod pixels;
 mod tiles;
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, mpsc};
+use std::thread;
 
 use glam::UVec2;
 use n3_render::Error;
@@ -27,7 +28,11 @@ const MOST_PIXELS: u32 = 8192;
 /// Pictures go to the graphics card as they are, as long as all of them together take no more bytes
 /// than this. From then on, colors with 8 bits take a quarter: see [`blocks`]. Hardly anybody sees
 /// the difference, but scenes that need no more memory have none at all.
-const ROOM: u64 = 4 << 30;
+const ROOM: u64 = 2 << 30;
+
+/// So many files are read at the same time. Together with those who compress them, that is less than
+/// what computers have today, and leaves something for other programs.
+const READERS: usize = 3;
 
 /// Every picture is in the target once, however many materials and skies use it.
 pub struct Pictures<T: Target> {
@@ -117,6 +122,100 @@ impl<T: Target> Pictures<T> {
             .expect("pictures stay as long as something uses them")
     }
 
+    /// Reads pictures that will be asked for soon, several at the same time. Whoever asks for them then
+    /// finds them here.
+    pub fn read_ahead(&mut self, wishes: Wishes, target: &mut T) -> Result<(), Error> {
+        let mut seen = HashSet::new();
+        let is_new = |key: &Key| !self.known.contains_key(key) && seen.insert(key.clone());
+        let keys: Vec<Key> = wishes.0.into_iter().filter(is_new).collect();
+        thread::scope(|scope| {
+            // Every reader has its own share, and waits with each picture until it is its turn. So only a
+            // few of them are in memory, and the target gets them in the same order every time.
+            let readers = (0..READERS).map(|first| {
+                let (send, receive) = mpsc::sync_channel(0);
+                let mut share = keys.iter().skip(first).step_by(READERS);
+                // Nobody listens any more when the target has failed.
+                scope.spawn(move || share.all(|key| send.send(read(key)).is_ok()));
+                receive
+            });
+            let readers: Vec<_> = readers.collect();
+            for (key, reader) in keys.iter().zip(readers.iter().cycle()) {
+                let read = reader.recv().expect("readers do not stop before the end");
+                // Whoever asks for it hears why it is refused.
+                let _ = self.keep(key.clone(), read, target)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Passes a picture on, and remembers what came of it.
+    fn keep(
+        &mut self,
+        key: Key,
+        read: Result<Read, String>,
+        target: &mut T,
+    ) -> Result<Result<usize, String>, Error> {
+        let path = &key.path;
+        let picture = self.count;
+        let (shown, missing, bytes) = match read {
+            Ok(read) => {
+                // Somebody else may have asked for it in another way.
+                let same = Key {
+                    path: path.clone(),
+                    colors: read.colors,
+                    room: if read.was_gray { 3 } else { 1 },
+                };
+                if let Some(&known) = self.known.get(&same) {
+                    self.known.insert(key, known);
+                    return Ok(Ok(known));
+                }
+                let pixels = self.fitting(read.pixels, read.about.channels, target);
+                let bytes = pixels.bytes.len() as u64;
+                let id = match refused(target.add_picture(pixels))? {
+                    Ok(id) => id,
+                    // There may be room the next time.
+                    Err(why) => return Ok(Err(format!("Its picture {path} is left out. {why}"))),
+                };
+                self.known.insert(same, picture);
+                (Ok((id, read.about)), read.missing, bytes)
+            }
+            Err(why) => {
+                let what = format!("Its picture {path} cannot be read: {why}.");
+                (Err(what), Vec::new(), 0)
+            }
+        };
+        let entry = Entry {
+            shown,
+            missing,
+            bytes,
+            users: 0,
+        };
+        self.all.insert(picture, entry);
+        self.known.insert(key, picture);
+        self.count += 1;
+        Ok(Ok(picture))
+    }
+
+    /// Compresses a picture when there is no room for it as it is. Only solid ones can be.
+    fn fitting(&self, pixels: Pixels, channels: usize, target: &T) -> Pixels {
+        let taken: u64 = self.all.values().map(|entry| entry.bytes).sum();
+        let fits = taken + pixels.bytes.len() as u64 <= self.room;
+        let format = match pixels.format {
+            TextureFormat::Rgba8Unorm => TextureFormat::Bc7RgbaUnorm,
+            TextureFormat::Rgba8UnormSrgb => TextureFormat::Bc7RgbaUnormSrgb,
+            _ => return pixels,
+        };
+        if fits || channels == 4 || !blocks::is_whole(pixels.size) || !target.takes(format) {
+            return pixels;
+        }
+        let bytes = blocks::compressed(pixels.size, &pixels.bytes, blocks::THREADS);
+        Pixels {
+            format,
+            bytes,
+            ..pixels
+        }
+    }
+
     /// Takes away what nothing uses any more.
     pub fn sweep(&mut self, target: &mut T) -> Result<(), Error> {
         let before = self.all.len();
@@ -165,73 +264,13 @@ impl<'a, T: Target> Finder<'a, T> {
 
     /// Reads a picture and remembers what came of it.
     fn load(&mut self, key: Key) -> Result<usize, String> {
-        let path = &key.path;
-        let read = if path.contains("<UDIM>") {
-            read_tiles(&key)
-        } else {
-            read_one(&key)
-        };
-        let picture = self.pictures.count;
-        let (shown, missing, bytes) = match read {
-            Ok(read) => {
-                // Somebody else may have asked for it in another way.
-                let same = Key {
-                    path: path.clone(),
-                    colors: read.colors,
-                    room: if read.was_gray { 3 } else { 1 },
-                };
-                if let Some(&known) = self.pictures.known.get(&same) {
-                    self.pictures.known.insert(key, known);
-                    return Ok(known);
-                }
-                let pixels = self.fitting(read.pixels, read.about.channels);
-                let bytes = pixels.bytes.len() as u64;
-                let id = match refused(self.target.add_picture(pixels)) {
-                    // There may be room the next time.
-                    Ok(id) => id.map_err(|why| format!("Its picture {path} is left out. {why}"))?,
-                    Err(error) => {
-                        self.failed = Some(error);
-                        return Err(String::new());
-                    }
-                };
-                self.pictures.known.insert(same, picture);
-                (Ok((id, read.about)), read.missing, bytes)
-            }
-            Err(why) => {
-                let what = format!("Its picture {path} cannot be read: {why}.");
-                (Err(what), Vec::new(), 0)
-            }
-        };
-        let entry = Entry {
-            shown,
-            missing,
-            bytes,
-            users: 0,
-        };
-        self.pictures.all.insert(picture, entry);
-        self.pictures.known.insert(key, picture);
-        self.pictures.count += 1;
-        Ok(picture)
-    }
-
-    /// Compresses a picture when there is no room for it as it is. Only solid ones can be.
-    fn fitting(&self, pixels: Pixels, channels: usize) -> Pixels {
-        let taken: u64 = self.pictures.all.values().map(|entry| entry.bytes).sum();
-        let fits = taken + pixels.bytes.len() as u64 <= self.pictures.room;
-        let format = match pixels.format {
-            TextureFormat::Rgba8Unorm => TextureFormat::Bc7RgbaUnorm,
-            TextureFormat::Rgba8UnormSrgb => TextureFormat::Bc7RgbaUnormSrgb,
-            _ => return pixels,
-        };
-        if fits || channels == 4 || !blocks::is_whole(pixels.size) || !self.target.takes(format) {
-            return pixels;
-        }
-        let bytes = blocks::compressed(pixels.size, &pixels.bytes, blocks::THREADS);
-        Pixels {
-            format,
-            bytes,
-            ..pixels
-        }
+        let read = read(&key);
+        self.pictures
+            .keep(key, read, self.target)
+            .unwrap_or_else(|error| {
+                self.failed = Some(error);
+                Err(String::new())
+            })
     }
 }
 
@@ -271,6 +310,29 @@ impl<T: Target> crate::material::Pictures for Finder<'_, T> {
     }
 }
 
+/// Notes which pictures a material will ask for.
+#[derive(Default)]
+pub struct Wishes(Vec<Key>);
+
+impl crate::material::Pictures for Wishes {
+    fn find(&mut self, file: &File, colors: Colors, room: usize) -> Result<Picture, String> {
+        if file.is_found {
+            self.0.push(Key {
+                path: file.path.clone(),
+                colors,
+                room,
+            });
+        }
+        // Nobody will see what comes of this one.
+        Ok(Picture {
+            number: 0,
+            size: UVec2::ONE,
+            channels: 4,
+            tiles: None,
+        })
+    }
+}
+
 /// A picture on its way to the target.
 struct Read {
     pixels: Pixels,
@@ -280,6 +342,14 @@ struct Read {
     /// It has colors only because somebody asked for them.
     was_gray: bool,
     missing: Vec<String>,
+}
+
+fn read(key: &Key) -> Result<Read, String> {
+    if key.path.contains("<UDIM>") {
+        read_tiles(key)
+    } else {
+        read_one(key)
+    }
 }
 
 fn open(path: &str) -> Result<Raw, String> {
@@ -444,12 +514,7 @@ mod tests {
             colors,
             room,
         };
-        let read = if key.path.contains("<UDIM>") {
-            read_tiles(&key)
-        } else {
-            read_one(&key)
-        };
-        read.unwrap()
+        super::read(&key).unwrap()
     }
 
     /// A picture for a material.
@@ -556,6 +621,50 @@ mod tests {
         assert_eq!(all, [None, Some(0), Some(1), Some(0)]);
         let used = finder.used;
         assert_eq!((used.len(), pictures.ids(&used)), (3, vec![0, 1]));
+    }
+
+    /// The target gets them in the order in which somebody asked, although several are read at once.
+    #[test]
+    fn pictures_can_be_read_ahead() {
+        let colors: Vec<[u8; 3]> = (0..10).map(|n| [n, 2 * n, 100]).collect();
+        let names: Vec<String> = (0..10).map(|n| format!("{n}.png")).collect();
+        let files = names.iter().zip(&colors);
+        let files: Vec<_> = files
+            .map(|(name, color)| (&**name, [1, 1], &color[..]))
+            .collect();
+        let folder = written("ahead", &files);
+        std::fs::write(format!("{folder}/broken.png"), "no picture").unwrap();
+        let file = |name: &str| file(format!("{folder}/{name}"));
+
+        let mut wishes = Wishes::default();
+        let twice = names.iter().chain(&names[2..5]);
+        for name in twice.map(|name| &**name).chain(["broken.png"]) {
+            wishes.find(&file(name), Colors::Plain, 1).unwrap();
+        }
+        let (mut pictures, mut target) = (Pictures::default(), Plain::default());
+        pictures.read_ahead(wishes, &mut target).unwrap();
+        let there = target.pictures.iter().flatten();
+        let there: Vec<u8> = there.map(|picture| picture.bytes[0]).collect();
+        assert_eq!(there, Vec::from_iter(0..10));
+
+        // Nothing is read a second time.
+        std::fs::remove_dir_all(&folder).unwrap();
+        let mut finder = Finder::new(&mut pictures, &mut target);
+        for name in &names {
+            finder.find(&file(name), Colors::Plain, 1).unwrap();
+        }
+        assert_eq!(finder.used, Vec::from_iter(0..10));
+        let why = finder.find(&file("broken.png"), Colors::Plain, 1);
+        assert!(why.unwrap_err().contains("cannot be read"));
+
+        // Those that nobody takes go away again.
+        pictures.take(&[7]);
+        pictures.sweep(&mut target).unwrap();
+        let left = target.pictures.iter().map(Option::is_some);
+        assert_eq!(
+            left.collect::<Vec<_>>(),
+            (0..10).map(|n| n == 7).collect::<Vec<_>>()
+        );
     }
 
     /// Colors take a quarter as soon as there are too many bytes, until there is room again.

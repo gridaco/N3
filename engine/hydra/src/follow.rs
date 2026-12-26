@@ -367,11 +367,35 @@ impl<T: Target> Following<T> {
             .map(|path| (self.things.order(&path), path))
             .collect();
         things.sort();
+        self.read_pictures(things.iter().map(|(_, path)| &**path), target)?;
         for (_, path) in things {
             let about = about.get(&path).copied().unwrap_or_default();
             self.visit(&path, about, target)?;
         }
         Ok(())
+    }
+
+    /// Reads the pictures of all materials that these things have and that are new.
+    fn read_pictures<'a>(
+        &mut self,
+        things: impl Iterator<Item = &'a str>,
+        target: &mut T,
+    ) -> Result<(), render::Error> {
+        let mut materials = BTreeSet::new();
+        for path in things {
+            let prim = &self.things.get(path).expect("it was just described").prim;
+            let is_shown = can_be_shown(prim, self.purposes)
+                && self.things.find(path, &mut Vec::new()).is_some();
+            if is_shown {
+                let parts = self.things.parts(prim);
+                materials.extend(parts.iter().map(|part| &*part.material));
+                materials.insert(&prim.material);
+            }
+        }
+        materials.remove("");
+        let materials = materials.into_iter();
+        let known = &mut self.shown.surfaces.materials;
+        known.read_ahead(materials, &self.hydra, target)
     }
 
     fn visit(&mut self, path: &str, about: Topics, target: &mut T) -> Result<(), render::Error> {

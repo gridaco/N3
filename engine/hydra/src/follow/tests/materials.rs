@@ -639,6 +639,41 @@ def Material "Plaster"
     }
 }
 
+/// Reading them takes time, and they take memory.
+#[test]
+fn hidden_things_do_not_need_their_pictures() {
+    let text = r#"
+def Cube "Box" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Paint>
+    token visibility = "SHOWN"
+}
+def Material "Paint"
+{
+    token outputs:surface.connect = </Paint/Surface.outputs:surface>
+    def Shader "Surface"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </Paint/Colors.outputs:rgb>
+        token outputs:surface
+    }
+    def Shader "Colors"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @FILE@
+        float3 outputs:rgb
+    }
+}
+"#;
+    let text = text.replace("FILE", &picture("tiles.png"));
+    for (shown, pictures) in [("inherited", 1), ("invisible", 0)] {
+        let live = follow_text("hidden-pictures", &text.replace("SHOWN", shown));
+        assert_eq!(live.target.sent.pictures, pictures, "{shown}");
+    }
+}
+
 /// Hydra hands over what is animated for the frame that is shown.
 #[test]
 fn materials_are_animated() {
