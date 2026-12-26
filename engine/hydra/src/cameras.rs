@@ -10,8 +10,9 @@ use crate::things::{Things, Visit};
 use crate::units::Frame;
 
 /// The cameras of a scene, kept up to date.
-#[derive(Default)]
 pub struct Cameras {
+    /// How long the file's unit is.
+    meters: f64,
     /// By where Hydra keeps them.
     all: HashMap<String, Filmed>,
     list: Vec<Camera>,
@@ -25,6 +26,15 @@ struct Filmed {
 }
 
 impl Cameras {
+    pub fn new(meters: f64) -> Self {
+        Self {
+            meters,
+            all: HashMap::new(),
+            list: Vec::new(),
+            has_changed: false,
+        }
+    }
+
     /// Reads a camera again if it is out of date.
     pub fn refresh(&mut self, visit: &Visit, missing: &mut Vec<String>) {
         self.has_changed = true;
@@ -47,7 +57,7 @@ impl Cameras {
         }
         let copies = visit
             .found
-            .each(|path, to_world| camera(path, &lens, to_world));
+            .each(|path, to_world| camera(path, &lens, to_world, self.meters));
         let copies = copies.unwrap_or_else(|what| {
             missing.push(what);
             Vec::new()
@@ -79,12 +89,16 @@ impl Cameras {
     }
 }
 
-/// `to_world` leads from the file's unit to meters. A camera that is stretched sees more:
-/// USD gives all its lengths in its own space.
+/// `to_world` leads from the camera to the renderer's world, and `meters` is how long the
+/// file's unit is.
+///
+/// USD gives a camera's lengths in that unit, however large the camera is: many files make
+/// everything a hundred times larger, and mean ten centimeters where they say 10.
 pub fn camera(
     path: String,
     camera: &bridge::Camera,
     to_world: DAffine3,
+    meters: f64,
 ) -> Result<Camera, &'static str> {
     let lens = if camera.orthographic {
         1.0
@@ -106,23 +120,23 @@ pub fn camera(
         camera.horizontal_offset.into(),
         camera.vertical_offset.into(),
     );
-    let (projection, stretch) = if camera.orthographic {
-        (Projection::Orthographic, frame.stretch.truncate())
+    let (projection, size) = if camera.orthographic {
+        (Projection::Orthographic, meters)
     } else {
         (
             Projection::Perspective,
-            frame.stretch.truncate() / (frame.stretch.z * f64::from(camera.focal_length)),
+            1.0 / f64::from(camera.focal_length),
         )
     };
-    let window_low = ((center - half) * stretch).as_vec2();
-    let window_high = ((center + half) * stretch).as_vec2();
-    let ahead = |length: f32| (f64::from(length) * frame.stretch.z) as f32;
-    let (near, far) = (ahead(camera.near), ahead(camera.far));
-    // The opening is round, also when the camera is stretched to one side or mirrored.
-    let wide = (frame.stretch.x * frame.stretch.y).abs().sqrt();
+    // One that is mirrored has left and right swapped.
+    let size = dvec2(size * frame.stretch.x.signum(), size);
+    let window_low = ((center - half) * size).as_vec2();
+    let window_high = ((center + half) * size).as_vec2();
+    let in_meters = |length: f32| (f64::from(length) * meters) as f32;
+    let (near, far) = (in_meters(camera.near), in_meters(camera.far));
     let lens = Lens {
-        radius: (wide * f64::from(camera.focal_length) / f64::from(2.0 * camera.f_stop)) as f32,
-        focus: ahead(camera.focus_distance),
+        radius: in_meters(camera.focal_length / (2.0 * camera.f_stop)),
+        focus: in_meters(camera.focus_distance),
     };
     // Both are zero for a camera that does not say how it blurs.
     let is_lens = !camera.orthographic && camera.f_stop > 0.0 && camera.focus_distance > 0.0;
@@ -245,7 +259,7 @@ mod tests {
             exposure: 4.0,
             ..lens()
         };
-        let seen = camera("/Camera".into(), &lens, place).unwrap();
+        let seen = camera("/Camera".into(), &lens, place, 1.0).unwrap();
         assert!(seen.to_world.abs_diff_eq(place, 1e-12));
         let (low, high) = (vec2(0.2 - 0.36, 0.1 - 0.24), vec2(0.2 + 0.36, 0.1 + 0.24));
         assert!(seen.window_low.abs_diff_eq(low, 1e-6));
@@ -255,7 +269,7 @@ mod tests {
 
     #[test]
     fn the_unit_only_changes_distances() {
-        let centimeters = bridge::Camera {
+        let same_in_centimeters = bridge::Camera {
             horizontal_aperture: 3.6,
             vertical_aperture: 2.4,
             focal_length: 5.0,
@@ -270,18 +284,19 @@ mod tests {
             focus_distance: 3.0,
             ..lens()
         };
-        let seen = camera(
-            "/Camera".into(),
-            &centimeters,
-            DAffine3::from_scale(DVec3::splat(0.01)),
-        )
-        .unwrap();
-        let same = camera("/Camera".into(), &meters, DAffine3::IDENTITY).unwrap();
-        assert_eq!(seen.to_world, same.to_world);
-        assert!(seen.window_high.abs_diff_eq(same.window_high, 1e-6));
-        assert!((seen.near - same.near).abs() < 1e-7 && (seen.far - same.far).abs() < 1e-4);
-        let [seen, same] = [seen, same].map(|camera| camera.lens.unwrap());
-        assert!((seen.radius - same.radius).abs() < 1e-8 && (seen.focus - same.focus).abs() < 1e-6);
+        let same = camera("/Camera".into(), &meters, DAffine3::IDENTITY, 1.0).unwrap();
+        // How large the camera itself is changes nothing. Blender writes files in centimeters
+        // with everything a hundred times larger, so that a meter is a meter again.
+        for larger in [1.0, 100.0] {
+            let place = DAffine3::from_scale(DVec3::splat(0.01 * larger));
+            let seen = camera("/Camera".into(), &same_in_centimeters, place, 0.01).unwrap();
+            assert_eq!(seen.to_world, same.to_world);
+            assert!(seen.window_high.abs_diff_eq(same.window_high, 1e-6));
+            assert!((seen.near - same.near).abs() < 1e-7 && (seen.far - same.far).abs() < 1e-4);
+            let [seen, same] = [&seen, &same].map(|camera| camera.lens.unwrap());
+            assert!((seen.radius - same.radius).abs() < 1e-8);
+            assert!((seen.focus - same.focus).abs() < 1e-6);
+        }
     }
 
     #[test]
@@ -294,7 +309,7 @@ mod tests {
                 ..lens()
             };
             let missing = missing(&lens, DAffine3::IDENTITY);
-            let camera = camera("/Camera".into(), &lens, DAffine3::IDENTITY).unwrap();
+            let camera = camera("/Camera".into(), &lens, DAffine3::IDENTITY, 1.0).unwrap();
             (camera.lens, missing.len())
         };
         // Half of 50 millimeters divided by 2.
@@ -317,16 +332,14 @@ mod tests {
             vertical_aperture: 100.0,
             ..lens()
         };
-        let seen = camera(
-            "/Camera".into(),
-            &flat,
-            DAffine3::from_scale(DVec3::splat(0.01)),
-        )
-        .unwrap();
-        assert_eq!(
-            (seen.window_low, seen.window_high),
-            (vec2(-1.0, -0.5), vec2(1.0, 0.5))
-        );
+        for larger in [1.0, 100.0] {
+            let place = DAffine3::from_scale(DVec3::splat(0.01 * larger));
+            let seen = camera("/Camera".into(), &flat, place, 0.01).unwrap();
+            assert_eq!(
+                (seen.window_low, seen.window_high),
+                (vec2(-1.0, -0.5), vec2(1.0, 0.5))
+            );
+        }
     }
 
     #[test]
@@ -334,7 +347,7 @@ mod tests {
         let with = |change: fn(&mut bridge::Camera)| {
             let mut lens = lens();
             change(&mut lens);
-            camera("/Camera".into(), &lens, DAffine3::IDENTITY)
+            camera("/Camera".into(), &lens, DAffine3::IDENTITY, 1.0)
         };
         let blind = Err("It has no opening or no focal length, so it has no picture.");
         assert_eq!(with(|lens| lens.vertical_aperture = 0.0), blind);
@@ -357,10 +370,10 @@ mod tests {
             ..lens()
         };
         let mirror = DAffine3::from_scale(dvec3(-1.0, 1.0, 1.0));
-        let seen = camera("/Camera".into(), &lens, mirror).unwrap();
+        let seen = camera("/Camera".into(), &lens, mirror, 1.0).unwrap();
         assert!(seen.window_low.abs_diff_eq(vec2(0.36, -0.24), 1e-6));
         assert!(seen.window_high.abs_diff_eq(vec2(-0.36, 0.24), 1e-6));
-        let same = camera("/Camera".into(), &lens, DAffine3::IDENTITY).unwrap();
+        let same = camera("/Camera".into(), &lens, DAffine3::IDENTITY, 1.0).unwrap();
         assert_eq!(seen.lens, same.lens);
     }
 }

@@ -125,7 +125,7 @@ impl<T: Target> Following<T> {
             shown: Shown {
                 surfaces: Surfaces::new(to_ours, units.meters),
                 lamps: Lamps::new(units.meters),
-                cameras: Cameras::default(),
+                cameras: Cameras::new(units.meters),
             },
             complaints: String::new(),
             render_settings: Ok(bridge::RenderSettings::default()),
