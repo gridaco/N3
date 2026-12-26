@@ -1,160 +1,121 @@
 # N3
 
-Nothing graphics editor — 3D.
+A 3D renderer for creative tools. The goal is to get as close as possible to Cycles, the
+renderer in Blender, at a speed you can work at. N3 follows light the way it really
+travels, and you can work in the picture while it draws: it keeps up as you move things
+and gets sharper as soon as you stop.
 
-A minimal mesh editor focused on making hard-surface modeling easier to learn.
-Start with a shape, adjust its proportions, and edit its vertices when you need
-more control. Place imported assets alongside your geometry and inspect their
-materials and motion in the same workspace.
+![A chess set of stone, wood, metal and glass. A line runs down the middle, and the picture goes on across it without a visible change](docs/pictures/chess-set.webp)
 
-N3 is open source, macOS-first, and in early development.
+_One view, two renderers: N3 on the left of the line, Cycles on the right. Both followed
+512 paths of light through each pixel, and no noise was removed.
+[The Open Chess Set](https://github.com/usd-wg/assets/tree/091bb5c6f8eb665ad4cf9d6c10025cecc07eda88/full_assets/OpenChessSet)
+by Moeen and Mujtaba Sayed, Academy Software Foundation,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)._
 
-![N3 workspace with Layers, a 3D viewport, and live Properties](docs/guide/assets/workspace-layout.webp)
+N3 is open source and young, and it runs on Macs with Apple silicon.
 
-[Open web app](https://gridaco.github.io/n3/) ·
-[User guide](docs/guide/README.md) · [Animated walkthroughs](docs/guide/gizmo.md) ·
-[Contributing](CONTRIBUTING.md)
+[What it can do](engine/README.md) · [Try it](#try-it) ·
+[The viewer and the editor](#the-viewer-and-the-editor) · [Contributing](#contributing)
 
-## Shape, explore, refine
+## What it is
 
-- **Start with a shape.** Insert cubes, planes, circles, cylinders, cones, tori,
-  spheres, and regular polyhedra. Adjust their dimensions and segment counts in
-  Properties. Inspecting or selecting vertices keeps the shape's parameters;
-  the first vertex change turns it into a mesh, and Undo restores the parameters.
-- **Work directly.** Select objects or visible vertices, then move, rotate, and
-  scale with handles, axis constraints, or exact numeric input. Use
-  [movement snapping](docs/guide/snapping.md) for clean increments. Preview
-  adjustments and undo an accepted edit in one step.
-- **Find your bearings.** Navigate with a mouse or Mac trackpad. Drag the axis
-  gizmo to orbit, or align to a planar view with rulers. Animated transitions help
-  you follow the change in orientation. [Local View](docs/guide/local-view.md)
-  isolates selected objects while you work, then returns to the full scene.
-- **Keep the workspace simple.** Layers on the left, live properties on the
-  right, and modeling tools over the viewport. Resize the panels or hide the
-  interface when you want more room. Open Animation or Terminal in the shared
-  Tool Dock when you need it; the dock starts closed.
-- **Bring assets into your scene.** Place glTF/GLB assets beside native geometry.
-  Move, rotate, scale, duplicate, or delete their placed objects with Undo.
-  Their internal meshes, materials, and animation remain read-only. Use Material
-  Preview for textured PBR materials, Solid for neutral shape inspection, or
-  Wireframe for topology.
-  [Imported assets guide](docs/guide/scene-viewer.md).
-- **Inspect motion.** Explore clip tracks and keys in the animation timeline.
-  Play, pause, or scrub to see joints and morph targets animate in the viewport.
-  Select keys for inspection without editing them. Playback stays outside the
-  document's Undo history. [Animation guide](docs/guide/animation.md).
-- **Use a local shell.** Open [Terminal](docs/guide/terminal.md) in the Tool Dock
-  to run shell commands with scrollback and a resizable text grid. Its session
-  stays alive when you switch panels or close the dock. Shell commands have
-  their own effects; N3's Undo does not reverse them.
-- **Keep your work readable.** Import OBJ meshes and save editable `.n3.json`
-  documents. One document unit is one centimeter; other input and display units
-  do not resize the geometry.
+- **Close to Cycles.** Cycles is what we measure against. One command draws a scene with
+  both and shows where they differ. In most of our test scenes, the whole picture is as
+  bright as in Cycles to within 1%.
+- **Quick enough to work in.** On an M4 Pro, most test scenes keep more than 30 pictures a
+  second in a 1920×1080 view while something moves. Those are drawn at half the width and
+  height. When it stops, about a second is enough for a picture close to the finished one.
+- **A part for other programs.** The renderer is a Rust library that draws with your
+  program's `wgpu` device into your textures: color, depth, and which object is where. It
+  knows nothing about files, windows or undo.
+  [A small example](engine/render/examples/host.rs) shows how.
+- **USD scenes, live.** Scenes come in through OpenUSD and Hydra, and the renderer follows
+  changes while it draws. So it also works inside other USD programs, such as Pixar's
+  `usdview`.
 
-The [guide](docs/guide/README.md) includes screenshots and animated tutorials
-generated from the application, with visible cursor, key, and gesture cues.
+![On the left a drink in a glass between a candle and a marble. On the right a pyramid in a jungle](docs/pictures/drink-and-jungle.webp)
 
-## Try N3
+_Left: glass, a drink, wax and a soft lens. Right: a pyramid among 8.7 million plants and
+stones. [Jungle Ruins](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-processing-research/samples.html)
+by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)._
 
-[Open N3 in your browser](https://gridaco.github.io/n3/). Use a desktop browser
-with WebGPU available. The web app follows verified `main` builds and shares the
-editor UI and guide; native-only capabilities such as the shell are omitted.
+## What is missing
 
-Run N3 from source on macOS. Install Rust through `rustup`, `just` (verified with
-1.46.0), and the macOS command-line developer tools. The repository selects Rust
-1.98.1 through `rust-toolchain.toml`. From the repository root:
+- **Moving glass.** While something moves, glass looks visibly different from Cycles. It
+  settles when you stop.
+- **Some kinds of things:** curves, points, volumes, the blur of fast motion, and parts of
+  MaterialX.
+- **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and
+  turns at six to seven pictures a second.
+- **Other computers.** It only runs on Macs with Apple silicon, and we have only tried it on
+  an M4 Pro.
+
+The [renderer's own page](engine/README.md) has the full lists.
+
+## Try it
+
+You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https://rustup.rs)
+and [`just`](https://just.systems). From the root of the repository:
 
 ```sh
-just run
+# Once, about 20 minutes: builds OpenUSD and gets the rest
+just engine setup
+
+# Opens a scene in the viewer
+just engine view fixtures/usd/n3/drink.usda
+
+# Draws a scene with Cycles too, and shows where the two differ
+just engine compare sheet fixtures/usd/n3/room.usda
 ```
 
-This builds and opens N3 with the bracket sample. Start empty, edit Suzanne,
-inspect a textured bottle, or preview a skinned animation:
+The chess set is a download of about 40 MB:
 
 ```sh
-just run --empty
-just run fixtures/obj/suzanne.obj
-just run fixtures/gltf/WaterBottle/glTF-Binary/WaterBottle.glb
-just run fixtures/gltf/SimpleSkin/glTF/SimpleSkin.gltf
+just fixtures chess-set
+just engine view fixtures/usd/n3/chess-set.usda
 ```
 
-Use **N3 → File → Open…** to replace the current document with an `.n3.json`,
-OBJ, glTF, or GLB file. **Import…** adds objects to the current document.
-Dropping an `.n3.json` file opens it; dropping an OBJ, glTF, or GLB file imports
-it alongside existing objects.
+There are [many more scenes](fixtures/usd/README.md), and `just engine` lists all commands.
 
-Save with **N3 → File → Save** or **Save as…**. Native `.n3.json` documents
-preserve primitive parameters, editable mesh topology, object transforms, and
-linked asset references. Imported OBJ geometry becomes editable mesh objects.
+## The viewer and the editor
 
-Linked source files are not embedded in the saved document. References are
-relative to the document when possible, and Save As keeps the same source
-origins. Keep the sources and their buffers/textures with your project. A missing
-source retains its object in Layers; restore the files and reopen to recover its
-preview. Reopening also picks up source changes.
+The renderer is the project, and nearly all work goes into it. The viewer and the editor are
+the small part that people touch: a place to open a scene, grab things, and see whether the
+picture keeps up.
 
-To inspect a file with document editing disabled, launch explicitly in read-only
-mode:
+![The viewer. On the left the chess set, with a line around a white knight. On the right a panel with the camera, the exposure and the place of the knight](docs/pictures/viewer.webp)
 
-```sh
-just cargo run --locked -- --read-only fixtures/gltf/WaterBottle/glTF-Binary/WaterBottle.glb
-```
+_The same chess set in the viewer, just after somebody has moved a white knight._
 
-Read the illustrated guide in your browser with `just docs` (requires Python 3).
-It opens a local preview of the checked-in documentation; press Ctrl-C in the
-terminal to stop the server.
+- **The viewer** opens USD files. Look around, select things, move them and undo it. The file
+  is never changed, and the viewer lists what it cannot show.
+- **The editor** is where N3 began: a small mesh editor, which also
+  [runs in the browser](https://gridaco.github.io/n3/). It draws with an older, simpler
+  renderer of its own and does not use the new one yet. `just run` starts it.
+  [About the editor](src/README.md) · [Its guide](docs/guide/README.md)
 
-### Browser baseline
+## What is where
 
-The same Rust editor and viewport also run in a browser through WebAssembly and
-WebGPU. To build and serve the local baseline:
+| Folder                        | What is in it                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [`engine/`](engine/README.md) | The renderer and everything around it: reading USD scenes, the comparison with Cycles, the viewer, the plug-in for `usdview`    |
+| [`src/`](src/README.md)       | The editor                                                                                                                      |
+| `fixtures/`                   | What we test with: [USD scenes](fixtures/usd/README.md), [meshes](fixtures/README.md) and [glTF files](fixtures/gltf/README.md) |
+| [`docs/`](docs/README.md)     | The editor's guide and its design notes                                                                                         |
 
-```sh
-just web-setup
-just web
-```
+## Contributing
 
-Use a desktop browser with WebGPU available. Native and web use the same
-workspace and [user guide](docs/guide/README.md); unsupported host features are
-omitted. See [development](docs/development.md#browser-build) for setup,
-embedding, and platform limits.
-
-## Current scope
-
-N3 currently supports object transforms, vertex editing,
-[making a face](docs/guide/make-face.md) from a triangle or a single flat outline,
-and explicit [X-ray selection](docs/guide/xray.md). Broader topology tools,
-edge/face selection, geometry snapping, and sculpting are future work.
-The browser build is a technical baseline; full browser and device coverage is
-still under evaluation.
-
-OBJ import focuses on vertex positions and polygon faces. Materials, textures,
-UVs, and authored normals are not preserved, and OBJ export is not implemented.
-OBJ coordinates are interpreted as centimeters without an automatic scale guess.
-See [format details](docs/development.md#documents-and-imports) before relying on
-an import workflow.
-
-glTF/GLB preview supports core metallic-roughness materials, skins, morph targets,
-unlit materials, texture transforms, and punctual lights. Source cameras are
-retained, while the viewport uses N3's navigation camera. Unsupported required
-extensions fail explicitly; unsupported optional extensions produce diagnostics.
-Compression and advanced material extensions remain outside the glTF profile.
-Asset-content editing, glTF export, and OpenUSD support are deferred. Preview
-lighting and transparency have documented limits in the
-[rendering profile](docs/architecture/scene-viewer.md#rendering-profile).
-
-The animation timeline inspects imported clips; it does not author tracks or move
-keys. Instances of the same source scene share playback. Terminal runs a local
-shell and does not provide an N3 scripting API.
-
-## Build with us
-
-N3 is written in Rust with wgpu, winit, and egui. Start with
-[contributing](CONTRIBUTING.md) for setup and verification, or
-[development](docs/development.md) for commands and format details.
+For the renderer, start with [its rules](engine/AGENTS.md); a change has to pass
+`just engine verify`. For the editor, start with [contributing](CONTRIBUTING.md); a change
+has to pass `just verify`.
 
 ## License
 
-[MIT](LICENSE). Suzanne's upstream provenance and retained license are recorded
-in [fixtures/README.md](fixtures/README.md). Khronos glTF samples retain their
-licenses and pinned provenance in [fixtures/gltf](fixtures/gltf/README.md).
+[MIT](LICENSE). Some of the renderer's material code comes from others and keeps its
+license: [Adobe's OpenPBR code](engine/render/src/openpbr/openpbr.wgsl), and
+[noise patterns](engine/render/src/shaders/noise.wgsl) from MaterialX and Open Shading
+Language. The [USD scenes](fixtures/usd/README.md#sources-and-licenses),
+[meshes](fixtures/README.md) and [glTF files](fixtures/gltf/README.md) for testing keep
+theirs, too.
