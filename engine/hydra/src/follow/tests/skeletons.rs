@@ -98,9 +98,13 @@ fn a_mesh_can_turn_into_another_shape() {
     assert_close(&mouth.points, &[Vec3::ZERO, Vec3::X, 1.5 * Vec3::Y]);
 }
 
+const BROKEN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/follow/tests/broken-bones.usda"
+);
+
 fn broken() -> Live {
-    let file = "/src/follow/tests/broken-bones.usda";
-    Live::new(Stage::open(format!("{}{file}", env!("CARGO_MANIFEST_DIR"))).unwrap())
+    Live::new(Stage::open(BROKEN).unwrap())
 }
 
 /// OpenUSD only prints these, if at all, and shows something else than the file wants.
@@ -126,6 +130,10 @@ fn what_is_wrong_about_bones_is_said() {
                 "/BonesOfOthers/Skin",
                 "1 of its 3 points are held by bones that its skeleton does not have. Some of it \
                  is in the wrong place."
+            ),
+            (
+                "/FaceNormals/Skin",
+                "Its normals do not follow its bones, because they do not belong to its points."
             ),
             (
                 "/FarPoint/Skin",
@@ -164,6 +172,20 @@ fn what_is_wrong_about_bones_is_said() {
                 "Its animation `Nowhere` is not in the scene."
             ),
             (
+                "/NoMatrix/Skin",
+                "Its `skel:geomBindTransform` is no matrix. It falls onto one place."
+            ),
+            (
+                "/NoMoves/Skin",
+                "Its skeleton `Bones` does not say where each of its bones is when nothing moves \
+                 it. It is in the wrong place."
+            ),
+            (
+                "/NoMoves/Swim",
+                "It does not say for each of its bones how it moves. What is on them is in the \
+                 wrong place."
+            ),
+            (
                 "/NoName/Skin",
                 "It has 1 blend shapes and 0 names for them. The rest is left out."
             ),
@@ -190,8 +212,23 @@ fn what_is_wrong_about_bones_is_said() {
                 "It does not have one weight for each of its blend shapes. The rest is left out."
             ),
             (
+                "/OddNames/Skin",
+                "Its skeleton `Bones` has a bone with a name that USD does not allow. Nobody \
+                 knows which one it hangs on."
+            ),
+            (
+                "/OtherWay/Skin",
+                "USD has no `cubic` for the way in which bones bend it. They do it in the usual \
+                 way."
+            ),
+            (
                 "/OwnNormals/Skin",
                 "Its normals do not follow its blend shapes yet."
+            ),
+            (
+                "/SameStep/Skin",
+                "Its blend shape `open` has a step in between, `second`, without a weight of its \
+                 own. It is left out."
             ),
             (
                 "/ShortList/Skin",
@@ -201,6 +238,16 @@ fn what_is_wrong_about_bones_is_said() {
             (
                 "/Twice/Skin",
                 "Its blend shape `open` is there twice. Only the first one is shown."
+            ),
+            (
+                "/Unreadable/Skin",
+                "It does not say which bones hold it, or in a way that nobody can read. They do \
+                 not move it."
+            ),
+            (
+                "/ZeroForEach/Skin",
+                "It has 1 bones and 1 weights for 3 points, which does not fit. It is in the \
+                 wrong place."
             ),
         ]
     );

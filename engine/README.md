@@ -57,7 +57,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   that move the surface itself.
 - Curves, points and volumes.
 - Some of what moves figures. Balls, boxes and other solids stay where they are when bones should
-  move them, and normals that a file has for its blend shapes are not used.
+  move them. Normals that belong to whole faces do not turn with the bones, and those that a file
+  has for its blend shapes are not used.
 - The blur of fast motion in the viewer and in other USD programs. Only films have it. There it is
   the mean of 64 moments, unless you ask for more. Something thin that is so fast that it never
   touches where it just was shows 64 times.

@@ -498,7 +498,7 @@ impl<T: Target> Following<T> {
             if let Some(surface) = surface.filter(|surface| !surface.is_hidden()) {
                 missing.extend(surface.missing().cloned());
                 let is_there = |path: &&String| self.things.get(path).is_some();
-                animations.extend(surface.animations().iter().filter(is_there));
+                animations.extend(surface.animation().filter(is_there));
                 missing.extend(self.without_places(path, surface));
                 if surface.has_shape() && thing.prim.gives_light {
                     missing.push("It is also a light, but gives off none.".to_owned());

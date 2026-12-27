@@ -658,9 +658,9 @@ impl<T: Target> Surface<T> {
         self.bones.wrong.iter().chain(shape_and_color)
     }
 
-    /// Where the animations are that move it.
-    pub fn animations(&self) -> &[String] {
-        &self.bones.animations
+    /// Where the animation is that moves it.
+    pub fn animation(&self) -> Option<&String> {
+        Some(&self.bones.animation).filter(|path| !path.is_empty())
     }
 
     /// The names of places for pictures that its materials want and its shapes do not have.

@@ -1,7 +1,6 @@
 // Finds out what is wrong with the bones and the blend shapes that move something.
 #pragma once
 
-#include <set>
 #include <string>
 #include <vector>
 
@@ -16,8 +15,8 @@ using Wrong = std::vector<std::string>;
 
 struct WhatMoves {
     Wrong wrong;
-    // The animations, which have to be asked for each frame.
-    std::set<pxr::SdfPath> animations;
+    // Where the animation is, if there is one.
+    pxr::SdfPath animation;
 };
 
 // What moves a mesh or a solid.

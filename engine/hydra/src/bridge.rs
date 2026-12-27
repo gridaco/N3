@@ -212,8 +212,8 @@ mod ffi {
     struct Bones {
         /// What does not fit together about them, or cannot be shown yet.
         wrong: Vec<String>,
-        /// Where the animations are that move them, one for all copies or one for each.
-        animations: Vec<String>,
+        /// Where the animation is that moves them. Empty when there is none.
+        animation: String,
     }
 
     /// The numbers of a sphere, cube, cylinder, cone, capsule or plane. Those that the

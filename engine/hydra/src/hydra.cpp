@@ -282,7 +282,7 @@ std::unique_ptr<Primvars> Hydra::primvars(rust::Str path, rust::Slice<const rust
 Bones Hydra::bones(rust::Str path) const {
     return OrThrow([&] {
         const WhatMoves found = BonesOf(*scene_, PathOf(path));
-        return Bones{Texts(found.wrong), Texts(found.animations)};
+        return Bones{Texts(found.wrong), Text(found.animation)};
     });
 }
 

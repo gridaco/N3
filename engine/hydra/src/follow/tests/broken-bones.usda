@@ -1,11 +1,13 @@
 #usda 1.0
 (
-    doc = "Figures whose bones or blend shapes do not fit together. Each has one thing wrong, except the first."
+    doc = "Figures whose bones or blend shapes do not fit together. Each has one thing wrong, except the last ones."
     metersPerUnit = 1
     upAxis = "Y"
 )
 
-class SkelRoot "Figure"
+class SkelRoot "Figure" (
+    prepend apiSchemas = ["SkelBindingAPI"]
+)
 {
     def Skeleton "Bones" (
         prepend apiSchemas = ["SkelBindingAPI"]
@@ -61,12 +63,6 @@ class SkelRoot "Figure"
     }
 }
 
-def SkelRoot "AllRight" (
-    inherits = </Figure>
-)
-{
-}
-
 def SkelRoot "BoneInFront" (
     inherits = </Figure>
 )
@@ -84,6 +80,18 @@ def SkelRoot "BonesOfOthers" (
     over "Skin"
     {
         uniform token[] skel:joints = ["Body", "Wing"]
+    }
+}
+
+def SkelRoot "FaceNormals" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        normal3f[] normals = [(0, 0, 1)] (
+            interpolation = "uniform"
+        )
     }
 }
 
@@ -173,6 +181,33 @@ def SkelRoot "NoAnimation" (
     }
 }
 
+def SkelRoot "NoMatrix" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        float primvars:skel:geomBindTransform = 3
+    }
+}
+
+def SkelRoot "NoMoves" (
+    inherits = </Figure>
+)
+{
+    over "Bones"
+    {
+        uniform matrix4d[] restTransforms = []
+    }
+
+    over "Swim"
+    {
+        float3[] translations = []
+        quatf[] rotations = []
+        half3[] scales = []
+    }
+}
+
 def SkelRoot "NoName" (
     inherits = </Figure>
 )
@@ -241,6 +276,49 @@ def SkelRoot "NoWeights" (
     }
 }
 
+def SkelRoot "OddNames" (
+    inherits = </Figure>
+)
+{
+    over "Bones"
+    {
+        uniform token[] joints = ["Body bone", "Body bone/Tail bone"]
+    }
+
+    over "Swim"
+    {
+        uniform token[] joints = ["Body bone", "Body bone/Tail bone"]
+    }
+}
+
+def SkelRoot "OtherWay" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        uniform token primvars:skel:skinningMethod = "cubic"
+    }
+}
+
+def SkelRoot "SameStep" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        over "Open"
+        {
+            uniform vector3f[] inbetweens:first = [(0, 5, 0)] (
+                weight = 0.5
+            )
+            uniform vector3f[] inbetweens:second = [(0, 6, 0)] (
+                weight = 0.5000004
+            )
+        }
+    }
+}
+
 def SkelRoot "ShortList" (
     inherits = </Figure>
 )
@@ -268,6 +346,34 @@ def SkelRoot "Twice" (
             uniform vector3f[] offsets = [(0, 2, 0)]
             uniform int[] pointIndices = [2]
         }
+    }
+}
+
+def SkelRoot "Unreadable" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        uint[] primvars:skel:jointIndices = [0, 1, 0]
+        double[] primvars:skel:jointWeights = [1, 1, 1]
+    }
+}
+
+def SkelRoot "ZeroForEach" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        int[] primvars:skel:jointIndices = [1] (
+            elementSize = 0
+            interpolation = "constant"
+        )
+        float[] primvars:skel:jointWeights = [1] (
+            elementSize = 0
+            interpolation = "constant"
+        )
     }
 }
 
@@ -321,5 +427,97 @@ def Xform "OutsideOfFigures"
         rel skel:skeleton = </Nowhere>
         int[] primvars:skel:jointIndices = [0]
         float[] primvars:skel:jointWeights = [1]
+    }
+}
+
+# All that follows is fine.
+def SkelRoot "AllRight" (
+    inherits = </Figure>
+)
+{
+}
+
+# Bones move others here, but not this one.
+def SkelRoot "Beside"
+{
+    rel skel:skeleton = </Nowhere>
+
+    def Mesh "Skin"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+}
+
+# This way of bending leaves a point where it is when no bone holds it.
+def SkelRoot "OnlyTurned" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        float[] primvars:skel:jointWeights = [1, 1, 0]
+        uniform token primvars:skel:skinningMethod = "dualQuaternion"
+    }
+}
+
+# Its point without a bone belongs to no face.
+def SkelRoot "SparePoint" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (5, 5, 5)]
+        int[] primvars:skel:jointIndices = [0, 1, 0, 0]
+        float[] primvars:skel:jointWeights = [1, 1, 1, 0]
+    }
+}
+
+# Normals of blend shapes that make no difference.
+def SkelRoot "NormalsOfNobody" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        over "Open"
+        {
+            uniform vector3f[] normalOffsets = [(0, 1, 0)]
+            uniform vector3f[] offsets = []
+        }
+    }
+}
+
+def SkelRoot "NormalsThatNothingMoves" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        uniform token[] skel:blendShapes = ["shut"]
+
+        over "Open"
+        {
+            uniform vector3f[] normalOffsets = [(0, 1, 0)]
+        }
+    }
+}
+
+def SkelRoot "NormalsThatStay" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)]
+
+        over "Open"
+        {
+            uniform vector3f[] normalOffsets = [(0, 0, 0)]
+        }
     }
 }

@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <set>
 
+#include <pxr/base/gf/math.h>
 #include <pxr/imaging/hd/extComputationSchema.h>
-#include <pxr/imaging/hd/instancedBySchema.h>
+#include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/usdSkel/tokens.h>
@@ -36,39 +37,67 @@ std::string Called(const char *what, const TfToken &name) {
     return TfStringPrintf("Its %s `%s`", what, name.GetText());
 }
 
+// The points that the faces of a mesh have. Nobody sees where the others are.
+std::vector<bool> SeenPoints(const HdMeshSchema &mesh, size_t points) {
+    std::vector<bool> is_seen(points);
+    for (const int point : ValueOr(mesh.GetTopology().GetFaceVertexIndices(), VtIntArray())) {
+        if (point >= 0 && size_t(point) < points) {
+            is_seen[point] = true;
+        }
+    }
+    return is_seen;
+}
+
 // Which bones hold the points of a mesh, and how much. `is_there` says it for each bone that can be named.
-void LookAtSkin(const HdPrimvarsSchema &primvars, size_t points, const std::vector<bool> &is_there, Wrong &wrong) {
+void LookAtSkin(const HdPrimvarsSchema &primvars, const std::vector<bool> &is_seen, const std::vector<bool> &is_there,
+                Wrong &wrong) {
     const auto holds = primvars.GetPrimvar(UsdSkelImagingBindingSchemaTokens->jointIndicesPrimvar);
     const auto how_much = primvars.GetPrimvar(UsdSkelImagingBindingSchemaTokens->jointWeightsPrimvar);
     const auto bones = ValueOr(HdIntArrayDataSource::Cast(holds.GetPrimvarValue()), VtIntArray());
     const auto weights = ValueOr(HdFloatArrayDataSource::Cast(how_much.GetPrimvarValue()), VtFloatArray());
     if (bones.empty() && weights.empty()) {
+        wrong.push_back("It does not say which bones hold it, or in a way that nobody can read. They do not move it.");
         return;
     }
     // Otherwise the same bones hold all points.
     const bool each_point = ValueOr(holds.GetInterpolation(), TfToken()) != HdPrimvarSchemaTokens->constant;
+    const size_t points = is_seen.size();
     const size_t places = each_point ? points : 1;
-    const size_t in_each = each_point ? std::max(ValueOr(how_much.GetElementSize(), 1), 0) : bones.size();
+    const size_t said = std::max(ValueOr(how_much.GetElementSize(), 1), 0);
+    const size_t in_each = each_point || said == 0 ? said : bones.size();
     if (bones.size() != weights.size() || bones.size() != places * in_each) {
         wrong.push_back(TfStringPrintf("It has %zu bones and %zu weights for %zu points, which does not fit. "
                                        "It is in the wrong place.",
                                        bones.size(), weights.size(), points));
         return;
     }
+    const auto bound_at = primvars.GetPrimvar(UsdSkelImagingBindingSchemaTokens->geomBindTransformPrimvar);
+    if (ValueOr(HdMatrixDataSource::Cast(bound_at.GetPrimvarValue()), GfMatrix4d(1.0)) == GfMatrix4d(0.0)) {
+        wrong.push_back("Its `skel:geomBindTransform` is no matrix. It falls onto one place.");
+    }
+    const auto how = primvars.GetPrimvar(UsdSkelImagingBindingSchemaTokens->skinningMethodPrimvar);
+    const auto method = ValueOr(HdTokenDataSource::Cast(how.GetPrimvarValue()), UsdSkelTokens->classicLinear);
+    if (method != UsdSkelTokens->classicLinear && method != UsdSkelTokens->dualQuaternion) {
+        wrong.push_back(TfStringPrintf("USD has no `%s` for the way in which bones bend it. "
+                                       "They do it in the usual way.",
+                                       method.GetText()));
+    }
     size_t lost = 0;
     size_t loose = 0;
     for (size_t place = 0; place < places; ++place) {
+        const bool matters = !each_point || is_seen[place];
         bool is_lost = false;
         float held = 0;
         for (size_t i = place * in_each; i < (place + 1) * in_each; ++i) {
             const int bone = bones[i];
-            // OpenUSD gives up at such a number, even without any weight.
+            // OpenUSD gives up at such a number, even without any weight, and leaves out the next points too.
             const bool is_none = bone < 0 || size_t(bone) >= is_there.size();
-            is_lost |= is_none || (!is_there[bone] && weights[i] != 0);
+            is_lost |= is_none || (matters && !is_there[bone] && weights[i] != 0);
             held += weights[i];
         }
         lost += is_lost;
-        loose += held == 0;
+        // A dual quaternion leaves such points where they are.
+        loose += matters && held == 0 && method != UsdSkelTokens->dualQuaternion;
     }
     if (lost > 0) {
         wrong.push_back(TfStringPrintf("%zu of its %zu points are held by bones that its skeleton does not have. "
@@ -79,29 +108,41 @@ void LookAtSkin(const HdPrimvarsSchema &primvars, size_t points, const std::vect
         wrong.push_back(TfStringPrintf("%zu of its %zu points are held by no bone. They fall onto one place.",
                                        loose * points / places, points));
     }
+    const auto normals = ValueOr(primvars.GetPrimvar(HdPrimvarsSchemaTokens->normals).GetInterpolation(), TfToken());
+    if (each_point && (normals == HdPrimvarSchemaTokens->constant || normals == HdPrimvarSchemaTokens->uniform)) {
+        wrong.push_back("Its normals do not follow its bones, because they do not belong to its points.");
+    }
 }
 
-// Returns whether it also has normals of its own.
+// Returns whether it also turns normals.
 bool LookAtShape(const UsdSkelImagingBlendShapeSchema &shape, size_t points, const std::string &its, Wrong &wrong) {
     const auto moved = ValueOr(shape.GetPointIndices(), VtIntArray());
     if (std::any_of(moved.cbegin(), moved.cend(), [&](int point) { return point < 0 || size_t(point) >= points; })) {
         wrong.push_back(its + " moves points that are not there. They are left out.");
     }
-    // Without a list, it moves all points or none.
-    const auto fit = [&](size_t steps) {
-        return moved.empty() ? steps == points || steps == 0 : steps == moved.size();
+    bool fits = true;
+    bool has_normals = false;
+    const auto look = [&](const auto &step) {
+        const auto normals = ValueOr(step.GetNormalOffsets(), VtVec3fArray());
+        const auto turns = [](const GfVec3f &normal) { return normal != GfVec3f(0); };
+        has_normals |= std::any_of(normals.cbegin(), normals.cend(), turns);
+        const size_t steps = Count(step.GetOffsets());
+        // One without steps can still have normals. Otherwise it moves the points of its list, or all.
+        const bool may_be_empty = moved.empty() || !normals.empty();
+        fits &= steps == 0 ? may_be_empty : steps == (moved.empty() ? points : moved.size());
     };
-    bool fits = fit(Count(shape.GetOffsets()));
-    bool has_normals = Count(shape.GetNormalOffsets()) > 0;
-    std::set<float> strengths{0, 1};
+    look(shape);
+    std::vector<float> weights{0, 1};
     for (const TfToken &name : shape.GetInbetweenShapes().GetNames()) {
         const auto between = shape.GetInbetweenShapes().Get(name);
-        fits &= fit(Count(between.GetOffsets()));
-        has_normals |= Count(between.GetNormalOffsets()) > 0;
-        if (!strengths.insert(ValueOr(between.GetWeight(), 0.0f)).second) {
+        look(between);
+        const float weight = ValueOr(between.GetWeight(), 0.0f);
+        const auto is_same = [&](float other) { return GfIsClose(weight, other, 1e-6); };
+        if (std::any_of(weights.cbegin(), weights.cend(), is_same)) {
             wrong.push_back(its + " has a step in between, `" + name.GetString() +
                             "`, without a weight of its own. It is left out.");
         }
+        weights.push_back(weight);
     }
     if (!fits) {
         wrong.push_back(its + " does not say for each of its points how far it moves. Some stay behind.");
@@ -109,8 +150,9 @@ bool LookAtShape(const UsdSkelImagingBlendShapeSchema &shape, size_t points, con
     return has_normals;
 }
 
-void LookAtShapes(const HdSceneIndexBase &scene, const UsdSkelImagingBindingSchema &binding, size_t points,
-                  bool shows_normals, Wrong &wrong) {
+// `moving` are the names of those that the animation moves. Returns whether one of them also turns normals.
+bool LookAtShapes(const HdSceneIndexBase &scene, const UsdSkelImagingBindingSchema &binding, size_t points,
+                  const VtTokenArray &moving, Wrong &wrong) {
     const auto names = ValueOr(binding.GetBlendShapes(), VtTokenArray());
     const auto paths = ValueOr(binding.GetBlendShapeTargets(), VtArray<SdfPath>());
     if (names.size() != paths.size()) {
@@ -126,29 +168,39 @@ void LookAtShapes(const HdSceneIndexBase &scene, const UsdSkelImagingBindingSche
             wrong.push_back(its + " is there twice. Only the first one is shown.");
         } else if (!shape) {
             wrong.push_back(its + " is not in the scene.");
-        } else {
-            has_normals |= LookAtShape(shape, points, its, wrong);
+        } else if (LookAtShape(shape, points, its, wrong)) {
+            has_normals |= Has(moving, names[i]);
         }
     }
-    if (has_normals && shows_normals) {
-        wrong.push_back("Its normals do not follow its blend shapes yet.");
-    }
+    return has_normals;
 }
 
-// The animations of a skeleton. Each of its copies can have one of its own.
-std::set<SdfPath> AnimationsOf(const HdSceneIndexBase &scene, const HdContainerDataSourceHandle &skeleton) {
-    std::set<SdfPath> all;
-    for (const SdfPath &path : ValueOr(HdInstancedBySchema::GetFromParent(skeleton).GetPaths(), VtArray<SdfPath>())) {
-        const auto primvars = HdPrimvarsSchema::GetFromParent(scene.GetPrim(path).dataSource);
-        const auto given = primvars.GetPrimvar(UsdSkelTokens->skelAnimationSource).GetPrimvarValue();
-        const auto own = ValueOr(HdPathArrayDataSource::Cast(given), VtArray<SdfPath>());
-        all.insert(own.cbegin(), own.cend());
+// For how many bones an animation says how they move. It is only one number when all fits together.
+std::set<size_t> CountsOfMoves(const UsdSkelImagingAnimationSchema &animation) {
+    return {Count(animation.GetTranslations()), Count(animation.GetRotations()), Count(animation.GetScales())};
+}
+
+void LookAtSkeleton(const UsdSkelImagingSkeletonSchema &skeleton, const UsdSkelImagingAnimationSchema &animation,
+                    const std::string &its, Wrong &wrong) {
+    const auto bones = ValueOr(skeleton.GetJoints(), VtTokenArray());
+    if (Count(skeleton.GetBindTransforms()) != bones.size()) {
+        wrong.push_back(its + " does not say where each of its bones was when it got its points. "
+                              "It is in the wrong place.");
     }
-    if (all.empty()) {
-        all.insert(ValueOr(UsdSkelImagingBindingSchema::GetFromParent(skeleton).GetAnimationSource(), SdfPath()));
+    const auto moved = ValueOr(animation.GetJoints(), VtTokenArray());
+    const bool moves_all =
+        CountsOfMoves(animation) == std::set<size_t>{moved.size()} &&
+        std::all_of(bones.cbegin(), bones.cend(), [&](const TfToken &bone) { return Has(moved, bone); });
+    if (!moves_all && Count(skeleton.GetRestTransforms()) != bones.size()) {
+        wrong.push_back(its + " does not say where each of its bones is when nothing moves it. "
+                              "It is in the wrong place.");
     }
-    all.erase(SdfPath());
-    return all;
+    const auto is_path = [](const TfToken &bone) { return SdfPath::IsValidPathString(bone.GetString()); };
+    if (!std::all_of(bones.cbegin(), bones.cend(), is_path)) {
+        wrong.push_back(its + " has a bone with a name that USD does not allow. Nobody knows which one it hangs on.");
+    } else if (!UsdSkelTopology(bones).Validate()) {
+        wrong.push_back(its + " has a bone in front of the one that it hangs on. It is in the wrong place.");
+    }
 }
 
 } // namespace
@@ -174,6 +226,9 @@ WhatMoves BonesOf(const HdSceneIndexBase &scene, const SdfPath &path) {
         }
         return out;
     }
+    if (!has_bones && Count(binding.GetBlendShapes()) == 0 && Count(binding.GetBlendShapeTargets()) == 0) {
+        return out; // it is only beside something that they move
+    }
     const std::string its = Called("skeleton", skeleton_path.GetNameToken());
     const HdContainerDataSourceHandle data = scene.GetPrim(skeleton_path).dataSource;
     const auto skeleton = UsdSkelImagingSkeletonSchema::GetFromParent(data);
@@ -181,43 +236,30 @@ WhatMoves BonesOf(const HdSceneIndexBase &scene, const SdfPath &path) {
         wrong.push_back(its + " is not in the scene. Nothing moves it.");
         return out;
     }
+    out.animation = ValueOr(UsdSkelImagingBindingSchema::GetFromParent(data).GetAnimationSource(), SdfPath());
+    const auto animation = UsdSkelImagingAnimationSchema::GetFromParent(
+        out.animation.IsEmpty() ? nullptr : scene.GetPrim(out.animation).dataSource);
+    if (!out.animation.IsEmpty() && !animation) {
+        wrong.push_back(Called("animation", out.animation.GetNameToken()) + " is not in the scene.");
+    }
 
-    const auto calculation = [&](const TfToken &name) {
-        return HdExtComputationSchema::GetFromParent(scene.GetPrim(path.AppendChild(name)).dataSource);
-    };
-    const auto inputs = calculation(UsdSkelImagingExtComputationNameTokens->pointsAggregatorComputation);
+    // The mesh itself has them at their place in this frame.
+    const SdfPath calculation = path.AppendChild(UsdSkelImagingExtComputationNameTokens->pointsAggregatorComputation);
+    const auto inputs = HdExtComputationSchema::GetFromParent(scene.GetPrim(calculation).dataSource);
     const auto points_at_rest =
         inputs.GetInputValues().Get(UsdSkelImagingExtAggregatorComputationInputNameTokens->restPoints);
     const size_t points = Count(HdVec3fArrayDataSource::Cast(points_at_rest));
-    const bool shows_normals = calculation(UsdSkelImagingExtComputationNameTokens->normalsComputation).IsDefined();
-    LookAtShapes(scene, binding, points, shows_normals, wrong);
-
-    const auto bones = ValueOr(skeleton.GetJoints(), VtTokenArray());
-    out.animations = AnimationsOf(scene, data);
-    bool moves_all = !out.animations.empty();
-    for (const SdfPath &each : out.animations) {
-        const auto animation = UsdSkelImagingAnimationSchema::GetFromParent(scene.GetPrim(each).dataSource);
-        if (!animation) {
-            wrong.push_back(Called("animation", each.GetNameToken()) + " is not in the scene.");
-        }
-        const auto moved = ValueOr(animation.GetJoints(), VtTokenArray());
-        moves_all &= std::all_of(bones.cbegin(), bones.cend(), [&](const TfToken &bone) { return Has(moved, bone); });
+    const auto moving = ValueOr(animation.GetBlendShapes(), VtTokenArray());
+    // Smooth ones have no normals of their own.
+    if (LookAtShapes(scene, binding, points, moving, wrong) && has(HdPrimvarsSchemaTokens->normals)) {
+        wrong.push_back("Its normals do not follow its blend shapes yet.");
     }
     if (!has_bones) {
         return out;
     }
-    if (Count(skeleton.GetBindTransforms()) != bones.size()) {
-        wrong.push_back(its + " does not say where each of its bones was when it got its points. "
-                              "It is in the wrong place.");
-    }
-    if (!moves_all && Count(skeleton.GetRestTransforms()) != bones.size()) {
-        wrong.push_back(its + " does not say where each of its bones is when nothing moves it. "
-                              "It is in the wrong place.");
-    }
-    if (!UsdSkelTopology(bones).Validate()) {
-        wrong.push_back(its + " has a bone in front of the one that it hangs on. It is in the wrong place.");
-    }
+    LookAtSkeleton(skeleton, animation, its, wrong);
     // A mesh can have a list of its own that says which bones its numbers mean.
+    const auto bones = ValueOr(skeleton.GetJoints(), VtTokenArray());
     std::vector<bool> is_there(bones.size(), true);
     if (const auto own = ValueOr(binding.GetJoints(), VtTokenArray()); !own.empty()) {
         is_there.clear();
@@ -225,7 +267,7 @@ WhatMoves BonesOf(const HdSceneIndexBase &scene, const SdfPath &path) {
             is_there.push_back(Has(bones, bone));
         }
     }
-    LookAtSkin(primvars, points, is_there, wrong);
+    LookAtSkin(primvars, SeenPoints(HdMeshSchema::GetFromParent(prim.dataSource), points), is_there, wrong);
     return out;
 }
 
@@ -236,10 +278,7 @@ Wrong WrongAboutAnimation(const HdSceneIndexBase &scene, const SdfPath &path) {
     if (shapes.size() != Count(animation.GetBlendShapeWeights()) || Has(shapes, TfToken())) {
         wrong.push_back("It does not have one weight for each of its blend shapes. The rest is left out.");
     }
-    const std::set<size_t> counts{Count(animation.GetTranslations()), Count(animation.GetRotations()),
-                                  Count(animation.GetScales())};
-    // One that says nothing at all may only have blend shapes.
-    if (counts != std::set<size_t>{0} && counts != std::set<size_t>{Count(animation.GetJoints())}) {
+    if (CountsOfMoves(animation) != std::set<size_t>{Count(animation.GetJoints())}) {
         wrong.push_back("It does not say for each of its bones how it moves. What is on them is in the wrong place.");
     }
     return wrong;
