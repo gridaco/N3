@@ -61,6 +61,10 @@ fn points_go_where_the_bones_take_them() {
             normals,
             &[Vec3::Y, Vec3::Y, turned, Vec3::Y, Vec3::Y, mixed],
         );
+        // It does not matter how the file keeps its lists.
+        let (lining, _) = at(&scene, "/Arm/Lining");
+        assert_eq!(lining.points, sleeve.points);
+        assert_eq!(lining.normals, sleeve.normals);
 
         let (watch, to_world) = at(&scene, "/Arm/Watch");
         let points: Vec<Vec3> = (watch.points.iter())
@@ -292,5 +296,96 @@ fn bones_can_be_put_right() {
         let (skin, _) = at(&scene, &format!("/{figure}/Skin"));
         let moved = [Vec3::ZERO, vec3(1.0, 0.0, 1.0), 3.0 * Vec3::Y];
         assert_close(&skin.points, &moved);
+    }
+}
+
+/// OpenUSD only looks again at a mesh that something moved before.
+#[test]
+fn bones_can_come_later() {
+    let text = std::fs::read_to_string(BROKEN).unwrap();
+    let binding = "        rel skel:skeleton = </Figure/Bones>\n";
+    assert!(text.contains(binding));
+    let mut live = Live::new(open_text("no-bones", &text.replace(binding, "")));
+    let skin = |live: &Live, figure| {
+        let scene = live.scene();
+        let mut missing = scene.missing.iter().map(|missing| &missing.path);
+        assert!(!missing.any(|path| path.contains(figure)), "{figure}");
+        at(&scene, &format!("/{figure}/Skin")).0.points.clone()
+    };
+    let still = [Vec3::ZERO, Vec3::X, Vec3::Y];
+    let moved = [Vec3::ZERO, vec3(1.0, 0.0, 1.0), 3.0 * Vec3::Y];
+    // The second one hands them down.
+    for (figure, inside) in [("AllRight", "/Skin"), ("NormalsThatStay", "")] {
+        let path = format!("/{figure}{inside}");
+        say(&mut live, &path, "custom int note = 1");
+        live.update();
+        assert_close(&skin(&live, figure), &still);
+        say(
+            &mut live,
+            &path,
+            &format!("rel skel:skeleton = </{figure}/Bones>"),
+        );
+        live.update();
+        assert_close(&skin(&live, figure), &moved);
+        say(&mut live, &path, "rel skel:skeleton = None");
+        live.update();
+        assert_close(&skin(&live, figure), &still);
+    }
+}
+
+#[test]
+fn a_blend_shape_can_get_the_name_that_an_animation_uses() {
+    let mut live = broken();
+    let bent = [Vec3::ZERO, vec3(1.0, 0.0, 1.0), Vec3::Y];
+    let moved = [Vec3::ZERO, vec3(1.0, 0.0, 1.0), 3.0 * Vec3::Y];
+    for (name, right) in [("open", moved), ("shut", bent), ("open", moved)] {
+        let names = format!("uniform token[] skel:blendShapes = [\"{name}\"]");
+        say(&mut live, "/AllRight/Skin", &names);
+        live.update();
+        let scene = live.scene();
+        assert_close(&at(&scene, "/AllRight/Skin").0.points, &right);
+    }
+}
+
+/// Numbers of points that no mesh has are left out, but not those of a large one, wherever that is.
+#[test]
+fn a_blend_shape_moves_the_last_point_of_a_large_mesh() {
+    const LAST: usize = 70_000;
+    let points = "(0, 0, 0), (1, 0, 0), ".repeat(LAST / 2);
+    let large = format!(
+        "point3f[] points = [{points}(0, 1, 0)]\n\
+         int[] faceVertexIndices = [0, 1, {LAST}]"
+    );
+    let open = format!("over \"Open\" {{\nuniform int[] pointIndices = [{LAST}]\n}}");
+    let of_copies = said(
+        "/Fish/Skin",
+        &format!(
+            "{large}\n\
+             uniform token[] skel:blendShapes = [\"open\"]\n\
+             rel skel:blendShapeTargets = </Face/Mouth/Open>"
+        ),
+    );
+    let motion = said(
+        "/Slow",
+        "uniform token[] blendShapes = [\"open\"]\n\
+         float[] blendShapeWeights = [1]",
+    );
+    for (path, text) in [
+        (
+            "/Face/Mouth",
+            said("/Face/Mouth", &format!("{large}\n{open}")),
+        ),
+        // Hydra keeps what is in copies elsewhere.
+        (
+            "/Pond/First/Skin",
+            [said("/Face/Mouth", &open), of_copies, motion].concat(),
+        ),
+    ] {
+        let mut live = live();
+        live.stage.show_frame(10.0);
+        live.stage.overlay(&text);
+        live.update();
+        let scene = live.scene();
+        assert_eq!(at(&scene, path).0.points[LAST], 3.0 * Vec3::Y, "{path}");
     }
 }

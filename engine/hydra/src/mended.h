@@ -2,6 +2,7 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
 #include <set>
 
 #include <pxr/base/tf/notice.h>
@@ -29,9 +30,13 @@ namespace n3::hydra {
 // - It trusts that an animation has as many weights as blend shapes. If there are more, it reads what
 //   lies behind the names, and crashes. This gives them empty names, which no mesh knows.
 // - It makes a list that is as long as the largest number of a point that a blend shape moves. A wrong
-//   one can take all memory. This leaves out those that are far too large.
+//   one can take all memory. This leaves out those that no mesh has.
+// - It does not see which bones hold a mesh when the file has a list of indices for that. It does not
+//   see such normals either, nor any with another precision, and throws them away. This spreads them
+//   out.
 // - It tells a mesh about another pose, but not that something else is different about its bones or its
-//   blend shapes. After such a change, this has everything read again that they move.
+//   blend shapes. It takes no notice either when a mesh gets some later. After such a change, this has
+//   everything read again that they move.
 class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
   public:
     Mended(const pxr::HdSceneIndexBaseRefPtr &scene, const pxr::UsdStageRefPtr &stage);
@@ -44,6 +49,9 @@ class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
 
     // Somebody looks at the faces of a part. Like OpenUSD, this only tells what somebody has seen.
     void looks_at_part(const pxr::SdfPath &path) const;
+
+    // How many points the largest mesh has that blend shapes move.
+    size_t most_points() const;
 
     pxr::HdSceneIndexPrim GetPrim(const pxr::SdfPath &path) const override;
     pxr::SdfPathVector GetChildPrimPaths(const pxr::SdfPath &path) const override;
@@ -66,8 +74,12 @@ class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
     std::set<pxr::SdfPath> changed_;
     // Things that hand down another color space.
     std::set<pxr::SdfPath> recolored_;
+    // Things of which something else is known about their bones or blend shapes.
+    std::set<pxr::SdfPath> rebound_;
     // Parts with other faces in another frame. OpenUSD asks from several threads.
     mutable std::set<pxr::SdfPath> animated_parts_;
+    // It takes a while to find out, so nobody does before somebody wants to know.
+    mutable std::optional<size_t> most_points_;
     mutable std::mutex lock_;
 };
 

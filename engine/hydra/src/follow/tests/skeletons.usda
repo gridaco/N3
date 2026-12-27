@@ -58,6 +58,41 @@ def SkelRoot "Arm"
         )
     }
 
+    # The same as the sleeve, but its lists only say where in shorter ones the values are.
+    def Mesh "Lining" (
+        inherits = </Arm/Sleeve>
+    )
+    {
+        normal3f[] normals = None
+        normal3h[] primvars:normals = [(1, 0, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        int[] primvars:normals:indices = [1, 1, 1, 1, 1, 1]
+        int[] primvars:skel:jointIndices = [0, 1]
+        int[] primvars:skel:jointIndices:indices = [0, 0, 0, 0, 0, 0]
+        float[] primvars:skel:jointWeights = [1, 0, 0, 1, 0.5, 0.5]
+        int[] primvars:skel:jointWeights:indices = [0, 0, 1, 0, 0, 2]
+    }
+
+    # It has all that it needs to move, but nobody says which skeleton holds it.
+    def Mesh "Glove" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0, 1), (1, 0, 1), (2, 0, 1)]
+        int[] primvars:skel:jointIndices = [0, 0, 1, 0, 0, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 1, 1, 1, 1, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+    }
+
     # Moves as a whole.
     def Mesh "Watch" (
         prepend apiSchemas = ["SkelBindingAPI"]

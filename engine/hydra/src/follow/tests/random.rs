@@ -780,6 +780,43 @@ const SKIN: &[Idea] = &[
             "rel skel:skeleton = </Arm/Bones>",
             "rel skel:skeleton = </Face/Bones>",
             "rel skel:skeleton = </Nowhere>",
+            "rel skel:skeleton = None",
+        ],
+    ),
+    (
+        "own list",
+        &[
+            "uniform token[] skel:joints = [\"Upper/Lower\", \"Upper\"]",
+            "uniform token[] skel:joints = [\"Upper\", \"Nothing\"]",
+        ],
+    ),
+    (
+        "held",
+        &[
+            "int[] primvars:skel:jointIndices:indices = [0, 0, 0, 0, 0, 0]",
+            "int[] primvars:skel:jointIndices:indices = [0, 1, 0, 1, 0, 1]",
+            "int[] primvars:skel:jointIndices:indices = None",
+        ],
+    ),
+    (
+        "bent",
+        &[
+            "uniform token primvars:skel:skinningMethod = \"dualQuaternion\"",
+            "uniform token primvars:skel:skinningMethod = None",
+        ],
+    ),
+    (
+        "names",
+        &[
+            "uniform token[] skel:blendShapes = [\"open\"]",
+            "uniform token[] skel:blendShapes = [\"shut\"]",
+        ],
+    ),
+    (
+        "shapes",
+        &[
+            "rel skel:blendShapeTargets = </Face/Mouth/Open>",
+            "rel skel:blendShapeTargets = None",
         ],
     ),
     (
@@ -800,6 +837,15 @@ const SKIN: &[Idea] = &[
         &[
             "normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]",
             "normal3f[] normals = None",
+        ],
+    ),
+    (
+        "other normals",
+        &[
+            "normal3f[] primvars:normals = [(0, 1, 0), (0, 0, 1)] (\ninterpolation = \"vertex\"\n)\nint[] primvars:normals:indices = [0, 1, 0, 1, 0, 1]",
+            "int[] primvars:normals:indices = [1, 1, 1, 0, 0, 0]",
+            "int[] primvars:normals:indices = None",
+            "normal3f[] primvars:normals = None",
         ],
     ),
     (
@@ -1179,7 +1225,10 @@ const BONES_AND_SKINS: Start = Start {
         ("/Arm/Bones/Bend", MOTION),
         ("/Arm/Sleeve", SKIN),
         ("/Arm/Sleeve", MESH),
+        ("/Arm/Glove", SKIN),
+        ("/Arm/Lining", SKIN),
         ("/Arm/Watch", SKIN),
+        ("/Fish", SKIN),
         ("/Fish/Skin", MESH),
         ("/Slow", MOTION),
         ("/Fast", MOTION),
