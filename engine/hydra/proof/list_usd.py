@@ -1,21 +1,22 @@
 """List what is in USD files, read with nothing but OpenUSD's own Python classes.
 
     Blender -b --factory-startup --disable-autoexec --python-exit-code 1 -t 1 \\
-        -P engine/hydra/proof/list_usd.py -- FOLDER FILE...
+        -P engine/hydra/proof/list_usd.py -- FOLDER MOMENTS FILE...
 
-This is the second opinion on `examples/list.rs`. It prints the same columns, but asks UsdGeom
-and UsdLux directly instead of Hydra, and shares no code with the crate. Blender only lends
-its Python, which brings these classes and numpy; nothing is loaded into Blender itself.
+This is the second opinion on `examples/list.rs`. It prints the same columns, and one that says
+what a skeleton has moved. But it asks UsdGeom, UsdLux and UsdSkel directly instead of Hydra, and
+shares no code with the crate. Blender only lends its Python, which brings these classes and numpy;
+nothing is loaded into Blender itself.
 
-Writes one text file into FOLDER for every scene and frame. `compare.py` starts this and says
-where the two lists differ.
+Writes one text file into FOLDER for every scene and frame, or for so many frames of each scene
+if MOMENTS is not zero. `compare.py` starts this and says where the two lists differ.
 """
 
 from pathlib import Path
 import sys
 
 import numpy as np
-from pxr import Gf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade
+from pxr import Gf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, UsdSkel
 
 
 # A prototype may be a mere class or override, which is not part of the scene by itself.
@@ -34,6 +35,9 @@ SURFACES = (
 # Nodes that read where on a picture something is, and which of their inputs has the name for it.
 READS_PLACES = {"UsdPrimvarReader_float2": "varname", "ND_geompropvalue_vector2": "geomprop"}
 LINEAR = Gf.ColorSpace("lin_rec709_scene")
+# The same normal of a point comes out a little different at two corners when a skeleton moves it, but
+# not as much as this.
+SAME = 1e-4
 
 
 class Group:
@@ -55,6 +59,7 @@ class Group:
 class Reader:
     def __init__(self, stage, time, out):
         self.stage, self.time, self.out = stage, time, out
+        self.moved = move_by_bones(stage, time)
         self.meters = UsdGeom.GetStageMetersPerUnit(stage)
         self.transforms = UsdGeom.XformCache(time)
         self.copies = {}  # lists of an instancer by its path; several native instances share them
@@ -220,7 +225,11 @@ class Reader:
                 normals,
                 color,
                 self.name(material.GetPrim(), group)[0] if material else "-",
+                "moved" if self.is_moved(prim) else "-",
             )
+
+    def is_moved(self, prim):
+        return any(prim.GetPath().HasPrefix(root) for root in self.moved)
 
     def has(self, name, prim, group):
         """Whether a shape has values under a name, by itself, from what it is in, or from its copies."""
@@ -264,8 +273,12 @@ class Reader:
 
         outside = -1 if mesh.GetOrientationAttr().Get(self.time) == UsdGeom.Tokens.leftHanded else 1
         out = []
+        same = SAME if self.is_moved(prim) else None
         for material, faces in pieces:
-            told = [faces.summary(*values) if values else "-" for values in (normals, colors)]
+            told = [
+                faces.summary(*normals, same) if normals else "-",
+                faces.summary(*colors, None) if colors else "-",
+            ]
             for position, what in enumerate(("normals", "colors")):
                 # Nobody needs the colors when the material has its own.
                 if told[position] is None and not (what == "colors" and has_surface(material)):
@@ -572,8 +585,12 @@ class Faces:
             self.volume += (fan[0] * polygons[:, 0]).sum() / 6 + (fan[1] * anchors).sum() / 6
         else:
             # What lies outside of a concave polygon is counted once in each direction, so it cancels.
-            self.area += np.linalg.norm(fan.sum(0), axis=1).sum() / 2
-            self.volume += (fan.sum(0) * polygons[:, 0]).sum() / 6
+            # Others may be bent, which makes them larger.
+            whole = fan.sum(0)
+            is_fan = ((fan * whole).sum(2) > 0).all(0)
+            parts = np.linalg.norm(fan, axis=2).sum(0)
+            self.area += np.where(is_fan, parts, np.linalg.norm(whole, axis=1)).sum() / 2
+            self.volume += (whole * polygons[:, 0]).sum() / 6
 
     def reach(self, directions):
         """How far the points go along the columns of some matrices."""
@@ -581,8 +598,9 @@ class Faces:
         parts = [directions[at : at + step] for at in range(0, len(directions), step)]
         return np.concatenate([(self.reached @ part).max(1) for part in parts])
 
-    def summary(self, values, spread):
-        """Sums up which values belong to which points. Nothing when their number does not fit."""
+    def summary(self, values, spread, same):
+        """Sums up which values belong to which points. Nothing when their number does not fit.
+        Those of a point that are as close as `same` can count as one."""
         if len(values) != self.sizes[spread]:
             return None
         if spread == "constant":
@@ -590,9 +608,17 @@ class Faces:
         pick = {"uniform": self.faces, "varying": self.used, "vertex": self.used, "faceVarying": self.places}[spread]
         bits = np.ascontiguousarray(values[pick], "f4").view("i4")
         pairs = np.unique(np.column_stack([self.used.astype("i4"), bits]), axis=0)
-        values = np.ascontiguousarray(pairs[:, 1:]).view("f4").astype("f8")
-        twist = np.cross(self.seen_from_middle[pairs[:, 0]], values)
-        return f"{len(pairs)} {numbers(values.sum(0))} {numbers(twist.sum(0))}"
+        who, values = pairs[:, 0], np.ascontiguousarray(pairs[:, 1:]).view("f4").astype("f8")
+        keep = np.ones(len(who), bool)
+        starts = np.flatnonzero(np.r_[True, who[1:] != who[:-1], True])
+        for one in np.flatnonzero(np.diff(starts) > 1) if same else ():
+            first = starts[one]
+            for this in range(first + 1, starts[one + 1]):
+                others = first + np.flatnonzero(keep[first:this])
+                keep[this] = (np.abs(values[others] - values[this]).max(1) > same).all()
+        who, values = who[keep], values[keep]
+        twist = np.cross(self.seen_from_middle[who], values)
+        return f"{len(who)} {numbers(values.sum(0))} {numbers(twist.sum(0))}"
 
 
 # ------------------------------------------------------------------------------------ solids
@@ -733,19 +759,47 @@ def numbers(values):
     return " ".join(map(number, values))
 
 
-def frames(stage):
+def frames(stage, moments):
     """None for the first frame, which counts when nobody names one, every frame where something changes, and one between."""
     everything = Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies(Usd.PrimAllPrimsPredicate))
     changes = sorted({time for prim in everything for own in prim.GetAttributes() for time in own.GetTimeSamples()})
     between = [(changes[0] + changes[1]) / 2] if len(changes) > 1 else []
+    if moments and len(changes) > moments:
+        changes = [changes[round(i)] for i in np.linspace(0, len(changes) - 1, moments)]
     return [None, *changes, *between]
 
 
+def move_by_bones(stage, time):
+    """Has USD's own code move whatever skeletons and blend shapes move. After that, all meshes are ordinary ones.
+    Returns under which prims those are."""
+    # Without this, what is written there lands at other frames.
+    stage.GetSessionLayer().timeCodesPerSecond = stage.GetTimeCodesPerSecond()
+    stage.SetEditTarget(stage.GetSessionLayer())
+    everything = Usd.TraverseInstanceProxies(Usd.PrimDefaultPredicate)
+    # Nobody can write into an instance, and each may have a pose of its own.
+    while shared := [
+        prim
+        for prim in stage.Traverse()
+        if prim.IsInstance() and any(inside.IsA(UsdSkel.Root) for inside in Usd.PrimRange(prim, everything))
+    ]:
+        for prim in shared:
+            prim.SetInstanceable(False)
+    # It only moves points at frames for which the animation has values.
+    for prim in [prim for prim in stage.Traverse() if prim.IsA(UsdSkel.Animation)]:
+        for own in prim.GetAttributes():
+            if own.GetNumTimeSamples():
+                own.Set(own.Get(time), time)
+    roots = [prim for prim in stage.Traverse() if prim.IsA(UsdSkel.Root)]
+    for prim in roots:
+        assert UsdSkel.BakeSkinning(UsdSkel.Root(prim), Gf.Interval(time.GetValue())), prim.GetPath()
+    return [prim.GetPath() for prim in roots]
+
+
 def main():
-    folder, *files = sys.argv[sys.argv.index("--") + 1 :]
+    folder, moments, *files = sys.argv[sys.argv.index("--") + 1 :]
     for file in files:
-        stage = Usd.Stage.Open(file)
-        for frame in frames(stage):
+        for frame in frames(Usd.Stage.Open(file), int(moments)):
+            stage = Usd.Stage.Open(file)
             time = Usd.TimeCode(stage.GetStartTimeCode() if frame is None else frame)
             name = f"{file.replace('/', '~')}@{'first' if frame is None else f'{frame:g}'}.txt"
             with (Path(folder) / name).open("w") as out:

@@ -49,7 +49,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
-        "# object\tpath\ttriangles\tlowest corner\thighest corner\tmirrored\tarea\tvolume\tnormals\tcolors\tmaterial"
+        "# object\tpath\ttriangles\tlowest corner\thighest corner\tmirrored\tarea\tvolume\tnormals\tcolors\tmaterial\tnormals without close ones"
     )?;
     let facts: Vec<Facts> = scene.shapes.iter().map(Facts::new).collect();
     for (index, object) in scene.objects.iter().enumerate() {
@@ -66,7 +66,7 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
         };
         writeln!(
             out,
-            "object\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "object\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             scene.object_path(index),
             scene.shapes[object.shape as usize].triangles.len(),
             numbers(low),
@@ -77,6 +77,7 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
             facts.normals,
             colors,
             material.map_or("-", |material| &material.path),
+            facts.distinct_normals,
         )?;
     }
 
@@ -224,6 +225,8 @@ struct Facts {
     /// open surface, what lies between it and the middle of its box.
     volume: f64,
     normals: String,
+    /// The same, but [close ones](SAME) count as one.
+    distinct_normals: String,
     colors: String,
 }
 
@@ -250,24 +253,31 @@ impl Facts {
             Some(NamedValues::Three(colors)) => Some(colors),
             _ => None,
         };
-        let [normals, colors] =
-            [shape.normals.as_ref(), colors].map(|values| summary(&shape.triangles, values, place));
+        let normals = shape.normals.as_ref();
+        let summary = |values, same| summary(&shape.triangles, values, place, same);
         Self {
             area,
             volume,
-            normals,
-            colors,
+            normals: summary(normals, None),
+            distinct_normals: summary(normals, Some(SAME)),
+            colors: summary(colors, None),
             points,
         }
     }
 }
 
+/// The same normal of a point comes out a little different at two corners when a skeleton moves
+/// it, but not as much as this.
+const SAME: f32 = 1e-4;
+
 /// Sums up which values belong to which points. A value counts once for each point that
-/// has it, however many triangles meet there.
+/// has it, however many triangles meet there. Those of a point that are as close as `same` can
+/// count as one.
 fn summary(
     triangles: &[[u32; 3]],
     values: Option<&Values<Vec3>>,
     place: impl Fn(u32) -> DVec3,
+    same: Option<f32>,
 ) -> String {
     let mut pairs = BTreeSet::new();
     for (index, triangle) in triangles.iter().enumerate() {
@@ -282,13 +292,22 @@ fn summary(
             pairs.insert((point, value.to_array().map(f32::to_bits)));
         }
     }
-    let (mut sum, mut twist) = (DVec3::ZERO, DVec3::ZERO);
-    for &(point, value) in &pairs {
-        let value = Vec3::from_array(value.map(f32::from_bits)).as_dvec3();
-        sum += value;
-        twist += place(point).cross(value);
+    let mut kept: Vec<(u32, Vec3)> = Vec::new();
+    for (point, value) in pairs {
+        let value = Vec3::from_array(value.map(f32::from_bits));
+        let of_point = kept.iter().rev().take_while(|(other, _)| *other == point);
+        let is_close =
+            |other: Vec3| same.is_some_and(|same| (value - other).abs().max_element() <= same);
+        if !of_point.map(|(_, other)| *other).any(is_close) {
+            kept.push((point, value));
+        }
     }
-    format!("{} {} {}", pairs.len(), numbers(sum), numbers(twist))
+    let (mut sum, mut twist) = (DVec3::ZERO, DVec3::ZERO);
+    for &(point, value) in &kept {
+        sum += value.as_dvec3();
+        twist += place(point).cross(value.as_dvec3());
+    }
+    format!("{} {} {}", kept.len(), numbers(sum), numbers(twist))
 }
 
 fn everywhere(value: Vec3) -> String {

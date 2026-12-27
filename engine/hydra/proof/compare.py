@@ -1,13 +1,15 @@
 """Check what we read from USD files against a second reader.
 
-    python3 engine/hydra/proof/compare.py [FILE...]
+    python3 engine/hydra/proof/compare.py [--moments NUMBER] [FILE...]
 
 Every scene is read twice: by `examples/list.rs`, which shows what a renderer gets, and by
 `list_usd.py`, which asks USD's own classes and knows nothing of Hydra. Both must name the same
 objects, lights, cameras and missing things with the same numbers. An animated scene is
-compared at every frame where something changes.
+compared at every frame where something changes. What skeletons move, USD's own code moves for
+the second reader.
 
-These are the scenes in fixtures/usd, and those in `scenes/` for the rules that they leave out.
+These are the scenes in fixtures/usd, those in `scenes/` for the rules that they leave out, and one
+with skeletons.
 
 Fails when there is a difference that KNOWN does not explain. The lists stay in
 .cache/engine/hydra-proof/. Needs the Blender that `engine/compare/get_blender.py` puts there.
@@ -25,6 +27,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 SCENES = (ROOT / "fixtures/usd", HERE / "scenes")
+SKELETONS = HERE.parent / "src/follow/tests/skeletons.usda"
 CACHE = ROOT / ".cache/engine"
 BLENDER = CACHE / "blender-5.3.1/Blender.app/Contents/MacOS/Blender"
 OUT = CACHE / "hydra-proof"
@@ -32,6 +35,8 @@ OUT = CACHE / "hydra-proof"
 # Files store points, colors and places of copies in single precision, which is good for seven
 # digits. Both readers add and multiply a few of these numbers, in a different order.
 ROUNDING = 1e-6
+# Each point that a skeleton moves is a sum of several such products.
+MOVED = 1e-5
 # Our solids are made of flat triangles, and the promise is a thousandth of the radius. The
 # second reader measures the exact, round surface. Volume loses in all three directions.
 FLATNESS = {"box": 1e-3, "area": 1e-3, "volume": 2e-3}
@@ -60,13 +65,14 @@ def build():
     return program
 
 
-def second_opinion(files):
+def second_opinion(files, moments):
     shutil.rmtree(OUT, ignore_errors=True)
     for folder in ("usd", "hydra"):
         (OUT / folder).mkdir(parents=True)
     blender = [BLENDER, "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "-t", "1"]
     with (OUT / "blender.txt").open("w") as log:
-        subprocess.run([*blender, "-P", HERE / "list_usd.py", "--", OUT / "usd", *files], cwd=ROOT, check=True, stdout=log)
+        command = [*blender, "-P", HERE / "list_usd.py", "--", OUT / "usd", str(moments), *files]
+        subprocess.run(command, cwd=ROOT, check=True, stdout=log)
     return sorted((OUT / "usd").glob("*.txt"))
 
 
@@ -127,14 +133,19 @@ class Scene:
     def compare_object(self, path, ours, theirs):
         ours, theirs = ours.split("\t"), theirs.split("\t")
         columns = ("triangles", "low", "high", "mirrored", "area", "volume", "normals", "colors", "material")
-        mine, other = dict(zip(columns, ours)), dict(zip(columns, theirs))
+        mine, other = dict(zip([*columns, "distinct normals"], ours)), dict(zip([*columns, "moved"], theirs))
         self.counts["object"] += 1
         self.triangles += int(mine["triangles"])
         solid = not other["triangles"].isdigit()
         if solid:
             # How many triangles a round shape gets is our business. Its normals have tests in the crate.
             other["triangles"], other["normals"] = mine["triangles"], mine["normals"]
-        slack = FLATNESS if solid else dict.fromkeys(FLATNESS, ROUNDING)
+        rounding = ROUNDING
+        if other["moved"] == "moved":
+            rounding = MOVED
+            # The same normal of a point can come out a little different at two corners. Both count it once.
+            mine["normals"] = mine["distinct normals"]
+        slack = FLATNESS if solid else dict.fromkeys(FLATNESS, rounding)
 
         box = [abs(float(x)) for name in ("low", "high") for x in other[name].split()]
         size = float(other["area"])
@@ -144,7 +155,7 @@ class Scene:
         self.close(path, "volume", mine, other, slack["volume"] * size**1.5)
         for name in ("normals", "colors"):
             count = 1 if other[name].startswith("all") or other[name] == "-" else int(other[name].split()[0])
-            self.close(path, name, mine, other, ROUNDING * count)
+            self.close(path, name, mine, other, rounding * count)
         for name in ("triangles", "mirrored"):
             if mine[name] != other[name]:
                 self.differ(path, f"{name}: we have {mine[name]}, not {other[name]}")
@@ -214,11 +225,14 @@ def to_number(word):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*", help="scenes, as paths from the repository's top; all of them without this")
-    files = parser.parse_args().files or sorted(str(p.relative_to(ROOT)) for folder in SCENES for p in folder.rglob("*.usd*"))
+    parser.add_argument("--moments", type=int, default=0, help="only so many frames of each scene, evenly spread")
+    options = parser.parse_args()
+    scenes = [path for folder in SCENES for path in folder.rglob("*.usd*")]
+    files = options.files or sorted(str(path.relative_to(ROOT)) for path in [*scenes, SKELETONS])
 
     program = build()
     counts, triangles, explained, unexplained = Counter(), 0, Counter(), 0
-    lists = second_opinion(files)
+    lists = second_opinion(files, options.moments)
     for theirs in lists:
         scene = Scene(our_list(program, theirs.name), theirs)
         counts += scene.counts
