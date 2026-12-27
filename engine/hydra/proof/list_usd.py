@@ -16,7 +16,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
-from pxr import Gf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, UsdSkel
+from pxr import Gf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, UsdSkel, Vt
 
 
 # A prototype may be a mere class or override, which is not part of the scene by itself.
@@ -59,7 +59,7 @@ class Group:
 class Reader:
     def __init__(self, stage, time, out):
         self.stage, self.time, self.out = stage, time, out
-        self.moved, self.left_behind, self.not_turned = move_by_bones(stage, time)
+        self.moved, self.left_behind, self.not_turned, self.by_face = move_by_bones(stage, time)
         self.meters = UsdGeom.GetStageMetersPerUnit(stage)
         self.transforms = UsdGeom.XformCache(time)
         self.copies = {}  # lists of an instancer by its path; several native instances share them
@@ -268,6 +268,8 @@ class Reader:
                 normals = np.divide(values, lengths, np.zeros_like(values), where=lengths > 0), spread
                 if prim.GetPath() in self.not_turned:
                     self.missing(prim, group, "the normals of its blend shapes")
+                if prim.GetPath() in self.by_face:
+                    self.missing(prim, group, "normals that do not belong to its points")
         else:
             self.missing(prim, group, "smoothing")
         primvar = self.closest(prim, group)
@@ -778,7 +780,8 @@ def move_by_bones(stage, time):
     Returns under which prims those are.
 
     There are two things that we do not show yet, so it must not do them either: solids that bones hold, and normals
-    that come with blend shapes. It also returns where those solids are, and the meshes with such normals."""
+    that come with blend shapes. It also returns where those solids are, the meshes with such normals, and those with
+    normals that nobody turns because they do not belong to points."""
     # Without this, what is written there lands at other frames.
     stage.GetSessionLayer().timeCodesPerSecond = stage.GetTimeCodesPerSecond()
     stage.SetEditTarget(stage.GetSessionLayer())
@@ -800,29 +803,48 @@ def move_by_bones(stage, time):
     for prim in [prim for prim in stage.Traverse() if prim.IsA(UsdSkel.BlendShape)]:
         for own in prim.GetAttributes():
             if own.GetName().endswith("normalOffsets") and own.Get():
+                if np.any(own.Get()):
+                    with_normals.add(prim.GetPath())
                 own.Block()
-                with_normals.add(prim.GetPath())
     roots = [UsdSkel.Root(prim) for prim in stage.Traverse() if prim.IsA(UsdSkel.Root)]
-    left_behind, not_turned = set(), set()
-    for prim, has_bones in things_with_skeletons(roots):
-        if with_normals.intersection(UsdSkel.BindingAPI(prim).GetBlendShapeTargetsRel().GetForwardedTargets()):
+    left_behind, not_turned, by_face = set(), set(), set()
+    for prim, bones, moving in things_with_skeletons(roots):
+        binding = UsdSkel.BindingAPI(prim)
+        shapes = zip(binding.GetBlendShapesAttr().Get() or [], binding.GetBlendShapeTargetsRel().GetForwardedTargets())
+        if any(name in moving and path in with_normals for name, path in shapes):
             not_turned.add(prim.GetPath())
-        if has_bones and not prim.IsA(UsdGeom.PointBased):
+        if not bones:
+            continue
+        if not prim.IsA(UsdGeom.PointBased):
             left_behind.add(prim.GetPath())
-            UsdSkel.BindingAPI(prim).GetJointIndicesAttr().Block()
+            binding.GetJointIndicesAttr().Block()
+            continue
+        # It only knows the plain attribute, but the other one wins over that. What is in the session layer, it removes
+        # before it writes there.
+        mesh, normals = UsdGeom.PointBased(prim), UsdGeom.PrimvarsAPI(prim).GetPrimvar("normals")
+        if normals and normals.HasValue():
+            with Usd.EditContext(stage, stage.GetRootLayer()):
+                mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(np.array(normals.ComputeFlattened(time), "f4")), time)
+                mesh.SetNormalsInterpolation(normals.GetInterpolation())
+            normals.GetAttr().Block()
+        if bones != UsdGeom.Tokens.constant and mesh.GetNormalsInterpolation() in ("constant", "uniform"):
+            by_face.add(prim.GetPath())
     for root in roots:
         assert UsdSkel.BakeSkinning(root, Gf.Interval(time.GetValue())), root.GetPath()
-    return [root.GetPath() for root in roots], left_behind, not_turned
+    return [root.GetPath() for root in roots], left_behind, not_turned, by_face
 
 
 def things_with_skeletons(roots):
-    """Everything that has a skeleton, and whether its bones hold it. It may only have blend shapes."""
+    """Everything that has a skeleton, how its bones hold it, and the names of the blend shapes that its animation
+    moves. It may not have any bones."""
     known = UsdSkel.Cache()
     for root in roots:
         known.Populate(root, Usd.PrimDefaultPredicate)
-        for skeleton in known.ComputeSkelBindings(root, Usd.PrimDefaultPredicate):
-            for thing in skeleton.GetSkinningTargets():
-                yield thing.GetPrim(), thing.HasJointInfluences()
+        for binding in known.ComputeSkelBindings(root, Usd.PrimDefaultPredicate):
+            animation = known.GetSkelQuery(binding.GetSkeleton()).GetAnimQuery()
+            moving = set(animation.GetBlendShapeOrder() if animation else ())
+            for thing in binding.GetSkinningTargets():
+                yield thing.GetPrim(), thing.HasJointInfluences() and thing.GetInterpolation(), moving
 
 
 def main():
