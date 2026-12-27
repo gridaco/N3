@@ -249,6 +249,15 @@ fn what_is_wrong_about_bones_is_said() {
                  not move it."
             ),
             (
+                "/WrongIndex/Skin",
+                "It has 0 bones and 3 weights for 3 points, which does not fit. It is in the \
+                 wrong place."
+            ),
+            (
+                "/WrongNormals/Skin",
+                "Some of its normals are not numbers. They are not used."
+            ),
+            (
                 "/ZeroForEach/Skin",
                 "It has 1 bones and 1 weights for 3 points, which does not fit. It is in the \
                  wrong place."

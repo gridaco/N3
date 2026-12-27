@@ -360,6 +360,32 @@ def SkelRoot "Unreadable" (
     }
 }
 
+def SkelRoot "WrongIndex" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        int[] primvars:skel:jointIndices = [0, 1]
+        int[] primvars:skel:jointIndices:indices = [0, 1, 2]
+    }
+}
+
+# The plain ones do not count.
+def SkelRoot "WrongNormals" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        normal3f[] primvars:normals = [(0, 0, 1), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        int[] primvars:normals:indices = [0, 1, -1]
+    }
+}
+
 def SkelRoot "ZeroForEach" (
     inherits = </Figure>
 )

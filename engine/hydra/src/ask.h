@@ -10,6 +10,7 @@
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/errorMark.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/base/vt/types.h>
 #include <pxr/imaging/hd/dataSource.h>
 #include <pxr/imaging/hd/sceneIndex.h>
 #include <pxr/usd/sdf/path.h>
@@ -70,6 +71,12 @@ template <class Ask> auto OrThrow(Ask ask) {
 template <class Source, class Value>
 Value ValueOr(const Source &source, Value otherwise, pxr::HdSampledDataSource::Time moment = 0.0f) {
     return source ? Value(source->GetTypedValue(moment)) : otherwise;
+}
+
+// Whether one of these indices means nothing in a list with so many values.
+inline bool HasWrongIndex(const pxr::VtIntArray &indices, size_t values) {
+    const auto is_wrong = [=](int index) { return index < 0 || size_t(index) >= values; };
+    return std::any_of(indices.cbegin(), indices.cend(), is_wrong);
 }
 
 inline pxr::HdContainerDataSourceHandle DataAt(const pxr::HdSceneIndexBase &scene, const pxr::SdfPath &path) {

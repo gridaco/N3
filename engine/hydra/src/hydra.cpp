@@ -351,6 +351,9 @@ Values Primvars::values(rust::Str name) const {
         if (primvar.value.IsEmpty()) {
             return out;
         }
+        if (HasWrongIndex(primvar.indices, primvar.value.GetArraySize())) {
+            throw std::runtime_error("Some of their indices mean nothing");
+        }
         const VtValue value = primvar.spread_out ? primvar.spread_out->GetValue(0.0f) : primvar.value;
         if (!CopyOneOf<float, GfVec2f, GfVec3f, GfVec4f, double, GfVec2d, GfVec3d, GfVec4d, GfHalf, GfVec2h, GfVec3h,
                        GfVec4h, int, GfVec2i, GfVec3i, GfVec4i, bool, unsigned char, unsigned, int64_t, uint64_t>(

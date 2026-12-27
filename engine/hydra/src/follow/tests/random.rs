@@ -795,6 +795,7 @@ const SKIN: &[Idea] = &[
         &[
             "int[] primvars:skel:jointIndices:indices = [0, 0, 0, 0, 0, 0]",
             "int[] primvars:skel:jointIndices:indices = [0, 1, 0, 1, 0, 1]",
+            "int[] primvars:skel:jointIndices:indices = [0, 1, 0, 1, 0, 99]",
             "int[] primvars:skel:jointIndices:indices = None",
         ],
     ),
@@ -844,6 +845,7 @@ const SKIN: &[Idea] = &[
         &[
             "normal3f[] primvars:normals = [(0, 1, 0), (0, 0, 1)] (\ninterpolation = \"vertex\"\n)\nint[] primvars:normals:indices = [0, 1, 0, 1, 0, 1]",
             "int[] primvars:normals:indices = [1, 1, 1, 0, 0, 0]",
+            "int[] primvars:normals:indices = [1, 1, 1, 0, 0, 2]",
             "int[] primvars:normals:indices = None",
             "normal3f[] primvars:normals = None",
         ],

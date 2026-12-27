@@ -279,8 +279,15 @@ impl Ingredients {
     fn own_normals(&mut self, cut: &Cut, made: &mut Made) -> Option<Values<Vec3>> {
         let normals = &mut self.normals;
         if normals.width == 3 {
+            let mut are_numbers = true;
             for normal in bytemuck::cast_slice_mut::<f32, Vec3>(&mut normals.numbers) {
+                are_numbers &= normal.is_finite();
                 *normal = normal.normalize_or_zero();
+            }
+            if !are_numbers {
+                let what = "Some of its normals are not numbers. They are not used.";
+                made.shape_missing.push(what.to_owned());
+                return None;
             }
         }
         match cut.spread("normals", normals) {

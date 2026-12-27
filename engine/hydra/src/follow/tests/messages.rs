@@ -115,6 +115,70 @@ def Material "Worn"
     assert_eq!(missing(&live), expected);
 }
 
+/// One wrong index or number, and nobody can trust the others.
+#[test]
+fn values_that_nobody_can_use_are_named() {
+    let normals = "normal3f[] primvars:normals = [(0, 0, 1), (0, 1, 0)]";
+    let colors = "color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)]";
+    for (values, name, smoothing, right) in [
+        (
+            normals,
+            "normals:indices = [0, 1, 0, 2]",
+            "none",
+            "Its normals",
+        ),
+        (
+            normals,
+            "normals:indices = [0, 1, -1, 0]",
+            "none",
+            "Its normals",
+        ),
+        (
+            colors,
+            "displayColor:indices = [0, 1, 0, 2]",
+            "none",
+            "Its colors",
+        ),
+        (
+            colors,
+            "displayColor:indices = [0, -1, 0, 1]",
+            "catmullClark",
+            "Its colors",
+        ),
+    ] {
+        let live = square(
+            smoothing,
+            &format!("{values} (\ninterpolation = \"vertex\"\n)\nint[] primvars:{name}"),
+        );
+        let right = format!("{right} are not used: Some of their indices mean nothing.");
+        assert_eq!(missing(&live), [("/Square".to_owned(), right)], "{name}");
+    }
+    let live = square(
+        "none",
+        "normal3f[] normals = [(0, 0, 1), (0, 0, nan), (0, 0, 1), (0, 0, 1)]",
+    );
+    let right = "Some of its normals are not numbers. They are not used.".to_owned();
+    assert_eq!(missing(&live), [("/Square".to_owned(), right)]);
+}
+
+fn square(smoothing: &str, more: &str) -> Live {
+    follow_text(
+        "square",
+        &format!(
+            r#"
+def Mesh "Square"
+{{
+    uniform token subdivisionScheme = "{smoothing}"
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    {more}
+}}
+"#
+        ),
+    )
+}
+
 /// What the renderer shows instead is said for as long as it does so.
 #[test]
 fn what_the_renderer_refuses_is_said() {

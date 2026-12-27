@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -198,24 +199,23 @@ HdContainerDataSourceHandle WithColorSpaces(const HdContainerDataSourceHandle &p
 }
 
 // The values of a primvar one after the other, as its indices have them. Hydra can do this too, but does not know
-// that several values can belong to one index. Where an index means nothing, there are zeros.
+// that several values can belong to one index. As in USD, there are none when one of the indices means nothing.
 template <class List> List SpreadOut(const HdPrimvarSchema &primvar, const float time) {
-    const bool is_indexed = primvar.IsIndexed();
-    const auto source = is_indexed ? primvar.GetIndexedPrimvarValue() : primvar.GetPrimvarValue();
+    const auto source = primvar.IsIndexed() ? primvar.GetIndexedPrimvarValue() : primvar.GetPrimvarValue();
     const VtValue found = source ? VtValue::Cast<List>(source->GetValue(time)) : VtValue();
     const List values = found.IsEmpty() ? List() : found.UncheckedGet<List>();
-    if (!is_indexed) {
+    const auto indices = ValueOr(primvar.GetIndices(), VtIntArray(), time);
+    if (indices.empty()) {
         return values;
     }
-    const auto indices = ValueOr(primvar.GetIndices(), VtIntArray(), time);
     const size_t in_each = std::max(ValueOr(primvar.GetElementSize(), 1), 1);
+    if (HasWrongIndex(indices, values.size() / in_each)) {
+        return List();
+    }
     List all(indices.size() * in_each);
     auto place = all.begin();
     for (const int index : indices) {
-        if (index >= 0 && (size_t(index) + 1) * in_each <= values.size()) {
-            std::copy_n(values.cbegin() + index * in_each, in_each, place);
-        }
-        place += in_each;
+        place = std::copy_n(values.cbegin() + index * in_each, in_each, place);
     }
     return all;
 }
@@ -226,17 +226,31 @@ template <class List> HdDataSourceBaseHandle WithSpreadOut(const HdPrimvarSchema
     return With(HdPrimvarSchemaTokens->primvarValue, values, primvar.GetContainer());
 }
 
-template <class List> bool IsMadeOf(const HdPrimvarSchema &primvar) {
-    return bool(HdTypedSampledDataSource<List>::Cast(primvar.GetPrimvarValue()));
+// The same with normals that the code for bones can read.
+HdDataSourceBaseHandle WithReadableNormals(const HdPrimvarSchema &normals) {
+    if (!normals.IsIndexed()) {
+        const auto values = normals.GetPrimvarValue();
+        const bool is_other = HdTypedSampledDataSource<VtVec3hArray>::Cast(values) ||
+                              HdTypedSampledDataSource<VtVec3dArray>::Cast(values);
+        return is_other ? WithSpreadOut<VtVec3fArray>(normals) : normals.GetContainer();
+    }
+    const auto indices = ValueOr(normals.GetIndices(), VtIntArray());
+    if (!HasWrongIndex(indices, normals.GetIndexedPrimvarValue()->GetValue(0.0f).GetArraySize())) {
+        return WithSpreadOut<VtVec3fArray>(normals);
+    }
+    // OpenUSD hides the normals of a figure when it cannot turn them, and then nobody hears of it. It turns these,
+    // and whoever reads the mesh says that they are not numbers.
+    const VtVec3fArray no_numbers(indices.size(), GfVec3f(std::numeric_limits<float>::quiet_NaN()));
+    return With(HdPrimvarSchemaTokens->primvarValue, HdRetainedTypedSampledDataSource<VtVec3fArray>::New(no_numbers),
+                normals.GetContainer());
 }
 
 // A mesh with lists that the code for bones can read.
 HdContainerDataSourceHandle WithReadableLists(const HdContainerDataSourceHandle &mesh) {
     const auto correct = [](const TfToken &name, const HdDataSourceBaseHandle &found) {
         const HdPrimvarSchema primvar(HdContainerDataSource::Cast(found));
-        if (name == HdPrimvarsSchemaTokens->normals &&
-            (primvar.IsIndexed() || IsMadeOf<VtVec3hArray>(primvar) || IsMadeOf<VtVec3dArray>(primvar))) {
-            return WithSpreadOut<VtVec3fArray>(primvar);
+        if (name == HdPrimvarsSchemaTokens->normals && primvar) {
+            return WithReadableNormals(primvar);
         }
         if (name == UsdSkelImagingBindingSchemaTokens->jointIndicesPrimvar && primvar.IsIndexed()) {
             return WithSpreadOut<VtIntArray>(primvar);
