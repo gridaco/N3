@@ -109,7 +109,7 @@ impl ApplicationHandler for Shell {
 impl OpenWindow {
     fn new(events: &ActiveEventLoop) -> Result<Self, Error> {
         let looks = Window::default_attributes()
-            .with_title("N3")
+            .with_title("N3 Viewer")
             .with_inner_size(LogicalSize::new(1280, 760))
             .with_min_inner_size(LogicalSize::new(560, 360));
         let window = events.create_window(looks);

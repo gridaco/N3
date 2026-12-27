@@ -35,6 +35,7 @@ pub struct App {
     screen: Screen,
     renderer: Renderer,
 
+    pub(crate) samples: Option<PathBuf>,
     pub(crate) world: Option<World>,
     pub(crate) canvas: Option<Canvas>,
     /// Where the picture is in the window, in pixels: left, top, width and height.
@@ -157,6 +158,7 @@ impl App {
             painter: Painter::new(device, queue, format),
             screen: Screen::new(device, format),
             renderer: Renderer::new(device, queue, RaySearch::Software)?,
+            samples: crate::bundle::samples(),
             world: None,
             canvas: None,
             area: [0; 4],

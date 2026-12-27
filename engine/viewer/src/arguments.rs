@@ -11,8 +11,8 @@ use crate::film::Order;
 pub const HELP: &str = "\
 Shows a USD scene in a window, or makes a film of it.
 
-  n3-viewer [SCENE]                        Without a scene the window is empty. Drop a file on
-                                           it, or open one there.
+  n3-viewer [SCENE]                        Without a scene the app opens Artwork, the source
+                                           viewer an empty window. Drop a file or open one there.
   n3-viewer film SCENE [FILM] [options]    FILM ends in `.mp4`, for which this needs `ffmpeg`, or
                                            it is an empty folder, which gets numbered pictures.
                                            Without a name it is a video called like the scene. An

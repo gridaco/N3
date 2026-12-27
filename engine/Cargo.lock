@@ -1254,7 +1254,7 @@ dependencies = [
 
 [[package]]
 name = "n3-compare"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "exr",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "n3-denoise"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "lexopt",
@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "n3-hydra"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "cxx",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "n3-live"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "n3-render"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bevy_mikktspace",
  "bitflags 2.13.2",
@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "n3-usdview"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "cxx",
@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "n3-viewer"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "egui",

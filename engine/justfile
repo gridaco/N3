@@ -16,6 +16,21 @@ setup:
     python3 compare/get_blender.py
     python3 denoise/get_intel.py
 
+# Make N3 Viewer.app and a versioned ZIP in build/. No Blender or ffmpeg needed.
+bundle:
+    python3 hydra/openusd.py
+    python3 denoise/get_intel.py
+    env -u N3_OPENUSD cargo build --locked --release -p n3-viewer
+    python3 -B -m macos.bundle
+
+# Unpack the ZIP away from the checkout and compare three pictures with the source viewer.
+verify-bundle *args:
+    python3 -B -m macos.verify "$@"
+
+# Check the signed app with Apple using a stored notarytool profile, then staple and repack.
+notarize profile:
+    python3 -B -m macos.notarize "$1"
+
 # Build another OpenUSD, with usdview and Python, for `usdview`. Takes 40 minutes, once. Needs Python 3.13.
 setup-usdview:
     python3 hydra/openusd.py --usdview
@@ -59,7 +74,12 @@ docs:
 # Tests take turns, because they share one graphics card.
 test *args:
     cargo test --locked --workspace "$@" -- --test-threads=1
-    python3 -B -m unittest hydra/test_openusd.py
+    python3 -B -m unittest hydra/test_openusd.py macos/test_bundle.py
+
+# Run the mixed suites on a Mac without a graphics card.
+test-cpu:
+    python3 -B checks.py
+    python3 -B -m unittest hydra/test_openusd.py macos/test_bundle.py
 
 # Check what Pixar's programs get from our renderer. Needs `setup-usdview`.
 usdview-test *args:

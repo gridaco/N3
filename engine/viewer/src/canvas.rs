@@ -92,7 +92,7 @@ impl Canvas {
         let live = renderer.new_live_picture(size, no_camera())?;
         Ok(Self {
             device: device.clone(),
-            clean: CleanPicture::new(device, queue, live, &CleanPicture::intel())?,
+            clean: CleanPicture::new(device, queue, live, &crate::bundle::intel())?,
             shown: None,
             wanted: size,
         })

@@ -98,6 +98,20 @@ impl App {
                 });
             });
         });
+        if let Some(folder) = &self.samples {
+            let choice = ui.horizontal(|ui| {
+                let mut choice = None;
+                for (name, file) in crate::bundle::SCENES {
+                    if ui.button(name).clicked() {
+                        choice = Some(folder.join(file));
+                    }
+                }
+                choice
+            });
+            if let Some(path) = choice.inner {
+                self.open(&path);
+            }
+        }
         match &self.problem {
             Some(Problem::Opening(reason)) => {
                 ui.colored_label(ui.visuals().error_fg_color, reason);

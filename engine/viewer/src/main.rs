@@ -2,6 +2,7 @@
 
 mod app;
 mod arguments;
+mod bundle;
 mod canvas;
 mod card;
 mod error;
@@ -34,6 +35,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(error) = bundle::locate() {
+        eprintln!("cannot locate the viewer: {error}");
+        return ExitCode::FAILURE;
+    }
     // The main thread works along instead of only waiting for the others.
     let threads = rayon::ThreadPoolBuilder::new().use_current_thread();
     threads.build_global().expect("nobody has made any yet");
@@ -42,7 +47,7 @@ fn main() -> ExitCode {
             print!("{HELP}");
             Ok(())
         }
-        Wish::Window(scene) => window::run(scene),
+        Wish::Window(scene) => window::run(bundle::initial(scene, bundle::samples())),
         Wish::Film(order) => {
             let mut start = Instant::now();
             let mut tell = |news| {

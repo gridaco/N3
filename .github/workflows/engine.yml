@@ -1,0 +1,104 @@
+name: Engine
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+# A push and its same-repository PR need just one Mac.
+concurrency:
+  group: engine-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Apple silicon viewer and renderer
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cache/cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/engine/target
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Identify the Mac and SDK
+        id: mac
+        working-directory: engine
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          rustc -Vv
+          echo "sdk=$(xcrun --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
+          cargo fmt --all --check
+      - name: Build the renderer alone, including its examples
+        working-directory: engine
+        run: cargo build --locked -p n3-render --all-targets
+      - name: Request a Metal adapter and draw a white pixel
+        id: metal
+        run: |
+          unset N3_TEST_RAY_HARDWARE
+          result=0
+          "$CARGO_TARGET_DIR/debug/examples/metal" > "$RUNNER_TEMP/metal.txt" || result=$?
+          cat "$RUNNER_TEMP/metal.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$result" in
+            0) echo "available=true" >> "$GITHUB_OUTPUT" ;;
+            77) echo "available=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$result" ;;
+          esac
+      - name: Install the task runner and external MP4 tools
+        run: |
+          command -v just || brew install just
+          command -v ffmpeg || brew install ffmpeg
+          ffmpeg -version
+          ffprobe -version
+      - name: Restore the SDK and its source notices
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/engine/openusd
+            .cache/engine/src/OpenUSD-*
+            .cache/engine/src/deps
+          key: n3-openusd-1-${{ runner.arch }}-${{ steps.mac.outputs.sdk }}-${{ hashFiles('engine/hydra/openusd.py') }}
+      - name: Build the viewer ZIP without Blender
+        run: |
+          python3 engine/hydra/openusd.py --jobs 3
+          just engine bundle
+          just engine verify-bundle --no-draw
+          shasum -a 256 build/*.zip >> "$GITHUB_STEP_SUMMARY"
+      - name: Lint, document and run the CPU checks from every workspace member
+        run: |
+          just engine lint
+          just engine docs
+          just engine test-cpu
+      - name: Compare the unpacked ZIP and run the drawing tests
+        if: steps.metal.outputs.available == 'true'
+        run: |
+          unset N3_TEST_RAY_HARDWARE
+          just engine verify-bundle
+          just engine test
+          echo "The drawing suite and all three pixel comparisons passed." >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep a review build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: N3-Viewer-arm64-ad-hoc
+          path: |
+            build/N3-Viewer-*.zip
+            build/verification/*.png
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Reproduce OpenPBR and compare both USD readers
+        run: |
+          just engine openpbr --check
+          python3 engine/compare/get_blender.py
+          just fixtures chess-set
+          just engine proof
+      - name: Run the long CPU tests, including the Cycles references
+        run: |
+          just engine cycles --lib --test drawing --test light_pictures --test wrong_picture
+          cd engine
+          cargo test --locked -p n3-hydra --lib -- --ignored --exact follow::tests::random::many_rows

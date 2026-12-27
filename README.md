@@ -14,7 +14,7 @@ by Moeen and Mujtaba Sayed, Academy Software Foundation,
 
 N3 is open source and young, and it runs on Macs with Apple silicon.
 
-[What it can do](engine/README.md) · [Try it](#try-it) ·
+[What it can do](engine/README.md) · [Download](#try-it) · [Rust library](#use-the-renderer-in-rust) ·
 [The viewer and the editor](#the-viewer-and-the-editor) · [Contributing](#contributing)
 
 ## What it is
@@ -52,17 +52,44 @@ by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
 - **Some kinds of things:** curves, points, volumes, and parts of MaterialX.
 - **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and
   turns at six to seven pictures a second.
-- **Other computers.** It only runs on Macs with Apple silicon, and we have only tried it on
-  an M4 Pro.
+- **Other computers.** The engine runs on Macs with Apple silicon. We have drawn pictures on
+  an M2 Ultra and an M4 Pro. Removing noise while things move needs an M3 or later and macOS 26
+  or newer. On earlier Macs the picture still clears up when you stop.
 
 The [renderer's own page](engine/README.md) has the full lists.
 
 ## Try it
 
+**N3 Viewer 0.1.0** is being prepared for [GitHub Releases](https://github.com/gridaco/n3/releases).
+When it is available, download `N3-Viewer-0.1.0-macOS-arm64.zip` for Apple silicon. Check the
+macOS version in the release notes. Unzip it and double-click **N3 Viewer**. It opens **Artwork**
+and the picture gets sharper as you watch. Click **Room Moving**, then **Play** and **Pause**.
+Open your own USD file with **Open…** or drop it on the window.
+
+The two scenes work offline. Only MP4 export needs another program, `ffmpeg` 7.1 or newer.
+[Build and check the app](engine/macos/README.md) · [What works and what is missing](engine/README.md)
+
+## Use the renderer in Rust
+
+With Rust **1.100 or newer**, add this under `[dependencies]` in `Cargo.toml`:
+
+```toml
+n3-render = { git = "https://github.com/gridaco/n3" }
+```
+
+Commit your `Cargo.lock` to keep the revision you tested. The [host example](engine/render/examples/host.rs)
+uses `n3_render::wgpu` and `n3_render::glam` to draw a 3D picture over its own background.
+The library needs no OpenUSD, viewer or Blender.
+
+## Build from source
+
 You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https://rustup.rs)
 and [`just`](https://just.systems). From the root of the repository:
 
 ```sh
+# The standalone viewer and its ZIP in build/
+just engine bundle
+
 # Once, about 20 minutes: builds OpenUSD and gets the rest
 just engine setup
 
