@@ -56,6 +56,8 @@ mod ffi {
         material: bool,
         /// [`Hydra::faces`].
         faces: bool,
+        /// [`Hydra::bones`].
+        bones: bool,
     }
 
     /// One entry of the Hydra scene: a shape, a light, a camera, a group.
@@ -203,6 +205,15 @@ mod ffi {
         by_corner: Vec<ByCorner>,
         /// So many of [`Cage::sharp_edges`] are not edges of a face.
         lost_edges: usize,
+    }
+
+    /// The bones and blend shapes that move a mesh or a solid.
+    #[derive(Debug, Clone, Default)]
+    struct Bones {
+        /// What does not fit together about them, or cannot be shown yet.
+        wrong: Vec<String>,
+        /// Where the animations are that move them, one for all copies or one for each.
+        animations: Vec<String>,
     }
 
     /// The numbers of a sphere, cube, cylinder, cone, capsule or plane. Those that the
@@ -427,6 +438,11 @@ mod ffi {
         fn mesh(&self, path: &str) -> Result<Mesh>;
         fn solid(&self, path: &str) -> Result<Solid>;
         fn primvars(&self, path: &str, names: &[&str]) -> Result<UniquePtr<Primvars>>;
+        /// What moves a mesh or a solid. Its primvars are already where that takes them.
+        fn bones(&self, path: &str) -> Result<Bones>;
+        /// What does not fit together about an animation of bones and blend shapes. It can be
+        /// something else in the next frame.
+        fn wrong_about_animation(&self, path: &str) -> Result<Vec<String>>;
         fn topology(&self, instancer: &str) -> Result<Topology>;
         /// For each copy whether it is shown. Empty when all are.
         fn shown(&self, instancer: &str) -> Result<Vec<bool>>;
@@ -455,6 +471,8 @@ mod ffi {
 
         /// Also when neither has a value of this name.
         fn same(&self, other: &Primvars, name: &str) -> bool;
+        /// How many values there are.
+        fn count(&self, name: &str) -> usize;
         /// The values as the scene has them. Refuses those that are not one to four numbers.
         fn values(&self, name: &str) -> Result<Values>;
         /// Which of the values in the file each of these is. Empty when the file does not say.
@@ -573,6 +591,7 @@ impl Topics {
         settings: true,
         material: true,
         faces: true,
+        bones: true,
     };
 }
 

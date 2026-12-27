@@ -29,6 +29,7 @@
 #include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/xformSchema.h>
 #include <pxr/usdImaging/usdImaging/usdRenderSettingsSchema.h>
+#include <pxr/usdImaging/usdSkelImaging/bindingSchema.h>
 
 #include "n3-hydra/src/ask.h"
 #include "n3-hydra/src/bridge.rs.h"
@@ -50,9 +51,10 @@ enum Topic : unsigned {
     SETTINGS = 1 << 8,
     MATERIAL = 1 << 9,
     FACES = 1 << 10,
-    NEW = 1 << 11,
+    BONES = 1 << 11,
+    NEW = 1 << 12,
     // A new thing has to be asked everything.
-    ALL = (1 << 12) - 1,
+    ALL = (1 << 13) - 1,
 };
 
 HdDataSourceLocator PrimvarAt(const TfToken &name) { return HdPrimvarsSchema::GetDefaultLocator().Append(name); }
@@ -105,6 +107,11 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
         {FACES,
          {HdGeomSubsetSchema::GetDefaultLocator(), HdDataSourceLocator(HdGeomSubsetSchemaTokens->indices),
           HdDataSourceLocator(HdGeomSubsetSchemaTokens->type)}},
+        // Another pose is none of these. That only moves the points.
+        {BONES,
+         {UsdSkelImagingBindingSchema::GetDefaultLocator(),
+          PrimvarAt(UsdSkelImagingBindingSchemaTokens->jointIndicesPrimvar),
+          PrimvarAt(UsdSkelImagingBindingSchemaTokens->jointWeightsPrimvar)}},
     };
     unsigned topics = 0;
     for (const auto &[topic, locators] : table) {
@@ -131,7 +138,7 @@ Change Different(const SdfPath &path, unsigned topics) {
     const auto has = [&](Topic topic) { return (topics & topic) != 0; };
     return {Text(path), has(NEW),
             Topics{has(PRIM), has(SHAPE), has(PRIMVARS), has(TOPOLOGY), has(SHOWN), has(STEPS), has(LIGHT), has(CAMERA),
-                   has(SETTINGS), has(MATERIAL), has(FACES)}};
+                   has(SETTINGS), has(MATERIAL), has(FACES), has(BONES)}};
 }
 
 // Knows what is part of a scene. When something becomes a material, OpenUSD says that everything

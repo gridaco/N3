@@ -478,13 +478,15 @@ impl<T: Target> Following<T> {
     /// What is in the scene but not shown, or not as the scene has it.
     pub fn missing(&self) -> Vec<Missing> {
         let mut list = Vec::new();
-        let mut materials = BTreeSet::new();
+        let (mut materials, mut animations) = (BTreeSet::new(), BTreeSet::new());
         let wanted = self.wanted();
         for (path, thing) in self.things.iter() {
             let mut missing = thing.missing.clone();
             let surface = self.shown.surfaces.get(path);
             if let Some(surface) = surface.filter(|surface| !surface.is_hidden()) {
                 missing.extend(surface.missing().cloned());
+                let is_there = |path: &&String| self.things.get(path).is_some();
+                animations.extend(surface.animations().iter().filter(is_there));
                 missing.extend(self.without_places(path, surface));
                 if surface.has_shape() && thing.prim.gives_light {
                     missing.push("It is also a light, but gives off none.".to_owned());
@@ -534,6 +536,14 @@ impl<T: Target> Following<T> {
             list.extend(missing.map(|what| Missing {
                 path: self.things.first_name(path),
                 what: what.clone(),
+            }));
+        }
+        for path in animations {
+            let wrong = self.hydra.wrong_about_animation(path);
+            let wrong = wrong.unwrap_or_else(|error| vec![format!("It cannot be read: {error}.")]);
+            list.extend(wrong.into_iter().map(|what| Missing {
+                path: self.things.first_name(path),
+                what,
             }));
         }
         if !self.complaints.is_empty() {

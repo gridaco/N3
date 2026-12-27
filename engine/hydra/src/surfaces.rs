@@ -14,7 +14,7 @@ use glam::{DAffine3, Vec3, Vec4Swizzles};
 use n3_render::Error;
 
 use self::known::{Known, Memory};
-use crate::bridge::{Primvars, Topics};
+use crate::bridge::{Bones, Primvars, Topics};
 use crate::copies::{Passed, Spot};
 use crate::fingerprint::Print;
 use crate::material::Wants;
@@ -61,6 +61,8 @@ pub struct Surface<T: Target> {
     pieces: Vec<Piece<T>>,
     /// The one color of all of it. Without one, its copies may bring theirs.
     color: Option<Vec3>,
+    /// What moves it.
+    bones: Bones,
     /// What is not shown about the shape.
     shape_missing: Vec<String>,
     /// What is not shown about the colors.
@@ -121,6 +123,7 @@ impl<T: Target> Default for Surface<T> {
             tangents: Tangents::default(),
             pieces: Vec::new(),
             color: None,
+            bones: Bones::default(),
             shape_missing: Vec::new(),
             color_missing: Vec::new(),
         }
@@ -193,6 +196,7 @@ impl<T: Target> Surfaces<T> {
                 shape: false,
                 primvars: false,
                 faces: false,
+                bones: false,
                 ..
             } => News::Nothing,
             about => {
@@ -602,6 +606,7 @@ impl<T: Target> Surface<T> {
         self.unread.shape |= about.shape;
         self.unread.primvars |= about.primvars;
         self.unread.faces |= about.faces;
+        self.unread.bones |= about.bones;
     }
 
     pub fn is_hidden(&self) -> bool {
@@ -649,7 +654,13 @@ impl<T: Target> Surface<T> {
 
     /// What is not shown about it.
     pub fn missing(&self) -> impl Iterator<Item = &String> {
-        self.shape_missing.iter().chain(&self.color_missing)
+        let shape_and_color = self.shape_missing.iter().chain(&self.color_missing);
+        self.bones.wrong.iter().chain(shape_and_color)
+    }
+
+    /// Where the animations are that move it.
+    pub fn animations(&self) -> &[String] {
+        &self.bones.animations
     }
 
     /// The names of places for pictures that its materials want and its shapes do not have.

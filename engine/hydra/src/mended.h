@@ -27,7 +27,11 @@ namespace n3::hydra {
 // - It says nothing when something hands down another color space than before. This tells everybody
 //   below.
 // - It trusts that an animation has as many weights as blend shapes. If there are more, it reads what
-//   lies behind the names, and crashes. This cuts them off, and shows nothing of a shape without one.
+//   lies behind the names, and crashes. This gives them empty names, which no mesh knows.
+// - It makes a list that is as long as the largest number of a point that a blend shape moves. A wrong
+//   one can take all memory. This leaves out those that are far too large.
+// - It tells a mesh about another pose, but not that something else is different about its bones or its
+//   blend shapes. After such a change, this has everything read again that they move.
 class Mended : public pxr::HdSingleInputFilteringSceneIndexBase {
   public:
     Mended(const pxr::HdSceneIndexBaseRefPtr &scene, const pxr::UsdStageRefPtr &stage);

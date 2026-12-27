@@ -25,6 +25,14 @@ inline rust::String Text(const std::string &text) {
 
 inline rust::String Text(const pxr::SdfPath &path) { return Text(path.GetString()); }
 
+template <class Several> rust::Vec<rust::String> Texts(const Several &all) {
+    rust::Vec<rust::String> texts;
+    for (const auto &one : all) {
+        texts.push_back(Text(one));
+    }
+    return texts;
+}
+
 inline pxr::SdfPath PathOf(rust::Str path) { return pxr::SdfPath(std::string(path)); }
 
 // Matrices cross the border as USD writes them.

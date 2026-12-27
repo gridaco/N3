@@ -11,6 +11,7 @@ fn main() {
     for header in [
         "around.h",
         "ask.h",
+        "bones.h",
         "completed.h",
         "files.h",
         "hydra.h",
@@ -24,6 +25,7 @@ fn main() {
     }
     let sources = [
         "around",
+        "bones",
         "completed",
         "files",
         "hydra",

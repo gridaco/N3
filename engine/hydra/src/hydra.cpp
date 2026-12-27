@@ -54,6 +54,7 @@
 #include <pxr/usdImaging/usdImaging/usdRenderSettingsSchema.h>
 
 #include "n3-hydra/src/ask.h"
+#include "n3-hydra/src/bones.h"
 #include "n3-hydra/src/bridge.rs.h"
 #include "n3-hydra/src/watch.h"
 
@@ -278,6 +279,17 @@ std::unique_ptr<Primvars> Hydra::primvars(rust::Str path, rust::Slice<const rust
     return OrThrow([&] { return std::make_unique<Primvars>(DataAt(*scene_, PathOf(path)), names); });
 }
 
+Bones Hydra::bones(rust::Str path) const {
+    return OrThrow([&] {
+        const WhatMoves found = BonesOf(*scene_, PathOf(path));
+        return Bones{Texts(found.wrong), Texts(found.animations)};
+    });
+}
+
+rust::Vec<rust::String> Hydra::wrong_about_animation(rust::Str path) const {
+    return OrThrow([&] { return Texts(WrongAboutAnimation(*scene_, PathOf(path))); });
+}
+
 Primvars::Primvars(const HdContainerDataSourceHandle &thing, rust::Slice<const rust::Str> names) {
     const auto &words = *HdPrimvarSchemaTokens;
     const auto given = HdPrimvarsSchema::GetFromParent(thing);
@@ -329,6 +341,8 @@ bool Primvars::same(const Primvars &other, rust::Str name) const {
     // Quick when nothing has changed: a scene hands out the same memory then.
     return a.spread == b.spread && a.color_space == b.color_space && a.indices == b.indices && a.value == b.value;
 }
+
+size_t Primvars::count(rust::Str name) const { return named(name).value.GetArraySize(); }
 
 Values Primvars::values(rust::Str name) const {
     return OrThrow([&] {

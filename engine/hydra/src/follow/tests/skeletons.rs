@@ -97,3 +97,153 @@ fn a_mesh_can_turn_into_another_shape() {
     let (mouth, _) = at(&scene, "/Face/Mouth");
     assert_close(&mouth.points, &[Vec3::ZERO, Vec3::X, 1.5 * Vec3::Y]);
 }
+
+fn broken() -> Live {
+    let file = "/src/follow/tests/broken-bones.usda";
+    Live::new(Stage::open(format!("{}{file}", env!("CARGO_MANIFEST_DIR"))).unwrap())
+}
+
+/// OpenUSD only prints these, if at all, and shows something else than the file wants.
+#[test]
+fn what_is_wrong_about_bones_is_said() {
+    let missing = broken().scene().missing;
+    let said: Vec<_> = (missing.iter())
+        .map(|missing| (&*missing.path, &*missing.what))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "/Ball/Nose",
+                "Bones move it, which a `sphere` does not show yet. It stays where it is."
+            ),
+            (
+                "/BoneInFront/Skin",
+                "Its skeleton `Bones` has a bone in front of the one that it hangs on. It is in \
+                 the wrong place."
+            ),
+            (
+                "/BonesOfOthers/Skin",
+                "1 of its 3 points are held by bones that its skeleton does not have. Some of it \
+                 is in the wrong place."
+            ),
+            (
+                "/FarPoint/Skin",
+                "Its blend shape `open` moves points that are not there. They are left out."
+            ),
+            (
+                "/FewPlaces/Skin",
+                "Its skeleton `Bones` does not say where each of its bones was when it got its \
+                 points. It is in the wrong place."
+            ),
+            (
+                "/FewSteps/Swim",
+                "It does not say for each of its bones how it moves. What is on them is in the \
+                 wrong place."
+            ),
+            (
+                "/FewWeights/Skin",
+                "It has 3 bones and 2 weights for 3 points, which does not fit. It is in the \
+                 wrong place."
+            ),
+            (
+                "/InBetween/Skin",
+                "Its blend shape `open` has a step in between, `half`, without a weight of its \
+                 own. It is left out."
+            ),
+            (
+                "/LoosePoint/Skin",
+                "1 of its 3 points are held by no bone. They fall onto one place."
+            ),
+            (
+                "/ManyWeights/Swim",
+                "It does not have one weight for each of its blend shapes. The rest is left out."
+            ),
+            (
+                "/NoAnimation/Skin",
+                "Its animation `Nowhere` is not in the scene."
+            ),
+            (
+                "/NoName/Skin",
+                "It has 1 blend shapes and 0 names for them. The rest is left out."
+            ),
+            (
+                "/NoRest/Skin",
+                "Its skeleton `Bones` does not say where each of its bones is when nothing moves \
+                 it. It is in the wrong place."
+            ),
+            (
+                "/NoShape/Skin",
+                "Its blend shape `open` is not in the scene."
+            ),
+            (
+                "/NoSkeleton/Skin",
+                "Its skeleton `Nowhere` is not in the scene. Nothing moves it."
+            ),
+            (
+                "/NoSuchBone/Skin",
+                "1 of its 3 points are held by bones that its skeleton does not have. Some of it \
+                 is in the wrong place."
+            ),
+            (
+                "/NoWeights/Swim",
+                "It does not have one weight for each of its blend shapes. The rest is left out."
+            ),
+            (
+                "/OwnNormals/Skin",
+                "Its normals do not follow its blend shapes yet."
+            ),
+            (
+                "/ShortList/Skin",
+                "Its blend shape `open` does not say for each of its points how far it moves. \
+                 Some stay behind."
+            ),
+            (
+                "/Twice/Skin",
+                "Its blend shape `open` is there twice. Only the first one is shown."
+            ),
+        ]
+    );
+}
+
+/// A blend shape, an animation and a skeleton are none of the meshes that they move.
+#[test]
+fn bones_can_be_put_right() {
+    const REST: &str = "uniform matrix4d[] restTransforms = [\
+        ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), \
+        ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 1, 1))]";
+    let mut live = broken();
+    for (figure, inside, right) in [
+        ("ShortList", "Skin/Open", "uniform int[] pointIndices = [2]"),
+        ("ManyWeights", "Swim", "float[] blendShapeWeights = [1]"),
+        (
+            "BoneInFront",
+            "Bones",
+            r#"uniform token[] joints = ["Body", "Body/Tail"]"#,
+        ),
+        (
+            "FewWeights",
+            "Skin",
+            "float[] primvars:skel:jointWeights = [1, 1, 1]",
+        ),
+        ("NoRest", "Bones", REST),
+    ] {
+        let is_wrong = |live: &Live| {
+            let missing = live.scene().missing;
+            let mut paths = missing.iter().map(|missing| &missing.path);
+            paths.any(|path| path.starts_with(&format!("/{figure}/")))
+        };
+        let path = format!("/{figure}/{inside}");
+        // The first word about a thing has all of it read again. What counts is the second one.
+        say(&mut live, &path, "custom int note = 1");
+        live.update();
+        assert!(is_wrong(&live), "{figure}");
+        say(&mut live, &path, right);
+        live.update();
+        assert!(!is_wrong(&live), "{figure}");
+        let scene = live.scene();
+        let (skin, _) = at(&scene, &format!("/{figure}/Skin"));
+        let moved = [Vec3::ZERO, vec3(1.0, 0.0, 1.0), 3.0 * Vec3::Y];
+        assert_close(&skin.points, &moved);
+    }
+}

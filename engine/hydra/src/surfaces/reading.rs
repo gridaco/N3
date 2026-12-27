@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::known::Known;
 use super::making::{Given, Ingredients, Made};
 use super::{News, Surface};
-use crate::bridge::{self, Prim, Topics};
+use crate::bridge::{self, Bones, Prim, Topics};
 use crate::fingerprint::Print;
 use crate::scene::Shape;
 use crate::tangents::Tangents;
@@ -25,6 +25,7 @@ impl<T: Target> Surface<T> {
             .unwrap_or_else(|error| {
                 let what = format!("It cannot be read and is left out: {error}.");
                 (self.shape_missing, self.color_missing) = (vec![what], Vec::new());
+                self.bones = Bones::default();
                 // Nothing is known, so the next change is a reason to read all of it.
                 self.primvars = None;
                 News::Everything {
@@ -46,8 +47,13 @@ impl<T: Target> Surface<T> {
         let mut names = vec!["points", "normals", DISPLAY_COLOR, DISPLAY_OPACITY];
         names.extend(wanted.iter().map(|name| &**name));
         let new = hydra.primvars(&prim.path, &names)?;
-        // Hydra often says that all of them could have changed when none has.
         let old = self.primvars.as_deref();
+        // Another pose has as many points and normals as the one before.
+        let as_many = |name: &str| old.is_some_and(|old| old.count(name) == new.count(name));
+        if about.bones || about.shape || !as_many("points") || !as_many("normals") {
+            self.bones = hydra.bones(&prim.path)?;
+        }
+        // Hydra often says that all of them could have changed when none has.
         let same = |name: &str| old.is_some_and(|old| old.same(&new, name));
         let same_shape = !about.shape
             && !about.faces

@@ -1,0 +1,325 @@
+#usda 1.0
+(
+    doc = "Figures whose bones or blend shapes do not fit together. Each has one thing wrong, except the first."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+class SkelRoot "Figure"
+{
+    def Skeleton "Bones" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["Body", "Body/Tail"]
+        uniform matrix4d[] bindTransforms = [
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+        ]
+        uniform matrix4d[] restTransforms = [
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+        ]
+        rel skel:animationSource = </Figure/Swim>
+    }
+
+    def SkelAnimation "Swim"
+    {
+        uniform token[] joints = ["Body", "Body/Tail"]
+        float3[] translations = [(0, 0, 0), (0, 0, 1)]
+        quatf[] rotations = [(1, 0, 0, 0), (1, 0, 0, 0)]
+        half3[] scales = [(1, 1, 1), (1, 1, 1)]
+        uniform token[] blendShapes = ["open"]
+        float[] blendShapeWeights = [1]
+    }
+
+    def Mesh "Skin" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel skel:skeleton = </Figure/Bones>
+        int[] primvars:skel:jointIndices = [0, 1, 0] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 1, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        uniform token[] skel:blendShapes = ["open"]
+        rel skel:blendShapeTargets = </Figure/Skin/Open>
+
+        def BlendShape "Open"
+        {
+            uniform vector3f[] offsets = [(0, 2, 0)]
+            uniform int[] pointIndices = [2]
+        }
+    }
+}
+
+def SkelRoot "AllRight" (
+    inherits = </Figure>
+)
+{
+}
+
+def SkelRoot "BoneInFront" (
+    inherits = </Figure>
+)
+{
+    over "Bones"
+    {
+        uniform token[] joints = ["Body/Tail", "Body"]
+    }
+}
+
+def SkelRoot "BonesOfOthers" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        uniform token[] skel:joints = ["Body", "Wing"]
+    }
+}
+
+def SkelRoot "FarPoint" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        over "Open"
+        {
+            uniform int[] pointIndices = [2147483647]
+        }
+    }
+}
+
+def SkelRoot "FewPlaces" (
+    inherits = </Figure>
+)
+{
+    over "Bones"
+    {
+        uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]
+    }
+}
+
+def SkelRoot "FewSteps" (
+    inherits = </Figure>
+)
+{
+    over "Swim"
+    {
+        float3[] translations = [(0, 0, 0)]
+    }
+}
+
+def SkelRoot "FewWeights" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        float[] primvars:skel:jointWeights = [1, 1]
+    }
+}
+
+def SkelRoot "InBetween" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        over "Open"
+        {
+            uniform vector3f[] inbetweens:half = [(0, 5, 0)]
+        }
+    }
+}
+
+def SkelRoot "LoosePoint" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        float[] primvars:skel:jointWeights = [1, 1, 0]
+    }
+}
+
+def SkelRoot "ManyWeights" (
+    inherits = </Figure>
+)
+{
+    over "Swim"
+    {
+        float[] blendShapeWeights = [1, 1]
+    }
+}
+
+def SkelRoot "NoAnimation" (
+    inherits = </Figure>
+)
+{
+    over "Bones"
+    {
+        rel skel:animationSource = </Nowhere>
+    }
+}
+
+def SkelRoot "NoName" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        uniform token[] skel:blendShapes = []
+    }
+}
+
+def SkelRoot "NoRest" (
+    inherits = </Figure>
+)
+{
+    over "Bones"
+    {
+        uniform matrix4d[] restTransforms = []
+    }
+
+    over "Swim"
+    {
+        uniform token[] joints = ["Body"]
+        float3[] translations = [(0, 0, 0)]
+        quatf[] rotations = [(1, 0, 0, 0)]
+        half3[] scales = [(1, 1, 1)]
+    }
+}
+
+def SkelRoot "NoShape" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        rel skel:blendShapeTargets = </Nowhere>
+    }
+}
+
+def SkelRoot "NoSkeleton" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        rel skel:skeleton = </Nowhere>
+    }
+}
+
+def SkelRoot "NoSuchBone" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        int[] primvars:skel:jointIndices = [0, 1, 7]
+    }
+}
+
+def SkelRoot "NoWeights" (
+    inherits = </Figure>
+)
+{
+    over "Swim"
+    {
+        float[] blendShapeWeights = []
+    }
+}
+
+def SkelRoot "ShortList" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        over "Open"
+        {
+            uniform int[] pointIndices = [1, 2]
+        }
+    }
+}
+
+def SkelRoot "Twice" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        uniform token[] skel:blendShapes = ["open", "open"]
+        rel skel:blendShapeTargets = [</Twice/Skin/Open>, </Twice/Skin/Other>]
+
+        def BlendShape "Other"
+        {
+            uniform vector3f[] offsets = [(0, 2, 0)]
+            uniform int[] pointIndices = [2]
+        }
+    }
+}
+
+# These two are only not shown yet.
+def SkelRoot "OwnNormals" (
+    inherits = </Figure>
+)
+{
+    over "Skin"
+    {
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)]
+
+        over "Open"
+        {
+            uniform vector3f[] normalOffsets = [(0, 1, 0)]
+        }
+    }
+}
+
+def SkelRoot "Ball" (
+    inherits = </Figure>
+)
+{
+    def Sphere "Nose" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        rel skel:skeleton = </Ball/Bones>
+        int[] primvars:skel:jointIndices = [1] (
+            elementSize = 1
+            interpolation = "constant"
+        )
+        float[] primvars:skel:jointWeights = [1] (
+            elementSize = 1
+            interpolation = "constant"
+        )
+    }
+}
+
+# USD does not want bones to move anything here.
+def Xform "OutsideOfFigures"
+{
+    def Mesh "Skin" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel skel:skeleton = </Nowhere>
+        int[] primvars:skel:jointIndices = [0]
+        float[] primvars:skel:jointWeights = [1]
+    }
+}

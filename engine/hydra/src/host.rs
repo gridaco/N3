@@ -11,6 +11,9 @@ use crate::stage::Error;
 ///
 /// Hydra does not say how long the units of a scene are, nor which way is up in it. So everything
 /// stays as the program has it: one of its units is one meter, and its cameras fit.
+///
+/// OpenUSD forgets the normals of a mesh that bones move, unless somebody has started the program
+/// with `USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS=1`.
 pub struct HostFollower {
     following: Following<render::Scene>,
 }

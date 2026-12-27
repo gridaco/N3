@@ -19,6 +19,7 @@
 namespace n3::hydra {
 
 // Written by cxx from bridge.rs.
+struct Bones;
 struct Camera;
 struct Light;
 struct Mesh;
@@ -38,6 +39,7 @@ class Primvars {
     Primvars(const pxr::HdContainerDataSourceHandle &thing, rust::Slice<const rust::Str> names);
 
     bool same(const Primvars &other, rust::Str name) const;
+    size_t count(rust::Str name) const;
     Values values(rust::Str name) const;
     rust::Vec<int32_t> indices(rust::Str name) const;
 
@@ -91,6 +93,8 @@ class Hydra {
     Mesh mesh(rust::Str path) const;
     Solid solid(rust::Str path) const;
     std::unique_ptr<Primvars> primvars(rust::Str path, rust::Slice<const rust::Str> names) const;
+    Bones bones(rust::Str path) const;
+    rust::Vec<rust::String> wrong_about_animation(rust::Str path) const;
     Topology topology(rust::Str instancer) const;
     rust::Vec<bool> shown(rust::Str instancer) const;
     std::unique_ptr<Steps> steps(rust::Str instancer) const;

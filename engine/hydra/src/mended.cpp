@@ -1,5 +1,7 @@
 #include "n3-hydra/src/mended.h"
 
+#include <algorithm>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -20,14 +22,19 @@
 #include <pxr/usd/usdShade/nodeGraph.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usdImaging/usdSkelImaging/animationSchema.h>
+#include <pxr/usdImaging/usdSkelImaging/blendShapeSchema.h>
 #include <pxr/usdImaging/usdSkelImaging/tokens.h>
 
 #include "n3-hydra/src/around.h"
+#include "n3-hydra/src/ask.h"
 
 using namespace pxr;
 
 namespace n3::hydra {
 namespace {
+
+// No mesh has as many points.
+constexpr int MOST_POINTS = 1 << 26;
 
 // Others keep these objects while the file changes, so they look everything up for every question.
 // They must not keep the scene or the stage alive. OpenUSD throws them away on another thread, and a
@@ -150,37 +157,65 @@ class Material : public HdContainerDataSource {
     SdfPath path_;
 };
 
-// How much an animation shows of each of its blend shapes: as many numbers as it has names.
-class Strengths : public HdFloatArrayDataSource {
+// A list as the file has it, but with changes.
+template <class List> class Changed : public HdTypedSampledDataSource<List> {
   public:
-    HD_DECLARE_DATASOURCE(Strengths);
+    HD_DECLARE_DATASOURCE(Changed<List>);
+
+    using Time = HdSampledDataSource::Time;
+    using LookUp = std::function<typename HdTypedSampledDataSource<List>::Handle()>;
+    using Change = std::function<void(List &, Time)>;
 
     VtValue GetValue(const Time time) override { return VtValue(GetTypedValue(time)); }
 
-    VtFloatArray GetTypedValue(const Time time) override {
-        const HdTokenArrayDataSourceHandle names = animation_.GetBlendShapes();
-        const HdFloatArrayDataSourceHandle given = animation_.GetBlendShapeWeights();
-        VtFloatArray strengths = given ? given->GetTypedValue(time) : VtFloatArray();
-        strengths.resize(names ? names->GetTypedValue(time).size() : 0);
-        return strengths;
+    List GetTypedValue(const Time time) override {
+        List list = ValueOr(look_up_(), List(), time);
+        change_(list, time);
+        return list;
     }
 
     bool GetContributingSampleTimesForInterval(const Time start, const Time end, std::vector<Time> *times) override {
-        const HdFloatArrayDataSourceHandle given = animation_.GetBlendShapeWeights();
-        return given && given->GetContributingSampleTimesForInterval(start, end, times);
+        const auto now = look_up_();
+        return now && now->GetContributingSampleTimesForInterval(start, end, times);
     }
 
   private:
-    explicit Strengths(const UsdSkelImagingAnimationSchema &animation) : animation_(animation) {}
+    Changed(const LookUp &look_up, const Change &change) : look_up_(look_up), change_(change) {}
 
-    UsdSkelImagingAnimationSchema animation_;
+    LookUp look_up_;
+    Change change_;
 };
 
-HdContainerDataSourceHandle WithStrengths(const HdContainerDataSourceHandle &prim) {
-    const auto strengths = Strengths::New(UsdSkelImagingAnimationSchema::GetFromParent(prim));
-    const auto animation = UsdSkelImagingAnimationSchema::Builder().SetBlendShapeWeights(strengths).Build();
-    const TfToken &name = UsdSkelImagingAnimationSchema::GetSchemaToken();
-    return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(name, animation), prim);
+HdContainerDataSourceHandle With(const TfToken &name, const HdContainerDataSourceHandle &ours,
+                                 const HdContainerDataSourceHandle &prim) {
+    return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(name, ours), prim);
+}
+
+// An animation that has at least as many names of blend shapes as weights for them. Those that the file does
+// not have are empty.
+HdContainerDataSourceHandle WithNames(const HdContainerDataSourceHandle &prim) {
+    const auto animation = UsdSkelImagingAnimationSchema::GetFromParent(prim);
+    const auto fill_up = [=](VtTokenArray &names, float time) {
+        const auto weights = ValueOr(animation.GetBlendShapeWeights(), VtFloatArray(), time);
+        names.resize(std::max(names.size(), weights.size()));
+    };
+    const auto names = Changed<VtTokenArray>::New([=] { return animation.GetBlendShapes(); }, fill_up);
+    return With(UsdSkelImagingAnimationSchema::GetSchemaToken(),
+                UsdSkelImagingAnimationSchema::Builder().SetBlendShapes(names).Build(), prim);
+}
+
+// A blend shape that moves no point with a number that is far too large.
+HdContainerDataSourceHandle WithoutFarPoints(const HdContainerDataSourceHandle &prim) {
+    const auto shape = UsdSkelImagingBlendShapeSchema::GetFromParent(prim);
+    const auto leave_out = [](VtIntArray &points, float) {
+        const auto is_far = [](int point) { return point >= MOST_POINTS; };
+        if (std::any_of(points.cbegin(), points.cend(), is_far)) {
+            std::replace_if(points.begin(), points.end(), is_far, -1); // OpenUSD skips these
+        }
+    };
+    const auto near = Changed<VtIntArray>::New([=] { return shape.GetPointIndices(); }, leave_out);
+    return With(UsdSkelImagingBlendShapeSchema::GetSchemaToken(),
+                UsdSkelImagingBlendShapeSchema::Builder().SetPointIndices(near).Build(), prim);
 }
 
 } // namespace
@@ -208,10 +243,19 @@ void Mended::note(const UsdNotice::ObjectsChanged &notice) {
 void Mended::say_the_rest() {
     const HdSceneIndexBaseRefPtr &scene = _GetInputSceneIndex();
     Observer::DirtiedPrimEntries entries;
+    Observer::AddedPrimEntries bones;
     std::set<SdfPath> materials;
     const auto read_material_again = [&](const UsdPrim &prim) {
         for (const UsdShadeMaterial &material : MaterialsAround(prim)) {
             materials.insert(material.GetPath());
+        }
+    };
+    // Whatever these move is read again when they come again.
+    const auto read_bones_again = [&](const SdfPath &path) {
+        const TfToken kind = scene->GetPrim(path).primType;
+        if (kind == UsdSkelImagingPrimTypeTokens->skeleton || kind == UsdSkelImagingPrimTypeTokens->skelAnimation ||
+            kind == UsdSkelImagingPrimTypeTokens->skelBlendShape) {
+            bones.push_back({path, kind});
         }
     };
     for (const SdfPath &path : std::exchange(recolored_, {})) {
@@ -233,6 +277,7 @@ void Mended::say_the_rest() {
                 break;
             }
         }
+        read_bones_again(path);
     }
     for (const SdfPath &path : std::exchange(changed_, {})) {
         const UsdPrim prim = stage_->GetPrimAtPath(path);
@@ -241,7 +286,9 @@ void Mended::say_the_rest() {
         if (!is_known && (is_shader || (prim && prim.IsA<UsdShadeNodeGraph>()))) {
             read_material_again(prim);
         }
+        read_bones_again(path);
     }
+    _SendPrimsAdded(bones);
     for (const SdfPath &path : materials) {
         entries.push_back({path, HdMaterialSchema::GetDefaultLocator()});
     }
@@ -275,7 +322,9 @@ HdSceneIndexPrim Mended::GetPrim(const SdfPath &path) const {
     } else if (prim.primType == HdPrimTypeTokens->material && prim.dataSource) {
         prim.dataSource = Material::New(prim.dataSource, stage_, path);
     } else if (prim.primType == UsdSkelImagingPrimTypeTokens->skelAnimation && prim.dataSource) {
-        prim.dataSource = WithStrengths(prim.dataSource);
+        prim.dataSource = WithNames(prim.dataSource);
+    } else if (prim.primType == UsdSkelImagingPrimTypeTokens->skelBlendShape && prim.dataSource) {
+        prim.dataSource = WithoutFarPoints(prim.dataSource);
     }
     return prim;
 }
