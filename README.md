@@ -34,6 +34,9 @@ N3 is open source and young, and it runs on Macs with Apple silicon.
 - **USD scenes, live.** Scenes come in through OpenUSD and Hydra, and the renderer follows
   changes while it draws. So it also works inside other USD programs, such as Pixar's
   `usdview`.
+- **Things that move.** The viewer plays a scene while N3 draws it, with figures that bones
+  and blend shapes move. One command turns the scene into a film, with the blur of fast
+  motion.
 
 ![On the left a drink in a glass between a candle and a marble. On the right a pyramid in a jungle](docs/pictures/drink-and-jungle.webp)
 
