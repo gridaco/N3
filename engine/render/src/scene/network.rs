@@ -66,10 +66,10 @@ pub enum Step {
     },
     /// Turns a normal that is given relative to the surface into one in the world: x runs
     /// along the tangent, y across it, and z stands upright. The tangent is one of the
-    /// shape, and its fourth number is 1 or -1 for the side that y goes to. [`tangents`]
+    /// shape, and its fourth number is 1 or -1 for the side that y goes to. [`Tangents`]
     /// makes them.
     ///
-    /// [`tangents`]: crate::tangents
+    /// [`Tangents`]: crate::Tangents
     Bend {
         normal: Wire,
         tangent: Wire,

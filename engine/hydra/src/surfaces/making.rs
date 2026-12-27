@@ -13,7 +13,7 @@ use crate::mesh::Cut;
 use crate::scene::{NamedValues, Shape, Values};
 use crate::smooth;
 use crate::split::Split;
-use crate::tangents;
+use crate::tangents::{self, Tangents};
 use crate::values::{DISPLAY_COLOR, called};
 
 /// Values that shapes have, by name.
@@ -148,8 +148,8 @@ impl Ingredients {
         print.finish()
     }
 
-    /// This is what takes time.
-    pub fn make(mut self) -> Made {
+    /// This is what takes time. Less of it when `tangents` have seen the mesh before it has bent.
+    pub fn make(mut self, tangents: &mut Tangents) -> Made {
         let mut made = Made {
             shapes: vec![None; self.wants.len()],
             ..Made::default()
@@ -198,8 +198,10 @@ impl Ingredients {
                 ));
             }
         }
-        for places in names(&self.wants, |wants| &wants.tangents) {
-            if let Some(tangents) = tangents::of(&whole, places) {
+        let bumps = names(&self.wants, |wants| &wants.tangents);
+        tangents.forget_all_but(&bumps);
+        for places in bumps {
+            if let Some(tangents) = tangents.of(&whole, places) {
                 let name = tangents::name(places).into();
                 whole.named.push((name, tangents));
             }
@@ -376,7 +378,7 @@ mod tests {
 
     #[test]
     fn each_piece_gets_what_its_material_wants() {
-        let made = squares().make();
+        let made = squares().make(&mut Tangents::default());
         assert_eq!((made.shape_missing, made.color_missing), (vec![], vec![]));
         let [Some(left), Some(right)] = &made.shapes[..] else {
             panic!("a shape for each piece");
@@ -401,7 +403,8 @@ mod tests {
         let mut squares = squares();
         squares.wants[1] = wants(1, &["dirt"], &[]);
         let what = "Its values called `dirt` have 1 number each, not 2. It counts for both.";
-        assert_eq!(squares.make().shape_missing, [what]);
+        let made = squares.make(&mut Tangents::default());
+        assert_eq!(made.shape_missing, [what]);
     }
 
     #[test]

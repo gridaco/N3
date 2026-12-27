@@ -21,6 +21,7 @@ use crate::material::Wants;
 use crate::materials::{Materials, bits};
 use crate::scene::Shape;
 use crate::shared::{Shared, remove_all};
+use crate::tangents::Tangents;
 use crate::target::{Placed, Target, if_there, refused};
 use crate::things::Visit;
 use crate::values::DISPLAY_COLOR;
@@ -54,6 +55,8 @@ pub struct Surface<T: Target> {
     primvars: Option<UniquePtr<Primvars>>,
     /// What has become of it. Equal things have the same one.
     known: Option<Rc<Known>>,
+    /// Knows something as soon as a mesh has bent.
+    tangents: Tangents,
     /// The first one has all faces that belong to no part of the mesh.
     pieces: Vec<Piece<T>>,
     /// The one color of all of it. Without one, its copies may bring theirs.
@@ -115,6 +118,7 @@ impl<T: Target> Default for Surface<T> {
             unread: Topics::ALL,
             primvars: None,
             known: None,
+            tangents: Tangents::default(),
             pieces: Vec::new(),
             color: None,
             shape_missing: Vec::new(),

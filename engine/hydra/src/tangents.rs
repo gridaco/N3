@@ -1,5 +1,7 @@
 //! How pictures of bumps lie on shapes.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use glam::{Vec2, Vec3, Vec4, Vec4Swizzles};
 use n3_render as render;
 
@@ -12,21 +14,36 @@ pub fn name(places: &str) -> String {
     format!("tangents of {places}")
 }
 
-/// Works them out for a whole shape. Nothing when the shape has no such places, or when the
-/// renderer would refuse it anyway.
-pub fn of(shape: &Shape, places: &str) -> Option<NamedValues> {
-    let work_out = |places: &Values<Vec2>| {
-        let places = fill::borrowed(places);
-        let tangents = fill::with_borrowed(shape, |shape| render::tangents(shape, places)).ok()?;
-        let corners: &[[Vec4; 3]] = tangents.as_chunks().0;
-        Some(NamedValues::Four(Values::Corners(corners.to_vec())))
-    };
-    match shape.named(places)? {
-        NamedValues::One(_) => None,
-        NamedValues::Two(places) => work_out(places),
-        // Pictures are flat, so more numbers mean nothing.
-        NamedValues::Three(places) => work_out(&places.map(Vec3::truncate)),
-        NamedValues::Four(places) => work_out(&places.map(Vec4::xy)),
+/// Works out tangents, and remembers what it can use when the same shape has bent.
+#[derive(Default)]
+pub struct Tangents {
+    by_places: BTreeMap<String, render::Tangents>,
+}
+
+impl Tangents {
+    /// Forgets what it knows about all other places.
+    pub fn forget_all_but(&mut self, places: &BTreeSet<&str>) {
+        self.by_places
+            .retain(|known, _| places.contains(known.as_str()));
+    }
+
+    /// For a whole shape. Nothing when the shape has no such places, or when the renderer would
+    /// refuse it anyway.
+    pub fn of(&mut self, shape: &Shape, places: &str) -> Option<NamedValues> {
+        let known = self.by_places.entry(places.to_owned()).or_default();
+        let mut work_out = |places: &Values<Vec2>| {
+            let places = fill::borrowed(places);
+            let tangents = fill::with_borrowed(shape, |shape| known.of(shape, places)).ok()?;
+            let corners: &[[Vec4; 3]] = tangents.as_chunks().0;
+            Some(NamedValues::Four(Values::Corners(corners.to_vec())))
+        };
+        match shape.named(places)? {
+            NamedValues::One(_) => None,
+            NamedValues::Two(places) => work_out(places),
+            // Pictures are flat, so more numbers mean nothing.
+            NamedValues::Three(places) => work_out(&places.map(Vec3::truncate)),
+            NamedValues::Four(places) => work_out(&places.map(Vec4::xy)),
+        }
     }
 }
 
@@ -45,8 +62,9 @@ mod tests {
                 normals: None,
                 named: vec![("st".into(), places)],
             };
-            assert_eq!(of(&shape, "uv"), None, "it has no such places");
-            of(&shape, "st")
+            let mut tangents = Tangents::default();
+            assert_eq!(tangents.of(&shape, "uv"), None, "it has no such places");
+            tangents.of(&shape, "st")
         };
         let places = Values::Points(places.to_vec());
         let tangents = of_shape_with(NamedValues::Two(places.clone()));

@@ -13,7 +13,10 @@ publish = false
 # its own commit, with the comparison pictures checked before and after.
 [workspace.dependencies]
 ab_glyph = "=0.2.33"
-bevy_mikktspace = "=1.0.0"
+bevy_mikktspace = { version = "=1.0.0", features = [
+  "corrected-edge-sorting",
+  "corrected-vertex-welding",
+] }
 bitflags = "=2.13.2"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 cxx = "=1.0.206"

@@ -33,7 +33,7 @@ pub use renderer::Renderer;
 pub use scene::{
     Beam, Beyond, Binary, Bounds, Encoding, Layer, Light, LightForm, LightId, Material, MaterialId,
     NamedValues, Network, Object, ObjectId, OpenPbr, Rays, Role, Scene, Setting, Shape, ShapeId,
-    Sky, Space, Step, Texture, TextureId, Unary, Values, Wire, tangents,
+    Sky, Space, Step, Tangents, Texture, TextureId, Unary, Values, Wire,
 };
 pub use trace::RaySearch;
 // Their types are part of this interface, so callers need exactly these versions.

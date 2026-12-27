@@ -10,6 +10,7 @@ use super::{News, Surface};
 use crate::bridge::{self, Prim, Topics};
 use crate::fingerprint::Print;
 use crate::scene::Shape;
+use crate::tangents::Tangents;
 use crate::target::Target;
 use crate::things::Visit;
 use crate::values::{self, DISPLAY_COLOR, DISPLAY_OPACITY};
@@ -173,7 +174,13 @@ impl<T: Target> Surface<T> {
         let (known, new) = match find(&from) {
             Some(known) => (known, Vec::new()),
             None => {
-                let (known, new) = Known::of(Some(from), ingredients.make());
+                // What has changed once may well do it again. All others need no memory.
+                let mut forgotten = Tangents::default();
+                let tangents = match self.known {
+                    Some(_) => &mut self.tangents,
+                    None => &mut forgotten,
+                };
+                let (known, new) = Known::of(Some(from), ingredients.make(tangents));
                 (known.into(), new)
             }
         };

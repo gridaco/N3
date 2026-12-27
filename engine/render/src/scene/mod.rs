@@ -49,7 +49,7 @@ pub(crate) use slots::Key;
 use slots::Slots;
 use table::{Shared, Table};
 use tables::{LightRow, MaterialRow, NO_BACKDROP, ObjectRow, Piece, ShapeRow, SurroundingsRow};
-pub use tangents::tangents;
+pub use tangents::Tangents;
 pub use texture::Texture;
 
 /// The scene's tables. Goes before everything that uses them.
