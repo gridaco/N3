@@ -38,7 +38,8 @@ impl Player {
 
     /// Whether no picture is between two frames.
     pub fn has_whole_frames(&self) -> bool {
-        self.ends[0].fract() == 0.0 && self.step().fract() == 0.0
+        let [first, last] = self.ends;
+        [first, last, self.step()].map(f64::fract) == [0.0; 3]
     }
 
     pub fn is_playing(&self) -> bool {
@@ -72,7 +73,8 @@ impl Player {
         let seconds = now - std::mem::replace(before, now);
         if !self.is_held {
             let frames = seconds * self.time.frames_a_second;
-            self.passed = (self.passed + frames).rem_euclid(self.length() + self.step());
+            let all = (self.last_picture() + 1.0) * self.step();
+            self.passed = (self.passed + frames).rem_euclid(all);
         }
     }
 
@@ -80,20 +82,30 @@ impl Player {
     /// pictures there, also when it could show more.
     pub fn frame(&self) -> f64 {
         // Three thirds must not count as less than one.
-        let pictures = (self.passed / self.step() + 1e-6).floor();
-        self.ends[0] + (pictures * self.step()).min(self.length())
+        self.frame_of((self.passed / self.step() + 1e-6).floor())
     }
 
     /// Goes to the picture that is nearest to a frame, and plays on from there if it does. Who asks
     /// for a frame may have only two digits of it.
     pub fn show(&mut self, frame: f64) {
-        let pictures = ((frame - self.ends[0]) / self.step()).round();
-        self.passed = (pictures * self.step()).clamp(0.0, self.length());
+        let last = self.last_picture();
+        let pictures = (frame - self.ends[0]) / self.step();
+        let before = pictures.floor().clamp(0.0, last);
+        let after = (before + 1.0).min(last);
+        let is_nearer = self.frame_of(after) - frame < frame - self.frame_of(before);
+        self.passed = if is_nearer { after } else { before } * self.step();
     }
 
-    /// From the first frame to the last. That one is shown as long as any other.
-    fn length(&self) -> f64 {
-        self.ends[1] - self.ends[0]
+    /// Where a picture is. The first one has the number 0, and the last one is at the last frame,
+    /// also when that comes a little too early for it.
+    fn frame_of(&self, picture: f64) -> f64 {
+        (self.ends[0] + picture * self.step()).min(self.ends[1])
+    }
+
+    /// The number of the last picture. It is shown as long as any other.
+    fn last_picture(&self) -> f64 {
+        // Three thirds must not count as more than one either.
+        ((self.ends[1] - self.ends[0]) / self.step() - 1e-6).ceil()
     }
 
     /// From one picture to the next, in frames.
@@ -176,6 +188,39 @@ mod tests {
         assert!(!player.has_whole_frames());
         player.show(2.4);
         assert_eq!(player.frame(), 2.5);
+    }
+
+    /// A file can end between two pictures. Its last frame is shown as long as the others.
+    #[test]
+    fn the_last_frame_is_always_there() {
+        for (last, pictures_a_second, right) in [
+            (5.0, 5.0, [0.0, 2.0, 4.0, 5.0].as_slice()),
+            (4.7, 10.0, &[0.0, 1.0, 2.0, 3.0, 4.0, 4.7]),
+            (47.0, 10.0 / 24.0, &[0.0, 24.0, 47.0]),
+            (3.0, 1.0, &[0.0, 3.0]),
+        ] {
+            let time = Time {
+                ends: Some([0.0, last]),
+                pictures_a_second,
+                ..TIME
+            };
+            let mut player = Player::new(time).unwrap();
+            assert_eq!(player.has_whole_frames(), last.fract() == 0.0);
+            player.play(0.0);
+            for (picture, frame) in (0..).zip(right) {
+                player.go_on((f64::from(picture) + 0.5) / pictures_a_second);
+                assert_eq!(player.frame(), *frame, "to {last}");
+            }
+            player.go_on((right.len() as f64 + 0.5) / pictures_a_second);
+            assert_eq!(player.frame(), 0.0, "to {last}");
+
+            for asked in (0..=100).map(|part| last * f64::from(part) / 100.0) {
+                player.show(asked);
+                let away = |frame: f64| (frame - asked).abs();
+                let nearest = right.iter().map(|frame| away(*frame)).reduce(f64::min);
+                assert_eq!(away(player.frame()), nearest.unwrap(), "{asked} to {last}");
+            }
+        }
     }
 
     #[test]
