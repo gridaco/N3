@@ -44,7 +44,7 @@ pub enum Error {
         is_called: PathBuf,
         why: String,
     },
-    #[error("{why}. The film up to there is in `{}`", is_called.display())]
+    #[error("{why}. What there is of the film is in `{}`", is_called.display())]
     Unfinished { why: Box<Error>, is_called: PathBuf },
     #[error(
         "cannot make `{}`: a video needs the program `ffmpeg`, and that does not start: {why}. \

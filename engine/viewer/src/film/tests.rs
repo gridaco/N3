@@ -22,10 +22,10 @@ pub fn order() -> Order {
 }
 
 /// A folder of its own for each test, which is gone afterwards.
-struct Temporary(PathBuf);
+pub struct Temporary(pub PathBuf);
 
 impl Temporary {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let name = format!("n3-film-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(name);
         std::fs::create_dir(&path).unwrap();
@@ -190,7 +190,7 @@ fn a_film_that_has_to_stop_keeps_its_pictures() {
     assert_eq!(news, [News::Done(1, 2)]);
     let there = folder.0.join("film.unfinished.mp4");
     let said = format!(
-        "the camera `/Side` has no picture at frame 2. The film up to there is in `{}`",
+        "the camera `/Side` has no picture at frame 2. What there is of the film is in `{}`",
         there.display()
     );
     assert_eq!(error.to_string(), said);
@@ -309,15 +309,13 @@ fn a_video_is_there_when_it_is_whole() {
         assert_eq!(folder.0.read_dir().unwrap().count(), 1);
         return;
     }
-    let mut reel = reel.unwrap();
-    let [red, blue] = [[255, 0, 0, 0], [0, 0, 255, 0]].map(|color: [u8; 4]| color.repeat(32 * 18));
-    reel.add(&red).unwrap();
+    // Somebody stopped before the first picture, so everything is as before.
     drop(reel);
-    // Somebody stopped, so everything is as before.
     assert_eq!(std::fs::read(&film).unwrap(), b"an older one");
     assert_eq!(folder.0.read_dir().unwrap().count(), 1);
 
     let mut reel = Reel::open(&film, size, 10.0).unwrap();
+    let [red, blue] = [[255, 0, 0, 0], [0, 0, 255, 0]].map(|color: [u8; 4]| color.repeat(32 * 18));
     for picture in [&red, &red, &blue] {
         reel.add(picture).unwrap();
     }
@@ -366,6 +364,37 @@ fn a_folder_can_have_a_dot_in_its_name() {
     }
 }
 
+/// It can have taken hours, and whoever starts it again does not think of what is left of it.
+#[test]
+fn a_film_that_did_not_get_finished_stays_when_somebody_makes_it_again() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let folder = Temporary::new("again");
+    let film = folder.0.join("film.mp4");
+    let make = |pictures| {
+        let mut reel = Reel::open(&film, uvec2(32, 18), 10.0).unwrap();
+        for _ in 0..pictures {
+            reel.add(&[0; 4 * 32 * 18]).unwrap();
+        }
+        reel
+    };
+    // The first one stops, the second one is forgotten, as after a mistake in this program.
+    let Error::Unfinished { is_called, .. } = make(3).stop(Error::NothingToSee) else {
+        panic!("there are three pictures");
+    };
+    drop(make(2));
+    make(1).finish().unwrap();
+    let mut there: Vec<_> = (folder.0.read_dir().unwrap())
+        .map(|file| file.unwrap().path())
+        .collect();
+    there.sort();
+    let second = folder.0.join("film.unfinished-2.mp4");
+    assert_eq!(there, [film, second, is_called]);
+    let pictures = (there.iter()).map(|video| read_video(video).len() / (4 * 32 * 18));
+    assert_eq!(pictures.collect::<Vec<_>>(), [1, 2, 3]);
+}
+
 /// The hours that it took are not lost because of its name.
 #[test]
 fn a_film_that_cannot_get_its_name_stays() {
@@ -396,7 +425,7 @@ fn a_folder_that_looks_empty_is_empty() {
 }
 
 /// All pictures of a video, four bytes for each pixel.
-fn read_video(video: &Path) -> Vec<u8> {
+pub fn read_video(video: &Path) -> Vec<u8> {
     let read = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(video)
@@ -407,7 +436,7 @@ fn read_video(video: &Path) -> Vec<u8> {
     read.stdout
 }
 
-fn has_ffmpeg() -> bool {
+pub fn has_ffmpeg() -> bool {
     let version = std::process::Command::new("ffmpeg")
         .arg("-version")
         .output();

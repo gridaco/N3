@@ -81,7 +81,7 @@ You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https:
 ```sh
 just engine setup                                      # builds OpenUSD, gets the rest; once
 just engine view fixtures/usd/n3/room.usda             # opens a window
-just engine film fixtures/usd/n3/room-moves.usda       # makes a video, with `ffmpeg`
+just engine film fixtures/usd/n3/room-moves.usda       # makes a video, with `ffmpeg` 7.1 or newer
 just engine compare sheet fixtures/usd/n3/room.usda    # draws it with Cycles too
 ```
 

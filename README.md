@@ -66,7 +66,7 @@ just engine setup
 # Opens a scene in the viewer
 just engine view fixtures/usd/n3/drink.usda
 
-# Makes a video of a scene that moves. Needs ffmpeg
+# Makes a video of a scene that moves. Needs ffmpeg 7.1 or newer
 just engine film fixtures/usd/n3/room-moves.usda
 
 # Draws a scene with Cycles too, and shows where the two differ

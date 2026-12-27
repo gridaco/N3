@@ -1,7 +1,8 @@
 //! Where the pictures of a film go: into a video, or as files into a folder.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -20,8 +21,8 @@ pub enum Reel {
 #[derive(Debug)]
 pub struct Video {
     ffmpeg: Child,
-    /// It gets its name when it is whole. An older film stays until then. Whoever stops the program
-    /// finds this one beside it.
+    /// It gets its name when it is whole. An older film stays until then. This one is beside it,
+    /// and stays there when it cannot become whole.
     unfinished: PathBuf,
     film: PathBuf,
     has_pictures: bool,
@@ -62,8 +63,7 @@ impl Reel {
         }
     }
 
-    /// There will be no more pictures, for this reason. It can have taken hours to make those that
-    /// there are, so they stay.
+    /// There will be no more pictures, for this reason. Those that there are stay.
     pub fn stop(self, why: Error) -> Error {
         match self {
             Self::Video(video) => video.stop(why),
@@ -80,7 +80,7 @@ fn is_a_kind_of_file(ending: &str) -> bool {
 impl Folder {
     fn open(path: &Path, size: UVec2) -> Result<Self, Error> {
         let failed = |why| Error::file(path, why);
-        std::fs::create_dir_all(path).map_err(failed)?;
+        fs::create_dir_all(path).map_err(failed)?;
         // Otherwise the end of an older and longer film would become the end of this one.
         for entry in path.read_dir().map_err(failed)? {
             let name = entry.map_err(failed)?.file_name();
@@ -115,10 +115,7 @@ impl Video {
         if size % 2 != UVec2::ZERO {
             return Err(Error::OddSize(size));
         }
-        let unfinished = film.with_extension("unfinished.mp4");
-        // A folder that is not there, or one that nobody may write to, is found before `ffmpeg`
-        // has to say it.
-        std::fs::File::create(&unfinished).map_err(|why| Error::file(film, why))?;
+        let unfinished = new_file_beside(film)?;
         // Without the first word, it would take `12:30.mp4` for an address.
         let mut output = OsString::from("file:");
         output.push(&unfinished);
@@ -136,14 +133,21 @@ impl Video {
                 "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
                  setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1",
             ])
-            .args(["-movflags", "+faststart", "-f", "mp4"])
+            // It takes hours to make a long film, and a video that is not closed properly cannot be
+            // played. This way it can be, up to its last second, even when the disk is full or the
+            // computer goes out. When it is finished, it is a video like any other.
+            .args(["-movflags", "+hybrid_fragmented"])
+            .args(["-frag_duration", "1000000", "-flush_packets", "1"])
+            // Otherwise it would begin two pictures late.
+            .args(["-use_editlist", "1"])
+            .args(["-f", "mp4"])
             .arg(output)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn();
         let ffmpeg = ffmpeg.map_err(|why| {
             // It is empty, and nobody will need it.
-            let _ = std::fs::remove_file(&unfinished);
+            let _ = fs::remove_file(&unfinished);
             Error::NoVideo {
                 film: film.to_owned(),
                 why: why.to_string(),
@@ -173,34 +177,102 @@ impl Video {
         ended.success().then_some(()).ok_or(Error::Video)
     }
 
+    /// Ends it as it is. Returns whether there is something of it, and leaves nothing behind
+    /// otherwise.
+    fn leave(&mut self) -> bool {
+        if self.has_pictures {
+            // When `ffmpeg` itself has given up, it has already said so.
+            let _ = self.close();
+        } else {
+            let _ = self.ffmpeg.kill();
+            let _ = self.ffmpeg.wait();
+        }
+        let is_there = fs::metadata(&self.unfinished).is_ok_and(|file| file.len() > 0);
+        if !is_there {
+            let _ = fs::remove_file(&self.unfinished);
+        }
+        is_there
+    }
+
     fn stop(mut self, why: Error) -> Error {
-        if !self.has_pictures || self.close().is_err() {
+        if !self.leave() {
             return why;
         }
         Error::Unfinished {
             why: Box::new(why),
-            // This way it does not get lost with this.
             is_called: std::mem::take(&mut self.unfinished),
         }
     }
 
     fn finish(mut self) -> Result<(), Error> {
-        self.close()?;
-        std::fs::rename(&self.unfinished, &self.film).map_err(|why| Error::Name {
+        if let Err(why) = self.close() {
+            return Err(self.stop(why));
+        }
+        // From here on, somebody else can have a file with this name.
+        let is_called = std::mem::take(&mut self.unfinished);
+        fs::rename(&is_called, &self.film).map_err(|why| Error::Name {
             film: self.film.clone(),
-            // This way it does not get lost with this.
-            is_called: std::mem::take(&mut self.unfinished),
+            is_called,
             why: why.to_string(),
         })
     }
 }
 
 impl Drop for Video {
-    /// What is left of a film that did not get finished.
+    /// Also after a mistake in this program, what there is of a film stays.
     fn drop(&mut self) {
-        // All of this fails after a finished film, because there is nothing left with this name.
-        let _ = self.ffmpeg.kill();
-        let _ = self.ffmpeg.wait();
-        let _ = std::fs::remove_file(&self.unfinished);
+        self.leave();
+    }
+}
+
+/// Makes a file with a name that nothing has yet. What is left of an older film stays.
+fn new_file_beside(film: &Path) -> Result<PathBuf, Error> {
+    let mut number = 1;
+    loop {
+        let path = film.with_extension(match number {
+            1 => "unfinished.mp4".to_owned(),
+            _ => format!("unfinished-{number}.mp4"),
+        });
+        match File::create_new(&path) {
+            Ok(_) => return Ok(path),
+            Err(why) if why.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(why) => return Err(Error::file(film, why)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::uvec2;
+
+    use super::*;
+    use crate::film::tests::{Temporary, has_ffmpeg, read_video};
+
+    /// As it does when the disk is full.
+    #[test]
+    fn what_there_is_can_be_played_when_the_video_program_gives_up() {
+        if !has_ffmpeg() {
+            return;
+        }
+        let folder = Temporary::new("gives-up");
+        let mut video = Video::open(&folder.0.join("film.mp4"), uvec2(32, 18), 10.0).unwrap();
+        let picture = [0; 4 * 32 * 18];
+        // It writes one second after the other, but thinks about each picture for a while.
+        let has_a_second = (0..10_000).any(|_| {
+            video.add(&picture).unwrap();
+            fs::metadata(&video.unfinished).unwrap().len() > 500
+        });
+        assert!(has_a_second);
+        video.ffmpeg.kill().unwrap();
+        // The next ones may still find room on their way to it.
+        let why = (0..10_000).find_map(|_| video.add(&picture).err());
+        let error = video.stop(why.unwrap());
+        let there = folder.0.join("film.unfinished.mp4");
+        let said = format!(
+            "`ffmpeg` has given up. What there is of the film is in `{}`",
+            there.display()
+        );
+        assert_eq!(error.to_string(), said);
+        assert!(read_video(&there).len() >= 10 * picture.len());
     }
 }
