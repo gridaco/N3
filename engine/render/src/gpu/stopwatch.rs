@@ -104,7 +104,7 @@ impl Stopwatch {
         let letter = self.read(gpu)?;
         let everything = wgpu::PollType::wait_indefinitely();
         gpu.device.poll(everything).ok()?;
-        Self::between(gpu, letter.open().ok()??[0])
+        Self::between(gpu, letter.read().ok()?[0])
     }
 
     /// `None` when the card did not write the times down.

@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bytemuck::AnyBitPattern;
 
@@ -16,7 +16,8 @@ use super::put;
 pub(crate) struct Letter<T> {
     readable: wgpu::Buffer,
     seal: u32,
-    arrived: Arc<OnceLock<bool>>,
+    /// Whether wgpu has said what became of it.
+    is_known: Arc<AtomicBool>,
     content: PhantomData<T>,
 }
 
@@ -67,7 +68,7 @@ impl<T> Letter<T> {
                 mapped_at_creation: false,
             }),
             seal: LAST.fetch_add(1, Ordering::Relaxed),
-            arrived: Arc::default(),
+            is_known: Arc::default(),
             content: PhantomData,
         }
     }
@@ -79,10 +80,9 @@ impl<T> Letter<T> {
     }
 
     fn post(&self, encoder: &mut wgpu::CommandEncoder) {
-        let answer = self.arrived.clone();
-        encoder.map_buffer_on_submit(&self.readable, wgpu::MapMode::Read, .., move |mapped| {
-            // The first answer counts, and there is only one.
-            let _ = answer.set(mapped.is_ok());
+        let is_known = self.is_known.clone();
+        encoder.map_buffer_on_submit(&self.readable, wgpu::MapMode::Read, .., move |_| {
+            is_known.store(true, Ordering::Release);
         });
     }
 }
@@ -109,30 +109,32 @@ impl<T: AnyBitPattern> Letter<T> {
     /// The values, or `None` while they are still on their way. They can only arrive while
     /// the device is polled.
     pub fn open(&self) -> Result<Option<Vec<T>>, Lost> {
-        match self.arrived.get() {
-            None => Ok(None),
-            Some(false) => Err(Lost),
-            Some(true) => self.read().map(Some),
-        }
-    }
-
-    /// The values, for whoever has waited for the commands that send them. By then they are
-    /// there. But the news of it may have gone to another thread that asks the device as well, and
-    /// nobody knows when that one passes it on.
-    pub fn read(&self) -> Result<Vec<T>, Lost> {
-        let bytes = self.readable.get_mapped_range(..).map_err(|_| Lost)?;
+        // The news of a letter may go to another thread that asks the device as well, and nobody
+        // knows when that one passes it on. By then the memory can be read, so this only waits
+        // for news as long as it cannot.
+        let is_known = self.is_known.load(Ordering::Acquire);
+        let bytes = match self.readable.get_mapped_range(..) {
+            Ok(bytes) => bytes,
+            Err(_) if is_known => return Err(Lost),
+            Err(_) => return Ok(None),
+        };
         let (values, seal) = bytes.split_at(bytes.len() - SEAL as usize);
         if seal != bytemuck::bytes_of(&self.seal) {
             return Err(Lost);
         }
         let values = values.chunks_exact(size_of::<T>());
-        Ok(values.map(bytemuck::pod_read_unaligned).collect())
+        Ok(Some(values.map(bytemuck::pod_read_unaligned).collect()))
+    }
+
+    /// The values, for whoever has waited for the commands that send them. By then they are
+    /// there.
+    pub fn read(&self) -> Result<Vec<T>, Lost> {
+        self.open()?.ok_or(Lost)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
     use super::*;
@@ -178,12 +180,17 @@ mod tests {
                     encoder.map_buffer_on_submit(&hosts.readable, mode, .., |_| {
                         std::thread::sleep(Duration::from_millis(10));
                     });
-                    gpu.run(encoder)
+                    let ours = Letter::empty(device, &mut encoder);
+                    (gpu.run(encoder), ours.open())
                 })
                 .collect();
             is_over.store(true, Ordering::Relaxed);
-            for answer in answers {
+            for (answer, letter) in answers {
                 answer.unwrap();
+                assert!(
+                    matches!(letter, Ok(Some(_))),
+                    "it is there, whoever knows of it"
+                );
             }
         });
     }
