@@ -138,13 +138,13 @@ impl Watcher<'_> {
         // The window gets a second to show something at all.
         let start = Instant::now() + Duration::from_secs(1);
         let (mut shown, mut kept) = (first_frame, 0);
+        let pictures_by = |seconds: f64| (seconds * f64::from(PICTURES_A_SECOND)) as u32;
+        // The film has all of them, also when the window is late at its end.
+        let all = pictures_by(AT_REST + seconds + AT_REST);
         // How many pictures the window had shown before things moved.
         let mut before = None;
-        loop {
+        while kept < all {
             let now = start.elapsed().as_secs_f64();
-            if now >= AT_REST + seconds + AT_REST {
-                break;
-            }
             let along = ((now - AT_REST) / seconds).clamp(0.0, 1.0);
             let frame = first_frame + (last_frame - first_frame) * along;
             if frame != shown && self.window.is_ready_for_changes() {
@@ -153,7 +153,7 @@ impl Watcher<'_> {
                 shown = frame;
             }
             self.next_frame()?;
-            let due = (start.elapsed().as_secs_f64() * f64::from(PICTURES_A_SECOND)) as u32;
+            let due = pictures_by(start.elapsed().as_secs_f64()).min(all);
             if due > kept {
                 let shot = Shot {
                     exposure: self.scene.exposure() * exposure as f32,
@@ -230,9 +230,8 @@ mod tests {
             "{}",
             film.new_pictures_a_second
         );
-        // How busy this Mac is decides whether the last one is still in time.
         let count = film.pictures.len();
-        assert!((88..=91).contains(&count), "{count}");
+        assert_eq!(count, 90, "three seconds, however busy this Mac is");
 
         let off = |a: usize, b: usize| {
             let pixels = std::iter::zip(film.pictures[a].as_raw(), film.pictures[b].as_raw());
