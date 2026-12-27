@@ -533,8 +533,6 @@ mod ffi {
         /// The path of what moves when somebody wants something to move: the outermost native
         /// instance around it, the figure whose bones move it, or its own.
         fn whole(&self, path: &str) -> Result<String>;
-        /// The paths of all lights in the file, whatever they do.
-        fn lights(&self) -> Vec<String>;
 
         /// Lays a text in USD's own format over the file, in place of the last one. Tests
         /// change scenes with it.

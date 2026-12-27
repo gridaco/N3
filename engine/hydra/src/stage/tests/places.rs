@@ -362,32 +362,3 @@ fn a_figure_moves_with_its_bones() {
         assert!(after.abs_diff_eq(before + step, 1e-6), "{before} {after}");
     }
 }
-
-/// Whatever they do in this frame.
-#[test]
-fn all_lights_of_a_file_are_known() {
-    let text = r#"
-def DomeLight "Sky"
-{
-    float inputs:intensity.timeSamples = { 0: 0, 10: 1 }
-}
-def Xform "Lamp" (
-    instanceable = true
-    references = </Shade>
-)
-{
-}
-def Cube "Box"
-{
-}
-class Xform "Shade"
-{
-    def SphereLight "Bulb"
-    {
-        token visibility = "invisible"
-    }
-}
-"#;
-    let stage = open_text("lights", text);
-    assert_eq!(stage.lights(), ["/Sky", "/Lamp/Bulb"]);
-}

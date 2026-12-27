@@ -452,6 +452,18 @@ impl<T: Target> Following<T> {
         self.settings.as_ref()
     }
 
+    /// Whether there is a light that can be shown, also when it is off or hidden in this frame.
+    pub fn has_lights(&self) -> bool {
+        let mut things = self.things.iter();
+        things.any(|(path, thing)| {
+            let role = role(&thing.prim, &mut Vec::new());
+            matches!(role, Role::Lamp(_) | Role::Dome)
+                && self.purposes.include(&thing.prim.purpose)
+                // What is only hidden gives no reason.
+                && (self.shown.lamps.has(path) || thing.missing.is_empty())
+        })
+    }
+
     /// What to say when pictures have no places on a surface. Its copies can bring them.
     fn without_places(&self, path: &str, surface: &Surface<T>) -> Vec<String> {
         let names = surface.lacks_places();

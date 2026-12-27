@@ -812,6 +812,52 @@ class Xform "Box"
     assert!(!kept_track, "this has to be another case");
 }
 
+/// What is dark because the file wants it so has to stay dark. Whoever adds a light where there is none
+/// has to know the difference.
+#[test]
+fn a_light_counts_when_it_is_only_off_or_hidden() {
+    let lights = [
+        ("SphereLight", "", true),
+        ("SphereLight", "float inputs:intensity = 0", true),
+        ("DomeLight", "float inputs:intensity = 0", true),
+        ("RectLight", "token visibility = \"invisible\"", true),
+        ("DomeLight", "token visibility = \"invisible\"", true),
+        // Something about it is not shown, but it gives light.
+        ("SphereLight", "bool inputs:shadow:enable = 0", true),
+        // Only for people who arrange things.
+        ("SphereLight", "uniform token purpose = \"guide\"", false),
+        ("PortalLight", "", false),
+        (
+            "DomeLight",
+            "asset inputs:texture:file = @./nowhere.exr@",
+            false,
+        ),
+        ("Cube", "", false),
+    ];
+    let alone = "def Xform \"Room\"\n{\nLIGHT\n}\n";
+    let copy = |name| {
+        format!("def \"{name}\" (\ninstanceable = true\nreferences = </Room>\n)\n{{\nSHOWN\n}}\n")
+    };
+    let copies = format!(
+        "class \"Room\"\n{{\nLIGHT\n}}\n{}{}",
+        copy("One"),
+        copy("Other")
+    );
+    let hidden = copies.replace("SHOWN", "token visibility = \"invisible\"");
+    let copies = copies.replace("SHOWN", "");
+    for (kind, says, counts) in lights {
+        for around in [alone, &copies, &hidden] {
+            let light = format!("def {kind} \"Light\"\n{{\n{says}\n}}");
+            let live = follow_text("dark", &around.replace("LIGHT", &light));
+            assert_eq!(
+                live.following.has_lights(),
+                counts,
+                "{kind} {says} in {around}"
+            );
+        }
+    }
+}
+
 /// Wherever an update stops, the next one repairs everything.
 #[test]
 fn after_a_failure_it_starts_again() {

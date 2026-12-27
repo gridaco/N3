@@ -48,6 +48,12 @@ impl Follower {
         self.following.settings()
     }
 
+    /// Whether the file has a light that can be shown, also when it is off or hidden in this
+    /// frame. Things that glow are no lights.
+    pub fn has_lights(&self) -> bool {
+        self.following.has_lights()
+    }
+
     /// What is in the file but not shown right now, or not as the file has it. This is
     /// worked out anew each time, so only ask after [`Self::update`] found something.
     pub fn missing(&self) -> Vec<Missing> {

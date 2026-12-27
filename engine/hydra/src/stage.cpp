@@ -8,12 +8,10 @@
 #include <pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h>
 #include <pxr/usd/pcp/errors.h>
 #include <pxr/usd/usd/editContext.h>
-#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformable.h>
-#include <pxr/usd/usdLux/lightAPI.h>
 #include <pxr/usd/usdSkel/bindingAPI.h>
 #include <pxr/usd/usdSkel/root.h>
 #include <pxr/usd/usdSkel/skeleton.h>
@@ -258,16 +256,6 @@ void Stage::let_go(rust::Str path) const {
 }
 
 rust::String Stage::whole(rust::Str path) const { return Text(Whole(something(path)).GetPath()); }
-
-rust::Vec<rust::String> Stage::lights() const {
-    rust::Vec<rust::String> out;
-    for (const UsdPrim &prim : UsdPrimRange::Stage(stage_, UsdTraverseInstanceProxies())) {
-        if (prim.HasAPI<UsdLuxLightAPI>()) {
-            out.push_back(Text(prim.GetPath()));
-        }
-    }
-    return out;
-}
 
 void Stage::overlay(rust::Str text) {
     OrThrow([&] {

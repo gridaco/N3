@@ -59,7 +59,9 @@ impl World {
         };
         world.follow()?;
         world.look_again();
-        if world.has_nothing_to_light_it() {
+        // What is dark because the file wants it so stays dark. But nobody knows yet what begins to
+        // glow in a later frame.
+        if !world.scene.has_light() && !world.follower.has_lights() {
             let sun = world.scene.add_light(plain_sun());
             sun.map_err(n3_render::Error::from)?;
             world.has_own_light = true;
@@ -112,16 +114,6 @@ impl World {
     /// there.
     pub fn has_own_light(&self) -> bool {
         self.has_own_light
-    }
-
-    /// Lights that are only off or hidden in this frame count: what is dark because the file wants
-    /// it so stays dark.
-    fn has_nothing_to_light_it(&mut self) -> bool {
-        let is_missing = |path| {
-            let mut reasons = self.missing.iter();
-            reasons.any(|reason| reason.paths.contains(path))
-        };
-        !self.scene.has_light() && self.follower.stage().lights().iter().all(is_missing)
     }
 
     /// What is not shown, or not as the file has it. See [`Self::look_again`].

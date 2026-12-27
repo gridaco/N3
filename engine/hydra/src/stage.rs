@@ -117,11 +117,6 @@ impl Stage {
         }
     }
 
-    /// The paths of all lights in the file, also of those that give no light in this frame.
-    pub fn lights(&self) -> Vec<String> {
-        self.stage.lights()
-    }
-
     /// Where something is: the transform from its own space to meters with Y up.
     pub fn place_of(&self, path: &str) -> Result<DAffine3, Error> {
         refuse_numbers(path)?;

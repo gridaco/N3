@@ -68,7 +68,6 @@ class Stage : public pxr::TfWeakBase {
     void set_to_parent(rust::Str path, std::array<double, 16> rows) const;
     void let_go(rust::Str path) const;
     rust::String whole(rust::Str path) const;
-    rust::Vec<rust::String> lights() const;
 
     // For tests only.
     void overlay(rust::Str text);

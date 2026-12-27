@@ -243,6 +243,13 @@ impl<T: Target> Lamps<T> {
         domes.filter_map(|dome| dome.shine.picture()).collect()
     }
 
+    /// Whether the target has any copy of a light, however dark that is now.
+    pub fn has(&self, path: &str) -> bool {
+        let is_lamp = |lamp: &Lamp<T>| !lamp.sent.0.is_empty();
+        let is_dome = |dome: &Dome<T>| !dome.copies.is_empty();
+        self.lamps.get(path).is_some_and(is_lamp) || self.domes.get(path).is_some_and(is_dome)
+    }
+
     /// A copy of a light that does not look the way it should, and what is shown instead.
     pub fn instead(&self, path: &str) -> Option<(usize, &'static str)> {
         self.lamps.get(path)?.instead
