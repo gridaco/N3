@@ -212,7 +212,7 @@ impl App {
         let Some(Opening { path, .. }) = self.opening.take() else {
             return;
         };
-        match World::open(&path, &self.renderer) {
+        match World::open(&path, None, &self.renderer) {
             Ok(world) => {
                 self.problem = None;
                 self.selected = None;

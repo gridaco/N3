@@ -82,16 +82,10 @@ pub fn make(order: &Order, tell: &mut dyn FnMut(News)) -> Result<(), Error> {
             fitting
         }
     };
-    let count = studio.times.count;
-    for number in 0..count {
-        reel.add(&studio.picture(number, exposure)?)?;
-        // Some things are only there for a while.
-        for reason in studio.new_missing() {
-            tell(News::Missing(reason));
-        }
-        tell(News::Done(number + 1, count));
+    match studio.fill(&mut reel, exposure, tell) {
+        Ok(()) => reel.finish(),
+        Err(why) => Err(reel.stop(why)),
     }
-    reel.finish()
 }
 
 /// All that makes pictures of a scene.
@@ -121,7 +115,8 @@ impl Studio {
     fn open(order: &Order, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Error> {
         let renderer = Renderer::new(device, queue, RaySearch::Software)?;
         let cleaner = Cleaner::new(device, queue, &CleanPicture::intel())?;
-        let mut world = World::open(&order.scene, &renderer)?;
+        // Other frames of the file can have other cameras and other light.
+        let mut world = World::open(&order.scene, order.first_frame, &renderer)?;
         let camera = match &order.camera {
             Some(path) => Some(world.camera(path).ok_or_else(|| {
                 Error::NoCamera {
@@ -182,6 +177,25 @@ impl Studio {
         fitting.sort_by(f32::total_cmp);
         // There is none when everything is black.
         Ok(fitting.get(fitting.len() / 10).copied().unwrap_or(0.0))
+    }
+
+    /// Makes all the pictures.
+    fn fill(
+        &mut self,
+        reel: &mut Reel,
+        exposure: f32,
+        tell: &mut dyn FnMut(News),
+    ) -> Result<(), Error> {
+        let count = self.times.count;
+        for number in 0..count {
+            reel.add(&self.picture(number, exposure)?)?;
+            // Some things are only there for a while.
+            for reason in self.new_missing() {
+                tell(News::Missing(reason));
+            }
+            tell(News::Done(number + 1, count));
+        }
+        Ok(())
     }
 
     /// What the film does not show at this moment, unless it was already told.

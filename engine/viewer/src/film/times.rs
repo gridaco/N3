@@ -145,11 +145,7 @@ mod tests {
         let many = looks(1000.0);
         assert_eq!((many.len(), many[0], many[255]), (256, 10.0, 1000.0));
         let apart = many.windows(2).map(|two| two[1] - two[0]);
-        assert!(
-            apart
-                .into_iter()
-                .all(|apart| (3.0..=4.0).contains(&apart))
-        );
+        assert!(apart.into_iter().all(|apart| (3.0..=4.0).contains(&apart)));
     }
 
     #[test]

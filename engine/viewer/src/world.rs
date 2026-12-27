@@ -44,14 +44,18 @@ impl Reason {
 }
 
 impl World {
-    pub fn open(path: &Path, renderer: &Renderer) -> Result<Self, Error> {
-        let stage = Stage::open(path)?;
+    /// It begins with this frame, or else with the file's first.
+    pub fn open(path: &Path, frame: Option<f64>, renderer: &Renderer) -> Result<Self, Error> {
+        let mut stage = Stage::open(path)?;
+        if let Some(frame) = frame {
+            stage.show_frame(frame);
+        }
         let time = stage.time();
         let mut world = Self {
             path: path.to_owned(),
             scene: renderer.new_scene()?,
             time,
-            frame: time.ends.map(|[first, _]| first),
+            frame: frame.or(time.ends.map(|[first, _]| first)),
             follower: Follower::new(stage),
             missing: Vec::new(),
             is_outdated: false,
@@ -227,7 +231,7 @@ mod tests {
         let (device, queue) = gpu();
         let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
         let scene = fixture("museum/materials/binding/binding/parts/backsplash.usda");
-        let mut world = World::open(&scene, &renderer).unwrap();
+        let mut world = World::open(&scene, None, &renderer).unwrap();
         let tiles = world.parts("/Backsplash/Tiles");
         assert_eq!(tiles.len(), 3, "white, blue and black ones");
         for part in tiles {
@@ -249,7 +253,7 @@ mod tests {
             (here.join("src/app/tests/corner.usda"), false),
             (here.join("src/film/tests/passing.usda"), false),
         ] {
-            let world = World::open(&file, &renderer).unwrap();
+            let world = World::open(&file, None, &renderer).unwrap();
             assert_eq!(world.has_own_light(), needs_light, "{file:?}");
             assert!(world.scene.has_light(), "{file:?}");
         }
@@ -260,7 +264,7 @@ mod tests {
     fn a_light_that_comes_later_is_the_only_one() {
         let (device, queue) = gpu();
         let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
-        let mut world = World::open(Path::new(DAWN), &renderer).unwrap();
+        let mut world = World::open(Path::new(DAWN), None, &renderer).unwrap();
         for (frame, is_lit) in [(0.0, false), (2.0, true), (0.0, false)] {
             world.show_frame(frame);
             world.follow().unwrap();

@@ -1,5 +1,6 @@
 //! Where the pictures of a film go: into a video, or as files into a folder.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,6 +24,7 @@ pub struct Video {
     /// finds this one beside it.
     unfinished: PathBuf,
     film: PathBuf,
+    has_pictures: bool,
 }
 
 #[derive(Debug)]
@@ -59,6 +61,15 @@ impl Reel {
             Self::Folder(_) => Ok(()),
         }
     }
+
+    /// There will be no more pictures, for this reason. It can have taken hours to make those that
+    /// there are, so they stay.
+    pub fn stop(self, why: Error) -> Error {
+        match self {
+            Self::Video(video) => video.stop(why),
+            Self::Folder(_) => why,
+        }
+    }
 }
 
 /// The names of folders can have dots as well, as in `take 1.5`.
@@ -71,8 +82,12 @@ impl Folder {
         let failed = |why| Error::file(path, why);
         std::fs::create_dir_all(path).map_err(failed)?;
         // Otherwise the end of an older and longer film would become the end of this one.
-        if path.read_dir().map_err(failed)?.next().is_some() {
-            return Err(Error::NotEmpty(path.to_owned()));
+        for entry in path.read_dir().map_err(failed)? {
+            let name = entry.map_err(failed)?.file_name();
+            // The Finder leaves its hidden notes in every folder that somebody looks at.
+            if !name.as_encoded_bytes().starts_with(b".") {
+                return Err(Error::NotEmpty(path.to_owned()));
+            }
         }
         Ok(Self {
             path: path.to_owned(),
@@ -104,6 +119,9 @@ impl Video {
         // A folder that is not there, or one that nobody may write to, is found before `ffmpeg`
         // has to say it.
         std::fs::File::create(&unfinished).map_err(|why| Error::file(film, why))?;
+        // Without the first word, it would take `12:30.mp4` for an address.
+        let mut output = OsString::from("file:");
+        output.push(&unfinished);
         let ffmpeg = Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-y"])
             .args(["-f", "rawvideo", "-pix_fmt", "rgb0"])
@@ -119,7 +137,7 @@ impl Video {
             .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
             .args(["-color_trc", "iec61966-2-1", "-color_range", "tv"])
             .args(["-movflags", "+faststart", "-f", "mp4"])
-            .arg(&unfinished)
+            .arg(output)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn();
@@ -135,22 +153,39 @@ impl Video {
             ffmpeg,
             unfinished,
             film: film.to_owned(),
+            has_pictures: false,
         })
     }
 
     fn add(&mut self, picture: &[u8]) -> Result<(), Error> {
         let input = self.ffmpeg.stdin.as_mut().expect("it was asked for");
         // It has already said on the terminal why it takes no more.
-        input.write_all(picture).map_err(|_| Error::Video)
+        input.write_all(picture).map_err(|_| Error::Video)?;
+        self.has_pictures = true;
+        Ok(())
     }
 
-    fn finish(mut self) -> Result<(), Error> {
+    /// Waits until everybody can play what there is.
+    fn close(&mut self) -> Result<(), Error> {
         // That is how it learns that there are no more pictures.
         drop(self.ffmpeg.stdin.take());
         let ended = self.ffmpeg.wait().map_err(|_| Error::Video)?;
-        if !ended.success() {
-            return Err(Error::Video);
+        ended.success().then_some(()).ok_or(Error::Video)
+    }
+
+    fn stop(mut self, why: Error) -> Error {
+        if !self.has_pictures || self.close().is_err() {
+            return why;
         }
+        Error::Unfinished {
+            why: Box::new(why),
+            // This way it does not get lost with this.
+            is_called: std::mem::take(&mut self.unfinished),
+        }
+    }
+
+    fn finish(mut self) -> Result<(), Error> {
+        self.close()?;
         std::fs::rename(&self.unfinished, &self.film).map_err(|why| Error::Name {
             film: self.film.clone(),
             // This way it does not get lost with this.

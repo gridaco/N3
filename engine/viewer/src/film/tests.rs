@@ -144,6 +144,60 @@ fn a_film_tells_once_what_it_does_not_show() {
     assert_eq!(reason.place(), "/Hair");
 }
 
+/// The scene of [`order`], but its first camera only has a picture in the middle one of its frames.
+fn with_a_blind_camera(folder: &Temporary) -> PathBuf {
+    let text = std::fs::read_to_string(order().scene).unwrap();
+    let sees = "float horizontalAperture = 16";
+    assert!(text.contains(sees));
+    let blinks = "float horizontalAperture.timeSamples = { 0: 0, 1: 16, 2: 0 }";
+    let scene = folder.0.join("blind.usda");
+    std::fs::write(&scene, text.replacen(sees, blinks, 1)).unwrap();
+    scene
+}
+
+#[test]
+fn the_first_frame_of_the_film_counts_and_not_that_of_the_file() {
+    let folder = Temporary::new("later");
+    let scene = with_a_blind_camera(&folder);
+    let (device, queue) = gpu();
+    for (first_frame, right) in [(None, "/Along"), (Some(1.0), "/Side")] {
+        let order = Order {
+            scene: scene.clone(),
+            first_frame,
+            ..order()
+        };
+        let studio = Studio::open(&order, device, queue).unwrap();
+        assert!(matches!(studio.view, Looks::Through(camera) if camera == right));
+    }
+}
+
+#[test]
+fn a_film_that_has_to_stop_keeps_its_pictures() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let folder = Temporary::new("stops");
+    let order = Order {
+        scene: with_a_blind_camera(&folder),
+        film: folder.0.join("film.mp4"),
+        first_frame: Some(1.0),
+        shutter: Some(0.0),
+        samples: 1,
+        ..order()
+    };
+    let mut news = Vec::new();
+    let error = make(&order, &mut |what| news.push(what)).unwrap_err();
+    assert_eq!(news, [News::Done(1, 2)]);
+    let there = folder.0.join("film.unfinished.mp4");
+    let said = format!(
+        "the camera `/Side` has no picture at frame 2. The film up to there is in `{}`",
+        there.display()
+    );
+    assert_eq!(error.to_string(), said);
+    assert_eq!(read_video(&there).len(), 4 * 32 * 18);
+    assert!(!order.film.exists());
+}
+
 /// Nobody knows in the first picture what comes.
 #[test]
 fn the_bright_pictures_decide_how_bright_a_film_is() {
@@ -327,6 +381,28 @@ fn a_film_that_cannot_get_its_name_stays() {
     };
     assert_eq!(is_called, folder.0.join("film.unfinished.mp4"));
     assert!(is_called.metadata().unwrap().len() > 0);
+}
+
+#[test]
+fn a_folder_that_looks_empty_is_empty() {
+    let folder = Temporary::new("hidden");
+    let open = || Reel::open(&folder.0, uvec2(32, 18), 10.0);
+    std::fs::write(folder.0.join(".DS_Store"), "a note").unwrap();
+    open().unwrap();
+    std::fs::write(folder.0.join("0001.png"), "a picture").unwrap();
+    assert!(matches!(open(), Err(Error::NotEmpty(_))));
+}
+
+/// All pictures of a video, four bytes for each pixel.
+fn read_video(video: &Path) -> Vec<u8> {
+    let read = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb0", "-"])
+        .output()
+        .unwrap();
+    assert!(read.status.success(), "{read:?}");
+    read.stdout
 }
 
 fn has_ffmpeg() -> bool {
