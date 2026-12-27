@@ -507,7 +507,10 @@ impl<T: Target> Following<T> {
                     if self.things.get(material).is_some() {
                         materials.insert(material);
                     } else {
-                        missing.push(format!("Its material {material} is not in the scene."));
+                        // Inside a copy, the rest of its path is OpenUSD's own and tells nobody
+                        // anything.
+                        let name = material.rsplit('/').next().unwrap_or(material);
+                        missing.push(format!("Its material `{name}` is not in the scene."));
                     }
                 }
                 let mut refused = surface.refused();

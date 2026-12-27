@@ -425,7 +425,7 @@ fn a_material_comes_and_goes() {
         .iter()
         .map(|missing| &missing.what[..])
         .collect();
-    let nowhere = "Its material /Looks/Paint is not in the scene.";
+    let nowhere = "Its material `Paint` is not in the scene.";
     assert_eq!(missing, [nowhere, nowhere]);
     // Without the material, the display color counts.
     assert_eq!(at(&scene, "/Room/Table")[0], piece("", &["displayColor"]));
