@@ -1,5 +1,7 @@
 //! What several tests need.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use glam::Vec3;
 use n3_render::{Error as DrawError, Needs, RaySearch, Renderer, wgpu};
 
@@ -59,9 +61,12 @@ impl Random {
     }
 }
 
-/// Opens a scene that is written down in a test. Every scene has its own name.
+/// Opens a scene that is written down in a test. Each one is a file of its own, because tests run at
+/// the same time.
 pub fn try_to_open_text(name: &str, text: &str) -> Result<Stage, Error> {
-    let path = std::env::temp_dir().join(format!("n3-hydra-{}-{name}.usda", std::process::id()));
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let (program, number) = (std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    let path = std::env::temp_dir().join(format!("n3-hydra-{program}-{number}-{name}.usda"));
     std::fs::write(&path, format!("#usda 1.0\n{text}")).unwrap();
     let stage = Stage::open(&path);
     std::fs::remove_file(&path).unwrap();
