@@ -62,6 +62,9 @@ fn main() -> ExitCode {
 fn tell(news: News, start: Instant) {
     match news {
         News::OwnLight => eprintln!("There is no light to show, so the film has a plain one."),
+        News::Exposure(stops) => {
+            eprintln!("It gets {stops:.1} stops of exposure. `--exposure` sets another.")
+        }
         News::Missing(reason) => eprintln!("Not shown: {} ({})", reason.what, reason.place()),
         News::Done(count, all) => {
             let seconds = start.elapsed().as_secs_f64() / f64::from(count) * f64::from(all - count);

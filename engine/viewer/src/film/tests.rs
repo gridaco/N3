@@ -69,7 +69,7 @@ fn what_moves_is_blurred_as_far_as_it_goes_while_the_shutter_is_open() {
             ..order()
         };
         let mut studio = Studio::open(&order, device, queue).unwrap();
-        spread(&studio.picture(number).unwrap(), 32)
+        spread(&studio.picture(number, 0.0).unwrap(), 32)
     };
     let sharp = shown("/Side", Some(0.0), 1);
     for (camera, shutter, number, middle, way) in [
@@ -144,33 +144,81 @@ fn a_film_tells_once_what_it_does_not_show() {
     assert_eq!(reason.place(), "/Hair");
 }
 
+/// Nobody knows in the first picture what comes.
 #[test]
-fn a_film_that_begins_in_the_dark_gets_its_exposure_with_the_light() {
-    let order = Order {
-        scene: DAWN.into(),
-        shutter: Some(0.0),
-        samples: 4,
-        exposure: None,
-        ..order()
-    };
+fn the_bright_pictures_decide_how_bright_a_film_is() {
+    let folder = Temporary::new("exposure");
+    let dawn = std::fs::read_to_string(DAWN).unwrap();
     let (device, queue) = gpu();
-    let mut studio = Studio::open(&order, device, queue).unwrap();
-    let mut brightest = |number| {
-        let picture = studio.picture(number).unwrap();
-        let pixels = picture.as_chunks::<4>().0.iter();
-        (pixels.map(|pixel| pixel[1]).max().unwrap(), studio.exposure)
-    };
-    // Half a step up or down is there against visible steps.
-    for number in [0, 1] {
-        let (green, exposure) = brightest(number);
-        assert!(green <= 1 && exposure.is_none(), "{green} {exposure:?}");
+    // The wall gives back all light, and 0.8 is almost white.
+    for (light, last_frame, right) in [
+        ("1: 0, 2: 0.05", 2, 4.0),
+        ("0: 0.1, 19: 0.1, 20: 0.4, 40: 0.4", 40, 1.0),
+        // This is a flash.
+        ("0: 0.4, 29: 0.4, 30: 9, 31: 0.4, 40: 0.4", 40, 1.0),
+        ("0: 0, 40: 0", 40, 0.0),
+    ] {
+        let scene = folder.0.join("light.usda");
+        let changed = [
+            ("1: 0,\n        2: 0.05,", light.to_owned()),
+            ("endTimeCode = 2", format!("endTimeCode = {last_frame}")),
+        ];
+        let text = changed.iter().fold(dawn.clone(), |text, (old, new)| {
+            assert!(text.contains(old), "{old}");
+            text.replace(old, new)
+        });
+        std::fs::write(&scene, text).unwrap();
+        let order = Order {
+            scene,
+            exposure: None,
+            ..order()
+        };
+        let mut studio = Studio::open(&order, device, queue).unwrap();
+        assert_eq!(studio.exposure, None);
+        let exposure = studio.fitting_exposure().unwrap();
+        assert!((exposure - right).abs() < 0.11, "{light}: {exposure}");
     }
-    // The wall gives back all light, and now that is 0.05. 16 times as much is almost white.
-    let (green, exposure) = brightest(2);
-    assert!((225..240).contains(&green), "{green}");
-    assert!((exposure.unwrap() - 4.0).abs() < 0.2, "{exposure:?}");
-    // From now on it stays the same.
-    assert_eq!(brightest(1).1, exposure);
+}
+
+#[test]
+fn a_film_is_as_bright_as_somebody_wants() {
+    let folder = Temporary::new("bright");
+    let films = [None, Some(3.0)].map(|exposure| {
+        let order = Order {
+            scene: DAWN.into(),
+            film: folder.0.join(format!("{exposure:?}")),
+            shutter: Some(0.0),
+            samples: 4,
+            exposure,
+            ..order()
+        };
+        let mut told = None;
+        let mut tell = |news| {
+            if let News::Exposure(exposure) = news {
+                told = Some(exposure);
+            }
+        };
+        make(&order, &mut tell).unwrap();
+        let brightest = [1, 2, 3].map(|number| {
+            let picture = order.film.join(format!("{number:04}.png"));
+            let picture = image::open(picture).unwrap().into_rgba8();
+            picture.pixels().map(|pixel| pixel[1]).max().unwrap()
+        });
+        (told, brightest)
+    });
+    // Half a step up or down is there against visible steps.
+    for (_, brightest) in &films {
+        assert!(
+            brightest[..2].iter().all(|green| *green <= 1),
+            "{brightest:?}"
+        );
+    }
+    let [(fitting, [.., white]), (nothing, [.., gray])] = films;
+    assert!((fitting.unwrap() - 4.0_f32).abs() < 0.11, "{fitting:?}");
+    assert_eq!(nothing, None);
+    assert!((225..240).contains(&white), "{white}");
+    // Half as much light.
+    assert!((165..180).contains(&gray), "{gray}");
 }
 
 /// Not every computer can make videos, but everyone gets to know it.
@@ -293,7 +341,7 @@ fn without_a_camera_everything_is_in_the_film() {
             .filter(|p| p[1] > 40)
             .count()
     };
-    let [first, last] = [0, 2].map(|number| lit(studio.picture(number).unwrap()));
+    let [first, last] = [0, 2].map(|number| lit(studio.picture(number, 0.0).unwrap()));
     assert!(
         first > 10 && first.abs_diff(last) < first / 2,
         "{first} {last}"

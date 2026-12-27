@@ -28,8 +28,8 @@ For a film. The scene decides what is not said:
                          where everything is sharp, to 1 (0.5)
   --samples NUMBER       paths of light through each pixel (64). Each has a moment of its own, so
                          something thin and very fast needs more, or it shows that many times
-  --exposure STOPS       how much brighter, as in the window (what fits the first picture that is
-                         not black, unless the camera has its own)
+  --exposure STOPS       how much brighter, as in the window (what suits its bright pictures, unless
+                         the camera has its own)
 ";
 
 /// How many paths of light are enough for a film, because the noise is taken out.

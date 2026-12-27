@@ -59,6 +59,15 @@ impl Times {
         self.first + self.step * f64::from(picture)
     }
 
+    /// Some of the pictures, to know what comes: the first, the last, and what is between them.
+    pub fn looks(&self) -> impl Iterator<Item = f64> + use<> {
+        // Between two of these things do not go far.
+        const MOST: u32 = 32;
+        let times = self.clone();
+        let count = times.count.min(MOST);
+        (0..count).map(move |look| times.of(look * (times.count - 1) / (count - 1).max(1)))
+    }
+
     /// So many moments while the shutter is open for a picture, all as far apart.
     pub fn moments(&self, picture: u32, count: u32) -> impl Iterator<Item = f64> + use<> {
         let [open, close] = self.shutter;
@@ -117,6 +126,29 @@ mod tests {
         };
         assert_eq!(of(part.clone(), TIME), (4, 12.0, 15.0, 48.0));
         assert_eq!(of(part, STILL), (4, 12.0, 15.0, 48.0));
+    }
+
+    #[test]
+    fn some_looks_tell_what_comes() {
+        let looks = |last_frame| {
+            let order = Order {
+                first_frame: Some(10.0),
+                last_frame: Some(last_frame),
+                ..order()
+            };
+            let times = Times::new(&order, TIME, None).unwrap();
+            times.looks().collect::<Vec<_>>()
+        };
+        assert_eq!(looks(10.0), [10.0]);
+        assert_eq!(looks(12.0), [10.0, 11.0, 12.0]);
+        let many = looks(1000.0);
+        assert_eq!((many.len(), many[0], many[31]), (32, 10.0, 1000.0));
+        let apart = many.windows(2).map(|two| two[1] - two[0]);
+        assert!(
+            apart
+                .into_iter()
+                .all(|apart| (31.0..=32.0).contains(&apart))
+        );
     }
 
     #[test]

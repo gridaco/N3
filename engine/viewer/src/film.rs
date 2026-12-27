@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use glam::UVec2;
 use n3_live::{CleanPicture, Cleaner};
-use n3_render::{Bounds, Camera, Guides, Picture, RaySearch, Renderer};
+use n3_render::{Bounds, Camera, Guides, RaySearch, Renderer};
 
 use crate::canvas::fitting_exposure;
 use crate::view::View;
@@ -47,6 +47,8 @@ pub struct Order {
 pub enum News {
     /// The file has no light that could be shown, so the film has a plain one.
     OwnLight,
+    /// Nobody has said how bright the film is to be. This suits it, in stops.
+    Exposure(f32),
     /// The file has this, and the film does not show it.
     Missing(Reason),
     /// So many pictures are done, of so many.
@@ -69,18 +71,21 @@ pub fn make(order: &Order, tell: &mut dyn FnMut(News)) -> Result<(), Error> {
     if studio.world.has_own_light() {
         tell(News::OwnLight);
     }
-    studio
-        .new_missing()
-        .into_iter()
-        .for_each(|reason| tell(News::Missing(reason)));
+    let exposure = match studio.exposure {
+        Some(exposure) => exposure,
+        None => {
+            let fitting = studio.fitting_exposure()?;
+            tell(News::Exposure(fitting));
+            fitting
+        }
+    };
     let count = studio.times.count;
     for number in 0..count {
-        reel.add(&studio.picture(number)?)?;
+        reel.add(&studio.picture(number, exposure)?)?;
         // Some things are only there for a while.
-        studio
-            .new_missing()
-            .into_iter()
-            .for_each(|reason| tell(News::Missing(reason)));
+        for reason in studio.new_missing() {
+            tell(News::Missing(reason));
+        }
         tell(News::Done(number + 1, count));
     }
     reel.finish()
@@ -96,7 +101,7 @@ struct Studio {
     times: Times,
     size: UVec2,
     samples: u32,
-    /// Unknown until a picture shows how bright everything is. Some films begin in the dark.
+    /// What somebody wants it to be, in stops.
     exposure: Option<f32>,
     /// What somebody already knows to be missing, and where.
     told: HashSet<(String, String)>,
@@ -148,6 +153,29 @@ impl Studio {
         })
     }
 
+    /// What suits the film, in stops. Its bright pictures decide, because things would only be white
+    /// spots in them otherwise. But a short flash is meant to be one.
+    fn fitting_exposure(&mut self) -> Result<f32, Error> {
+        // A few paths through a small picture are enough to know that.
+        const SAMPLES: u32 = 8;
+        let size = (self.size / 2).max(UVec2::ONE);
+        let mut fitting = Vec::new();
+        for frame in self.times.looks() {
+            let (camera, stops) = self.go_to(frame)?;
+            let (colors, seen) = until_it_is_there(|| {
+                let mut picture = self.renderer.new_picture(size, camera)?;
+                self.renderer
+                    .finish(&mut self.world.scene, &mut picture, SAMPLES)?;
+                Ok((picture.read_color()?, picture.read_first_hits()?))
+            })?;
+            let fits = fitting_exposure(&colors, &seen, size);
+            fitting.extend(fits.map(|fits| fits - stops));
+        }
+        fitting.sort_by(f32::total_cmp);
+        // There is none when everything is black.
+        Ok(fitting.get(fitting.len() / 10).copied().unwrap_or(0.0))
+    }
+
     /// What the film does not show at this moment, unless it was already told.
     fn new_missing(&mut self) -> Vec<Reason> {
         self.world.look_again();
@@ -165,32 +193,20 @@ impl Studio {
     }
 
     /// One picture of the film, ready for a screen: red, green, blue and nothing for every pixel.
-    fn picture(&mut self, number: u32) -> Result<Vec<u8>, Error> {
-        let mut losses = 0;
-        loop {
-            match self.try_to_draw(number) {
-                Err(Error::Draw(n3_render::Error::LostWork)) if losses < MOST_LOSSES => losses += 1,
-                done => return done,
+    fn picture(&mut self, number: u32, exposure: f32) -> Result<Vec<u8>, Error> {
+        until_it_is_there(|| {
+            let (camera, stops) = self.go_to(self.times.of(number))?;
+            let mut picture = self.renderer.new_picture(self.size, camera)?;
+            picture.set_guides(Guides::Still)?;
+            // Each path of light gets a moment of its own.
+            for moment in self.times.moments(number, self.samples) {
+                let (camera, _) = self.go_to(moment)?;
+                let scene = &mut self.world.scene;
+                self.renderer.expose(scene, &mut picture, camera, 1)?;
             }
-        }
-    }
-
-    fn try_to_draw(&mut self, number: u32) -> Result<Vec<u8>, Error> {
-        let (camera, stops) = self.go_to(self.times.of(number))?;
-        let mut picture = self.renderer.new_picture(self.size, camera)?;
-        picture.set_guides(Guides::Still)?;
-        // Each path of light gets a moment of its own.
-        for moment in self.times.moments(number, self.samples) {
-            let (camera, _) = self.go_to(moment)?;
-            let scene = &mut self.world.scene;
-            self.renderer.expose(scene, &mut picture, camera, 1)?;
-        }
-        if self.exposure.is_none() {
-            self.exposure = fitting(&picture)?;
-        }
-        let stops = stops + self.exposure.unwrap_or(0.0);
-        let clean = self.cleaner.clean(&mut self.renderer, &picture)?;
-        Ok(self.printer.print(&clean, stops)?)
+            let clean = self.cleaner.clean(&mut self.renderer, &picture)?;
+            Ok(self.printer.print(&clean, stops + exposure)?)
+        })
     }
 
     /// Shows everything as it is at this frame. What it gives back is the camera there, and that
@@ -211,23 +227,22 @@ impl Studio {
     }
 }
 
-/// The exposure that a window would choose for the same picture. `None` when all of it is black.
-fn fitting(picture: &Picture) -> Result<Option<f32>, Error> {
-    let seen = picture.read_first_hits()?;
-    Ok(fitting_exposure(
-        &picture.read_color()?,
-        &seen,
-        picture.size(),
-    ))
+/// Draws something again when the card has lost it.
+fn until_it_is_there<T>(mut draw: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
+    let mut losses = 0;
+    loop {
+        match draw() {
+            Err(Error::Draw(n3_render::Error::LostWork)) if losses < MOST_LOSSES => losses += 1,
+            done => return done,
+        }
+    }
 }
 
 /// The box around everything there is while the film goes on.
 fn everything(world: &mut World, times: &Times) -> Result<Bounds, Error> {
-    // Enough to see where things go. Between two of these they do not go far.
-    const LOOKS: u32 = 32;
     let mut all: Option<Bounds> = None;
-    for look in 0..=LOOKS {
-        world.show_frame(times.of(look * (times.count - 1) / LOOKS));
+    for frame in times.looks() {
+        world.show_frame(frame);
         world.follow()?;
         let bounds = world.scene.bounds().into_iter();
         all = bounds.chain(all).reduce(Bounds::and);
