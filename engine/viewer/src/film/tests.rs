@@ -323,15 +323,17 @@ fn a_video_is_there_when_it_is_whole() {
     }
     reel.finish().unwrap();
     assert_eq!(folder.0.read_dir().unwrap().count(), 1);
-    let read = std::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
+    let shown = read_video(&film);
+    let shown = shown.as_chunks::<4>().0;
+    assert_eq!(shown.len(), 3 * 32 * 18);
+    let colors = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-of", "csv=p=0", "-show_entries"])
+        .arg("stream=color_range,color_space,color_transfer,color_primaries")
         .arg(&film)
-        .args(["-f", "rawvideo", "-pix_fmt", "rgb0", "-"])
         .output()
         .unwrap();
-    assert!(read.status.success(), "{read:?}");
-    let shown = read.stdout.as_chunks::<4>().0;
-    assert_eq!(shown.len(), 3 * 32 * 18);
+    let colors = String::from_utf8(colors.stdout).unwrap();
+    assert_eq!(colors.trim(), "tv,bt709,iec61966-2-1,bt709");
     for (picture, right) in shown.chunks(32 * 18).zip([&red, &red, &blue]) {
         for (shown, right) in picture.iter().zip(right.as_chunks::<4>().0) {
             let is_close = (0..3).all(|i| shown[i].abs_diff(right[i]) <= 6);

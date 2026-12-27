@@ -129,13 +129,13 @@ impl Video {
             .args(["-r", &pictures_a_second.to_string(), "-i", "-"])
             // So little is lost that nobody sees it.
             .args(["-c:v", "libx264", "-preset", "slow", "-crf", "14"])
-            // Every program can play this. Without the names, some would guess other colors.
+            // Every program can play this. The last line says what the colors are, and otherwise some
+            // programs guess and show them too pale. As options for the video, `ffmpeg` ignores it.
             .args([
                 "-vf",
-                "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+                 setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1",
             ])
-            .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
-            .args(["-color_trc", "iec61966-2-1", "-color_range", "tv"])
             .args(["-movflags", "+faststart", "-f", "mp4"])
             .arg(output)
             .stdin(Stdio::piped())
