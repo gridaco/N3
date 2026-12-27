@@ -20,3 +20,4 @@ wgpu.workspace = true
 [dev-dependencies]
 bytemuck.workspace = true
 lexopt.workspace = true
+libc.workspace = true

@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::process::{self, Command};
+use std::{env, mem, ptr};
 
 use objc2_metal::{MTLBuffer, MTLCommandQueue, MTLDevice};
 
@@ -912,8 +913,35 @@ fn work_that_does_not_end_well_makes_the_picture_worthless() {
     }
 }
 
+/// What this program uses, also what the system has moved out of the way, in megabytes.
+fn memory() -> f64 {
+    // SAFETY: These are only numbers.
+    let mut usage: libc::rusage_info_v4 = unsafe { mem::zeroed() };
+    let into = ptr::from_mut(&mut usage).cast();
+    let this = process::id().try_into().unwrap();
+    // SAFETY: The system fills in what belongs to version 4, and that is what `usage` is.
+    let answer = unsafe { libc::proc_pid_rusage(this, libc::RUSAGE_INFO_V4, into) };
+    assert_eq!(answer, 0);
+    usage.ri_phys_footprint as f64 / (1024.0 * 1024.0)
+}
+
 #[test]
 fn pictures_leave_nothing_behind() {
+    // Other tests take and give back memory at the same time. So this one gets its own program.
+    let mut alone = Command::new(env::current_exe().unwrap());
+    alone.args([
+        "--exact",
+        "--ignored",
+        "moving::tests::memory_stays_the_same",
+    ]);
+    let said = String::from_utf8(alone.output().unwrap().stdout).unwrap();
+    // It would be content as well if no test had this name.
+    assert!(said.contains("1 passed"), "{said}");
+}
+
+#[test]
+#[ignore = "needs a program of its own, which `pictures_leave_nothing_behind` starts"]
+fn memory_stays_the_same() {
     let Some(mut moving) = open() else { return };
     let small = Frame {
         from: [64, 36],
@@ -927,10 +955,7 @@ fn pictures_leave_nothing_behind() {
             let _ = hand_in(&mut moving, small, &points, None);
             let _ = moving.wait();
         }
-        let mut ask = Command::new("ps");
-        ask.args(["-o", "rss=", "-p", &process::id().to_string()]);
-        let answer = String::from_utf8(ask.output().unwrap().stdout).unwrap();
-        answer.trim().parse::<f64>().unwrap() / 1024.0
+        memory()
     };
     // The first ones fill what is used again and again. This thread is like that of a program
     // without windows: nobody but us clears away what Apple's code leaves there.
