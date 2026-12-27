@@ -47,7 +47,9 @@ pub struct Order {
 pub enum News {
     /// The file has no light that could be shown, so the film has a plain one.
     OwnLight,
-    /// Nobody has said how bright the film is to be. This suits it, in stops.
+    /// Nobody has said how bright the film is to be, so it looks at all of it first.
+    Looks,
+    /// This suits it, in stops.
     Exposure(f32),
     /// The file has this, and the film does not show it.
     Missing(Reason),
@@ -74,6 +76,7 @@ pub fn make(order: &Order, tell: &mut dyn FnMut(News)) -> Result<(), Error> {
     let exposure = match studio.exposure {
         Some(exposure) => exposure,
         None => {
+            tell(News::Looks);
             let fitting = studio.fitting_exposure()?;
             tell(News::Exposure(fitting));
             fitting

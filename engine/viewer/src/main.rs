@@ -44,8 +44,14 @@ fn main() -> ExitCode {
         }
         Wish::Window(scene) => window::run(scene),
         Wish::Film(order) => {
-            let start = Instant::now();
-            let mut tell = |news| tell(news, start);
+            let mut start = Instant::now();
+            let mut tell = |news| {
+                // How long the looks took says nothing about the pictures.
+                if let News::Exposure(_) = news {
+                    start = Instant::now();
+                }
+                tell(news, start);
+            };
             film::make(&order, &mut tell).inspect(|()| println!("{}", order.film.display()))
         }
     };
@@ -58,10 +64,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// Says how far a film is that somebody began to make at `start`.
+/// Says how far a film is. Its first picture was begun at `start`.
 fn tell(news: News, start: Instant) {
     match news {
         News::OwnLight => eprintln!("There is no light to show, so the film has a plain one."),
+        News::Looks => eprintln!("First a quick look at all of it, to know how bright it is."),
         News::Exposure(stops) => {
             eprintln!("It gets {stops:.1} stops of exposure. `--exposure` sets another.")
         }
