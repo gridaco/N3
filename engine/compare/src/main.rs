@@ -49,6 +49,9 @@ with 2 when it could not do what you asked for.
 ";
 
 fn main() -> ExitCode {
+    // The main thread works along instead of only waiting for the others.
+    let threads = rayon::ThreadPoolBuilder::new().use_current_thread();
+    threads.build_global().expect("nobody has made any yet");
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),

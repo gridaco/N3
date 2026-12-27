@@ -90,8 +90,8 @@ picture keeps up.
 
 _The same chess set in the viewer, just after somebody has moved a white knight._
 
-- **The viewer** opens USD files. Look around, select things, move them and undo it. The file
-  is never changed, and the viewer lists what it cannot show.
+- **The viewer** opens USD files. Look around, play what moves, select things, move them and
+  undo it. The file is never changed, and the viewer lists what it cannot show.
 - **The editor** is where N3 began: a small mesh editor, which also
   [runs in the browser](https://gridaco.github.io/n3/). It draws with an older, simpler
   renderer of its own and does not use the new one yet. `just run` starts it.

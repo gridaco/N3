@@ -34,7 +34,8 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   [Jungle Ruins](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-processing-research/samples.html),
   a pyramid among 8.7 million plants and stones, opens in about two minutes on an M4 Pro, takes
   22 GB of memory and turns at six to seven pictures a second.
-- **The viewer.** Look around, select things, move them and undo it. The file is never changed.
+- **The viewer.** Look around, play what moves, select things, move them and undo it. The file is
+  never changed.
 - **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
   gives color, depth, and which object is where, also the normals, surface colors and motion that
   noise removers ask for, and paints all of it into your textures.

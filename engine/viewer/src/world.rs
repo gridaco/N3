@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use glam::DAffine3;
-use n3_hydra::{Camera, Follower, Missing, Stage};
-use n3_render::{Renderer, Scene, Seen};
+use glam::{Vec3, vec3};
+use n3_hydra::{Camera, Follower, Missing, Stage, Time};
+use n3_render::{Light, LightForm, Renderer, Scene, Seen, Sky};
 
 use crate::Error;
 
@@ -15,29 +15,56 @@ pub struct World {
     /// What the renderer draws.
     pub scene: Scene,
     follower: Follower,
+    time: Time,
+    /// The one that is shown, if the file says with which one it begins.
+    frame: Option<f64>,
     missing: Vec<Reason>,
     /// Something changed since somebody last looked at what is missing.
     is_outdated: bool,
+    has_own_light: bool,
 }
 
 /// Why something is not shown, or not as the file has it, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reason {
     pub what: String,
+    /// There is at least one.
     pub paths: Vec<String>,
+}
+
+impl Reason {
+    /// The first of its places, and how many more there are.
+    pub fn place(&self) -> String {
+        let first = &self.paths[0];
+        match self.paths.len() - 1 {
+            0 => first.clone(),
+            others => format!("{first} and {others} more"),
+        }
+    }
 }
 
 impl World {
     pub fn open(path: &Path, renderer: &Renderer) -> Result<Self, Error> {
+        let stage = Stage::open(path)?;
+        let time = stage.time();
         let mut world = Self {
             path: path.to_owned(),
             scene: renderer.new_scene()?,
-            follower: Follower::new(Stage::open(path)?),
+            time,
+            frame: time.ends.map(|[first, _]| first),
+            follower: Follower::new(stage),
             missing: Vec::new(),
             is_outdated: false,
+            has_own_light: false,
         };
         world.follow()?;
         world.look_again();
+        if world.has_nothing_to_light_it() {
+            let sun = world.scene.add_light(plain_sun());
+            sun.map_err(n3_render::Error::from)?;
+            world.has_own_light = true;
+            world.follow()?;
+        }
         Ok(world)
     }
 
@@ -52,10 +79,44 @@ impl World {
 
     /// The camera the file wants to be seen through: the one in its render settings, or
     /// its first.
-    pub fn first_camera(&self) -> Option<usize> {
+    pub fn first_camera(&self) -> Option<&Camera> {
         let settings = self.follower.settings();
         let asked = settings.and_then(|settings| settings.camera);
-        asked.or((!self.cameras().is_empty()).then_some(0))
+        self.cameras().get(asked.unwrap_or(0))
+    }
+
+    /// The one with this path in the file. There may be none in some frames, when it cannot see
+    /// anything there.
+    pub fn camera(&self, path: &str) -> Option<&Camera> {
+        self.cameras().iter().find(|camera| camera.path == path)
+    }
+
+    /// How the file's time goes, and whether there is something to play.
+    pub fn time(&self) -> Time {
+        self.time
+    }
+
+    /// Goes to a frame of the animation. [`Self::follow`] hands on what is different there.
+    pub fn show_frame(&mut self, frame: f64) {
+        if self.frame.replace(frame) != Some(frame) {
+            self.follower.stage().show_frame(frame);
+        }
+    }
+
+    /// Whether there is no light in the file that could be shown, so that this one is not from
+    /// there.
+    pub fn has_own_light(&self) -> bool {
+        self.has_own_light
+    }
+
+    /// Lights that are only off or hidden in this frame count: what is dark because the file wants
+    /// it so stays dark.
+    fn has_nothing_to_light_it(&mut self) -> bool {
+        let is_missing = |path| {
+            let mut reasons = self.missing.iter();
+            reasons.any(|reason| reason.paths.contains(path))
+        };
+        !self.scene.has_light() && self.follower.stage().lights().iter().all(is_missing)
     }
 
     /// What is not shown, or not as the file has it. See [`Self::look_again`].
@@ -77,20 +138,19 @@ impl World {
         objects.chain(lights).collect()
     }
 
-    /// Where something is. The error says why it cannot go anywhere else.
-    pub fn place_of(&mut self, path: &str) -> Result<DAffine3, Error> {
-        Ok(self.follower.stage().place_of(path)?)
-    }
-
-    /// Puts something elsewhere. The file stays as it is.
-    pub fn place(&mut self, path: &str, to_world: DAffine3) -> Result<(), Error> {
-        self.follower.stage().place(path, to_world)?;
-        Ok(())
+    /// Where things can be moved. What is drawn stays as it is until [`Self::follow`].
+    pub fn stage(&mut self) -> &mut Stage {
+        self.follower.stage()
     }
 
     /// Hands the renderer what has changed.
     pub fn follow(&mut self) -> Result<(), Error> {
         self.is_outdated |= self.follower.update(&mut self.scene)?;
+        if self.has_own_light {
+            // When the follower starts over, it puts the file's sky there, which is black.
+            let set = self.scene.set_sky(PLAIN_SKY);
+            set.map_err(n3_render::Error::from)?;
+        }
         Ok(())
     }
 
@@ -105,6 +165,34 @@ impl World {
         }
         is_outdated
     }
+}
+
+/// Many files are single things for the scenes of others, and have no light. Everything in them
+/// would be black. This light is as plain as possible, but its shadows show the shapes: an even sky,
+/// and a [wide sun](plain_sun).
+const PLAIN_SKY: Sky = Sky {
+    light: Vec3::ONE,
+    // Darker than most things in front of it.
+    backdrop: Some(Vec3::splat(0.4)),
+};
+
+/// Somewhere in front, on the upper left.
+fn plain_sun() -> Light {
+    Light {
+        form: LightForm::Sun {
+            direction: vec3(1.0, -1.5, -1.2).normalize(),
+            angle: 0.7,
+        },
+        // A surface that faces it gets twice as much from there as from the sky.
+        radiance: Vec3::splat(2.0 / 0.35_f32.sin().powi(2)),
+        beam: None,
+        seen_by_camera: false,
+    }
+}
+
+/// How much brighter than usual a camera makes its picture, in stops.
+pub fn stops(camera: &Camera) -> f32 {
+    camera.exposure.max(0.0).log2()
 }
 
 /// A file's name without its folders.
@@ -135,7 +223,7 @@ mod tests {
     use n3_render::RaySearch;
 
     use super::*;
-    use crate::testing::{fixture, gpu};
+    use crate::testing::{DAWN, fixture, gpu};
 
     #[test]
     fn a_mesh_with_several_materials_is_one_thing() {
@@ -147,6 +235,38 @@ mod tests {
         assert_eq!(tiles.len(), 3, "white, blue and black ones");
         for part in tiles {
             assert_eq!(world.thing(part).as_deref(), Some("/Backsplash/Tiles"));
+        }
+    }
+
+    #[test]
+    fn a_file_without_light_gets_some() {
+        let (device, queue) = gpu();
+        let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (file, needs_light) in [
+            (
+                fixture("museum/materials/binding/binding/parts/bowl.usda"),
+                true,
+            ),
+            (here.join("src/app/tests/corner.usda"), false),
+        ] {
+            let world = World::open(&file, &renderer).unwrap();
+            assert_eq!(world.has_own_light(), needs_light, "{file:?}");
+            assert!(world.scene.has_light(), "{file:?}");
+        }
+    }
+
+    /// What is dark on purpose stays so.
+    #[test]
+    fn a_light_that_comes_later_is_the_only_one() {
+        let (device, queue) = gpu();
+        let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
+        let mut world = World::open(Path::new(DAWN), &renderer).unwrap();
+        for (frame, is_lit) in [(0.0, false), (2.0, true), (0.0, false)] {
+            world.show_frame(frame);
+            world.follow().unwrap();
+            assert!(!world.has_own_light());
+            assert_eq!(world.scene.has_light(), is_lit, "{frame}");
         }
     }
 

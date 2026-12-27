@@ -80,7 +80,7 @@ fn a_hand_does_not_wait_for_the_list_of_what_is_missing() {
     window.frame([Event::PointerMoved(at + vec2(20.0, 0.0))]);
     let far_away = DAffine3::from_translation(DVec3::splat(1e30));
     let world = window.app.world.as_mut().unwrap();
-    world.place("/Room/TallBox", far_away).unwrap();
+    world.stage().place("/Room/TallBox", far_away).unwrap();
     for step in 1..=3 {
         let hand = vec2(20.0 + step as f32, 0.0);
         window.frame([Event::PointerMoved(at + hand)]);

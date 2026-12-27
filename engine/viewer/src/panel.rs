@@ -12,6 +12,7 @@ use crate::theme::{self, title};
 use crate::world::World;
 
 const WIDTH: f32 = 280.0;
+const PLAY_BAR: f32 = 36.0;
 
 /// Places are shown to the millimeter, or finer when a hand moves them in smaller steps.
 const FEWEST_DECIMALS: usize = 3;
@@ -32,6 +33,53 @@ impl App {
                 ui.separator();
                 self.missing(ui);
             }
+        });
+    }
+
+    /// Below the picture: where the animation is. Files without one do not have it.
+    pub(crate) fn play_bar(&mut self, ui: &mut Ui) {
+        let Some(player) = &mut self.player else {
+            return;
+        };
+        let now = ui.input(|input| input.time);
+        player.go_on(now);
+        let [first, last] = player.ends();
+        // Some files count in seconds.
+        let decimals = if player.has_whole_frames() { 0 } else { 2 };
+        let bar = Panel::bottom("play bar")
+            .exact_size(PLAY_BAR)
+            .resizable(false);
+        bar.show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                let is_playing = player.is_playing();
+                // Both words have the same room, or everything beside them would jump.
+                let size = vec2(56.0, ui.spacing().interact_size.y);
+                let button = Button::new(if is_playing { "Pause" } else { "Play" });
+                if ui.add_sized(size, button).clicked() {
+                    if is_playing {
+                        player.pause();
+                    } else {
+                        player.play(now);
+                    }
+                }
+                let of = format!("of {last:.decimals$}");
+                let of = Label::new(RichText::new(of).weak()).selectable(false);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(of);
+                    ui.spacing_mut().slider_width = ui.available_width()
+                        - ui.spacing().interact_size.x
+                        - 2.0 * ui.spacing().item_spacing.x;
+                    let mut frame = player.frame();
+                    let slider = Slider::new(&mut frame, first..=last).fixed_decimals(decimals);
+                    let slider = ui.add(slider.smart_aim(false));
+                    if slider.changed() {
+                        player.show(frame);
+                    }
+                    player.hold(slider.dragged());
+                    let speed = player.pictures_a_second();
+                    slider.on_hover_text(format!("The file wants {speed} pictures a second."));
+                });
+            });
         });
     }
 
@@ -63,33 +111,29 @@ impl App {
     fn camera_choice(&mut self, ui: &mut Ui) {
         ui.label(title("Camera"));
         let Some(world) = &self.world else { return };
-        let names: Vec<String> = world
-            .cameras()
-            .iter()
-            .map(|camera| camera.path.clone())
-            .collect();
-        let shown = self.camera.and_then(|index| names.get(index));
-        let shown = shown.map_or("Free", |path| last_part(path));
-        let mut chosen = None;
+        let cameras = world.cameras();
+        let shown = self.camera.as_deref().map_or("Free", last_part);
+        let (mut chosen, mut wants_all) = (None, false);
         ui.horizontal(|ui| {
             let list = ComboBox::from_id_salt("camera").selected_text(shown);
-            ui.add_enabled_ui(!names.is_empty(), |ui| {
+            ui.add_enabled_ui(!cameras.is_empty(), |ui| {
                 list.width(140.0).show_ui(ui, |ui| {
-                    for (index, path) in names.iter().enumerate() {
-                        let is_shown = self.camera == Some(index);
+                    for path in cameras.iter().map(|camera| &camera.path) {
+                        let is_shown = self.camera.as_ref() == Some(path);
                         let entry = ui.selectable_label(is_shown, last_part(path));
                         if entry.on_hover_text(path).clicked() {
-                            chosen = Some(index);
+                            chosen = Some(path.clone());
                         }
                     }
                 });
             });
-            if ui.button("Show all").clicked() {
-                self.show_everything();
-            }
+            wants_all = ui.button("Show all").clicked();
         });
-        if let Some(index) = chosen {
-            self.look_through(index);
+        if wants_all {
+            self.show_everything();
+        }
+        if let Some(path) = chosen {
+            self.look_through(&path);
         }
     }
 
@@ -130,6 +174,9 @@ impl App {
             .text(RichText::new(text).color(ui.visuals().text_color()));
         ui.add(progress)
             .on_hover_text("The more samples, the less noise.");
+        if self.world.as_ref().is_some_and(World::has_own_light) {
+            ui.weak("There is no light to show, so this one is ours.");
+        }
         for problem in self.canvas.iter().flat_map(Canvas::problems) {
             ui.weak(problem);
         }
@@ -141,11 +188,11 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let redo = ui.add_enabled(self.moves.can_redo(), Button::new("Redo"));
                 if redo.on_hover_text("⇧⌘Z").clicked() {
-                    self.moves.redo();
+                    self.redo();
                 }
                 let undo = ui.add_enabled(self.moves.can_undo(), Button::new("Undo"));
                 if undo.on_hover_text("⌘Z").clicked() {
-                    self.moves.undo();
+                    self.undo();
                 }
             });
         });
@@ -185,21 +232,23 @@ impl App {
                 .update_while_editing(false);
             let field = ui.add_sized(size, field);
             let shown = round_to_decimals(place.translation[axis], decimals);
+            let Some(world) = &mut self.world else { return };
+            let stage = world.stage();
             if field.drag_started() {
-                self.moves.begin(path, place);
+                self.moves.begin(stage, path, place);
             }
             if field.dragged() && field.changed() {
-                self.moves.put(to);
+                self.moves.put(stage, to);
             } else if field.changed() && to.translation[axis] != shown {
                 // Typed. It arrives when the keys may already belong to another field, so it
                 // is a move by itself. Who only looks into a field leaves behind what it
                 // shows.
-                self.moves.begin(path, place);
-                self.moves.put(to);
-                self.moves.finish();
+                self.moves.begin(stage, path, place);
+                self.moves.put(stage, to);
+                self.moves.finish(stage);
             }
             if field.drag_stopped() {
-                self.moves.finish();
+                self.moves.finish(stage);
             }
             field.on_hover_text("In meters. Y points up.");
         }
@@ -217,15 +266,9 @@ impl App {
         ui.label(title(&format!("Not shown ({places})")));
         ScrollArea::vertical().show(ui, |ui| {
             for reason in missing {
-                let first = &reason.paths[0];
-                let others = reason.paths.len() - 1;
                 ui.label(&reason.what);
-                let place = match others {
-                    0 => first.clone(),
-                    _ => format!("{first} and {others} more"),
-                };
                 let few = reason.paths.iter().take(30).map(String::as_str);
-                ui.add(Label::new(RichText::new(place).small().weak()).truncate())
+                ui.add(Label::new(RichText::new(reason.place()).small().weak()).truncate())
                     .on_hover_text(few.collect::<Vec<_>>().join("\n"));
                 ui.add_space(4.0);
             }

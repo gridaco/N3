@@ -724,6 +724,15 @@ impl Scene {
         Ok(())
     }
 
+    /// Whether something in it lights other things: a light, the sky, or an object that may glow.
+    /// Without any of them, all but artwork is black.
+    pub fn has_light(&self) -> bool {
+        let mut objects = self.objects.things.iter();
+        self.lights.len() > 0
+            || self.sky.light != Vec3::ZERO
+            || objects.any(|(_, object)| self.glow_kind(object).is_some())
+    }
+
     /// How many places the tables of objects and of lights have, the empty ones included.
     pub(crate) fn places(&self) -> [usize; 2] {
         [self.objects.things.places(), self.lights.places()]

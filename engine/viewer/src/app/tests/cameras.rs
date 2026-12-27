@@ -4,9 +4,9 @@ use super::*;
 use crate::testing::PICTURE;
 
 /// The cameras of [`CORNER`].
-const FAR: usize = 0;
-const NEAR: usize = 1;
-const DIM: usize = 2;
+const FAR: &str = "/Corner/Far";
+const NEAR: &str = "/Corner/Near";
+const DIM: &str = "/Corner/Dim";
 
 /// What the picture shows at a place of the window.
 fn point_at(window: &TestWindow, at: Pos2) -> DVec3 {
@@ -51,6 +51,27 @@ fn a_picture_is_as_bright_as_its_camera_wants_it() {
     assert_near(shown_exposure(&window), chosen);
 }
 
+/// Nobody knows in the dark how bright it will be.
+#[test]
+fn a_picture_that_begins_in_the_dark_gets_its_exposure_with_the_light() {
+    let mut window = TestWindow::open(DAWN);
+    window.settle(1);
+    assert_eq!(shown_exposure(&window), 0.0);
+    // One more picture of the same.
+    window.app.player.as_mut().unwrap().show(1.0);
+    window.settle(1);
+    assert_eq!(shown_exposure(&window), 0.0);
+    window.app.player.as_mut().unwrap().show(2.0);
+    window.settle(1);
+    // The wall gives back all light, and now that is 0.05. 16 times as much is almost white.
+    let chosen = shown_exposure(&window);
+    assert_near(chosen, 4.0);
+    // It does not change with every picture.
+    window.app.player.as_mut().unwrap().show(1.0);
+    window.settle(1);
+    assert_eq!(shown_exposure(&window), chosen);
+}
+
 /// Every picture has other noise, which moves the exposure by a tenth of a stop or so.
 #[track_caller]
 fn assert_near(a: f32, b: f32) {
@@ -62,9 +83,9 @@ fn the_view_turns_around_what_its_middle_shows() {
     let mut window = TestWindow::open(CORNER);
     let middle = pos2(260.0, 200.0);
     // The file asks for its second camera, and nobody has to choose that one.
-    assert_eq!(window.app.camera, Some(NEAR));
+    assert_eq!(window.app.camera.as_deref(), Some(NEAR));
     for (camera, distance) in [(NEAR, 3.0), (FAR, 9.0)] {
-        if window.app.camera != Some(camera) {
+        if window.app.camera.as_deref() != Some(camera) {
             window.app.look_through(camera);
         }
         window.settle(1);

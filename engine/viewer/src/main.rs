@@ -8,6 +8,7 @@ mod hands;
 mod interface;
 mod moves;
 mod panel;
+mod player;
 #[cfg(test)]
 mod testing;
 mod theme;
@@ -42,6 +43,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // The main thread works along instead of only waiting for the others.
+    let threads = rayon::ThreadPoolBuilder::new().use_current_thread();
+    threads.build_global().expect("nobody has made any yet");
     match window::run(scene) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

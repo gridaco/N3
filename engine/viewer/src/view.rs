@@ -62,6 +62,11 @@ impl View {
         camera.to_world.translation = bounds.center() + back;
     }
 
+    /// Sees what another camera sees, and still turns around something at the same distance.
+    pub fn look_through(&mut self, camera: Camera) {
+        self.camera = camera;
+    }
+
     /// The camera for a picture of this size.
     pub fn camera(&self, size: UVec2) -> Camera {
         self.camera.for_picture(size)

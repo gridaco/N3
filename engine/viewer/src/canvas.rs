@@ -134,6 +134,11 @@ impl Canvas {
         self.clean.is_finished(count)
     }
 
+    /// See [`Picture::edition`]. `None` while there is no picture.
+    pub fn edition(&self) -> Option<u64> {
+        self.clean.live().best().map(Picture::edition)
+    }
+
     /// Whether the picture is one through this camera, not an earlier one.
     pub fn shows(&self, camera: &Camera) -> bool {
         let best = self.clean.live().best();

@@ -104,6 +104,9 @@ pub fn wait() {
     gpu().0.poll(everything).unwrap();
 }
 
+/// A wall that is black at first, and hair that only comes with the light.
+pub const DAWN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/testing/dawn.usda");
+
 pub fn fixture(name: &str) -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/usd/")).join(name)
 }
@@ -154,7 +157,7 @@ impl egui::DroppedFile for Dropped {
 }
 
 pub const SIZE: UVec2 = uvec2(800, 400);
-/// The part of it that shows the picture.
+/// The part of it that shows the picture, unless there is something to play below it.
 pub const PICTURE: UVec2 = uvec2(520, 400);
 
 impl TestWindow {
@@ -279,9 +282,14 @@ impl TestWindow {
         Some(place.center())
     }
 
+    fn picture(&self) -> UVec2 {
+        let [_, _, width, height] = self.app.area;
+        uvec2(width, height)
+    }
+
     /// What the picture shows at a place of the window, by its name in the file.
     pub fn thing_at(&mut self, at: Pos2) -> Option<String> {
-        let place = dvec2(at.x.into(), at.y.into()) / PICTURE.as_dvec2();
+        let place = dvec2(at.x.into(), at.y.into()) / self.picture().as_dvec2();
         let canvas = self.app.canvas.as_ref().unwrap();
         let seen = canvas.first_hit(place).unwrap()?.seen?;
         self.app.world.as_mut().unwrap().thing(seen)
@@ -305,8 +313,9 @@ impl TestWindow {
     }
 
     fn places_of(&mut self, is_wanted: impl Fn(&str) -> bool) -> Vec<Pos2> {
-        let places = (5..PICTURE.y).step_by(10);
-        let places = places.flat_map(|y| (5..PICTURE.x).step_by(10).map(move |x| (x, y)));
+        let picture = self.picture();
+        let places = (5..picture.y).step_by(10);
+        let places = places.flat_map(|y| (5..picture.x).step_by(10).map(move |x| (x, y)));
         let places = places.map(|(x, y)| pos2(x as f32, y as f32));
         places
             .filter(|&at| self.thing_at(at).is_some_and(|path| is_wanted(&path)))

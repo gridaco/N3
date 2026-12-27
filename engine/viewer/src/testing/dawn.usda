@@ -1,0 +1,46 @@
+#usda 1.0
+(
+    doc = """A wall under a sky that gives no light before the last of its three frames. Then there is also
+something that is not shown."""
+    endTimeCode = 2
+    metersPerUnit = 1
+    startTimeCode = 0
+    timeCodesPerSecond = 10
+    upAxis = "Y"
+)
+
+def Camera "Camera"
+{
+    float2 clippingRange = (0.01, 100)
+    float focalLength = 0.35
+    float horizontalAperture = 0.36
+    float verticalAperture = 0.2025
+    double3 xformOp:translate = (0, 0, 2)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def DomeLight "Sky"
+{
+    float inputs:intensity.timeSamples = {
+        1: 0,
+        2: 0.05,
+    }
+}
+
+def Plane "Wall"
+{
+    double length = 20
+    double width = 20
+}
+
+def BasisCurves "Hair"
+{
+    int[] curveVertexCounts = [2]
+    point3f[] points = [(0, 0, 0), (0, 1, 0)]
+    uniform token type = "linear"
+    token visibility.timeSamples = {
+        0: "invisible",
+        2: "inherited",
+    }
+    float[] widths = [0.1, 0.1]
+}

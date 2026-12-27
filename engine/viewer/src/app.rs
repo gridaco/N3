@@ -17,10 +17,11 @@ use crate::canvas::{Canvas, Look, Screen};
 use crate::grab::Grab;
 use crate::hands::{Hands, Motion};
 use crate::interface::{Painted, Painter, pixels};
-use crate::moves::Moves;
+use crate::moves::{Moves, why_not};
+use crate::player::Player;
 use crate::theme;
 use crate::view::View;
-use crate::world::{World, name_of};
+use crate::world::{World, name_of, stops};
 
 /// Radians for each point a hand moves.
 const TURN: f64 = 0.007;
@@ -37,13 +38,13 @@ pub struct App {
     pub(crate) world: Option<World>,
     pub(crate) canvas: Option<Canvas>,
     /// Where the picture is in the window, in pixels: left, top, width and height.
-    area: [u32; 4],
+    pub(crate) area: [u32; 4],
     /// What the last frame asked for.
     asked: Option<(Camera, u64)>,
 
     view: View,
-    /// The camera of the file that the view still shows.
-    pub(crate) camera: Option<usize>,
+    /// The camera of the file that the view still shows, by its path.
+    pub(crate) camera: Option<String>,
     /// The next picture that shows this view will tell how far away its middle is.
     needs_distance: bool,
     /// In stops, chosen in the window.
@@ -51,9 +52,8 @@ pub struct App {
     /// The exposure of the file's camera, also in stops. It stays when somebody looks
     /// elsewhere, or the first touch would change how bright everything is.
     camera_exposure: f32,
-    /// The one of the camera that the view has just gone to. It counts from the next picture
-    /// that shows this view, or the one before would flash.
-    next_exposure: Option<f32>,
+    /// It counts from the next picture that shows this view, or the one before would flash.
+    next_exposure: Option<NextExposure>,
     /// Whether the noise stays in the picture, to see what is taken out.
     pub(crate) shows_noise: bool,
     pub(crate) selected: Option<Selected>,
@@ -61,6 +61,8 @@ pub struct App {
     /// What is selected, while a hand has it.
     grab: Option<Grab>,
     pub(crate) moves: Moves,
+    /// Only for a file with an animation.
+    pub(crate) player: Option<Player>,
 
     opening: Option<Opening>,
     pub(crate) problem: Option<Problem>,
@@ -76,6 +78,15 @@ pub struct App {
     /// Every text in the window and where it is.
     #[cfg(test)]
     pub(crate) texts: Vec<(String, Rect)>,
+}
+
+/// How bright the pictures of a camera are that the view has just gone to.
+#[derive(Debug, Clone, Copy)]
+struct NextExposure {
+    /// What the file says about it, in stops. When that is nothing, the picture tells what fits.
+    camera: f32,
+    /// The last picture that could not tell, because everything in it was black.
+    dark: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -161,6 +172,7 @@ impl App {
             hands: Hands::default(),
             grab: None,
             moves: Moves::default(),
+            player: None,
             opening: None,
             problem: None,
             restarts: Vec::new(),
@@ -208,13 +220,14 @@ impl App {
                 self.moves = Moves::default();
                 self.canvas = None;
                 self.camera = None;
-                let camera = world.first_camera();
+                self.player = Player::new(world.time());
+                let camera = world.first_camera().map(|camera| camera.path.clone());
                 self.world = Some(world);
                 if let Some(camera) = camera {
-                    self.look_through(camera);
+                    self.look_through(&camera);
                 } else {
                     self.show_everything();
-                    self.next_exposure = Some(0.0);
+                    self.next_exposure = Some(NextExposure::new(0.0));
                 }
             }
             Err(error) => self.problem = Some(Problem::Opening(error.to_string())),
@@ -222,10 +235,12 @@ impl App {
     }
 
     /// Shows what a camera of the file sees.
-    pub(crate) fn look_through(&mut self, index: usize) {
+    pub(crate) fn look_through(&mut self, path: &str) {
         let Some(world) = &self.world else { return };
-        let camera = &world.cameras()[index];
-        self.next_exposure = Some(camera.exposure.max(0.0).log2());
+        let Some(camera) = world.camera(path) else {
+            return;
+        };
+        self.next_exposure = Some(NextExposure::new(stops(camera)));
         let camera = camera.for_renderer();
         let to_world = camera.to_world;
         // Until somebody looks at something, the middle of the scene has to do.
@@ -236,7 +251,7 @@ impl App {
                 .max(bounds.radius() / 100.0)
         });
         self.view = View::new(camera, ahead);
-        self.camera = Some(index);
+        self.camera = Some(path.to_owned());
         self.needs_distance = true;
     }
 
@@ -311,7 +326,7 @@ impl App {
         let shown = &output.viewport_output[&ViewportId::ROOT];
         Frame {
             platform: output.platform_output,
-            again: if self.is_drawing() || self.opening.is_some() {
+            again: if self.is_drawing() || self.plays() || self.opening.is_some() {
                 Duration::ZERO
             } else {
                 shown.repaint_delay
@@ -372,6 +387,10 @@ impl App {
         self.world.is_some() && !can_rest && !matches!(self.problem, Some(Problem::Drawing(_)))
     }
 
+    fn plays(&self) -> bool {
+        self.player.as_ref().is_some_and(Player::is_playing)
+    }
+
     /// Lets the renderer go on with the picture.
     fn draw(&mut self) -> Result<(), Error> {
         let size = self.size();
@@ -392,16 +411,21 @@ impl App {
         };
         canvas.fit(&self.renderer, size)?;
         if canvas.is_ready_for_changes() {
-            for (path, place) in self.moves.take() {
-                if let Err(error) = world.place(&path, place) {
-                    self.grab = None;
-                    self.moves.refuse(&path, why_not(error));
-                }
+            if let Some(player) = &self.player {
+                world.show_frame(player.frame());
             }
             world.follow()?;
-            // A hand only changes places. What it may bring into the picture, or out of it,
-            // counts when it lets go.
+            let camera = self.camera.as_deref();
+            if let Some(camera) = camera.and_then(|path| world.camera(path)) {
+                self.view.look_through(camera.for_renderer());
+                if self.next_exposure.is_none() {
+                    self.camera_exposure = stops(camera);
+                }
+            }
+            // While things move, by a hand or because they play, what comes into the picture or
+            // goes out of it has to wait.
             if !self.moves.is_moving()
+                && !self.player.as_ref().is_some_and(Player::is_moving)
                 && world.look_again()
                 && let Some(selected) = &mut self.selected
             {
@@ -416,21 +440,28 @@ impl App {
         if moves || !canvas.can_rest() {
             canvas.draw(&mut self.renderer, &mut world.scene, asked.0)?;
         }
-        let has_questions = self.next_exposure.is_some() || self.needs_distance;
+        let edition = canvas.edition();
+        let next_exposure = self.next_exposure.filter(|next| next.dark != edition);
+        let has_questions = next_exposure.is_some() || self.needs_distance;
         if !has_questions || !canvas.shows(&asked.0) || !canvas.is_drawn()? {
             return Ok(());
         }
-        if let Some(exposure) = self.next_exposure {
+        if let Some(NextExposure { camera, dark }) = next_exposure {
             // Who sets the exposure of a camera knows how bright the picture should be.
-            let is_set = exposure != 0.0;
+            let is_set = camera != 0.0;
             let fitting = if is_set {
-                None
+                Some(0.0)
             } else {
                 canvas.fitting_exposure()?
             };
-            self.camera_exposure = exposure;
-            self.exposure = fitting.unwrap_or(0.0);
-            self.next_exposure = None;
+            if fitting.is_some() || dark.is_none() {
+                self.camera_exposure = camera;
+                self.exposure = fitting.unwrap_or(0.0);
+            }
+            self.next_exposure = fitting.is_none().then_some(NextExposure {
+                camera,
+                dark: edition,
+            });
         }
         if self.needs_distance {
             if let Some(depth) = canvas.depth_at(dvec2(0.5, 0.5))? {
@@ -444,6 +475,7 @@ impl App {
     fn interface(&mut self, ui: &mut Ui, size: UVec2) {
         self.follow_keys(ui);
         self.panel(ui);
+        self.play_bar(ui);
         CentralPanel::no_frame().show(ui, |ui| {
             let rect = ui.max_rect();
             self.area = pixels(rect * ui.ctx().pixels_per_point(), size);
@@ -474,14 +506,15 @@ impl App {
             |modifiers, key| ui.input_mut(|input| input.count_and_consume_key(modifiers, key));
         // The longer one first, because the shorter one is a part of it.
         for _ in 0..presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
-            self.moves.redo();
+            self.redo();
         }
         for _ in 0..presses(Modifiers::COMMAND, Key::Z) {
-            self.moves.undo();
+            self.undo();
         }
         for _ in 0..presses(Modifiers::NONE, Key::Escape) {
             self.grab = None;
-            if !self.moves.cancel() {
+            let world = self.world.as_mut();
+            if !world.is_some_and(|world| self.moves.cancel(world.stage())) {
                 self.selected = None;
             }
         }
@@ -557,17 +590,20 @@ impl App {
         {
             self.grab(place_in(picture.rect, at))?;
         }
-        let Some(grab) = &self.grab else {
+        let size = self.size();
+        let (Some(grab), Some(world)) = (&self.grab, &mut self.world) else {
             return Ok(false);
         };
         if let Some(at) = picture.interact_pointer_pos() {
-            let sight = self.view.sight(place_in(picture.rect, at), self.size());
+            let sight = self.view.sight(place_in(picture.rect, at), size);
             if let Some(to) = grab.follow(sight) {
-                self.moves.put(to);
+                self.moves.put(world.stage(), to);
             }
         }
         if picture.drag_stopped() {
-            self.moves.finish();
+            self.moves.finish(world.stage());
+        }
+        if !self.moves.is_moving() {
             self.grab = None;
         }
         Ok(true)
@@ -576,30 +612,40 @@ impl App {
     /// Takes hold of what is selected, if that is what a place of the picture shows. What
     /// cannot go anywhere stays, and the panel says why.
     fn grab(&mut self, place: DVec2) -> Result<(), Error> {
-        let (Some(canvas), Some(selected)) = (&self.canvas, &self.selected) else {
+        let size = self.size();
+        let (Some(canvas), Some(selected), Some(world)) =
+            (&self.canvas, &self.selected, &mut self.world)
+        else {
             return Ok(());
         };
         let hit = canvas.first_hit(place)?;
         if let Some(FirstHit { depth, seen }) = hit
             && seen.is_some_and(|seen| selected.parts.contains(&seen))
-            && let path = selected.path.clone()
-            && let Ok(start) = self.place_of(&path)
+            && let Ok(start) = world.stage().place_of(&selected.path)
         {
-            let sight = self.view.sight(place, self.size());
+            let sight = self.view.sight(place, size);
             self.grab = Some(Grab::new(start, sight, depth.into()));
-            self.moves.begin(&path, start);
+            self.moves.begin(world.stage(), &selected.path, start);
         }
         Ok(())
     }
 
-    /// Where something is, or where it goes as soon as the picture allows it. The error
-    /// says why it cannot go anywhere.
+    /// Where something is. The error says why it cannot go anywhere else.
     pub(crate) fn place_of(&mut self, path: &str) -> Result<DAffine3, String> {
-        if let Some(place) = self.moves.awaited(path) {
-            return Ok(place);
-        }
         let world = self.world.as_mut().ok_or("nothing is open")?;
-        world.place_of(path).map_err(why_not)
+        world.stage().place_of(path).map_err(why_not)
+    }
+
+    pub(crate) fn undo(&mut self) {
+        if let Some(world) = &mut self.world {
+            self.moves.undo(world.stage());
+        }
+    }
+
+    pub(crate) fn redo(&mut self) {
+        if let Some(world) = &mut self.world {
+            self.moves.redo(world.stage());
+        }
     }
 
     /// How many meters something moves for each point that a hand moves on its numbers.
@@ -632,6 +678,9 @@ impl App {
             }
         }
         self.problem = Some(Problem::Drawing(error.to_string()));
+        if let Some(player) = &mut self.player {
+            player.pause();
+        }
     }
 
     /// After something went wrong.
@@ -642,11 +691,9 @@ impl App {
     }
 }
 
-/// Why something cannot be moved, without its path, which is already on the screen.
-fn why_not(error: Error) -> String {
-    match error {
-        Error::Read(n3_hydra::Error::Place { reason, .. }) => reason,
-        error => error.to_string(),
+impl NextExposure {
+    fn new(camera: f32) -> Self {
+        Self { camera, dark: None }
     }
 }
 

@@ -17,6 +17,7 @@ n3-hydra = { path = "../hydra" }
 n3-live = { path = "../live" }
 n3-render = { path = "../render" }
 pollster.workspace = true
+rayon.workspace = true
 rfd.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true

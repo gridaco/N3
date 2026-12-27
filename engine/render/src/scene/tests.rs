@@ -158,6 +158,40 @@ fn only_the_result_of_changes_counts() {
 }
 
 #[test]
+fn a_scene_knows_whether_anything_gives_light() {
+    let gpu = test_gpu();
+    let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
+    let mut scene = renderer.new_scene().unwrap();
+    assert!(!scene.has_light());
+    let white = scene.add_material(Material::matte(Vec3::ONE)).unwrap();
+    let object = Object {
+        shape: scene.add_shape(&floor()).unwrap(),
+        material: white,
+        to_world: DAffine3::IDENTITY,
+    };
+    scene.add_object(object).unwrap();
+    // The camera sees it, but nothing gets any light from there.
+    let backdrop = Sky {
+        light: Vec3::ZERO,
+        backdrop: Some(Vec3::ONE),
+    };
+    scene.set_sky(backdrop).unwrap();
+    assert!(!scene.has_light());
+
+    scene.set_sky(Sky::even(Vec3::X)).unwrap();
+    assert!(scene.has_light());
+    scene.set_sky(Sky::default()).unwrap();
+    let lamp = scene.add_light(lamp(DVec3::Y, Vec3::ONE)).unwrap();
+    assert!(scene.has_light());
+    scene.remove_light(lamp).unwrap();
+    assert!(!scene.has_light());
+    let mut glow = Material::matte(Vec3::ONE);
+    glow.settings.emission_luminance = 1.0;
+    scene.set_material(white, glow).unwrap();
+    assert!(scene.has_light());
+}
+
+#[test]
 fn what_is_in_use_stays() {
     let gpu = test_gpu();
     let renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();

@@ -3,11 +3,12 @@ use glam::{DVec3, dvec3, uvec2};
 
 use super::*;
 use crate::canvas::ENOUGH;
-use crate::testing::{SIZE, Target, TestWindow, fixture};
+use crate::testing::{DAWN, SIZE, Target, TestWindow, fixture};
 use crate::theme::BACKGROUND;
 
 mod cameras;
 mod moving;
+mod playing;
 mod typing;
 
 const ROOM: &str = "n3/room.usda";
@@ -111,12 +112,14 @@ fn a_change_waits_until_a_picture_is_whole() {
     let before = version(&window);
     let from = window.app.place_of(BOX).unwrap();
     let to = DAffine3::from_translation(DVec3::X) * from;
-    window.app.moves.begin(BOX, from);
-    window.app.moves.put(to);
-    window.app.moves.finish();
+    let App { world, moves, .. } = &mut window.app;
+    let stage = world.as_mut().unwrap().stage();
+    moves.begin(stage, BOX, from);
+    moves.put(stage, to);
+    moves.finish(stage);
     window.frame([]);
     assert_eq!(version(&window), before);
-    // The panel already says where the box goes.
+    // The panel already says where the box is now.
     assert_eq!(window.app.place_of(BOX), Ok(to));
     window.settle(1);
     assert_ne!(version(&window), before);
@@ -138,7 +141,7 @@ fn a_window_of_another_size_gets_a_picture_that_fits() {
 fn dragging_turns_the_room_and_a_camera_brings_it_back() {
     let mut window = TestWindow::open(ROOM);
     window.settle(1);
-    assert_eq!(window.app.camera, Some(0));
+    assert_eq!(window.app.camera.as_deref(), Some(CAMERA));
     let before = window.app.view;
     window.drag(pos2(260.0, 200.0), vec2(40.0, 0.0));
     assert_eq!(window.app.camera, None);
@@ -147,7 +150,7 @@ fn dragging_turns_the_room_and_a_camera_brings_it_back() {
     let moved = camera(&window.app.view) - camera(&before);
     assert!(moved.x < -0.5 && moved.y.abs() < 1e-6, "{moved}");
 
-    window.app.look_through(0);
+    window.app.look_through(CAMERA);
     window.settle(1);
     assert_eq!(camera(&window.app.view), camera(&before));
 }
@@ -161,7 +164,7 @@ fn selected(window: &TestWindow) -> Option<&str> {
 fn place_of(window: &mut TestWindow, path: &str) -> DVec3 {
     window.settle(1);
     let world = window.app.world.as_mut().unwrap();
-    world.place_of(path).unwrap().translation
+    world.stage().place_of(path).unwrap().translation
 }
 
 #[test]
@@ -182,6 +185,7 @@ fn a_click_selects_what_is_there() {
 }
 
 const BOX: &str = "/Room/ShortBox";
+const CAMERA: &str = "/Room/Camera";
 
 #[test]
 fn what_is_selected_follows_the_hand_and_can_be_taken_back() {
@@ -221,7 +225,7 @@ fn a_drag_for_the_view_leaves_everything_in_its_place() {
         window.held = Modifiers::NONE;
         assert_ne!(window.app.view, view);
         assert_eq!(place_of(&mut window, BOX), before);
-        window.app.look_through(0);
+        window.app.look_through(CAMERA);
         window.settle(1);
         window.click(at);
         assert_eq!(selected(&window), Some(BOX));
