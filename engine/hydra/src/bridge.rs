@@ -304,9 +304,10 @@ mod ffi {
         /// How often the opening of the lens fits into the focal length.
         f_stop: f32,
         focus_distance: f32,
+        /// In frames, counted from the one that is shown.
+        shutter_open: f64,
+        shutter_close: f64,
         /// The rest is only read to say what is not shown.
-        /// How long the shutter stays open, in frames.
-        shutter: f64,
         clipping_planes: usize,
         lens_distortion: String,
     }

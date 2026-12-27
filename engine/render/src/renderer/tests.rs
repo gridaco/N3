@@ -30,6 +30,7 @@ mod losses;
 mod masks;
 mod materials;
 mod mirrored;
+mod moments;
 mod networks;
 mod numbers;
 mod openpbr;

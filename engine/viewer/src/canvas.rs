@@ -1,6 +1,6 @@
 //! The picture in the window, from the renderer to the screen.
 
-use glam::{DAffine3, DVec2, UVec2, Vec3};
+use glam::{DAffine3, DVec2, UVec2, Vec3, uvec2};
 use n3_live::CleanPicture;
 use n3_render::{Camera, Error, FirstHit, Picture, Projection, Renderer, Scene, Seen};
 use wgpu::util::DeviceExt;
@@ -13,13 +13,14 @@ pub const ENOUGH: u32 = 1024;
 pub struct Canvas {
     device: wgpu::Device,
     clean: CleanPicture,
-    copy: Option<Copy>,
+    shown: Option<Shown>,
     /// The size asked for the last time.
     wanted: UVec2,
 }
 
+/// What a [`Screen`] can show.
 #[derive(Debug)]
-struct Copy {
+pub struct Shown {
     size: UVec2,
     /// Linear light.
     color: wgpu::TextureView,
@@ -36,33 +37,49 @@ fn no_camera() -> Camera {
     Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 1.0, 1.0)
 }
 
-impl Copy {
+impl Shown {
     fn new(device: &wgpu::Device, size: UVec2) -> Self {
-        let texture = |label, format| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            texture.create_view(&Default::default())
-        };
         Self {
             size,
-            color: texture("canvas", COLOR),
-            selection: texture("selection", SELECTION),
+            color: texture(device, size, "canvas", COLOR),
+            selection: texture(device, size, "selection", SELECTION),
         }
     }
+
+    /// A picture in linear light in which nothing is selected.
+    pub fn without_selection(device: &wgpu::Device, picture: &wgpu::Texture) -> Self {
+        let size = uvec2(picture.width(), picture.height());
+        Self {
+            size,
+            color: picture.create_view(&Default::default()),
+            selection: texture(device, size, "no selection", SELECTION),
+        }
+    }
+}
+
+/// An empty one to paint on.
+fn texture(
+    device: &wgpu::Device,
+    size: UVec2,
+    label: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size.x,
+            height: size.y,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    texture.create_view(&Default::default())
 }
 
 impl Canvas {
@@ -76,7 +93,7 @@ impl Canvas {
         Ok(Self {
             device: device.clone(),
             clean: CleanPicture::new(device, queue, live, &CleanPicture::intel())?,
-            copy: None,
+            shown: None,
             wanted: size,
         })
     }
@@ -190,11 +207,16 @@ impl Canvas {
             return;
         };
         let size = self.clean.live().size();
-        self.copy.take_if(|copy| copy.size != size);
+        self.shown.take_if(|shown| shown.size != size);
         let device = &self.device;
-        let copy = self.copy.get_or_insert_with(|| Copy::new(device, size));
-        renderer.paint_mask(picture, selected, encoder, &copy.selection, SELECTION);
-        self.clean.paint(renderer, encoder, &copy.color, COLOR);
+        let shown = self.shown.get_or_insert_with(|| Shown::new(device, size));
+        renderer.paint_mask(picture, selected, encoder, &shown.selection, SELECTION);
+        self.clean.paint(renderer, encoder, &shown.color, COLOR);
+    }
+
+    /// The last copy that was made.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.shown.as_ref()
     }
 
     /// What is at a place that goes from (0, 0) in the upper left corner to (1, 1) in the
@@ -239,7 +261,7 @@ fn once_drawn<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
 
 /// The brightest twentieth of all surfaces becomes almost white. Lamps and the sky do not
 /// count unless there is nothing else, because they are meant to be brighter than the rest.
-fn fitting_exposure(colors: &[Vec3], seen: &[FirstHit], size: UVec2) -> Option<f32> {
+pub fn fitting_exposure(colors: &[Vec3], seen: &[FirstHit], size: UVec2) -> Option<f32> {
     // The first samples are noisy, and noise looks like brightness. So this looks at
     // blocks of eight by eight pixels.
     const BLOCK: usize = 8;
@@ -288,6 +310,17 @@ pub struct Look {
     pub line_color: Vec3,
     /// In pixels.
     pub line_width: f32,
+}
+
+impl Look {
+    /// For a picture in which nothing is selected.
+    pub fn plain(exposure: f32) -> Self {
+        Self {
+            exposure,
+            line_color: Vec3::ZERO,
+            line_width: 0.0,
+        }
+    }
 }
 
 /// Matches `Look` in the shader.
@@ -371,15 +404,14 @@ impl Screen {
         }
     }
 
-    /// Shows a canvas on a part of the target: left, top, width and height, in pixels.
+    /// Shows a picture on a part of the target: left, top, width and height, in pixels.
     pub fn show(
         &self,
-        canvas: &Canvas,
+        shown: &Shown,
         look: &Look,
         [left, top, width, height]: [u32; 4],
         pass: &mut wgpu::RenderPass,
     ) {
-        let Some(copy) = &canvas.copy else { return };
         if width == 0 || height == 0 {
             return;
         }
@@ -402,8 +434,8 @@ impl Screen {
             label: Some("screen"),
             layout: &self.layout,
             entries: &[
-                entry(0, wgpu::BindingResource::TextureView(&copy.color)),
-                entry(1, wgpu::BindingResource::TextureView(&copy.selection)),
+                entry(0, wgpu::BindingResource::TextureView(&shown.color)),
+                entry(1, wgpu::BindingResource::TextureView(&shown.selection)),
                 entry(2, row.as_entire_binding()),
             ],
         });
@@ -416,7 +448,7 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
-    use glam::{dvec2, uvec2, vec3};
+    use glam::{dvec2, vec3};
     use n3_render::{Material, Object, RaySearch, Shape, Sky};
 
     use super::*;
@@ -494,7 +526,8 @@ mod tests {
             line_color: LINE,
             line_width: 2.0,
         };
-        Screen::new(device, FORMAT).show(&canvas, &look, [10, 0, 80, 40], &mut pass);
+        let area = [10, 0, 80, 40];
+        Screen::new(device, FORMAT).show(canvas.shown().unwrap(), &look, area, &mut pass);
         drop(pass);
         queue.submit([encoder.finish()]);
         (canvas, target.read())

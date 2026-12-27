@@ -363,9 +363,9 @@ impl App {
             ..Default::default()
         });
         if let Some(interface) = &self.interface {
-            if let Some(canvas) = &self.canvas {
+            if let Some(shown) = self.canvas.as_ref().and_then(Canvas::shown) {
                 let look = self.look(interface.pixels_per_point);
-                self.screen.show(canvas, &look, self.area, &mut pass);
+                self.screen.show(shown, &look, self.area, &mut pass);
             }
             self.painter.paint(&interface.painted, &mut pass);
         }

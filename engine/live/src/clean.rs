@@ -392,7 +392,7 @@ fn quality_for(samples: u32) -> Quality {
 }
 
 /// Paints what a noise remover asks for.
-fn paint(
+pub fn paint(
     renderer: &mut Renderer,
     picture: &Picture,
     layer: Layer,

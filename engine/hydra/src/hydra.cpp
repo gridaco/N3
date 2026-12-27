@@ -490,7 +490,8 @@ Camera Hydra::camera(rust::Str path) const {
         out.exposure = ValueOr(camera.GetLinearExposureScale(), 1.0f);
         out.f_stop = ValueOr(camera.GetFStop(), 0.0f);
         out.focus_distance = ValueOr(camera.GetFocusDistance(), 0.0f);
-        out.shutter = ValueOr(camera.GetShutterClose(), 0.0) - ValueOr(camera.GetShutterOpen(), 0.0);
+        out.shutter_open = ValueOr(camera.GetShutterOpen(), 0.0);
+        out.shutter_close = ValueOr(camera.GetShutterClose(), 0.0);
         out.clipping_planes = ValueOr(camera.GetClippingPlanes(), VtArray<GfVec4d>()).size();
         out.lens_distortion = Text(ValueOr(camera.GetLensDistortion().GetType(), TfToken()).GetString());
         return out;

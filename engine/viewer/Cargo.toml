@@ -12,6 +12,7 @@ bytemuck.workspace = true
 egui.workspace = true
 egui-winit.workspace = true
 glam.workspace = true
+image.workspace = true
 lexopt.workspace = true
 n3-hydra = { path = "../hydra" }
 n3-live = { path = "../live" }

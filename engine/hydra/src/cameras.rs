@@ -145,6 +145,8 @@ pub fn camera(
         && near.is_finite()
         && !far.is_nan()
         && camera.exposure.is_finite()
+        && camera.shutter_open.is_finite()
+        && camera.shutter_close.is_finite()
         && (!is_lens || lens.radius.is_finite()))
     {
         return Err("Something about it is not a number.");
@@ -160,6 +162,7 @@ pub fn camera(
         far: far.min(f32::MAX),
         exposure: camera.exposure,
         lens: is_lens.then_some(lens),
+        shutter: [camera.shutter_open, camera.shutter_close],
     })
 }
 
@@ -174,10 +177,7 @@ pub fn missing(camera: &bridge::Camera, to_world: DAffine3) -> Vec<&'static str>
             camera.orthographic && camera.f_stop > 0.0 && camera.focus_distance > 0.0,
             "It blurs what is out of focus, which a flat view does not do.",
         ),
-        (
-            camera.shutter > 0.0,
-            "Its shutter stays open, which blurs what moves. Everything is sharp instead.",
-        ),
+        (camera.shutter_close > camera.shutter_open, Camera::SHARP),
         (
             camera.clipping_planes > 0,
             "It has clipping planes, which are not used.",

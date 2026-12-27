@@ -1,8 +1,11 @@
-//! Shows a USD scene in a window, drawn by the N3 renderer.
+//! Shows a USD scene in a window, drawn by the N3 renderer, or makes a film of it.
 
 mod app;
+mod arguments;
 mod canvas;
+mod card;
 mod error;
+mod film;
 mod grab;
 mod hands;
 mod interface;
@@ -16,28 +19,16 @@ mod view;
 mod window;
 mod world;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Instant;
 
-use lexopt::Arg;
-
+use arguments::{HELP, Wish};
 use error::Error;
-
-const HELP: &str = "\
-Shows a USD scene in a window.
-
-Usage: n3-viewer [SCENE]
-
-Without a scene the window is empty. Drop a file on it, or open one there.
-";
+use film::News;
 
 fn main() -> ExitCode {
-    let scene = match arguments() {
-        Ok(Some(scene)) => scene,
-        Ok(None) => {
-            print!("{HELP}");
-            return ExitCode::SUCCESS;
-        }
+    let wish = match arguments::read(lexopt::Parser::from_env()) {
+        Ok(wish) => wish,
         Err(error) => {
             eprintln!("{error}\n\n{HELP}");
             return ExitCode::from(2);
@@ -46,7 +37,19 @@ fn main() -> ExitCode {
     // The main thread works along instead of only waiting for the others.
     let threads = rayon::ThreadPoolBuilder::new().use_current_thread();
     threads.build_global().expect("nobody has made any yet");
-    match window::run(scene) {
+    let done = match wish {
+        Wish::Help => {
+            print!("{HELP}");
+            Ok(())
+        }
+        Wish::Window(scene) => window::run(scene),
+        Wish::Film(order) => {
+            let start = Instant::now();
+            let mut tell = |news| tell(news, start);
+            film::make(&order, &mut tell).inspect(|()| println!("{}", order.film.display()))
+        }
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -55,16 +58,19 @@ fn main() -> ExitCode {
     }
 }
 
-/// The scene to open first. `None` when somebody asks for help.
-fn arguments() -> Result<Option<Option<PathBuf>>, lexopt::Error> {
-    let mut scene = None;
-    let mut arguments = lexopt::Parser::from_env();
-    while let Some(argument) = arguments.next()? {
-        match argument {
-            Arg::Short('h') | Arg::Long("help") => return Ok(None),
-            Arg::Value(path) if scene.is_none() => scene = Some(PathBuf::from(path)),
-            _ => return Err(argument.unexpected()),
+/// Says how far a film is that somebody began to make at `start`.
+fn tell(news: News, start: Instant) {
+    match news {
+        News::OwnLight => eprintln!("There is no light to show, so the film has a plain one."),
+        News::Missing(reason) => eprintln!("Not shown: {} ({})", reason.what, reason.place()),
+        News::Done(count, all) => {
+            let seconds = start.elapsed().as_secs_f64() / f64::from(count) * f64::from(all - count);
+            let to_go = match (seconds / 60.0).ceil() {
+                0.0 => String::new(),
+                1.0 => ", less than a minute to go".to_owned(),
+                minutes => format!(", about {minutes} minutes to go"),
+            };
+            eprintln!("{count} of {all} pictures{to_go}");
         }
     }
-    Ok(Some(scene))
 }

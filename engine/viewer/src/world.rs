@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use glam::{Vec3, vec3};
+use glam::{UVec2, Vec3, vec3};
 use n3_hydra::{Camera, Follower, Missing, Stage, Time};
 use n3_render::{Light, LightForm, Renderer, Scene, Seen, Sky};
 
@@ -89,6 +89,11 @@ impl World {
     /// anything there.
     pub fn camera(&self, path: &str) -> Option<&Camera> {
         self.cameras().iter().find(|camera| camera.path == path)
+    }
+
+    /// How large the file wants its picture to be.
+    pub fn picture_size(&self) -> Option<UVec2> {
+        self.follower.settings().map(|settings| settings.picture)
     }
 
     /// How the file's time goes, and whether there is something to play.
@@ -248,7 +253,9 @@ mod tests {
                 fixture("museum/materials/binding/binding/parts/bowl.usda"),
                 true,
             ),
+            // One with a sky, and one in which something glows.
             (here.join("src/app/tests/corner.usda"), false),
+            (here.join("src/film/tests/passing.usda"), false),
         ] {
             let world = World::open(&file, &renderer).unwrap();
             assert_eq!(world.has_own_light(), needs_light, "{file:?}");

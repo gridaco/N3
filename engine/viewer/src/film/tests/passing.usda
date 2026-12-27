@@ -1,0 +1,68 @@
+#usda 1.0
+(
+    doc = """A gray square that needs no light passes a camera without perspective from left to right. In a
+picture of 32 by 18 pixels it is 10 pixels wide and goes 8 pixels to the right in each frame."""
+    endTimeCode = 2
+    metersPerUnit = 1
+    startTimeCode = 0
+    timeCodesPerSecond = 10
+    upAxis = "Y"
+)
+
+def Camera "Side"
+{
+    float2 clippingRange = (1, 100)
+    float horizontalAperture = 16
+    token projection = "orthographic"
+    float verticalAperture = 9
+    double3 xformOp:translate = (0, 0, 5)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+# It goes along with the square, and its shutter is open all the time.
+def Camera "Along"
+{
+    float2 clippingRange = (1, 100)
+    float horizontalAperture = 16
+    token projection = "orthographic"
+    double shutter:close = 1
+    double shutter:open = 0
+    float verticalAperture = 9
+    double3 xformOp:translate.timeSamples = {
+        0: (-0.4, 0, 5),
+        2: (0.4, 0, 5),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Mesh "Square" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    rel material:binding = </Gray>
+    point3f[] points = [(-0.25, -0.25, 0), (0.25, -0.25, 0), (0.25, 0.25, 0), (-0.25, 0.25, 0)]
+    uniform token subdivisionScheme = "none"
+    double3 xformOp:translate.timeSamples = {
+        0: (-0.4, 0, 0),
+        2: (0.4, 0, 0),
+    }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Material "Gray"
+{
+    token outputs:surface.connect = </Gray/Surface.outputs:surface>
+
+    def Shader "Surface"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0, 0, 0)
+        color3f inputs:emissiveColor = (0.5, 0.5, 0.5)
+        float inputs:roughness = 1
+        color3f inputs:specularColor = (0, 0, 0)
+        int inputs:useSpecularWorkflow = 1
+        token outputs:surface
+    }
+}

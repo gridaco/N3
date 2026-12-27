@@ -46,8 +46,7 @@ by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
 
 - **Moving glass.** While something moves, glass looks visibly different from the finished
   picture. It settles when you stop.
-- **Some kinds of things:** curves, points, volumes, the blur of fast motion, and parts of
-  MaterialX.
+- **Some kinds of things:** curves, points, volumes, and parts of MaterialX.
 - **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and
   turns at six to seven pictures a second.
 - **Other computers.** It only runs on Macs with Apple silicon, and we have only tried it on
@@ -66,6 +65,9 @@ just engine setup
 
 # Opens a scene in the viewer
 just engine view fixtures/usd/n3/drink.usda
+
+# Makes a video of a scene that moves. Needs ffmpeg
+just engine film fixtures/usd/n3/room-moves.usda
 
 # Draws a scene with Cycles too, and shows where the two differ
 just engine compare sheet fixtures/usd/n3/room.usda
@@ -91,7 +93,8 @@ picture keeps up.
 _The same chess set in the viewer, just after somebody has moved a white knight._
 
 - **The viewer** opens USD files. Look around, play what moves, select things, move them and
-  undo it. The file is never changed, and the viewer lists what it cannot show.
+  undo it. The file is never changed, and the viewer lists what it cannot show. It also makes
+  videos of scenes that move, with the blur of a real camera.
 - **The editor** is where N3 began: a small mesh editor, which also
   [runs in the browser](https://gridaco.github.io/n3/). It draws with an older, simpler
   renderer of its own and does not use the new one yet. `just run` starts it.

@@ -6,7 +6,6 @@ use std::time::Instant;
 
 use egui::ViewportId;
 use glam::{UVec2, uvec2};
-use n3_render::{Needs, RaySearch};
 use wgpu::CurrentSurfaceTexture;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -14,8 +13,8 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use crate::Error;
 use crate::app::App;
+use crate::{Error, card};
 
 /// What the app paints is ready for the screen, so the system must not convert it again.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -116,13 +115,10 @@ impl OpenWindow {
         let window = events.create_window(looks);
         let window = Arc::new(window.map_err(|error| Error::Window(error.to_string()))?);
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            flags: Needs::flags(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
+        let instance = card::instance();
         let surface = instance.create_surface(window.clone());
         let surface = surface.map_err(|error| Error::Window(error.to_string()))?;
-        let (adapter, device, queue) = pollster::block_on(card(&instance, &surface))?;
+        let (adapter, device, queue) = card::open(&instance, Some(&surface))?;
         let size = window.inner_size();
         let settings = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1));
         let mut settings =
@@ -221,29 +217,4 @@ impl OpenWindow {
             self.show(&scene);
         }
     }
-}
-
-/// The graphics card that can draw into the window.
-async fn card(
-    instance: &wgpu::Instance,
-    surface: &wgpu::Surface<'_>,
-) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), Error> {
-    let options = wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: Some(surface),
-        ..Default::default()
-    };
-    let adapter = instance.request_adapter(&options).await;
-    let adapter = adapter.map_err(|error| Error::NoCard(error.to_string()))?;
-    let needs = Needs::of(&adapter, RaySearch::Software);
-    let device = adapter
-        .request_device(&wgpu::DeviceDescriptor {
-            label: Some("viewer"),
-            required_features: needs.features,
-            required_limits: needs.limits,
-            ..Default::default()
-        })
-        .await;
-    let (device, queue) = device.map_err(|error| Error::NoCard(error.to_string()))?;
-    Ok((adapter, device, queue))
 }

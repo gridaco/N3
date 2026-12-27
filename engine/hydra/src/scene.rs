@@ -210,6 +210,16 @@ pub struct Camera {
     pub exposure: f32,
     /// Without one, everything is sharp.
     pub lens: Option<Lens>,
+    /// From when to when its shutter is open, in frames of the file and counted from the one that
+    /// is shown. What moves meanwhile is blurred. Most files say nothing, and then both are zero.
+    pub shutter: [f64; 2],
+}
+
+impl Camera {
+    /// What [`Missing`] says of an open shutter, because a picture of a single moment does not
+    /// show what it does. Whoever draws all moments can ignore it.
+    pub const SHARP: &str =
+        "Its shutter stays open, which blurs what moves. Everything is sharp instead.";
 }
 
 /// What is not at the distance `focus` gets blurred.

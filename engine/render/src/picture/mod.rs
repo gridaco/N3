@@ -33,7 +33,8 @@ use tiles::Tiles;
 
 /// A picture of a scene, on the graphics card. Every sample makes it less noisy.
 ///
-/// A changed camera, setting or scene starts it over.
+/// A changed camera, setting or scene starts it over, unless it is to show [several
+/// moments](crate::Renderer::expose).
 #[derive(Debug)]
 pub struct Picture {
     gpu: Gpu,
@@ -61,6 +62,8 @@ pub struct Picture {
 
     /// The scene's version the samples so far belong to.
     scene: Option<u64>,
+    /// Those samples count, whatever the scene's version is now.
+    goes_on: bool,
     /// How many samples are handed in for all cells, and where the next one goes on.
     handed_in: u32,
     next_cell: u32,
@@ -105,10 +108,6 @@ const MOST_BOUNCES: u32 = 128;
 
 /// The shaders can count to 250 for this and the bounces together.
 const MOST_TURNS: u32 = 120;
-
-/// Beyond this, adding one more sample to the sum would round off too much of it. And
-/// [`Exposed`] has 16 bits for the number.
-const MOST_SAMPLES: u32 = u16::MAX as u32;
 
 /// See [`Picture::edition`].
 fn new_edition() -> u64 {
@@ -276,6 +275,10 @@ fn storage(gpu: &Gpu, label: &str, size: u64) -> wgpu::Buffer {
 }
 
 impl Picture {
+    /// Adding more samples to the sum would round off too much of them.
+    // And `Exposed` has 16 bits for the number.
+    pub const MOST_SAMPLES: u32 = u16::MAX as u32;
+
     /// Whether a renderer that uses `gpu` has made it.
     pub(crate) fn is_from(&self, gpu: &Gpu) -> bool {
         self.gpu.is_same(gpu)
@@ -323,6 +326,7 @@ impl Picture {
                 guides,
                 marks: Marks::new(gpu),
                 scene: None,
+                goes_on: false,
                 handed_in: 0,
                 next_cell: 0,
                 again: VecDeque::new(),
@@ -530,8 +534,8 @@ impl Picture {
         self.edition
     }
 
-    /// How many samples every pixel has, 65,535 at most, as soon as the card is done with what
-    /// it was given. Some pixels may already have more. However many there are, the picture is
+    /// How many samples every pixel has, [so many](Self::MOST_SAMPLES) at most, as soon as the card
+    /// is done with what it was given. Some pixels may already have more. However many there are, the picture is
     /// not finished while it [is provisional](Self::is_provisional).
     ///
     /// Now and then, after a change that makes the scene much heavier, this goes back a
@@ -603,10 +607,27 @@ impl Picture {
         self.pace = other.pace;
     }
 
+    /// See [`Renderer::expose`](crate::Renderer::expose).
+    pub(crate) fn go_on_with(&mut self, camera: Camera) {
+        if self.is_provisional {
+            self.start_over();
+        }
+        self.camera = camera;
+        self.goes_on = self.has_begun();
+        self.edition = new_edition();
+    }
+
+    /// From now on it starts over again after a change, also when it got no samples since
+    /// [`Self::go_on_with`].
+    pub(crate) fn has_gone_on(&mut self) {
+        self.goes_on = false;
+    }
+
     pub(crate) fn start_over(&mut self) {
         self.guides.start_over(self.samples());
         self.edition = new_edition();
         self.scene = None;
+        self.goes_on = false;
         self.sorted.start_over();
         self.handed_in = 0;
         self.next_cell = 0;
@@ -646,16 +667,17 @@ impl Picture {
         budget: Duration,
         samples: u32,
     ) -> Option<Slice> {
-        let starts_over = self.scene != Some(scene_version);
+        let starts_over = !self.goes_on && !self.draws(scene_version);
         if starts_over {
             self.start_over();
         }
-        if self.samples() >= samples.min(MOST_SAMPLES) {
+        if self.samples() >= samples.min(Self::MOST_SAMPLES) {
             return None;
         }
         let paths = self.pace.next_slice(self.receipts.load(), budget)?;
         let part = self.next_part(paths);
         self.scene = Some(scene_version);
+        self.goes_on = false;
         let most_work = self.pace.most_work(part.cells);
         Some(Slice {
             ticket: self.receipts.next_ticket(&self.gpu, part, most_work),

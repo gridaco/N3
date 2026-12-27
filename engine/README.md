@@ -27,8 +27,11 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   UsdPreviewSurface or from MaterialX, with their pictures and networks.
 - **Live pictures.** While something moves, the renderer draws half the width and height with one
   path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
-  soon as it stands still, more and more light comes in, and Intel's noise remover takes over. Both
-  are optional.
+  soon as it stands still, more and more light comes in, and Intel's noise remover takes over. A
+  window works without either of them.
+- **Films.** One command makes a video of a scene that moves. Every path of light has a moment of
+  its own while the shutter is open, so what is fast gets as blurred as in a real camera. Films need
+  Intel's noise remover.
 - **Large scenes.** Things that look alike share one shape, and a change costs as much as what has
   changed, also among a million things.
   [Jungle Ruins](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-processing-research/samples.html),
@@ -53,7 +56,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - Some of MaterialX: hair, flakes, cells, materials put together from single layers, and bumps
   that move the surface itself.
 - Curves, points and volumes.
-- The blur of things that move while the shutter is open.
+- The blur of fast motion in the viewer and in other USD programs. Only films have it. There it is
+  the mean of 64 moments, unless you ask for more. Something thin that is so fast that it never
+  touches where it just was shows 64 times.
 - Pictures that somebody paints anew while the scene is open. They are read once.
 - Scenes that do not fit into memory. Pictures are compressed when there are too many, but nothing
   is left out or brought in later.
@@ -74,6 +79,7 @@ You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https:
 ```sh
 just engine setup                                      # builds OpenUSD, gets the rest; once
 just engine view fixtures/usd/n3/room.usda             # opens a window
+just engine film fixtures/usd/n3/room-moves.usda       # makes a video, with `ffmpeg`
 just engine compare sheet fixtures/usd/n3/room.usda    # draws it with Cycles too
 ```
 

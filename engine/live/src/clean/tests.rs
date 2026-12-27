@@ -7,6 +7,7 @@ use n3_render::{
 };
 
 use super::*;
+use crate::Cleaner;
 
 const SIZE: UVec2 = uvec2(256, 192);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
@@ -225,36 +226,7 @@ impl Window {
 
     /// What is on the screen.
     fn colors(&self) -> Vec<Vec3> {
-        let (width, height) = (self.screen.width(), self.screen.height());
-        let row = (16 * width).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let copy = gpu().0.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("copy to read"),
-            size: u64::from(row * height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = gpu().0.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            self.screen.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &copy,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            self.screen.size(),
-        );
-        encoder.map_buffer_on_submit(&copy, wgpu::MapMode::Read, .., |_| {});
-        gpu().1.submit([encoder.finish()]);
-        gpu().0.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let bytes = copy.get_mapped_range(..).unwrap();
-        bytes
-            .chunks_exact(row as usize)
-            .flat_map(|row| bytemuck::cast_slice::<u8, [f32; 4]>(&row[..16 * width as usize]))
-            .map(|&[red, green, blue, _]| vec3(red, green, blue))
-            .collect()
+        read(&self.screen)
     }
 
     /// The scene as it is now, through this camera, without any noise to speak of.
@@ -271,6 +243,40 @@ impl Window {
             .unwrap();
         picture.read_color().unwrap()
     }
+}
+
+/// The colors of a texture with four times 32 bits.
+fn read(texture: &wgpu::Texture) -> Vec<Vec3> {
+    let (width, height) = (texture.width(), texture.height());
+    let row = (16 * width).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let copy = gpu().0.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("copy to read"),
+        size: u64::from(row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu().0.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &copy,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    encoder.map_buffer_on_submit(&copy, wgpu::MapMode::Read, .., |_| {});
+    gpu().1.submit([encoder.finish()]);
+    gpu().0.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let bytes = copy.get_mapped_range(..).unwrap();
+    bytes
+        .chunks_exact(row as usize)
+        .flat_map(|row| bytemuck::cast_slice::<u8, [f32; 4]>(&row[..16 * width as usize]))
+        .map(|&[red, green, blue, _]| vec3(red, green, blue))
+        .collect()
 }
 
 /// How far apart two pictures are in the middle of all pixels.
@@ -341,6 +347,32 @@ fn pictures_at_rest_get_clean() {
     assert!(last >= 128);
     let left_at_the_end = difference(&window.colors(), &right);
     assert!(left_at_the_end < 0.55 * left, "{left_at_the_end} of {left}");
+}
+
+#[test]
+fn finished_pictures_get_clean_one_after_the_other() {
+    let intel = CleanPicture::intel();
+    let mut window = Window::open(&intel);
+    let red = window.add_room();
+    let mut cleaner = Cleaner::new(&gpu().0, &gpu().1, &intel).unwrap();
+    for step in 0..2 {
+        // Nothing of the first picture may stay in the second.
+        let object = *window.scene.object(red).unwrap();
+        let to_world = DAffine3::from_translation(DVec3::X * f64::from(step)) * object.to_world;
+        let moved = Object { to_world, ..object };
+        window.scene.set_object(red, moved).unwrap();
+        let right = window.noisy(camera(), 4096);
+        let mut picture = window.renderer.new_picture(SIZE, camera()).unwrap();
+        picture.set_guides(Guides::Still).unwrap();
+        let Window {
+            renderer, scene, ..
+        } = &mut window;
+        renderer.finish(scene, &mut picture, 16).unwrap();
+        let clean = cleaner.clean(renderer, &picture).unwrap();
+        let noise = difference(&picture.read_color().unwrap(), &right);
+        let left = difference(&read(&clean), &right);
+        assert!(left < noise / 3.0, "{left} of {noise}");
+    }
 }
 
 #[test]

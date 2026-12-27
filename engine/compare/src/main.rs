@@ -17,7 +17,7 @@ Compares our pictures of a USD scene with Cycles.
   n3-compare draw SCENE [options]     Only draw with Cycles, and say where the picture is.
   n3-compare live SCENE --to FRAME    See what a window shows when everything in the scene
                                       moves to where it is at another frame.
-  n3-compare film SCENE --to FRAME    Keep what a window shows while the scene plays, as
+  n3-compare play SCENE --to FRAME    Keep what a window shows while the scene plays, as
                                       numbered pictures, 30 for each second.
 
 What to draw. The scene decides what is not said:
@@ -34,7 +34,7 @@ For a sheet, also that of a window:
   --out FOLDER               where sheet.png and numbers.json go (.cache/engine/sheets/SCENE)
   --reference-samples NUMBER for the Cycles picture to match (eight times --samples)
 
-For a film:
+For what a window shows while a scene plays:
   --seconds NUMBER           how long it plays (4), with a second of rest before and after
   --noise                    keep the noise, to see what is taken out
   --out FOLDER               where the pictures go (.cache/engine/films/SCENE)
@@ -105,7 +105,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let for_a_window = match &*command {
         "live" => Some(1024),
         // Only to find out how bright to show it.
-        "film" => Some(64),
+        "play" => Some(64),
         _ => None,
     };
     if let Some(samples) = for_a_window {
@@ -117,7 +117,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     cycles.threads = threads;
     cycles.on_wait = |line| eprintln!("{line}");
     let view = cycles.open(&request)?;
-    let folder = if command == "film" { "films" } else { "sheets" };
+    let folder = if command == "play" { "films" } else { "sheets" };
     let out = out.unwrap_or_else(|| cycles.cache().join(folder).join(&view.name));
     let mut leaves_out = Vec::new();
     let ours = |view: &View| -> Result<Picture, OurError> {
@@ -162,7 +162,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             live.write(&draft, &out)?;
             live.answer()
         }
-        "film" => {
+        "play" => {
             let last_frame = to.ok_or("say until which frame it plays, like --to 24")?;
             let mut ours = Ours::open().map_err(Error::Ours)?;
             let how = Play {

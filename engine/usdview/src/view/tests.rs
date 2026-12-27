@@ -224,6 +224,7 @@ fn scene_camera() -> n3_hydra::Camera {
         far: 2.0,
         exposure: 1.0,
         lens: None,
+        shutter: [0.0; 2],
     }
 }
 

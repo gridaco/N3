@@ -141,6 +141,38 @@ impl Renderer {
         }
     }
 
+    /// Like [`Self::finish`], but the picture keeps the samples that it has, whatever happened to
+    /// the scene since then, and gets so many more of how it looks now, through a camera that may
+    /// have moved as well. So it shows the mean of several moments. What moves is blurred, as on a
+    /// film while the shutter is open.
+    ///
+    /// The mean of its [guides](Picture::set_guides) is about all moments as well, but
+    /// [`Guide::Motion`] makes no sense then. The [first hits](Picture::read_first_hits) are those
+    /// of the first moment. Nothing in a [provisional](Picture::is_provisional) picture is worth
+    /// keeping, so that one starts over.
+    ///
+    /// When the card has lost something, all moments are gone, and the error says so.
+    pub fn expose(
+        &mut self,
+        scene: &mut Scene,
+        picture: &mut Picture,
+        camera: Camera,
+        samples: u32,
+    ) -> Result<(), Error> {
+        let losses = self.gpu.losses();
+        picture.go_on_with(camera);
+        let samples = picture.samples().saturating_add(samples);
+        self.finish(scene, picture, samples)?;
+        picture.has_gone_on();
+        if self.gpu.losses() != losses {
+            // Part of it was drawn before the rest of the scene came. Other pictures start over by
+            // themselves then, but this one would have fewer moments than anybody knows.
+            start_over(scene, picture);
+            return Err(Error::LostWork);
+        }
+        Ok(())
+    }
+
     /// Paints the picture so far over all of `target`, as a step in the caller's own list
     /// of commands. `format` is the one `target` was made with. As long as some pixels wait
     /// for their first sample, `target` keeps what it shows.
