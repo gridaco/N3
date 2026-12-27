@@ -41,7 +41,9 @@ fn main() {
 
     println!("cargo::rerun-if-env-changed=N3_OPENUSD");
     let openusd = std::env::var("N3_OPENUSD").unwrap_or_else(|_| OPENUSD.to_owned());
-    let openusd = Path::new(env!("CARGO_MANIFEST_DIR")).join(openusd);
+    // Asked for now, because this program stays the same when somebody moves the whole folder.
+    let here = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it");
+    let openusd = Path::new(&here).join(openusd);
     // Whoever has more C++ needs the same.
     println!("cargo::metadata=openusd={}", openusd.display());
     let library = openusd.join("lib/libusd_ms.dylib");
