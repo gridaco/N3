@@ -280,6 +280,17 @@ fn what_cannot_be_written_is_known_before_the_first_picture() {
     assert_eq!(folder.0.read_dir().unwrap().count(), 0);
 }
 
+#[test]
+fn a_folder_can_have_a_dot_in_its_name() {
+    let folder = Temporary::new("dots");
+    for name in ["take", "take 1.5", "take 1.5 (dark)"] {
+        let mut reel = Reel::open(&folder.0.join(name), uvec2(32, 18), 10.0).unwrap();
+        reel.add(&[0; 4 * 32 * 18]).unwrap();
+        reel.finish().unwrap();
+        assert!(folder.0.join(name).join("0001.png").exists(), "{name}");
+    }
+}
+
 /// The hours that it took are not lost because of its name.
 #[test]
 fn a_film_that_cannot_get_its_name_stays() {

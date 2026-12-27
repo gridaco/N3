@@ -38,9 +38,10 @@ impl Reel {
     pub fn open(film: &Path, size: UVec2, pictures_a_second: f64) -> Result<Self, Error> {
         let ending = film.extension().map(|ending| ending.to_string_lossy());
         match ending.as_deref() {
-            None => Folder::open(film, size).map(Self::Folder),
             Some("mp4") => Video::open(film, size, pictures_a_second).map(Self::Video),
-            Some(_) => Err(Error::Ending(film.to_owned())),
+            // Whoever writes this wants another kind of video, and not a folder with such a name.
+            Some(ending) if is_a_kind_of_file(ending) => Err(Error::Ending(film.to_owned())),
+            _ => Folder::open(film, size).map(Self::Folder),
         }
     }
 
@@ -58,6 +59,11 @@ impl Reel {
             Self::Folder(_) => Ok(()),
         }
     }
+}
+
+/// The names of folders can have dots as well, as in `take 1.5`.
+fn is_a_kind_of_file(ending: &str) -> bool {
+    ending.chars().all(char::is_alphanumeric) && ending.chars().any(char::is_alphabetic)
 }
 
 impl Folder {
