@@ -4,6 +4,7 @@ use glam::{DAffine3, DMat3, DVec3, dvec3};
 
 use super::{box_of, objects, open_text};
 use crate::stage::{Error, Stage};
+use crate::testing::SKELETONS;
 
 /// Turned, stretched and somewhere else.
 fn somewhere() -> DAffine3 {
@@ -150,6 +151,74 @@ fn a_thing_goes_where_it_is_put() {
     }
 }
 
+/// Where a thing is and what is drawn of it, at some frames.
+fn way(stage: &mut Stage, path: &str) -> Vec<(DAffine3, Vec<DAffine3>)> {
+    let frames = [0.0, 3.0, 7.0, 10.0].into_iter();
+    let way = frames.map(|frame| {
+        stage.show_frame(frame);
+        let all = objects(&stage.read().unwrap()).into_iter();
+        let drawn = all.filter(|(known, _)| known.starts_with(path));
+        let drawn = drawn.map(|(_, object)| object.to_world).collect();
+        (stage.place_of(path).unwrap(), drawn)
+    });
+    way.collect()
+}
+
+#[test]
+fn what_is_put_back_moves_as_if_nobody_had_touched_it() {
+    for path in ["/House/Still", "/House/Busy", "/House/Alone", "/House"] {
+        let mut stage = open_text("back", HOUSE);
+        let before = way(&mut stage, path);
+        assert!(before.iter().any(|(_, drawn)| !drawn.is_empty()), "{path}");
+        let untouched = stage.placed(path);
+        stage.show_frame(3.0);
+        stage.place(path, somewhere()).unwrap();
+        assert_ne!(way(&mut stage, path), before, "{path}");
+        // Not in the frame in which it was moved.
+        stage.show_frame(10.0);
+        stage.put_back(path, &untouched).unwrap();
+        assert_eq!(stage.placed(path), untouched);
+        assert_eq!(way(&mut stage, path), before, "{path}");
+        // There is nothing left to put back, and that is no mistake.
+        stage.put_back(path, &untouched).unwrap();
+        // And it can go elsewhere again.
+        stage.place(path, somewhere()).unwrap();
+        assert!(is_same(stage.place_of(path).unwrap(), somewhere()));
+    }
+}
+
+/// A wheel that somebody has moved goes on with its car, also when that is elsewhere by now.
+#[test]
+fn what_is_put_back_keeps_its_place_in_what_is_around_it() {
+    let car = r#"(
+    endTimeCode = 10
+    metersPerUnit = 1
+    startTimeCode = 0
+)
+def Xform "Car"
+{
+    double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 10: (100, 0, 0) }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    def Cube "Wheel"
+    {
+    }
+}
+"#;
+    let mut stage = open_text("car", car);
+    let wheel = "/Car/Wheel";
+    let at = |x: f64| DAffine3::from_translation(dvec3(x, 0.0, 0.0));
+    stage.place(wheel, at(3.0)).unwrap();
+    let first = stage.placed(wheel);
+    stage.show_frame(2.0);
+    stage.place(wheel, at(25.0)).unwrap();
+    let second = stage.placed(wheel);
+    stage.show_frame(6.0);
+    for (placed, x) in [(&first, 63.0), (&second, 65.0), (&first, 63.0)] {
+        stage.put_back(wheel, placed).unwrap();
+        assert!(is_same(stage.place_of(wheel).unwrap(), at(x)));
+    }
+}
+
 #[test]
 fn where_a_thing_is_counts_in_meters_with_y_up() {
     let text = r#"(
@@ -202,11 +271,11 @@ fn what_cannot_move_is_refused_with_the_reason() {
     let refusals = [
         (
             "/House/Chair/Seat",
-            "it is part of the instance /House/Chair, which only moves as a whole",
+            "it is part of /House/Chair, which only moves as a whole",
         ),
         (
             "/House/Chair/Cushion/Fabric",
-            "it is part of the instance /House/Chair, which only moves as a whole",
+            "it is part of /House/Chair, which only moves as a whole",
         ),
         (
             "/House/Books[1]",
@@ -253,4 +322,72 @@ fn the_outermost_instance_is_what_a_person_means() {
     }
     assert_eq!(stage.handle("/House/Nothing"), None);
     assert_eq!(stage.handle("not a path"), None);
+}
+
+/// A bone holds the mesh where it is, so moving that alone would do nothing.
+#[test]
+fn a_figure_moves_with_its_bones() {
+    let mut stage = Stage::open(SKELETONS).unwrap();
+    for (seen, meant) in [
+        ("/Arm/Sleeve", "/Arm"),
+        // It moves as one piece, but still with a bone.
+        ("/Arm/Watch", "/Arm"),
+        ("/Arm", "/Arm"),
+        ("/Pond/First/Skin", "/Pond/First"),
+    ] {
+        assert_eq!(stage.handle(seen).as_deref(), Some(meant), "{seen}");
+    }
+    let refused = refusal(&mut stage, "/Arm/Sleeve");
+    let why = "/Arm/Sleeve: it is part of /Arm, which only moves as a whole";
+    assert_eq!(refused, why);
+
+    stage.show_frame(7.0);
+    let points = |stage: &mut Stage| {
+        let scene = stage.read().unwrap();
+        let all = objects(&scene).into_iter();
+        let figure = all.filter(|(path, _)| path.starts_with("/Arm/"));
+        let points = figure.flat_map(|(_, object)| {
+            let points = scene.shapes[object.shape as usize].points.iter();
+            points.map(move |point| object.to_world.transform_point3(point.as_dvec3()))
+        });
+        points.collect::<Vec<_>>()
+    };
+    let before = points(&mut stage);
+    let step = dvec3(0.0, 3.0, 1.0);
+    let place = DAffine3::from_translation(step) * stage.place_of("/Arm").unwrap();
+    stage.place("/Arm", place).unwrap();
+    let after = points(&mut stage);
+    assert!(before.len() > 8);
+    for (before, after) in before.into_iter().zip(after) {
+        assert!(after.abs_diff_eq(before + step, 1e-6), "{before} {after}");
+    }
+}
+
+/// Whatever they do in this frame.
+#[test]
+fn all_lights_of_a_file_are_known() {
+    let text = r#"
+def DomeLight "Sky"
+{
+    float inputs:intensity.timeSamples = { 0: 0, 10: 1 }
+}
+def Xform "Lamp" (
+    instanceable = true
+    references = </Shade>
+)
+{
+}
+def Cube "Box"
+{
+}
+class Xform "Shade"
+{
+    def SphereLight "Bulb"
+    {
+        token visibility = "invisible"
+    }
+}
+"#;
+    let stage = open_text("lights", text);
+    assert_eq!(stage.lights(), ["/Sky", "/Lamp/Bulb"]);
 }

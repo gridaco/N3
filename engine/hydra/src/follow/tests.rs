@@ -20,17 +20,13 @@ use live::{Live, Sent, Work};
 
 use crate::stage::Stage;
 use crate::target::Plain;
-use crate::testing::open_text;
+use crate::testing::{SKELETONS, open_text};
 
 const MOVING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/moving.usda");
 const GRAPHS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/follow/tests/graphs.usda");
 const MATERIALS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/follow/tests/materials.usda"
-);
-const SKELETONS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/follow/tests/skeletons.usda"
 );
 
 /// Where something is, in the same words as OpenUSD, which leaves `..` out.

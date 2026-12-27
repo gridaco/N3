@@ -723,6 +723,34 @@ fn the_frame_can_be_chosen() {
     assert_eq!(middle(&mut stage), dvec3(4.0, 0.0, 0.0));
 }
 
+#[test]
+fn a_file_says_how_its_time_goes() {
+    let time = |header: &str| open_text("time", &format!("(\n{header}\n)")).time();
+    for (header, frames_a_second, pictures_a_second) in [
+        ("", 24.0, 24.0),
+        ("timeCodesPerSecond = 60", 60.0, 60.0),
+        ("framesPerSecond = 30", 30.0, 30.0),
+        // It counts in seconds.
+        ("timeCodesPerSecond = 1\nframesPerSecond = 25", 1.0, 25.0),
+        ("timeCodesPerSecond = 0", 24.0, 24.0),
+    ] {
+        let right = Time {
+            ends: None,
+            frames_a_second,
+            pictures_a_second,
+        };
+        assert_eq!(time(header), right, "{header}");
+        let ends = format!("startTimeCode = 10\nendTimeCode = 34.5\n{header}");
+        let right = Time {
+            ends: Some([10.0, 34.5]),
+            ..right
+        };
+        assert_eq!(time(&ends), right, "{header}");
+    }
+    assert_eq!(time("startTimeCode = 3\nendTimeCode = 3").ends, None);
+    assert_eq!(time("startTimeCode = 3\nendTimeCode = 1").ends, None);
+}
+
 /// Where a file says how fast points and copies are, the next frame it has does not count.
 #[test]
 fn points_and_copies_go_on_by_their_speed() {

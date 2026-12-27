@@ -6,10 +6,10 @@ use glam::{DAffine3, DMat3, DVec3};
 
 use super::edits::{Edits, KIND};
 use super::live::{Live, compare};
-use super::{GRAPHS, MATERIALS, MOVING, SKELETONS, repository, scene_of_the_proof};
-use crate::stage::{Error, Stage};
+use super::{GRAPHS, MATERIALS, MOVING, repository, scene_of_the_proof};
+use crate::stage::{Error, Placed, Stage};
 use crate::target::Plain;
-use crate::testing::Random;
+use crate::testing::{Random, SKELETONS};
 
 macro_rules! picture {
     ($input:literal, $name:literal) => {
@@ -883,6 +883,8 @@ pub struct Changes {
     /// What is there can become something else.
     turns_into_others: bool,
     edits: Edits,
+    /// What was put somewhere, and where it was before.
+    placed: Vec<(String, Placed)>,
     /// The layer over the file.
     pub text: String,
 }
@@ -911,6 +913,7 @@ impl Changes {
             share: start.share,
             turns_into_others,
             edits: Edits::default(),
+            placed: Vec::new(),
             text: String::new(),
         }
     }
@@ -929,10 +932,18 @@ impl Changes {
         let (path, kind) = random.one_of(&self.paths).clone();
         match random.below(20) {
             0..3 => stage.show_frame(*random.one_of(&[0.0, 1.0, 2.5, 7.0, 10.0, 24.0])),
-            3 | 4 => match stage.place(&path, place(random)) {
-                Ok(()) | Err(Error::Place { .. }) => {}
-                Err(error) => panic!("{error}"),
-            },
+            4 if let Some((path, placed)) = self.placed.pop() => {
+                // It can be gone by now, or have become a part of something.
+                let _ = stage.put_back(&path, &placed);
+            }
+            3 | 4 => {
+                let before = stage.placed(&path);
+                match stage.place(&path, place(random)) {
+                    Ok(()) => self.placed.push((path, before)),
+                    Err(Error::Place { .. }) => {}
+                    Err(error) => panic!("{error}"),
+                }
+            }
             5..7 => self.edits.forget(&path),
             choice if choice < 7 + self.share => {
                 let (path, ideas) = *random.one_of(self.more);

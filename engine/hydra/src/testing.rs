@@ -5,6 +5,12 @@ use n3_render::{Error as DrawError, Needs, RaySearch, Renderer, wgpu};
 
 use crate::stage::{Error, Stage};
 
+/// Figures that bones move.
+pub const SKELETONS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/follow/tests/skeletons.usda"
+);
+
 /// The real renderer, on the graphics card.
 pub fn renderer() -> Renderer {
     let search = RaySearch::Software;

@@ -20,6 +20,7 @@
 namespace n3::hydra {
 
 // Written by cxx from bridge.rs.
+struct Frames;
 struct Problem;
 
 // A material stands for all that the file has below it, so Hydra has nothing there. But OpenUSD can
@@ -56,14 +57,18 @@ class Stage : public pxr::TfWeakBase {
     rust::String up_axis() const;
     rust::Vec<Problem> problems() const;
 
+    Frames frames() const;
     void show_frame(double frame);
     void show_cages() { shows_cages_ = true; }
     void hand_on_changes();
 
     std::array<double, 16> to_world(rust::Str path) const;
     std::array<double, 16> parent_to_world(rust::Str path) const;
+    rust::Vec<double> placed(rust::Str path) const;
     void set_to_parent(rust::Str path, std::array<double, 16> rows) const;
-    rust::String outermost(rust::Str path) const;
+    void let_go(rust::Str path) const;
+    rust::String whole(rust::Str path) const;
+    rust::Vec<rust::String> lights() const;
 
     // For tests only.
     void overlay(rust::Str text);

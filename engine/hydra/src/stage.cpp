@@ -8,10 +8,15 @@
 #include <pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h>
 #include <pxr/usd/pcp/errors.h>
 #include <pxr/usd/usd/editContext.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdGeom/xformable.h>
+#include <pxr/usd/usdLux/lightAPI.h>
+#include <pxr/usd/usdSkel/bindingAPI.h>
+#include <pxr/usd/usdSkel/root.h>
+#include <pxr/usd/usdSkel/skeleton.h>
 #include <pxr/usdImaging/usdImaging/sceneIndexCreateArgsSchema.h>
 #include <pxr/usdImaging/usdSkelImaging/extComputations.h>
 
@@ -121,6 +126,14 @@ void Stage::look_for_ids(const UsdNotice::ObjectsChanged &change, const UsdStage
     }
 }
 
+Frames Stage::frames() const {
+    const double a_second = stage_->GetTimeCodesPerSecond();
+    // USD would say 24 where the file says nothing.
+    const bool counts_pictures = stage_->HasAuthoredMetadata(SdfFieldKeys->FramesPerSecond);
+    return {stage_->GetStartTimeCode(), stage_->GetEndTimeCode(), a_second,
+            counts_pictures ? stage_->GetFramesPerSecond() : a_second};
+}
+
 void Stage::show_frame(double frame) {
     frame_ = UsdTimeCode(frame);
     completed_->set_frame(frame_);
@@ -159,10 +172,24 @@ std::array<double, 16> Stage::to_world(rust::Str path) const {
     return OrThrow([&] { return Rows(UsdGeomXformCache(frame_).GetLocalToWorldTransform(something(path))); });
 }
 
+// All that is in an instance is shared with other copies. And what bones move stands where they want it,
+// wherever it is put itself.
+static UsdPrim Whole(UsdPrim prim) {
+    if (UsdSkelBindingAPI(prim).GetInheritedSkeleton()) {
+        if (const UsdSkelRoot figure = UsdSkelRoot::Find(prim)) {
+            prim = figure.GetPrim();
+        }
+    }
+    while (prim.IsInstanceProxy()) {
+        prim = prim.GetParent();
+    }
+    return prim;
+}
+
 UsdPrim Stage::movable(rust::Str path) const {
     const UsdPrim prim = something(path);
-    if (prim.IsInstanceProxy()) {
-        throw std::runtime_error("it is part of the instance " + std::string(outermost(path)) +
+    if (const UsdPrim whole = Whole(prim); whole != prim) {
+        throw std::runtime_error("it is part of " + whole.GetPath().GetString() +
                                  ", which only moves as a whole");
     }
     if (!prim.IsA<UsdGeomXformable>()) {
@@ -177,10 +204,29 @@ std::array<double, 16> Stage::parent_to_world(rust::Str path) const {
     return OrThrow([&] { return Rows(UsdGeomXformCache(frame_).GetParentToWorldTransform(movable(path))); });
 }
 
-void Stage::set_to_parent(rust::Str path, std::array<double, 16> rows) const {
-    // A name of our own, so that whatever the file has stays as it is and is only skipped.
+// The step to its parent of what was put somewhere. It has a name of our own, so whatever the file has stays
+// as it is and is only skipped.
+static const TfToken &Ours() {
     static const TfToken ours("n3");
-    static const TfToken name = UsdGeomXformOp::GetOpName(UsdGeomXformOp::TypeTransform, ours);
+    return ours;
+}
+
+static const TfToken &OurStep() {
+    static const TfToken name = UsdGeomXformOp::GetOpName(UsdGeomXformOp::TypeTransform, Ours());
+    return name;
+}
+
+rust::Vec<double> Stage::placed(rust::Str path) const {
+    rust::Vec<double> out;
+    GfMatrix4d matrix;
+    const SdfPath step = PathOf(path).AppendProperty(OurStep());
+    if (stage_->GetSessionLayer()->HasField(step, SdfFieldKeys->Default, &matrix)) {
+        std::copy_n(matrix.data(), 16, std::back_inserter(out));
+    }
+    return out;
+}
+
+void Stage::set_to_parent(rust::Str path, std::array<double, 16> rows) const {
     GfMatrix4d matrix;
     std::copy(rows.begin(), rows.end(), matrix.data());
     const bool done = OrThrow([&] {
@@ -189,10 +235,10 @@ void Stage::set_to_parent(rust::Str path, std::array<double, 16> rows) const {
         const UsdGeomXformable thing(prim);
         bool skips_parent = false;
         const auto steps = thing.GetOrderedXformOps(&skips_parent);
-        const bool known = !skips_parent && steps.size() == 1 && steps[0].GetOpName() == name;
-        const UsdAttribute before = prim.GetAttribute(name);
+        const bool known = !skips_parent && steps.size() == 1 && steps[0].GetOpName() == OurStep();
+        const UsdAttribute before = prim.GetAttribute(OurStep());
         const UsdGeomXformOp step =
-            before ? UsdGeomXformOp(before) : thing.AddTransformOp(UsdGeomXformOp::PrecisionDouble, ours);
+            before ? UsdGeomXformOp(before) : thing.AddTransformOp(UsdGeomXformOp::PrecisionDouble, Ours());
         // While somebody drags it, this is all that changes.
         return step.Set(matrix) && (known || thing.SetXformOpOrder({step}));
     });
@@ -201,12 +247,26 @@ void Stage::set_to_parent(rust::Str path, std::array<double, 16> rows) const {
     }
 }
 
-rust::String Stage::outermost(rust::Str path) const {
-    UsdPrim prim = something(path);
-    while (prim.IsInstanceProxy()) {
-        prim = prim.GetParent();
+void Stage::let_go(rust::Str path) const {
+    OrThrow([&] {
+        const UsdEditContext only_in_memory(stage_, stage_->GetSessionLayer());
+        UsdPrim prim = something(path);
+        // First what names the step, or it would name something that is not there.
+        prim.RemoveProperty(UsdGeomTokens->xformOpOrder);
+        return prim.RemoveProperty(OurStep());
+    });
+}
+
+rust::String Stage::whole(rust::Str path) const { return Text(Whole(something(path)).GetPath()); }
+
+rust::Vec<rust::String> Stage::lights() const {
+    rust::Vec<rust::String> out;
+    for (const UsdPrim &prim : UsdPrimRange::Stage(stage_, UsdTraverseInstanceProxies())) {
+        if (prim.HasAPI<UsdLuxLightAPI>()) {
+            out.push_back(Text(prim.GetPath()));
+        }
     }
-    return Text(prim.GetPath());
+    return out;
 }
 
 void Stage::overlay(rust::Str text) {

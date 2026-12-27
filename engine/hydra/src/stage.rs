@@ -18,6 +18,27 @@ pub struct Stage {
     units: Units,
 }
 
+/// How time goes in a file. It counts in frames, which USD calls time codes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Time {
+    /// The first and the last one that are meant to be played. `None` when the file does not say
+    /// that there are any. That it does is no promise that anything moves.
+    pub ends: Option<[f64; 2]>,
+    pub frames_a_second: f64,
+    /// How many of a second are meant to be seen. Most files have one for each frame, but some count
+    /// in seconds.
+    pub pictures_a_second: f64,
+}
+
+/// Where somebody has put a thing, to [put it back](Stage::put_back) there. While nobody has, the
+/// file says where it is, and that can be elsewhere in every frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed(Option<[f64; 16]>);
+
+/// USD's rule for files that do not say how fast they are. Those that say something impossible
+/// have to be content with it as well.
+const USUAL_SPEED: f64 = 24.0;
+
 impl Stage {
     /// Opens a file at the first frame of its animation, as OpenUSD's own tools do.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -48,6 +69,23 @@ impl Stage {
         self
     }
 
+    pub fn time(&self) -> Time {
+        let bridge::Frames {
+            first,
+            last,
+            a_second,
+            pictures_a_second,
+        } = self.stage.frames();
+        let usable = |speed: f64| (speed > 0.0 && speed.is_finite()).then_some(speed);
+        let frames_a_second = usable(a_second).unwrap_or(USUAL_SPEED);
+        let has_ends = first < last && (last - first).is_finite();
+        Time {
+            ends: has_ends.then_some([first, last]),
+            frames_a_second,
+            pictures_a_second: usable(pictures_a_second).unwrap_or(frames_a_second),
+        }
+    }
+
     /// Goes to another frame of the animation, or between two.
     pub fn show_frame(&mut self, frame: f64) {
         self.stage.pin_mut().show_frame(frame);
@@ -64,18 +102,24 @@ impl Stage {
         Ok(scene)
     }
 
-    /// What a person means when they grab the thing at `path`: the outermost instance
-    /// around it, or without one the thing itself. Everything in an instance is shared
-    /// with other copies, so only the whole instance can go somewhere by itself.
+    /// What a person means when they grab the thing at `path`: the outermost instance or the
+    /// figure around it, or without any the thing itself. Everything in an instance is shared
+    /// with other copies, and the parts of a figure stand where its bones want them. So only
+    /// the whole of it can go somewhere by itself.
     ///
     /// `None` when there is nothing at the path.
     pub fn handle(&self, path: &str) -> Option<String> {
         let (instancer, copy) = path.split_at(path.find('[').unwrap_or(path.len()));
-        let outermost = self.stage.outermost(instancer).ok()?;
+        let whole = self.stage.whole(instancer).ok()?;
         match copy.split_inclusive(']').next() {
-            Some(number) if outermost == instancer => Some(outermost + number),
-            _ => Some(outermost),
+            Some(number) if whole == instancer => Some(whole + number),
+            _ => Some(whole),
         }
+    }
+
+    /// The paths of all lights in the file, also of those that give no light in this frame.
+    pub fn lights(&self) -> Vec<String> {
+        self.stage.lights()
     }
 
     /// Where something is: the transform from its own space to meters with Y up.
@@ -91,9 +135,8 @@ impl Stage {
     /// from [`Self::place_of`]. From then on the thing keeps its place in whatever is
     /// around it, in all frames, so it goes along when that moves.
     ///
-    /// Something inside an instance cannot move by itself, and neither can a copy that is
-    /// only a number in the lists of a point instancer. [`Self::handle`] finds the
-    /// instance.
+    /// A part of an instance or of a figure cannot move by itself, and neither can a copy that
+    /// is only a number in the lists of a point instancer. [`Self::handle`] finds the whole.
     pub fn place(&mut self, path: &str, to_world: DAffine3) -> Result<(), Error> {
         refuse_numbers(path)?;
         let to_world = usable(to_world).map_err(|why| Error::place(path, why))?;
@@ -106,7 +149,23 @@ impl Stage {
             Error::place(path, "the transform of what is around it cannot be undone")
         })?;
         let to_parent = (self.to_ours() * around).inverse() * to_world;
-        let done = self.stage.set_to_parent(path, rows(to_parent));
+        self.put_back(path, &Placed(Some(rows(to_parent))))
+    }
+
+    /// Where [`Self::place`] has put something. What is around it may move meanwhile, or the file
+    /// may move it, so this is not a place in the world.
+    pub fn placed(&self, path: &str) -> Placed {
+        let is_only_a_number = refuse_numbers(path).is_err();
+        let rows = (!is_only_a_number).then(|| self.stage.placed(path));
+        Placed(rows.and_then(|rows| rows.try_into().ok()))
+    }
+
+    /// Everything is as when [`Self::placed`] gave this.
+    pub fn put_back(&mut self, path: &str, placed: &Placed) -> Result<(), Error> {
+        let done = match placed.0 {
+            Some(to_parent) => self.stage.set_to_parent(path, to_parent),
+            None => self.stage.let_go(path),
+        };
         done.map_err(|error| Error::place(path, error.to_string()))
     }
 

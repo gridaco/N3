@@ -382,6 +382,16 @@ mod ffi {
         number: String,
     }
 
+    /// The animation of a file. The first and the last one are the same when there is none.
+    #[derive(Debug, Clone, Copy)]
+    struct Frames {
+        first: f64,
+        last: f64,
+        a_second: f64,
+        /// How many of a second are meant to be seen.
+        pictures_a_second: f64,
+    }
+
     /// Something OpenUSD could not put together, such as a file that is not there.
     #[derive(Debug, Clone)]
     struct Problem {
@@ -481,6 +491,7 @@ mod ffi {
         /// What OpenUSD could not put together.
         fn problems(&self) -> Vec<Problem>;
 
+        fn frames(&self) -> Frames;
         /// Shows the scene at a frame of its animation. At first that is the file's first one.
         fn show_frame(self: Pin<&mut Stage>, frame: f64);
         /// For every [`Hydra`] from now on.
@@ -493,10 +504,18 @@ mod ffi {
         fn to_world(&self, path: &str) -> Result<[f64; 16]>;
         /// The same for what is around something. Refuses what cannot be moved.
         fn parent_to_world(&self, path: &str) -> Result<[f64; 16]>;
+        /// The last transform that [`Self::set_to_parent`] got for something. Nothing when there was
+        /// none since [`Self::let_go`].
+        fn placed(&self, path: &str) -> Vec<f64>;
         /// Puts something elsewhere in what is around it.
         fn set_to_parent(&self, path: &str, rows: [f64; 16]) -> Result<()>;
-        /// The path of the outermost native instance around something, or its own.
-        fn outermost(&self, path: &str) -> Result<String>;
+        /// Something is where the file has it again.
+        fn let_go(&self, path: &str) -> Result<()>;
+        /// The path of what moves when somebody wants something to move: the outermost native
+        /// instance around it, the figure whose bones move it, or its own.
+        fn whole(&self, path: &str) -> Result<String>;
+        /// The paths of all lights in the file, whatever they do.
+        fn lights(&self) -> Vec<String>;
 
         /// Lays a text in USD's own format over the file, in place of the last one. Tests
         /// change scenes with it.
