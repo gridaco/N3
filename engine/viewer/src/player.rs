@@ -38,7 +38,7 @@ impl Player {
 
     /// Whether no picture is between two frames.
     pub fn has_whole_frames(&self) -> bool {
-        self.step().fract() == 0.0
+        self.ends[0].fract() == 0.0 && self.step().fract() == 0.0
     }
 
     pub fn is_playing(&self) -> bool {
@@ -84,9 +84,11 @@ impl Player {
         self.ends[0] + (pictures * self.step()).min(self.length())
     }
 
-    /// Goes to another frame, from where it plays on if it does.
+    /// Goes to the picture that is nearest to a frame, and plays on from there if it does. Who asks
+    /// for a frame may have only two digits of it.
     pub fn show(&mut self, frame: f64) {
-        self.passed = (frame - self.ends[0]).clamp(0.0, self.length());
+        let pictures = ((frame - self.ends[0]) / self.step()).round();
+        self.passed = (pictures * self.step()).clamp(0.0, self.length());
     }
 
     /// From the first frame to the last. That one is shown as long as any other.
@@ -133,14 +135,15 @@ mod tests {
     }
 
     /// Its pictures are 30 a second, whatever it counts.
+    const SECONDS: Time = Time {
+        ends: Some([0.0, 2.5]),
+        frames_a_second: 1.0,
+        pictures_a_second: 30.0,
+    };
+
     #[test]
     fn a_file_that_counts_in_seconds_shows_what_is_between_them() {
-        let mut player = Player::new(Time {
-            ends: Some([0.0, 2.5]),
-            frames_a_second: 1.0,
-            pictures_a_second: 30.0,
-        })
-        .unwrap();
+        let mut player = Player::new(SECONDS).unwrap();
         assert!(!player.has_whole_frames());
         player.play(0.0);
         for picture in 0..76 {
@@ -148,13 +151,31 @@ mod tests {
             player.go_on((f64::from(picture) + 0.5) / 30.0);
             let frame = player.frame();
             assert!((frame - f64::from(picture) / 30.0).abs() < 1e-9, "{frame}");
-            // A hand that lands there stays there.
-            player.show(frame);
-            assert_eq!(player.frame(), frame);
-            player.show((f64::from(picture) + 0.5) / 30.0);
         }
         player.go_on(76.5 / 30.0);
         assert_eq!(player.frame(), 0.0);
+    }
+
+    #[test]
+    fn whoever_asks_for_a_frame_gets_the_nearest_picture() {
+        let mut player = Player::new(SECONDS).unwrap();
+        for picture in 0..76 {
+            let right = f64::from(picture) / 30.0;
+            for beside in [-0.015, 0.0, 0.015] {
+                player.show(right + beside);
+                let frame = player.frame();
+                assert!((frame - right).abs() < 1e-9, "{frame}, not {right}");
+            }
+        }
+        // This one begins between two frames, so all its pictures are there.
+        let time = Time {
+            ends: Some([0.5, 4.5]),
+            ..TIME
+        };
+        let mut player = Player::new(time).unwrap();
+        assert!(!player.has_whole_frames());
+        player.show(2.4);
+        assert_eq!(player.frame(), 2.5);
     }
 
     #[test]

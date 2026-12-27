@@ -70,8 +70,12 @@ impl App {
                         - ui.spacing().interact_size.x
                         - 2.0 * ui.spacing().item_spacing.x;
                     let mut frame = player.frame();
-                    let slider = Slider::new(&mut frame, first..=last).fixed_decimals(decimals);
-                    let slider = ui.add(slider.smart_aim(false));
+                    let slider = Slider::new(&mut frame, first..=last)
+                        // Otherwise it would round what is shown, and call that the work of a hand.
+                        .clamping(SliderClamping::Edits)
+                        .fixed_decimals(decimals)
+                        .smart_aim(false);
+                    let slider = ui.add(slider);
                     if slider.changed() {
                         player.show(frame);
                     }

@@ -11,6 +11,11 @@ const PLAYING_CORNER: &str = concat!(
     "/src/app/tests/corner-plays.usda"
 );
 
+const PLAYING_IN_SECONDS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/app/tests/corner-plays-in-seconds.usda"
+);
+
 fn frame(window: &TestWindow) -> f64 {
     window.app.player.as_ref().unwrap().frame()
 }
@@ -46,6 +51,31 @@ fn a_scene_plays_in_its_own_time() {
     let place = place_of(&mut window, BOX);
     assert!((place.x - way(stopped)).abs() < 1e-6, "{place}");
     assert!(window.middle_of(BOX).x < start.x - 20.0);
+}
+
+/// All its pictures but the first and the last are between two of its frames.
+#[test]
+fn a_file_that_counts_in_seconds_plays_as_well() {
+    let mut window = TestWindow::open(PLAYING_IN_SECONDS);
+    window.settle(1);
+    let play = window.text("Play");
+    window.click(play);
+    let began = window.time;
+    window.frames(30);
+    let pictures = ((window.time - began) * 24.0).floor();
+    assert!((frame(&window) - pictures / 24.0).abs() < 1e-9);
+
+    window.click(play);
+    let stopped = frame(&window);
+    window.frames(10);
+    assert_eq!(frame(&window), stopped);
+    // The bar shows two digits, and the picture after the first one is at 0.0417.
+    for picture in [1.0, 5.0, 23.0] {
+        let shown = (picture / 24.0 * 100.0_f64).round() / 100.0;
+        window.app.player.as_mut().unwrap().show(shown);
+        window.frames(2);
+        assert!((frame(&window) - picture / 24.0).abs() < 1e-9, "{shown}");
+    }
 }
 
 #[test]
