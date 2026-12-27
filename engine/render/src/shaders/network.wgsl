@@ -236,10 +236,7 @@ fn position_in(surface: Surface, space: u32) -> vec3f {
     if space != SPACE_SHAPE {
         return surface.position - surroundings.zero;
     }
-    let first = shapes[objects[surface.object].shape].first_point;
-    return surface.weights.x * points[first + surface.corners.x].xyz
-        + surface.weights.y * points[first + surface.corners.y].xyz
-        + surface.weights.z * points[first + surface.corners.z].xyz;
+    return place_among(shapes[objects[surface.object].shape].first_point, surface);
 }
 
 // It points outside, wherever the ray came from.

@@ -22,6 +22,7 @@ struct Shape {
     // If something with this shape glows, the tree over its triangles: the first node, and the
     // one after the last.
     light_nodes: vec2u,
+    point_count: u32,
 }
 
 // Values on a shape: where they start in `words`, and how they are spread.

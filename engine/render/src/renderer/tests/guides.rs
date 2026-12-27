@@ -550,6 +550,167 @@ fn motion_leads_to_the_same_place_in_the_picture_before() {
     }
 }
 
+/// How a sheet with so many squares on each side is bent, and where it is.
+#[derive(Clone, Copy)]
+struct Pose {
+    squares: u32,
+    bend: f32,
+    to_world: DAffine3,
+}
+
+impl Pose {
+    fn points(&self) -> Vec<Vec3> {
+        let side = self.squares + 1;
+        let points = (0..side * side).map(|number| {
+            let place = |at: u32| at as f32 / self.squares as f32 - 0.5;
+            let (x, y) = (place(number % side), place(number / side));
+            let (sin, cos) = (3.0 * x + 2.0 * y).sin_cos();
+            vec3(x + 0.1 * self.bend * cos, y, self.bend * sin)
+        });
+        points.collect()
+    }
+
+    /// Each square has two, and there are two ways to cut it.
+    fn triangles(&self, the_other_way: bool) -> Vec<[u32; 3]> {
+        let side = self.squares + 1;
+        let squares = (0..self.squares * self.squares).flat_map(|number| {
+            let a = number / self.squares * side + number % self.squares;
+            let [b, c, d] = [a + 1, a + side + 1, a + side];
+            if the_other_way {
+                [[a, b, d], [b, c, d]]
+            } else {
+                [[a, b, c], [a, c, d]]
+            }
+        });
+        squares.collect()
+    }
+
+    /// What was at the same place of the sheet as what a ray meets now. Tests one triangle after
+    /// the other.
+    fn before(&self, now: &Pose, triangles: &[[u32; 3]], from: DVec3, to: DVec3) -> Option<DVec3> {
+        let [now_at, before_at] = [now, self].map(|pose| {
+            let points = pose.points().into_iter();
+            let points = points.map(|point| pose.to_world.transform_point3(point.as_dvec3()));
+            points.collect::<Vec<_>>()
+        });
+        let mut nearest = (f64::INFINITY, None);
+        for triangle in triangles {
+            let [a, b, c] = triangle.map(|corner| now_at[corner as usize]);
+            let [ab, ac, way] = [b - a, c - a, to - from];
+            let across = way.cross(ac);
+            let one_by = ab.dot(across).recip();
+            let v = (from - a).dot(across) * one_by;
+            let along = (from - a).cross(ab);
+            let w = way.dot(along) * one_by;
+            let distance = ac.dot(along) * one_by;
+            let is_met = v.min(w).min(1.0 - v - w) >= 0.0 && distance > 0.0;
+            if is_met && distance < nearest.0 {
+                let [a, b, c] = triangle.map(|corner| before_at[corner as usize]);
+                nearest = (distance, Some(a + v * (b - a) + w * (c - a)));
+            }
+        }
+        nearest.1
+    }
+}
+
+/// A sheet that bends has another motion at every place.
+#[test]
+fn what_bends_knows_where_each_of_its_places_was() {
+    let size = uvec2(32, 32);
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+    let pose = |squares, bend, step| Pose {
+        squares,
+        bend,
+        to_world: moved(dvec3(0.1 * step, -0.05 * step, 0.0)) * DAffine3::from_rotation_z(step),
+    };
+    let set = |scene: &mut Scene, id, triangles: &[[u32; 3]], pose: &Pose| {
+        let object: Object = *scene.object(id).unwrap();
+        let shape = Shape {
+            points: &pose.points(),
+            triangles,
+            normals: None,
+            named: &[],
+        };
+        scene.set_shape(object.shape, &shape).unwrap();
+        let to_world = pose.to_world;
+        scene.set_object(id, Object { to_world, ..object }).unwrap();
+    };
+    let gray = || Material::matte(Vec3::splat(0.5));
+    let id = add(&mut scene, &sheet(), gray(), DAffine3::IDENTITY);
+    let mut before = pose(6, 0.0, 0.0);
+    set(&mut scene, id, &before.triangles(false), &before);
+    let first = camera(0.7 * DVec3::Z);
+    let mut picture = renderer.new_picture(size, first).unwrap();
+    picture.set_guides(Guides::Moving).unwrap();
+    picture.set_place_in_pixel(Some(Vec2::ZERO));
+    renderer.finish(&mut scene, &mut picture, 1).unwrap();
+
+    for (step, (squares, bend, the_other_way)) in [
+        (6, 0.2, false),
+        // Bent so much that somebody cuts the squares the other way.
+        (6, -0.3, true),
+        (6, -0.3, true),
+        // Now with other points. Only the motion of the object counts.
+        (9, 0.3, false),
+        (9, 0.1, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let step = step as f64 + 1.0;
+        let now = pose(squares, bend, 0.05 * step);
+        let triangles = now.triangles(the_other_way);
+        // Nobody has seen this one.
+        let unseen = pose(squares, 5.0 * bend, 0.0);
+        set(&mut scene, id, &triangles, &unseen);
+        set(&mut scene, id, &triangles, &now);
+        // These would like to have the room of the old points.
+        for _ in 0..3 {
+            add(
+                &mut scene,
+                &(unseen.points(), triangles.clone()),
+                gray(),
+                moved(9.0 * DVec3::Z),
+            );
+        }
+        let camera_before = *picture.camera();
+        picture.set_camera(camera(dvec3(0.02 * step, 0.0, 0.7)));
+        renderer.finish(&mut scene, &mut picture, 1).unwrap();
+
+        let [view, view_before] =
+            [*picture.camera(), camera_before].map(|camera| View { camera, size });
+        if before.squares != now.squares {
+            before = Pose {
+                to_world: before.to_world,
+                ..now
+            };
+        }
+        let mut met = 0;
+        for (i, motion) in picture
+            .read_guide(Guide::Motion)
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let pixel = uvec2(i as u32 % size.x, i as u32 / size.x).as_dvec2() + 0.5;
+            let [from, to] = [0.0, 1.0].map(|depth| view.place_at(pixel, depth));
+            if let Some(then) = before.before(&now, &triangles, from, to) {
+                let right = view_before.place_of(then) - pixel;
+                let ours = motion.truncate().as_dvec2();
+                assert!(
+                    ours.abs_diff_eq(right, 2e-3),
+                    "step {step}, {i}: {ours}, not {right}"
+                );
+                met += 1;
+            }
+        }
+        assert!(met > 300, "{met}");
+        before = now;
+    }
+}
+
 /// Numbers that should be equal are often only close to each other, but not here.
 #[test]
 fn what_stands_still_has_no_motion_at_all() {

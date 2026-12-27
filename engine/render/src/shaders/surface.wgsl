@@ -52,6 +52,13 @@ fn surface_at(ray: Ray, hit: Hit) -> Surface {
     return surface;
 }
 
+// The place on the shape when its points begin there, in the shape's own space.
+fn place_among(first_point: u32, surface: Surface) -> vec3f {
+    return surface.weights.x * points[first_point + surface.corners.x].xyz
+        + surface.weights.y * points[first_point + surface.corners.y].xyz
+        + surface.weights.z * points[first_point + surface.corners.z].xyz;
+}
+
 // The normal in the shape's own space, not of length one.
 fn given_normal(shape: Shape, surface: Surface) -> vec3f {
     let at = shape.normals.first_word + places(shape.normals.spread, surface);

@@ -770,7 +770,7 @@ impl Picture {
     }
 
     /// See [`Kept::buffers`].
-    pub(crate) fn guide_buffers(&self) -> [&wgpu::Buffer; 3] {
+    pub(crate) fn guide_buffers(&self) -> [&wgpu::Buffer; 4] {
         self.guides.buffers()
     }
 
@@ -919,7 +919,7 @@ impl Picture {
     pub fn read_guide(&self, guide: Guide) -> Result<Vec<Vec3>, Error> {
         let place = self.place_of(guide);
         let film = self.read_film(&self.film)?;
-        let [_, sums, _] = self.guide_buffers();
+        let [_, sums, ..] = self.guide_buffers();
         let rows: Vec<Vec4> = self.read(sums, 0..sums.size())?;
         let rows = rows.chunks(place.rows as usize).zip(&film);
         Ok(rows

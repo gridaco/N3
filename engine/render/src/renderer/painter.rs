@@ -56,7 +56,7 @@ impl Painter {
     }
 
     pub fn guide(&mut self, gpu: &Gpu, picture: &Picture, place: Place, target: Target) {
-        let [_, sums, _] = picture.guide_buffers();
+        let [_, sums, ..] = picture.guide_buffers();
         let content = [picture.film(), sums];
         let constants = vec![
             ("ROWS", place.rows),

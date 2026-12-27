@@ -5,6 +5,7 @@ use glam::{Vec3, Vec4};
 use super::Bounds;
 use super::light::tree::{Glow, LightNode, LightTree, Source};
 use super::names::Names;
+use super::past::{Moment, Past};
 use super::tables::{NamedRow, ShapeRow, pack_direction};
 use crate::gpu::{Gpu, Pool};
 use crate::{Error, Shape};
@@ -21,11 +22,15 @@ pub(crate) struct Geometry {
     /// The trees that surfaces choose lights from: one over all lights in the scene, and one over
     /// the triangles of each shape that glows.
     pub(super) light_nodes: Pool<LightNode>,
+    /// Points that no shape has any more.
+    past: Past<Range<usize>>,
 }
 
 /// Where the parts of one shape are.
 #[derive(Debug, Clone)]
 pub(crate) struct Stored {
+    /// The moment when it came.
+    since: u64,
     pub points: Range<usize>,
     pub triangles: Range<usize>,
     words: Range<usize>,
@@ -53,12 +58,17 @@ impl Geometry {
             words: Pool::new(gpu, "shape values", wgpu::BufferUsages::empty()),
             names: Names::default(),
             light_nodes: Pool::new(gpu, "light trees", wgpu::BufferUsages::empty()),
+            past: Past::default(),
         }
     }
 
     /// Takes a copy of a shape that was checked before.
     pub fn add(&mut self, gpu: &Gpu, shape: &Shape) -> Result<Stored, Error> {
+        for points in self.past.let_go() {
+            self.points.remove(points);
+        }
         let mut stored = Stored {
+            since: **self.past.now(),
             points: 0..0,
             triangles: 0..0,
             words: 0..0,
@@ -76,8 +86,16 @@ impl Geometry {
         }
     }
 
+    /// For a picture that shows the shapes as they are now. As long as it holds on to this, their
+    /// points stay where they are.
+    pub fn moment(&self) -> Moment {
+        self.past.now().clone()
+    }
+
     pub fn remove(&mut self, stored: Stored) {
-        self.points.remove(stored.points);
+        if let Some(points) = self.past.keep(stored.since, stored.points) {
+            self.points.remove(points);
+        }
         self.triangles.remove(stored.triangles);
         self.words.remove(stored.words);
         self.light_nodes.remove(stored.light_nodes);
@@ -122,6 +140,7 @@ impl Geometry {
         let padded: Vec<[f32; 4]> = shape.points.iter().map(|p| p.extend(0.0).into()).collect();
         stored.points = self.points.add(gpu, &padded)?;
         stored.row.first_point = stored.points.start as u32;
+        stored.row.point_count = stored.points.len() as u32;
         stored.triangles = self.triangles.add(gpu, shape.triangles)?;
         stored.row.first_triangle = stored.triangles.start as u32;
 

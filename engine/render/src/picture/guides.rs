@@ -4,7 +4,7 @@ use glam::{DVec3, DVec4, UVec2, dvec4};
 
 use super::sorted::Sorted;
 use crate::gpu::Gpu;
-use crate::scene::Bound;
+use crate::scene::{Bound, Moment};
 use crate::{Camera, Error, Projection};
 
 /// Which guides a picture keeps.
@@ -106,8 +106,11 @@ pub(super) struct Kept {
 struct Shown {
     to_picture: [DVec4; 3],
     origin: DVec3,
-    /// The scene's objects at that time.
+    /// The scene's objects and shapes at that time.
     objects: wgpu::Buffer,
+    shapes: wgpu::Buffer,
+    /// Keeps the points of these shapes where they were.
+    _moment: Moment,
 }
 
 /// Matches `GuideSettings` in `notes.wgsl`.
@@ -182,23 +185,14 @@ impl Kept {
         if std::mem::take(&mut self.is_whole) {
             std::mem::swap(&mut self.now, &mut self.before);
         }
-        let bytes = scene.objects.size();
-        let objects = match self.now.take() {
-            Some(shown) if shown.objects.size() >= bytes => shown.objects,
-            _ => gpu.checked("the objects of the picture before", || {
-                gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("objects before"),
-                    size: bytes,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })?,
-        };
-        encoder.copy_buffer_to_buffer(&scene.objects, 0, &objects, 0, bytes);
+        let old = self.now.take().map(|shown| (shown.objects, shown.shapes));
+        let (objects, shapes) = old.unzip();
         self.now = Some(Shown {
             to_picture: to_picture(camera, size, scene.origin),
             origin: scene.origin,
-            objects,
+            objects: copy(gpu, &scene.objects, objects, encoder)?,
+            shapes: copy(gpu, &scene.shapes, shapes, encoder)?,
+            _moment: scene.moment.clone(),
         });
         Ok(())
     }
@@ -220,12 +214,37 @@ impl Kept {
         gpu.write_within(encoder, &self.settings, bytemuck::bytes_of(&row));
     }
 
-    /// Settings, sums and the objects of the picture before.
-    pub fn buffers(&self) -> [&wgpu::Buffer; 3] {
+    /// Settings, sums, and the objects and shapes of the picture before.
+    pub fn buffers(&self) -> [&wgpu::Buffer; 4] {
         let before = self.before.as_ref();
-        let objects = before.map_or(&self.nothing, |before| &before.objects);
-        [&self.settings, &self.sums, objects]
+        let [objects, shapes] = before.map_or([&self.nothing; 2], |before| {
+            [&before.objects, &before.shapes]
+        });
+        [&self.settings, &self.sums, objects, shapes]
     }
+}
+
+/// Copies a table, into the buffer of an older copy if it is large enough.
+fn copy(
+    gpu: &Gpu,
+    table: &wgpu::Buffer,
+    old: Option<wgpu::Buffer>,
+    encoder: &mut wgpu::CommandEncoder,
+) -> Result<wgpu::Buffer, Error> {
+    let bytes = table.size();
+    let copy = match old {
+        Some(old) if old.size() >= bytes => old,
+        _ => gpu.checked("the picture before", || {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("table before"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        })?,
+    };
+    encoder.copy_buffer_to_buffer(table, 0, &copy, 0, bytes);
+    Ok(copy)
 }
 
 /// Takes a place in the world, seen from `origin`, to its place in the picture: x and y in

@@ -21,6 +21,8 @@ pub(super) struct ShapeRow {
     pub named_count: u32,
     /// The tree of lights over its triangles: the first node, and the one after the last.
     pub light_nodes: [u32; 2],
+    pub point_count: u32,
+    pub padding: u32,
 }
 
 /// Values that materials ask for by name.

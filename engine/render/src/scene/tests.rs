@@ -4,7 +4,7 @@ use glam::{UVec2, Vec4, dvec3, uvec2, vec3};
 
 use super::*;
 use crate::gpu::testing::{searches, test_gpu};
-use crate::{Camera, FirstHit, Projection, Renderer, Seen};
+use crate::{Camera, FirstHit, Guides, Projection, Renderer, Seen};
 
 const SIZE: UVec2 = uvec2(48, 32);
 
@@ -306,4 +306,47 @@ fn the_last_texture_that_fits_shows() {
     scene.add_object(object).unwrap();
     let (colors, _) = draw(&mut renderer, &mut scene);
     assert!(colors.contains(&Vec3::Y), "{colors:?}");
+}
+
+/// Pictures on the move still ask for the points before. But not for those of an hour ago.
+#[test]
+fn what_bends_all_the_time_takes_no_more_room() {
+    let gpu = test_gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, Default::default()).unwrap();
+    // The new points come before the old ones go. And there are those of the picture before.
+    for (guides, most) in [(Guides::None, 2), (Guides::Moving, 3)] {
+        let mut scene = renderer.new_scene().unwrap();
+        let bent = |step: u32| (0..1024).map(move |i| vec3(0.0, (i % 9) as f32, step as f32));
+        let mut id = None;
+        let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 1.0, 1.0);
+        let mut picture = renderer.new_picture(UVec2::ONE, camera).unwrap();
+        picture.set_guides(guides).unwrap();
+        let mut room = 0;
+        for step in 0..20 {
+            let shape = Shape {
+                points: &bent(step).collect::<Vec<_>>(),
+                triangles: &[[0, 1, 2]],
+                normals: None,
+                named: &[],
+            };
+            if let Some(id) = id {
+                scene.set_shape(id, &shape).unwrap();
+            } else {
+                let shape = scene.add_shape(&shape).unwrap();
+                let material = scene.add_material(Material::default()).unwrap();
+                let to_world = DAffine3::IDENTITY;
+                let object = Object {
+                    shape,
+                    material,
+                    to_world,
+                };
+                scene.add_object(object).unwrap();
+                id = Some(shape);
+            }
+            renderer.finish(&mut scene, &mut picture, 1).unwrap();
+            room = room.max(scene.geometry.points.buffer().size() / (1024 * 16));
+        }
+        // It grows to twice its size, or to four times.
+        assert_eq!(room, u64::next_power_of_two(most), "{guides:?}");
+    }
 }

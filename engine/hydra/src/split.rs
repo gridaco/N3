@@ -22,18 +22,25 @@ impl<'a> Split<'a> {
 
     /// The piece made of these triangles, with only the points that they use and only the
     /// values that it `wants`.
+    ///
+    /// The points stay in their order. So each of them always has the same number, also when the
+    /// shape bends and a face is cut into other triangles.
     pub fn piece(&mut self, triangles: &[u32], wants: impl Fn(&str) -> bool) -> Shape {
+        let corners = |&triangle: &u32| self.shape.triangles[triangle as usize];
         let mut points = Vec::new();
-        let mut take = |point: u32| {
+        for point in triangles.iter().flat_map(corners) {
             let place = &mut self.places[point as usize];
             if *place == NOWHERE {
-                *place = points.len() as u32;
+                *place = 0;
                 points.push(point);
             }
-            *place
-        };
-        let corners = |&triangle: &u32| self.shape.triangles[triangle as usize].map(&mut take);
-        let piece_triangles = triangles.iter().map(corners).collect();
+        }
+        points.sort_unstable();
+        for (place, &point) in (0..).zip(&points) {
+            self.places[point as usize] = place;
+        }
+        let places = |triangle| corners(triangle).map(|point| self.places[point as usize]);
+        let piece_triangles = triangles.iter().map(places).collect();
         for &point in &points {
             self.places[point as usize] = NOWHERE;
         }
@@ -134,13 +141,13 @@ mod tests {
         assert_eq!(
             middle,
             Shape {
-                points: [2, 1, 3].map(|point| points[point]).to_vec(),
-                triangles: vec![[0, 1, 2]],
+                points: [1, 2, 3].map(|point| points[point]).to_vec(),
+                triangles: vec![[1, 0, 2]],
                 normals: Some(Values::Triangles(vec![Vec3::Y])),
                 named: vec![
                     (
                         "st".into(),
-                        NamedValues::Two(Values::Points([2, 1, 3].map(|p| places[p]).to_vec())),
+                        NamedValues::Two(Values::Points([1, 2, 3].map(|p| places[p]).to_vec())),
                     ),
                     ("dirt".into(), NamedValues::One(Values::Everywhere(0.5))),
                 ],

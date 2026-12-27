@@ -9,6 +9,7 @@ mod light;
 mod material;
 mod names;
 mod network;
+mod past;
 mod role;
 mod shape;
 mod slots;
@@ -42,6 +43,7 @@ use material::WayThrough;
 pub(crate) use material::{Demands, Kind, Kinds};
 pub use material::{Encoding, Material, OpenPbr};
 pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
+pub(crate) use past::Moment;
 pub use role::{Layer, Rays, Role};
 use role::{Ranks, Roles};
 pub use shape::{NamedValues, Shape, Values};
@@ -239,8 +241,11 @@ pub(crate) struct Bound {
     pub origin: DVec3,
     pub search: wgpu::BindGroup,
     pub tables: wgpu::BindGroup,
-    /// One of the tables: where everything is.
+    /// Two of the tables: where everything is, and where the points of the shapes are.
     pub objects: wgpu::Buffer,
+    pub shapes: wgpu::Buffer,
+    /// See [`Geometry::moment`].
+    pub moment: Moment,
     /// The kinds of materials that paths can meet.
     pub kinds: Kinds,
     /// The boxes around everything that changes light on its way through it. If there is anything,
@@ -301,6 +306,10 @@ impl Scene {
 
     /// Changes the shape of every object that has it. When this fails, the scene stays as
     /// it was.
+    ///
+    /// With as many points as before, it has only bent: each of its points is the same one in another
+    /// place. So [`Guide::Motion`](crate::Guide::Motion) knows where everything on it was. With
+    /// another number of points nobody knows that, and only the motion of the objects counts.
     pub fn set_shape(&mut self, id: ShapeId, shape: &Shape) -> Result<(), Error> {
         let before = self.shapes.things.get(id.0);
         let before = before.ok_or(SceneError::Unknown("shape"))?;
@@ -310,16 +319,16 @@ impl Scene {
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
         self.lights_changed |= used && glows;
-        self.geometry.remove(before);
         self.changed(used);
+        self.geometry.remove(before);
         Ok(())
     }
 
     pub fn remove_shape(&mut self, id: ShapeId) -> Result<(), SceneError> {
         let shape = self.shapes.things.remove_unused(id.0, "shape")?;
+        self.changed(false);
         self.geometry.remove(shape);
         self.tracer.remove_shape(id.0.index);
-        self.changed(false);
         Ok(())
     }
 
@@ -923,6 +932,8 @@ impl Scene {
             search: self.tracer.bind_group(gpu),
             tables,
             objects: self.objects.rows.buffer().clone(),
+            shapes: self.shapes.rows.buffer().clone(),
+            moment: self.geometry.moment(),
             kinds,
             insides: if demands.and(ready).insides {
                 self.boxes_of_insides()

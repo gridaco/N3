@@ -402,8 +402,8 @@ impl Renderer {
 
     /// In the order of the bind group in `guides.wgsl`.
     fn bind_guides(&self, picture: &Picture) -> wgpu::BindGroup {
-        let [settings, sums, before] = picture.guide_buffers();
-        let buffers = [settings, &self.waiting.notes, sums, before];
+        let [settings, sums, objects, shapes] = picture.guide_buffers();
+        let buffers = [settings, &self.waiting.notes, sums, objects, shapes];
         self.gpu.bind_group("guides", &self.guide_layout, &buffers)
     }
 

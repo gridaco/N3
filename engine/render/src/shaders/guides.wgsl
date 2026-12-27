@@ -15,8 +15,10 @@
 
 // The sums of all samples, for every pixel.
 @group(2) @binding(2) var<storage, read_write> guides: array<vec4f>;
-// The scene's objects as they were in the picture before.
+// The scene's objects and shapes as they were in the picture before. The points of these shapes are
+// still where they were.
 @group(2) @binding(3) var<storage, read> objects_before: array<PlacedObject>;
+@group(2) @binding(4) var<storage, read> shapes_before: array<Shape>;
 
 const ROWS_OF_MOVING = 4u;
 
@@ -103,10 +105,24 @@ fn motion_of(surface: Surface) -> vec2f {
         let object = objects_before[surface.object];
         // Otherwise it is new, and has the place in the table that another one had.
         if object.serial == objects[surface.object].serial {
-            before = vec4f(to_world_point(object, position_in(surface, SPACE_SHAPE)), 1.0);
+            let first_point = first_point_before(surface, object.shape);
+            before = vec4f(to_world_point(object, place_among(first_point, surface)), 1.0);
         }
     }
     return motion(now, before);
+}
+
+// Where the points of the surface's shape began, which was at that place in the table.
+fn first_point_before(surface: Surface, shape: u32) -> u32 {
+    let now = shapes[objects[surface.object].shape];
+    if shape < arrayLength(&shapes_before) {
+        let before = shapes_before[shape];
+        // Otherwise nobody knows which of them has become which.
+        if before.point_count == now.point_count {
+            return before.first_point;
+        }
+    }
+    return now.first_point;
 }
 
 fn motion(now: vec4f, before: vec4f) -> vec2f {

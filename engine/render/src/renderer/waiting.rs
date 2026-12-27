@@ -163,7 +163,7 @@ pub(super) fn count_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
 pub(super) fn guide_layout(gpu: &Gpu) -> wgpu::BindGroupLayout {
     let mut entries = vec![uniform_entry(0)];
     entries.extend(storage_entries(1..3, false));
-    entries.extend(storage_entries(3..4, true));
+    entries.extend(storage_entries(3..5, true));
     gpu.device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("guides"),
