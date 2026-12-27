@@ -434,6 +434,30 @@ fn a_material_comes_and_goes() {
     assert_eq!(live.scene().missing, []);
 }
 
+/// What is inside a material is not part of the scene, and nobody says when it changes. OpenUSD
+/// answers all the same when somebody asks for it.
+#[test]
+fn a_material_inside_another_one_does_not_count() {
+    let mut live = live();
+    let inside =
+        |what: &str| format!("def Material \"Looks\"\n{{\nover \"Stone\"\n{{\n{what}\n}}\n}}\n");
+    for what in ["", "token outputs:mtlx:surface.connect = None", ""] {
+        live.stage.overlay(&inside(what));
+        live.update();
+        let scene = live.scene();
+        assert!(scene.materials.is_empty(), "{:?}", scene.materials);
+        assert_eq!(at(&scene, "/Room/Ball"), [piece("", &[])]);
+        let nowhere = |name: &str| format!("Its material `{name}` is not in the scene.");
+        let of_the_ball = scene.missing.iter().filter(|it| it.path == "/Room/Ball");
+        let of_the_ball: Vec<_> = of_the_ball.map(|it| it.what.clone()).collect();
+        assert_eq!(of_the_ball, [nowhere("Stone")]);
+    }
+    live.stage.overlay("");
+    live.update();
+    assert_eq!(live.scene().missing, []);
+    assert_eq!(at(&live.scene(), "/Room/Ball"), [piece("Stone", &["dirt"])]);
+}
+
 #[test]
 fn a_material_that_cannot_be_read_leaves_the_color() {
     let mut live = live();

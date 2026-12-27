@@ -317,7 +317,8 @@ impl<T: Target> Following<T> {
         let changed = changed.map(|change| change.path.as_str());
         let changed = changed.chain(gone.iter().map(String::as_str));
         let surfaces = &mut self.shown.surfaces;
-        let others = surfaces.materials.refresh(changed, &self.hydra, target)?;
+        let materials = &mut surfaces.materials;
+        let others = materials.refresh(changed, &self.hydra, &self.things, target)?;
         if !others.is_empty() {
             // Those that are gone still have their materials until the end.
             let is_there = |path: &&String| self.things.get(path).is_some();
@@ -395,7 +396,7 @@ impl<T: Target> Following<T> {
         materials.remove("");
         let materials = materials.into_iter();
         let known = &mut self.shown.surfaces.materials;
-        known.read_ahead(materials, &self.hydra, target)
+        known.read_ahead(materials, &self.hydra, &self.things, target)
     }
 
     fn visit(&mut self, path: &str, about: Topics, target: &mut T) -> Result<(), render::Error> {
@@ -414,6 +415,7 @@ impl<T: Target> Following<T> {
             self.shown.leave(path, role, target)?;
             let visit = Visit {
                 hydra: &self.hydra,
+                things: &self.things,
                 prim,
                 about,
                 passed: self.things.passed(&found),

@@ -45,6 +45,7 @@ pub struct Thing {
 /// A thing that is shown, and that something has changed about.
 pub struct Visit<'a> {
     pub hydra: &'a bridge::Hydra,
+    pub things: &'a Things,
     pub prim: &'a Prim,
     /// What has to be asked again.
     pub about: Topics,

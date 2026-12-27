@@ -1021,7 +1021,7 @@ fn follow_a_row(start: &Start, seed: u64, turns_into_others: bool, steps: usize)
         changes.make(&mut live.stage);
         let stop = |why: String| -> ! {
             panic!(
-                "after change {step}: {why}\n--- before ---\n{before}\n--- now ---\n{}",
+                "row {seed}, after change {step}: {why}\n--- before ---\n{before}\n--- now ---\n{}",
                 changes.text
             )
         };

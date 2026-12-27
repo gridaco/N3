@@ -220,6 +220,7 @@ impl<T: Target> Surfaces<T> {
         visit: &Visit,
         target: &mut T,
     ) -> Result<Vec<bool>, Error> {
+        let Visit { hydra, things, .. } = visit;
         let groups = group(visit);
         // First the new ones and then the old ones, so that nothing is read twice.
         let mut wants = Vec::with_capacity(groups.len());
@@ -227,7 +228,7 @@ impl<T: Target> Surfaces<T> {
             wants.push(if material.is_empty() {
                 None
             } else {
-                self.materials.take(material, visit.hydra, target)?
+                self.materials.take(material, hydra, things, target)?
             });
         }
         let was_shown = !surface.is_hidden();

@@ -12,6 +12,7 @@ use crate::material::{Axes, Library, Look, Network, Node, Surroundings, Wants, l
 use crate::pictures::{Finder, Pictures, Wishes};
 use crate::shared::{Shared, remove_all};
 use crate::target::{Material, Target, if_there, refused};
+use crate::things::Things;
 use crate::{bridge, networks};
 
 /// The materials that things have, and those for things that only have a color.
@@ -82,10 +83,11 @@ impl<T: Target> Materials<T> {
         &mut self,
         path: &str,
         hydra: &bridge::Hydra,
+        things: &Things,
         target: &mut T,
     ) -> Result<Option<Rc<Wants>>, Error> {
         if !self.all.contains_key(path) {
-            let read = self.read(path, hydra, target)?;
+            let read = self.read(path, hydra, things, target)?;
             self.pictures.take(&read.pictures);
             self.all.insert(path.to_owned(), read);
         }
@@ -160,6 +162,7 @@ impl<T: Target> Materials<T> {
         &mut self,
         changed: impl Iterator<Item = &'a str>,
         hydra: &bridge::Hydra,
+        things: &Things,
         target: &mut T,
     ) -> Result<HashSet<&'a str>, Error> {
         let mut others = HashSet::new();
@@ -167,7 +170,7 @@ impl<T: Target> Materials<T> {
             if !self.all.contains_key(path) {
                 continue;
             }
-            let new = self.read(path, hydra, target)?;
+            let new = self.read(path, hydra, things, target)?;
             self.pictures.take(&new.pictures);
             let known = self.all.get_mut(path).expect("it was there");
             self.pictures.release(&known.pictures);
@@ -241,6 +244,7 @@ impl<T: Target> Materials<T> {
         &mut self,
         path: &str,
         hydra: &bridge::Hydra,
+        things: &Things,
         target: &mut T,
     ) -> Result<Known<T>, Error> {
         #[cfg(test)]
@@ -248,7 +252,7 @@ impl<T: Target> Materials<T> {
             self.read += 1;
         }
         let mut pictures = Vec::new();
-        let (look, missing) = read(path, hydra, |network, library| {
+        let (look, missing) = read(path, hydra, things, |network, library| {
             let mut finder = Finder::new(&mut self.pictures, target);
             let (look, mut missing) = look(network, library, &mut finder, &self.surroundings);
             if let Some(error) = finder.failed {
@@ -278,6 +282,7 @@ impl<T: Target> Materials<T> {
         &mut self,
         paths: impl Iterator<Item = &'a str>,
         hydra: &bridge::Hydra,
+        things: &Things,
         target: &mut T,
     ) -> Result<(), Error> {
         let mut wishes = Wishes::default();
@@ -285,7 +290,7 @@ impl<T: Target> Materials<T> {
             let note = |network: &_, library: &_| {
                 Ok(look(network, library, &mut wishes, &self.surroundings))
             };
-            read(path, hydra, note)?;
+            read(path, hydra, things, note)?;
         }
         self.pictures.read_ahead(wishes, target)
     }
@@ -410,9 +415,15 @@ impl<T: Target> Known<T> {
 fn read(
     path: &str,
     hydra: &bridge::Hydra,
+    things: &Things,
     mut look: impl FnMut(&Network, &Library) -> Result<(Option<Look>, Vec<String>), Error>,
 ) -> Result<(Option<Look>, Vec<String>), Error> {
     let nothing = |why| Ok((None, vec![why]));
+    // Hydra also answers for a material inside another one. But that is not part of the scene, and
+    // nobody says when it changes.
+    if things.get(path).is_none() {
+        return nothing("It is not in the scene.".to_owned());
+    }
     let networks = match hydra.networks(path) {
         Ok(networks) => networks,
         Err(error) => return nothing(format!("It cannot be read: {error}.")),
