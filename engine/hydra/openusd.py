@@ -94,6 +94,9 @@ OPTIONS = (
     "--no-draco",
     "--no-compiler-cache",
     "--ignore-homebrew",
+    # Sign without a certificate. Otherwise it looks for one, and needs the whole Xcode for that.
+    "--codesign-id",
+    "-",
 )
 CMAKE_OPTIONS = ("-DPXR_BUILD_EXEC=OFF",)
 

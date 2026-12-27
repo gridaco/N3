@@ -106,6 +106,7 @@ class Building(unittest.TestCase):
             self.assertIn(python, command)
             self.assertEqual(command[command.index("-j") + 1], "3")
             self.assertEqual(command[command.index("--build-args") + 1], "USD,-DPXR_BUILD_EXEC=OFF" + more)
+            self.assertEqual(command[command.index("--codesign-id") + 1], "-", "needs no certificate, and no whole Xcode")
 
     def test_a_finished_build_is_left_alone(self):
         for wanted, kind in [([], openusd.PLAIN), (["--usdview"], openusd.USDVIEW)]:
