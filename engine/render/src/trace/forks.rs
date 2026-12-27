@@ -78,6 +78,30 @@ impl Forks {
         Self::new(tree).or_even(items, per_leaf, most_waiting)
     }
 
+    /// Makes the boxes fit to the same items in other places.
+    pub fn fit(&mut self, items: &[Cuboid]) {
+        // Forks come before all that is below them.
+        for place in (0..self.list.len()).rev() {
+            let fitted = self.list[place].fitted(|branch| {
+                Some(if branch.is_fork() {
+                    self.list[branch.place()].bounds()
+                } else {
+                    let items_here = &self.order[branch.place()..][..branch.count() as usize];
+                    let items_here = items_here.iter().map(|&item| items[item as usize]);
+                    items_here.fold(Cuboid::NOTHING, Cuboid::with)
+                })
+            });
+            self.list[place] = fitted;
+        }
+        self.bounds = items.iter().copied().fold(Cuboid::NOTHING, Cuboid::with);
+    }
+
+    /// Into how many boxes a ray looks that goes through all of this, on average.
+    pub fn cost(&self) -> f64 {
+        let sizes = self.list.iter().map(Fork::sizes);
+        sizes.sum::<f64>() / f64::from(self.bounds.size())
+    }
+
     /// Over the objects of a scene, with one in each leaf.
     pub fn over_objects(items: &[Cuboid], most_waiting: u32) -> Self {
         Self::new(Tree::joined(items)).or_even(items, 1, most_waiting)
@@ -143,6 +167,7 @@ impl Forks {
             order: tree.order,
         }
     }
+
     /// How many branches can wait for a ray at the same time. At each fork it goes on with one of
     /// them, and comes back for the others.
     pub fn most_waiting(&self) -> u32 {
@@ -291,6 +316,15 @@ impl Fork {
         let branches =
             (0..4).map(move |i| (fork.branches[i], sides.map(|side| side.map(|s| s[i]))));
         branches.filter(|(branch, _)| *branch != Branch::NOTHING)
+    }
+
+    /// The sizes of all its boxes together.
+    fn sizes(&self) -> f64 {
+        let size = |(_, sides): (Branch, [[f64; 2]; 3])| {
+            let [x, y, z] = sides.map(|[low, high]| high - low);
+            x * y + y * z + z * x
+        };
+        self.boxes().map(size).sum()
     }
 
     pub fn leads_somewhere(&self) -> bool {
@@ -469,6 +503,35 @@ mod tests {
         let nothing = Forks::over_objects(&[], 0);
         assert_eq!((nothing.list.len(), nothing.order.len()), (1, 0));
         assert_eq!(nothing.list[0].boxes().count(), 0);
+    }
+
+    #[test]
+    fn forks_fit_around_items_that_have_moved() {
+        for count in [1, 2, 7, 3000, 30_000] {
+            let items = things(count);
+            let mut forks = Forks::over_triangles(&items, PER_LEAF, 40);
+            let cost = forks.cost();
+            // Fitted boxes are a tiny bit larger, because they hold others that are on a grid.
+            forks.fit(&items);
+            check(&forks, &items, PER_LEAF);
+            assert!(
+                (1.0..1.05).contains(&(forks.cost() / cost)),
+                "{count} items"
+            );
+            // The smaller something is, the farther it goes.
+            let moved = |item: &Cuboid| {
+                let way = Vec3A::new(3.0, -1.0, 0.5) / (1.0 + item.size());
+                Cuboid {
+                    low: item.low + way,
+                    high: item.high + way,
+                }
+            };
+            let items: Vec<Cuboid> = items.iter().map(moved).collect();
+            forks.fit(&items);
+            check(&forks, &items, PER_LEAF);
+            let all = items.iter().copied().fold(Cuboid::NOTHING, Cuboid::with);
+            assert_eq!(forks.bounds, all);
+        }
     }
 
     /// Flat, tiny, huge and far away: the grid has to be right for numbers of all sizes.

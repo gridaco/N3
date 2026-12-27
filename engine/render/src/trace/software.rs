@@ -50,6 +50,48 @@ struct Shape {
     triangles: Range<usize>,
     /// See [`Forks::most_waiting`].
     most_waiting: u32,
+    /// How often it got other points or triangles.
+    changes: u32,
+    /// What has changed once may well do it again, and then its tree is of use.
+    bends: Option<Bends>,
+}
+
+/// The tree of a shape that bends.
+#[derive(Debug)]
+struct Bends {
+    tree: Forks,
+    /// What it cost when it was new.
+    cost: f64,
+}
+
+impl Bends {
+    fn new(tree: Forks) -> Self {
+        let cost = tree.cost();
+        Self { tree, cost }
+    }
+
+    /// Fits the tree around the same number of triangles in other places. That takes far less time
+    /// than a new one, but the more they have moved, the more the boxes overlap. `false` when that is
+    /// too much, and the tree is of no use any more.
+    fn fit(&mut self, triangles: &[Cuboid]) -> bool {
+        /// Rays may look into so many times as many boxes as they had to.
+        const WORSE: f64 = 1.5;
+        if self.tree.order.len() != triangles.len() {
+            return false;
+        }
+        self.tree.fit(triangles);
+        // Never for a shape without a size, because its cost is not a number.
+        self.tree.cost() <= WORSE * self.cost
+    }
+}
+
+/// Whether a shape gets a new tree after so many changes, whatever its old one is like.
+///
+/// Something crumpled has a poor tree, and nothing tells that there could be a far better one as soon
+/// as it unfolds. So all get new ones after 1, 8, 64 and 512 changes, and so on. That is often enough
+/// for those that need it, and so rare that it costs nothing.
+fn is_time_for_a_new_tree(changes: u32) -> bool {
+    changes.is_power_of_two() && changes.trailing_zeros().is_multiple_of(3)
 }
 
 /// Matches `PlacedShape` in `trace_software.wgsl`.
@@ -121,16 +163,13 @@ impl Software {
         if triangles.len() > MOST_PLACES {
             return Err(TOO_MANY);
         }
-        let corners = |t: &[u32; 3]| t.map(|corner| points[corner as usize]);
-        let bounds: Vec<Cuboid> = triangles
-            .iter()
-            .map(|t| Cuboid::around(corners(t).map(Into::into)))
-            .collect();
-        let tree = Forks::over_triangles(&bounds, TRIANGLES_PER_LEAF, STACK - LEFT_FOR_OBJECTS);
-        let in_leaf_order: Vec<LeafTriangle> = tree
-            .order
-            .iter()
-            .map(|&index| {
+        let corners = |triangle: &[u32; 3]| triangle.map(|corner| points[corner as usize]);
+        let bounds = each(triangles.len(), |triangle| {
+            Cuboid::around(corners(&triangles[triangle]).map(Into::into))
+        });
+        let in_leaf_order = |tree: &Forks| {
+            each(tree.order.len(), |place| {
+                let index = tree.order[place];
                 let [a, b, c] = corners(&triangles[index as usize]).map(Into::into);
                 LeafTriangle {
                     a,
@@ -141,8 +180,27 @@ impl Software {
                     padding_c: 0,
                 }
             })
-            .collect();
-        let triangles = self.leaf_triangles.add(gpu, &in_leaf_order)?;
+        };
+        let before = self.shapes.get_mut(index as usize).and_then(Option::as_mut);
+        let changes = before.as_ref().map_or(0, |shape| shape.changes + 1);
+        if let Some(shape) = before
+            && !is_time_for_a_new_tree(changes)
+            && let Some(bends) = &mut shape.bends
+            && bends.fit(&bounds)
+        {
+            // It fits into the room that it has, so nothing can go wrong.
+            let first = shape.triangles.start;
+            let forks = bends.tree.placed(shape.forks.start, first);
+            self.forks.write(gpu, shape.forks.start, &forks);
+            self.leaf_triangles
+                .write(gpu, first, &in_leaf_order(&bends.tree));
+            shape.outline = bends.tree.outline();
+            shape.changes = changes;
+            self.reshaped.push(index);
+            return Ok(());
+        }
+        let tree = Forks::over_triangles(&bounds, TRIANGLES_PER_LEAF, STACK - LEFT_FOR_OBJECTS);
+        let triangles = self.leaf_triangles.add(gpu, &in_leaf_order(&tree))?;
         let forks = match self.add_tree(gpu, &tree, triangles.start) {
             Ok(forks) => forks,
             Err(error) => {
@@ -155,6 +213,8 @@ impl Software {
             forks,
             triangles,
             most_waiting: tree.most_waiting(),
+            changes,
+            bends: (changes > 0).then(|| Bends::new(tree)),
         };
         if let Some(before) = put(&mut self.shapes, index, shape) {
             self.forget(before);
@@ -358,6 +418,7 @@ mod tests {
     use glam::{Affine3A, vec3};
 
     use super::super::Placement;
+    use super::super::tree::testing::chance;
     use super::*;
     use crate::gpu::testing::test_gpu;
 
@@ -404,6 +465,44 @@ mod tests {
         gpu.read::<u32>(tracer.forks.buffer()).unwrap();
     }
 
+    /// What never changes has no tree here. One that bends is kept as long as it is good enough.
+    #[test]
+    fn a_shape_that_bends_keeps_its_tree() {
+        let gpu = test_gpu();
+        let mut tracer = Software::new(&gpu, &layout(&gpu));
+        let row = |step: f32| -> Vec<Vec3> {
+            let point = |i: u16| vec3(f32::from(i / 3), step * f32::from(i % 3), 0.0);
+            (0..900).map(point).collect()
+        };
+        let triangles: Vec<[u32; 3]> = (0..300).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
+        let mut set = |points: &[Vec3], triangles: &[[u32; 3]]| {
+            tracer.set_shape(&gpu, 0, points, triangles).unwrap();
+            let shape = tracer.shape(0);
+            let first = shape.bends.as_ref().map(|bends| bends.tree.order.clone());
+            (first, shape.forks.clone())
+        };
+        assert_eq!(set(&row(1.0), &triangles).0, None);
+        let new = set(&row(1.0), &triangles);
+        assert!(new.0.is_some());
+        assert_eq!(set(&row(1.2), &triangles), new);
+        assert_eq!(set(&row(0.8), &triangles), new);
+        // Neighbors are far from each other now.
+        let mut mixed = row(1.0);
+        for (number, point) in mixed.iter_mut().enumerate() {
+            point.x = (number / 3 * 77 % 300) as f32;
+        }
+        let other = set(&mixed, &triangles);
+        assert_ne!(other.0, new.0);
+        assert_eq!(set(&mixed, &triangles), other);
+        let (fewer, _) = set(&mixed, &triangles[..200]);
+        assert_eq!(fewer.map(|order| order.len()), Some(200));
+        // Without a size, nobody knows how good a tree is.
+        for _ in 0..3 {
+            set(&[Vec3::ZERO; 900], &triangles);
+        }
+        gpu.read::<u32>(tracer.forks.buffer()).unwrap();
+    }
+
     /// If they were not, rays would write behind the end of their list, or leave out triangles.
     /// That shows only in huge scenes.
     #[test]
@@ -425,5 +524,51 @@ mod tests {
         let levels = MOST_PLACES.ilog(4);
         let at_first_fork = 1;
         assert!(at_first_fork + 3 * levels <= LEFT_FOR_OBJECTS);
+    }
+    #[test]
+    fn what_was_crumpled_gets_a_good_tree_when_it_unfolds() {
+        const SIDE: u32 = 40;
+        const ACROSS: u32 = SIDE + 1;
+        let triangles: Vec<[u32; 3]> = (0..SIDE * SIDE)
+            .flat_map(|square| {
+                let a = square / SIDE * ACROSS + square % SIDE;
+                let [b, c, d] = [a + 1, a + ACROSS + 1, a + ACROSS];
+                [[a, b, c], [a, c, d]]
+            })
+            .collect();
+        let all = |place: fn(u32) -> Vec3| (0..ACROSS * ACROSS).map(place).collect::<Vec<_>>();
+        let crumpled = all(|i| vec3(chance(3 * i), chance(3 * i + 1), chance(3 * i + 2)));
+        let sheet = all(|i| vec3((i % ACROSS) as f32, (i / ACROSS) as f32, 0.0));
+
+        let gpu = test_gpu();
+        let mut tracer = Software::new(&gpu, &layout(&gpu));
+        let mut costs = |points: &[Vec3], changes: usize| -> Vec<f64> {
+            let costs = (0..changes).map(|_| {
+                tracer.set_shape(&gpu, 0, points, &triangles).unwrap();
+                let bends = tracer.shape(0).bends.as_ref();
+                bends.map_or(f64::NAN, |bends| bends.tree.cost())
+            });
+            costs.collect()
+        };
+        let [.., before] = costs(&crumpled, 3)[..] else {
+            panic!("it has changed twice");
+        };
+        let unfolded = costs(&sheet, 80);
+        let best = unfolded[79];
+        // The old tree is less work than it was, so it does not look bad. But it is.
+        assert!(
+            unfolded[0] < before && unfolded[0] > 2.0 * best,
+            "{before} {unfolded:?}"
+        );
+        assert!(
+            unfolded[6..].iter().all(|cost| *cost < 1.05 * best),
+            "{unfolded:?}"
+        );
+    }
+
+    #[test]
+    fn new_trees_get_rare() {
+        let times = (0..10_000).filter(|&changes| is_time_for_a_new_tree(changes));
+        assert_eq!(times.collect::<Vec<_>>(), [1, 8, 64, 512, 4096]);
     }
 }

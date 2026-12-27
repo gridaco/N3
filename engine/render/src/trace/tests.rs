@@ -362,16 +362,19 @@ impl Dice {
     }
 }
 
+/// How far away the first thing is that a ray meets, with the numbers of the object and the triangle.
+type Nearest = Option<(f64, u32, u32)>;
+
 /// What the ray meets, tested one triangle after the other in double precision.
 /// `None` when it passes so close to an edge that two right answers can differ.
 fn reference(
     ray: &Ray,
     shapes: &[(Vec<Vec3>, Vec<[u32; 3]>)],
     objects: &[(usize, Affine3A)],
-) -> Option<Option<(f64, u32, u32)>> {
+) -> Option<Nearest> {
     let origin = ray.origin.as_dvec3();
     let direction = ray.direction.as_dvec3();
-    let mut best: Option<(f64, u32, u32)> = None;
+    let mut best: Nearest = None;
     let mut unclear = false;
     for (object, (shape, to_world)) in objects.iter().enumerate() {
         let (points, triangles) = &shapes[*shape];
@@ -443,20 +446,71 @@ fn ten_thousand_random_rays() {
     for search in searches() {
         let mut world = World::new(search, &shapes);
         world.place(&objects);
-        for (ray, (truth, answer)) in rays.iter().zip(truth.iter().zip(world.ask(&rays))) {
-            let Some(truth) = truth else { continue };
-            assert_eq!(truth.is_some(), answer.blocked == 1, "{search:?} {ray:?}");
-            match truth {
-                None => assert!(answer.distance < 0.0, "{search:?} {ray:?} {answer:?}"),
-                Some((distance, object, triangle)) => {
-                    let off = (f64::from(answer.distance) - distance).abs();
-                    assert!(
-                        off < 1e-4 * distance.max(1.0),
-                        "{search:?} {answer:?} {truth:?}"
-                    );
-                    assert_eq!((answer.object, answer.triangle), (*object, *triangle));
-                }
+        compare(&rays, &truth, &world.ask(&rays));
+    }
+}
+
+/// Checks answers against [`reference`].
+#[track_caller]
+fn compare(rays: &[Ray], truth: &[Option<Nearest>], answers: &[Answer]) {
+    for (ray, (truth, answer)) in rays.iter().zip(truth.iter().zip(answers)) {
+        let Some(truth) = truth else { continue };
+        assert_eq!(truth.is_some(), answer.blocked == 1, "{ray:?}");
+        match truth {
+            None => assert!(answer.distance < 0.0, "{ray:?} {answer:?}"),
+            Some((distance, object, triangle)) => {
+                let off = (f64::from(answer.distance) - distance).abs();
+                assert!(off < 1e-4 * distance.max(1.0), "{answer:?} {truth:?}");
+                assert_eq!((answer.object, answer.triangle), (*object, *triangle));
             }
+        }
+    }
+}
+
+/// A sheet that is rolled up more and more, then crumpled, and then one with fewer triangles.
+#[test]
+fn shapes_can_bend() {
+    const SIDE: u32 = 24;
+    let place = |number: u32| {
+        let [x, y] = [number % (SIDE + 1), number / (SIDE + 1)];
+        [x, y].map(|place| place as f32 / SIDE as f32 - 0.5)
+    };
+    let sheet = |turn: f32, side: u32| {
+        let points = (0..(SIDE + 1) * (SIDE + 1)).map(|number| {
+            let [x, y] = place(number);
+            let (sin, cos) = (turn * x).sin_cos();
+            vec3(sin / turn, y, (1.0 - cos) / turn)
+        });
+        let triangles = (0..side * side).flat_map(|number| {
+            let [x, y] = [number % side, number / side];
+            let [a, d] = [y, y + 1].map(|y| y * (SIDE + 1) + x);
+            [[a, a + 1, d + 1], [a, d + 1, d]]
+        });
+        (points.collect::<Vec<Vec3>>(), triangles.collect())
+    };
+    let mut dice = Dice(3);
+    let mut crumpled = sheet(1.0, SIDE);
+    (crumpled.0).fill_with(|| dice.point(0.5));
+    let rolled = [0.01, 0.5, 1.0, 2.5, 5.0, -5.0, 0.01].map(|turn| sheet(turn, SIDE));
+    let shapes = (rolled.into_iter()).chain([crumpled, sheet(1.0, SIDE), sheet(1.0, 9)]);
+    let objects = [(0, at(0.0, 0.0, 0.0)), (0, at(0.4, 0.3, 0.2))];
+    for search in searches() {
+        let mut world = World::new(search, &[cube()]);
+        for shape in shapes.clone() {
+            world.set_shape(0, &shape);
+            world.place(&objects);
+            let rays: Vec<Ray> = (0..300)
+                .map(|_| {
+                    let origin = dice.point(1.5);
+                    ray(origin, (dice.point(0.5) - origin).normalize())
+                })
+                .collect();
+            let shape = [shape];
+            let truth = rays.iter().map(|ray| reference(ray, &shape, &objects));
+            let truth: Vec<_> = truth.collect();
+            let met = truth.iter().flatten().flatten().count();
+            assert!(met > 40, "only {met} rays meet anything");
+            compare(&rays, &truth, &world.ask(&rays));
         }
     }
 }
