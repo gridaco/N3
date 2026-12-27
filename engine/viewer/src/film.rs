@@ -156,9 +156,14 @@ impl Studio {
     /// What suits the film, in stops. Its bright pictures decide, because things would only be white
     /// spots in them otherwise. But a short flash is meant to be one.
     fn fitting_exposure(&mut self) -> Result<f32, Error> {
-        // A few paths through a small picture are enough to know that.
+        // A few paths through a small picture are enough to know that. It is as small for every
+        // film, because fine things count for less in a large one. And whoever tries a small film
+        // first wants to know how bright the large one will be.
         const SAMPLES: u32 = 8;
-        let size = (self.size / 2).max(UVec2::ONE);
+        const PIXELS: f32 = 240.0 * 135.0;
+        let size = self.size.as_vec2();
+        let smaller = (PIXELS / size.element_product()).sqrt().min(1.0);
+        let size = (size * smaller).round().as_uvec2().max(UVec2::ONE);
         let mut fitting = Vec::new();
         for frame in self.times.looks() {
             let (camera, stops) = self.go_to(frame)?;

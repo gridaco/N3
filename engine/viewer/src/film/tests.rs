@@ -3,7 +3,7 @@ use std::path::Path;
 use glam::uvec2;
 
 use super::*;
-use crate::testing::{DAWN, gpu};
+use crate::testing::{DAWN, fixture, gpu};
 
 /// Somebody who only says what is to be filmed.
 pub fn order() -> Order {
@@ -178,6 +178,25 @@ fn the_bright_pictures_decide_how_bright_a_film_is() {
         let exposure = studio.fitting_exposure().unwrap();
         assert!((exposure - right).abs() < 0.11, "{light}: {exposure}");
     }
+}
+
+/// The tubes of this one are so thin that they count for more in a small picture.
+#[test]
+fn a_large_film_is_as_bright_as_a_small_one() {
+    let (device, queue) = gpu();
+    let [small, large] = [uvec2(480, 270), uvec2(1920, 1080)].map(|size| {
+        let order = Order {
+            scene: fixture("n3/neon.usda"),
+            size: Some(size),
+            first_frame: Some(1.0),
+            last_frame: Some(1.0),
+            exposure: None,
+            ..order()
+        };
+        let mut studio = Studio::open(&order, device, queue).unwrap();
+        studio.fitting_exposure().unwrap()
+    });
+    assert_eq!(small, large);
 }
 
 #[test]
