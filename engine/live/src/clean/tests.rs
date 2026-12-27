@@ -1,4 +1,5 @@
 use std::sync::OnceLock;
+use std::thread;
 
 use glam::{DAffine3, DVec3, UVec2, Vec3, dvec3, uvec2, vec3};
 use n3_render::{
@@ -502,23 +503,40 @@ fn a_change_shows_as_soon_as_there_is_a_picture_of_it() {
     let mut window = Window::open(&CleanPicture::intel());
     let sheet = window.add_room();
     window.has_apple();
-    window.frames_until(|clean| samples_of(clean) >= FIRST);
     let object = *window.scene.object(sheet).unwrap();
-    let beside = DAffine3::from_translation(dvec3(1.2, 0.0, 0.0));
-    let moved = Object {
-        to_world: beside * object.to_world,
-        ..object
-    };
-    let before = window.colors();
-    window.scene.set_object(sheet, moved).unwrap();
-    // Until then the old one stays.
-    window.frame(Duration::ZERO);
-    assert!(difference(&before, &window.colors()) < 1e-6);
-    window.frames_until(|clean| !matches!(clean.shown, Shown::Still(..)));
-    window.frames_until(|clean| samples_of(clean) >= FIRST);
-    let right = blurred(&window.right(camera()));
-    let off = difference(&blurred(&window.colors()), &right);
-    assert!(off < 0.05, "{off}");
+    for (place, is_next_on_its_way) in [(1.2, false), (0.0, true)] {
+        window.frames_until(|clean| match clean.shown {
+            Shown::Still(_, state) => (clean.given != Some(state)) == is_next_on_its_way,
+            _ => false,
+        });
+        let (samples, before) = (samples_of(&window.clean), window.colors());
+        let old = blurred(&window.right(camera()));
+        let beside = DAffine3::from_translation(dvec3(place, 0.0, 0.0));
+        let moved = Object {
+            to_world: beside * object.to_world,
+            ..object
+        };
+        window.scene.set_object(sheet, moved).unwrap();
+        let new = blurred(&window.right(camera()));
+        assert!(difference(&old, &new) > 0.1, "{}", difference(&old, &new));
+        while window.clean.still.tool.as_mut().unwrap().is_busy() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        // Until then the old one stays, or a clearer one of the same takes its place.
+        window.frame(Duration::ZERO);
+        let shown = window.colors();
+        if is_next_on_its_way {
+            assert!(samples_of(&window.clean) > samples);
+            let off = difference(&blurred(&shown), &old);
+            assert!(off < 0.05, "{off}");
+        } else {
+            assert!(difference(&before, &shown) < 1e-6);
+        }
+        window.frames_until(|clean| !matches!(clean.shown, Shown::Still(..)));
+        window.frames_until(|clean| samples_of(clean) >= FIRST);
+        let off = difference(&blurred(&window.colors()), &new);
+        assert!(off < 0.05, "{off}");
+    }
 }
 
 /// When the card gives up a part of the large picture, that is another one from then on. The clean
