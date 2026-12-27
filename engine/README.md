@@ -80,13 +80,16 @@ You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https:
 [`just`](https://just.systems). From the root of the repository:
 
 ```sh
-just engine setup                                      # builds OpenUSD, gets the rest; once
-just engine view fixtures/usd/n3/room.usda             # opens a window
-just engine film fixtures/usd/n3/room-moves.usda       # makes a video, with `ffmpeg` 7.1 or newer
-just engine compare sheet fixtures/usd/n3/room.usda    # draws it with Cycles too
+just engine setup                                   # builds OpenUSD, gets the rest; once
+just engine view fixtures/usd/n3/room.usda          # opens a window
+just engine film fixtures/usd/n3/room-moves.usda    # makes a video, with `ffmpeg` 7.1 or newer
+
+# Draws it with Cycles too.
+just engine compare sheet fixtures/usd/n3/room.usda --size 640x360 --samples 64
 ```
 
-The first one takes about 20 minutes. `just engine` lists all commands. How the parts fit
-together, the rules for changing them, and
+The first one takes about 20 minutes, the last one about two. Without its two options the
+comparison is larger and has less noise, but takes many times as long. `just engine` lists all
+commands. How the parts fit together, the rules for changing them, and
 [what decides whether a picture is right](AGENTS.md#what-decides-whether-a-picture-is-right) are
 in [AGENTS.md](AGENTS.md).

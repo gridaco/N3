@@ -72,8 +72,8 @@ just engine view fixtures/usd/n3/drink.usda
 # Makes a video of a scene that moves. Needs ffmpeg 7.1 or newer
 just engine film fixtures/usd/n3/room-moves.usda
 
-# Draws a scene with Cycles too, and shows where the two differ
-just engine compare sheet fixtures/usd/n3/room.usda
+# Draws a scene with Cycles too, and shows where the two differ. About two minutes
+just engine compare sheet fixtures/usd/n3/room.usda --size 640x360 --samples 64
 ```
 
 The chess set is a download of about 40 MB:
