@@ -224,7 +224,7 @@ impl Skills {
 
     /// Those of them that make a difference to things of this kind.
     fn about(self, kind: Kind) -> Self {
-        let may_have_skin = !matches!(kind, Kind::Matte | Kind::Cloud | Kind::Exit);
+        let may_have_skin = !matches!(kind, Kind::Matte | Kind::Hair | Kind::Cloud | Kind::Exit);
         Self {
             skin: self.skin && may_have_skin,
             ..self
@@ -541,6 +541,7 @@ struct Shading {
     matte: Program,
     /// For all other kinds of surfaces, made when the first of them is needed.
     layers: Arc<OnceLock<Program>>,
+    hair: Arc<OnceLock<Program>>,
     /// Also only made when there are clouds, or skin.
     clouds: Arc<OnceLock<Program>>,
     exits: Arc<OnceLock<Program>>,
@@ -554,6 +555,7 @@ impl Shading {
             shade: shade.into(),
             matte: shading_program(gpu, &groups, &[MATTE, STOP_AT_SURFACE], shade),
             layers: Arc::default(),
+            hair: Arc::default(),
             clouds: Arc::default(),
             exits: Arc::default(),
             groups: groups.map(Clone::clone),
@@ -631,6 +633,12 @@ impl Shading {
         };
         match kind {
             Kind::Matte => self.matte.step(&self.gpu, entry, &all),
+            Kind::Hair => {
+                let program = self
+                    .hair
+                    .get_or_init(|| make(&[include_str!("../shaders/hair.wgsl"), STOP_AT_SURFACE]));
+                program.step(&self.gpu, entry, &all)
+            }
             Kind::Cloud => {
                 let program = self.clouds.get_or_init(|| make(&[CLOUD]));
                 program.step(&self.gpu, entry, &all)
@@ -654,7 +662,7 @@ impl Shading {
 /// What Adobe's code has to do for materials of this kind. The names are its own.
 fn switches(kind: Kind) -> [(&'static str, f64); 6] {
     let (metal, layers, glass) = match kind {
-        Kind::Matte | Kind::Cloud => (false, false, false),
+        Kind::Matte | Kind::Hair | Kind::Cloud => (false, false, false),
         Kind::Exit => (false, true, false),
         Kind::Plain => (true, false, false),
         Kind::Layered => (true, true, false),
@@ -690,6 +698,7 @@ fn work_of(kind: Kind) -> f64 {
         Kind::Glass => 30.0,
         Kind::LayeredGlass => 90.0,
         Kind::Everything => 500.0,
+        Kind::Hair => 70.0,
         Kind::Cloud => 8.0,
         Kind::Exit => 60.0,
     }

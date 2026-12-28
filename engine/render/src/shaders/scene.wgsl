@@ -37,6 +37,8 @@ const SPREAD_TRIANGLES = 2u;
 const SPREAD_POINTS = 3u;
 const SPREAD_CORNERS = 4u;
 
+const HAIR = 6u;
+
 struct Material {
     settings: OpenPbr,
     // Its network, which is a part of `steps`. See `network.wgsl`.

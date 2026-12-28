@@ -31,7 +31,51 @@ def own_place(nodes):
     return nodes.add("TexCoord").outputs["Object"]
 
 
+def power(nodes, value):
+    base, exponent = value("in1"), value("in2")
+    return nodes.join(*(nodes.math("POWER", nodes.part(base, i), nodes.part(exponent, i)) for i in range(3)))
+
+
+def rotate(nodes, value):
+    moved = nodes.add("VectorRotate", rotation_type="AXIS_ANGLE")
+    nodes.put(value("in"), moved.inputs["Vector"])
+    nodes.put(value("axis"), moved.inputs["Axis"])
+    nodes.put(nodes.math("RADIANS", value("amount")), moved.inputs["Angle"])
+    return moved.outputs[0]
+
+
+def hsv(nodes, value):
+    amount = value("amount")
+    change = nodes.add("HueSaturation")
+    nodes.put(value("in"), change.inputs["Color"])
+    nodes.put(nodes.math("ADD", .5, nodes.part(amount, 0)), change.inputs["Hue"])
+    nodes.put(nodes.part(amount, 1), change.inputs["Saturation"])
+    nodes.put(nodes.part(amount, 2), change.inputs["Value"])
+    return change.outputs[0]
+
+
+def mix_float(nodes, value):
+    a, b, t = value("bg"), value("fg"), value("mix")
+    return nodes.math("ADD", a, nodes.math("MULTIPLY", t, nodes.math("SUBTRACT", b, a)))
+
+
 STEPS = {
+    "ND_mix_float": mix_float,
+    "ND_constant_vector3": lambda nodes, value: value("value"),
+    "ND_convert_vector2_vector3": lambda nodes, value: value("in"),
+    "ND_convert_float_color3": lambda nodes, value: nodes.join(*([value("in")] * 3)),
+    "ND_extract_color3": lambda nodes, value: nodes.part(value("in"), value("index")),
+    "ND_add_vector3": lambda nodes, value: nodes.vector("ADD", value("in1"), value("in2")),
+    "ND_multiply_vector3": lambda nodes, value: nodes.vector("MULTIPLY", value("in1"), value("in2")),
+    "ND_multiply_color3": lambda nodes, value: nodes.vector("MULTIPLY", value("in1"), value("in2")),
+    "ND_subtract_float": lambda nodes, value: nodes.math("SUBTRACT", value("in1"), value("in2")),
+    "ND_combine3_vector3": lambda nodes, value: nodes.join(value("in1"), value("in2"), value("in3")),
+    "ND_clamp_float": lambda n, v: n.math("MINIMUM", n.math("MAXIMUM", v("in"), v("low")), v("high")),
+    "ND_clamp_color3FA": lambda n, v: n.vector("MINIMUM", n.vector("MAXIMUM", v("in"), v("low")), v("high")),
+    "ND_max_color3": lambda n, v: n.vector("MAXIMUM", v("in1"), v("in2")),
+    "ND_power_color3": power,
+    "ND_rotate3d_vector3": rotate,
+    "ND_hsvadjust_color3": hsv,
     "ND_constant_color3": lambda nodes, value: value("value"),
     "ND_convert_vector3_color3": lambda nodes, value: value("in"),
     "ND_extract_vector3": lambda nodes, value: nodes.part(value("in"), value("index")),

@@ -132,6 +132,7 @@ impl Ingredients {
             let Some(wants) = wants else {
                 continue;
             };
+            print.add(6, &[u8::from(wants.needs_closed_surface)]);
             // Whether it lights others makes no difference to its shape.
             let Wants {
                 values,
@@ -185,6 +186,7 @@ impl Ingredients {
             }
         }
         let mut whole = Shape {
+            curves: None,
             points: self.points,
             triangles: cut.triangles,
             normals,
@@ -217,6 +219,7 @@ impl Ingredients {
         if let [only] = &mut made.shapes[..] {
             whole.named.retain(|(name, _)| wants(0, name));
             *only = Some(whole);
+            made.check_boundaries(&self.wants);
             return made;
         }
         let mut triangles = vec![Vec::new(); made.shapes.len()];
@@ -231,6 +234,7 @@ impl Ingredients {
                 *shape = Some(split.piece(triangles, |name| wants(piece, name)));
             }
         }
+        made.check_boundaries(&self.wants);
         made
     }
 
@@ -308,7 +312,47 @@ impl Ingredients {
     }
 }
 
+// Check each material separately. The subsurface walk only visits triangles
+// of its own rendered object. A neighboring piece cannot close an opening.
+fn has_boundary(points: &[Vec3], triangles: &[[u32; 3]]) -> bool {
+    // A seam can duplicate a point for texture coordinates or normals.
+    // Equal positions, including the two zeros, still share a wall.
+    let mut positions = std::collections::HashMap::with_capacity(points.len());
+    let indices: Vec<u32> = points
+        .iter()
+        .enumerate()
+        .map(|(index, p)| {
+            let key = p.to_array().map(|x| if x == 0. { 0 } else { x.to_bits() });
+            *positions.entry(key).or_insert(index as u32)
+        })
+        .collect();
+    let mut edges = Vec::with_capacity(3 * triangles.len());
+    for triangle in triangles {
+        let [a, b, c] = triangle.map(|i| indices[i as usize]);
+        if a == b || b == c || c == a {
+            continue;
+        }
+        for (i, j) in [(a, b), (b, c), (c, a)] {
+            edges.push([i.min(j), i.max(j)]);
+        }
+    }
+    edges.sort_unstable();
+    edges.chunk_by(|a, b| a == b).any(|same| same.len() == 1)
+}
+
 impl Made {
+    fn check_boundaries(&mut self, wants: &[Option<Rc<Wants>>]) {
+        let open = self.shapes.iter().zip(wants).any(|(shape, wants)| {
+            wants.as_ref().is_some_and(|w| w.needs_closed_surface)
+                && shape
+                    .as_ref()
+                    .is_some_and(|s| has_boundary(&s.points, &s.triangles))
+        });
+        if open {
+            self.shape_missing.push("Its subsurface material needs a closed surface. Open edges can cause it to lose light.".into());
+        }
+    }
+
     /// Where to say what is wrong with the values of this name.
     fn missing(&mut self, name: &str) -> &mut Vec<String> {
         if name == DISPLAY_COLOR {
@@ -354,6 +398,29 @@ mod tests {
             tangents: set(tangents),
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn a_subsurface_walk_needs_a_closed_piece() {
+        let closed = [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]];
+        let points = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, -Vec3::ZERO];
+        assert!(!has_boundary(&points, &closed));
+        assert!(has_boundary(&points, &closed[..3]));
+        let mut seam = closed;
+        seam[0][0] = 4;
+        assert!(!has_boundary(&points, &seam));
+        let mut plane = squares();
+        plane.wants[0] = Some(Rc::new(Wants {
+            needs_closed_surface: true,
+            ..Default::default()
+        }));
+        let made = plane.make(&mut Tangents::default());
+        assert!(made.shapes[0].is_some());
+        assert!(
+            made.shape_missing
+                .iter()
+                .any(|note| note.contains("Open edges"))
+        );
     }
 
     /// Two squares next to each other, from 0 to 2. The second is another piece.

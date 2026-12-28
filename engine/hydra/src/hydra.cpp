@@ -19,6 +19,7 @@
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/base/gf/vec4h.h>
 #include <pxr/base/gf/vec4i.h>
+#include <pxr/imaging/hd/basisCurvesSchema.h>
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/capsuleSchema.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
@@ -199,6 +200,20 @@ Prim Hydra::prim(rust::Str path) const {
         out.problem = Text(error.what());
     }
     return out;
+}
+
+Curves Hydra::curves(rust::Str path) const {
+    return OrThrow([&] {
+        const auto data = DataAt(*scene_, PathOf(path));
+        const auto topology = HdBasisCurvesSchema::GetFromParent(data).GetTopology();
+        Curves out{};
+        out.counts = Ints(ValueOr(topology.GetCurveVertexCounts(), VtIntArray()));
+        out.indices = Ints(ValueOr(topology.GetCurveIndices(), VtIntArray()));
+        out.kind = Text(ValueOr(topology.GetType(), TfToken()).GetString());
+        out.basis = Text(ValueOr(topology.GetBasis(), TfToken()).GetString());
+        out.wrap = Text(ValueOr(topology.GetWrap(), TfToken()).GetString());
+        return out;
+    });
 }
 
 Mesh Hydra::mesh(rust::Str path) const {

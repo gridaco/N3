@@ -51,6 +51,7 @@ impl<'a> Split<'a> {
         };
         let named = self.shape.named.iter().filter(|(name, _)| wants(name));
         Shape {
+            curves: None,
             points: pick(&self.shape.points, &points),
             triangles: piece_triangles,
             normals: self.shape.normals.as_ref().map(|values| chosen.of(values)),
@@ -101,6 +102,7 @@ mod tests {
         let points: Vec<Vec3> = (0..5).map(|x| vec3(x as f32, 0.0, 0.0)).collect();
         let places: Vec<Vec2> = (0..5).map(|x| vec2(x as f32, 7.0)).collect();
         let shape = Shape {
+            curves: None,
             points: points.clone(),
             triangles: vec![[0, 1, 2], [2, 1, 3], [3, 1, 4]],
             normals: Some(Values::Triangles(vec![Vec3::X, Vec3::Y, Vec3::Z])),
@@ -121,6 +123,7 @@ mod tests {
         assert_eq!(
             ends,
             Shape {
+                curves: None,
                 points: [0, 1, 2, 3, 4].map(|point| points[point]).to_vec(),
                 triangles: vec![[0, 1, 2], [3, 1, 4]],
                 normals: Some(Values::Triangles(vec![Vec3::X, Vec3::Z])),
@@ -141,6 +144,7 @@ mod tests {
         assert_eq!(
             middle,
             Shape {
+                curves: None,
                 points: [1, 2, 3].map(|point| points[point]).to_vec(),
                 triangles: vec![[1, 0, 2]],
                 normals: Some(Values::Triangles(vec![Vec3::Y])),

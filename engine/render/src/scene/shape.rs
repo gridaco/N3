@@ -19,6 +19,83 @@ pub struct Shape<'a> {
     pub named: &'a [(&'a str, NamedValues<'a>)],
 }
 
+/// Round curves in the shape's own space. A ball moves along each line segment
+/// with its radius changing linearly. This gives round ends and gap-free joints.
+///
+/// Use [`Scene::add_curves`](crate::Scene::add_curves) with the ordinary software
+/// ray search. The experimental triangle hardware does not accept curves.
+#[derive(Debug, Clone, Copy)]
+pub struct Curves<'a> {
+    /// The centerlines, one after the other.
+    pub points: &'a [Vec3],
+    /// Radius at each point. A tip can have zero radius.
+    pub radii: &'a [f32],
+    /// Number of points in each curve, at least two.
+    pub counts: &'a [u32],
+    /// Constant values and values at points, interpolated along the centerline.
+    pub named: &'a [(&'a str, NamedValues<'a>)],
+}
+
+impl Curves<'_> {
+    pub(super) fn check(&self) -> Result<(), SceneError> {
+        if self.counts.is_empty() || self.counts.iter().any(|&n| n < 2) {
+            return Err(SceneError::OutOfRange {
+                what: "the number of points",
+                allowed: "at least two on each of one or more curves",
+            });
+        }
+        let count = self
+            .counts
+            .iter()
+            .try_fold(0usize, |n, &length| n.checked_add(length as usize));
+        let count = count
+            .filter(|&n| n <= i32::MAX as usize)
+            .ok_or(SceneError::TooMany("fewer curve points"))?;
+        for (what, found) in [
+            ("curve points", self.points.len()),
+            ("curve radii", self.radii.len()),
+        ] {
+            if count != found {
+                return Err(SceneError::WrongCount {
+                    what: what.into(),
+                    expected: count,
+                    found,
+                });
+            }
+        }
+        check_numbers("the curve points", bytemuck::cast_slice(self.points))?;
+        check_numbers("the curve radii", self.radii)?;
+        if self.radii.iter().any(|&r| r < 0.0) {
+            return Err(SceneError::OutOfRange {
+                what: "a curve radius",
+                allowed: "zero or more",
+            });
+        }
+        for &(name, values) in self.named {
+            let expected = match values.spread() {
+                1 => 1,
+                3 => count,
+                _ => {
+                    return Err(SceneError::OutOfRange {
+                        what: "a value on curves",
+                        allowed: "constant or given at their points",
+                    });
+                }
+            };
+            let found = values.numbers().len() / values.width();
+            if expected != found {
+                return Err(SceneError::WrongCount {
+                    what: name.to_owned().into(),
+                    expected,
+                    found,
+                });
+            }
+            check_numbers(name, values.numbers())?;
+        }
+        Ok(())
+    }
+}
+
 /// Values on a shape, and how they are spread over it.
 #[derive(Debug, Clone, Copy)]
 pub enum Values<'a, T> {
@@ -176,6 +253,39 @@ mod tests {
             normals: None,
             named: &[],
         }
+    }
+
+    #[test]
+    fn curve_counts_radii_and_attribute_lengths_are_checked_before_upload() {
+        let strand = Curves {
+            points: &POINTS,
+            counts: &[3],
+            radii: &[0.2, 0.1, 0.],
+            named: &[],
+        };
+        assert_eq!(strand.check(), Ok(()));
+        for counts in [&[][..], &[1, 2], &[4], &[2], &[u32::MAX]] {
+            assert!(Curves { counts, ..strand }.check().is_err());
+        }
+        for radii in [
+            &[0., 0.][..],
+            &[0., -1., 1.],
+            &[0., f32::NAN, 1.],
+            &[1., 1., f32::INFINITY],
+        ] {
+            assert!(Curves { radii, ..strand }.check().is_err());
+        }
+        let values = |v| {
+            Curves {
+                named: &[("color", NamedValues::Three(v))],
+                ..strand
+            }
+            .check()
+        };
+        assert_eq!(values(Values::Points(&POINTS)), Ok(()));
+        assert!(values(Values::Points(&POINTS[..2])).is_err());
+        assert!(values(Values::Triangles(&POINTS)).is_err());
+        assert!(values(Values::Corners(&POINTS)).is_err());
     }
 
     #[test]

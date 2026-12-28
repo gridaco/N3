@@ -87,7 +87,7 @@ fn objects_distances_and_the_cache() {
         .iter()
         .map(|n| (n.text.as_str(), n.paths.len()))
         .collect();
-    assert_eq!(notes, [("Curves are not drawn.", 1)]);
+    assert_eq!(notes, [("The widths do not match the curves.", 1)]);
 
     // The same request again comes from the cache, another one does not.
     let drawn = || DRAWN.load(Ordering::Relaxed);
@@ -199,20 +199,27 @@ fn an_unsupported_mixture_uses_the_authored_preview() {
         n.text == "An unsupported MaterialX surface uses its USD preview."
             && n.paths == ["/World/Brush"]
     }));
-    // The ribbon is blue in the preview, red and black in the unsupported mixture.
-    let row = 48 * 96..49 * 96;
-    let ribbon: Vec<_> = row
-        .filter(|&i| {
-            let id = drawing.shown[i];
-            id != 0 && drawing.objects[id as usize - 1].path == "/World/Ribbon"
-        })
-        .collect();
-    assert!(!ribbon.is_empty());
-    let [red, green, blue] = drawing.picture.pixels()[ribbon[ribbon.len() / 2]];
-    assert!(
-        blue > 0.8 && red < 0.2 && green < 0.2,
-        "{red} {green} {blue}"
-    );
+    // Both the round strand and the ribbon use the same blue fallback.
+    let mut widths = vec![];
+    for path in ["/World/Ribbon", "/World/Strand"] {
+        let row = 48 * 96..49 * 96;
+        let covered: Vec<_> = row
+            .filter(|&i| {
+                let id = drawing.shown[i];
+                id != 0 && drawing.objects[id as usize - 1].path == path
+            })
+            .collect();
+        assert!(!covered.is_empty(), "{path}");
+        let [red, green, blue] = drawing.picture.pixels()[covered[covered.len() / 2]];
+        assert!(
+            blue > 0.8 && red < 0.2 && green < 0.2,
+            "{path}: {red} {green} {blue}"
+        );
+        widths.push(covered.len());
+    }
+    // The silhouette of the round wire and the edges of the reference
+    // ribbon have the same separation, to the nearest pixel at either edge.
+    assert!(widths[0].abs_diff(widths[1]) <= 2, "{widths:?}");
 }
 
 /// Whoever compares pictures must know where Cycles does not draw what the scene says. There is
@@ -243,7 +250,7 @@ fn what_cycles_cannot_draw_is_told() {
         ("EachItsWarmth/Lamp", "A light that comes in copies"),
         ("SeeThrough", "See-through shapes without a material"),
         ("Crayons", "Colors in a color space that nobody knows"),
-        ("Hair", "Curves are not drawn"),
+        ("Hair", "The widths do not match the curves"),
         ("Dust", "Points are not drawn"),
         ("TooFewCorners", "A shape whose faces and points do not fit"),
         ("CornerTwice", "A shape with broken faces"),
@@ -282,5 +289,42 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+#[test]
+#[ignore = "draws the two nonabsorbing materials with Blender"]
+fn a_white_strand_and_leaf_return_the_whole_sky() {
+    let cycles = Cycles::pinned().unwrap();
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../hydra/src/stage/tests/white-fiber.usda");
+    let request = Request {
+        size: Some([96, 96]),
+        samples: 512,
+        bounces: 16,
+        ..Request::new(path)
+    };
+    let view = cycles.open(&request).unwrap();
+    let drawing = cycles.draw(&view, How::new(Look::Fair, 0)).unwrap();
+    assert!(drawing.notes.is_empty(), "{:?}", drawing.notes);
+    for path in ["/World/Ribbon", "/World/Strand"] {
+        let mut sum = [0.; 3];
+        let mut count = 0;
+        for (index, &seen) in drawing.shown.iter().enumerate() {
+            if seen != 0 && drawing.objects[seen as usize - 1].path == path {
+                for (channel, value) in sum.iter_mut().zip(drawing.picture.pixels()[index]) {
+                    *channel += f64::from(value);
+                }
+                count += 1;
+            }
+        }
+        assert!(count > 0, "{path}");
+        let mean = sum.map(|c| c / f64::from(count));
+        // Cycles also samples the dome as a direct light. Allow 1% for
+        // sampling noise on the few hundred pixels across each shape.
+        assert!(
+            mean.iter().all(|v| (v - 1.).abs() < 0.01),
+            "{path}: {mean:?}"
+        );
     }
 }

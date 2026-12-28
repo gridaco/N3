@@ -158,6 +158,7 @@ fn around_z(outlines: &[Vec<Ring>]) -> Shape {
         }
     }
     Shape {
+        curves: None,
         points,
         triangles,
         normals: Some(Values::Points(normals)),
@@ -188,6 +189,7 @@ fn cube(size: f64) -> Shape {
         .flat_map(|&[a, b, c, d]| [[a, b, c], [a, c, d]])
         .collect();
     Shape {
+        curves: None,
         points,
         triangles,
         normals: None,
@@ -216,6 +218,7 @@ fn plane(solid: &Solid) -> Shape {
         _ => vec![[0, 1, 2], [0, 2, 3]],
     };
     Shape {
+        curves: None,
         points: points.into(),
         triangles,
         normals: None,

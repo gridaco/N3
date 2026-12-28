@@ -33,9 +33,9 @@ pub use live::LivePicture;
 pub use picture::{FirstHit, Guide, Guides, Picture, Seen};
 pub use renderer::Renderer;
 pub use scene::{
-    Beam, Beyond, Binary, Bounds, Encoding, Layer, Light, LightForm, LightId, Material, MaterialId,
-    NamedValues, Network, Object, ObjectId, OpenPbr, Rays, Role, Scene, Setting, Shape, ShapeId,
-    Sky, Space, Step, Tangents, Texture, TextureId, Unary, Values, Wire,
+    Beam, Beyond, Binary, Bounds, Curves, Encoding, Layer, Light, LightForm, LightId, Material,
+    MaterialId, NamedValues, Network, Object, ObjectId, OpenPbr, Rays, Role, Scene, Setting, Shape,
+    ShapeId, Sky, Space, Step, Tangents, Texture, TextureId, Unary, Values, Wire,
 };
 pub use trace::RaySearch;
 // Their types are part of this interface, so callers need exactly these versions.

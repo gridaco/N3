@@ -86,7 +86,7 @@ def draw(folder, job):
         render.use_compositing = render.use_sequencer = False
         for layer in scene.view_layers:
             layer.cycles.use_denoising = False
-    if job["id"] in ("blend-flowers", "blend-fur", "blend-charge"):
+    if job["id"] in ("blend-flowers", "blend-charge"):
         render.use_compositing = render.use_sequencer = False
         if render.engine == "CYCLES":
             scene.cycles.samples = job["samples"]

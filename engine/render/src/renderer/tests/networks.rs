@@ -754,8 +754,52 @@ fn every_setting_has_its_place() {
         Place::new(add(&mut scene, &mesh, material), 0, Vec2::ZERO)
     };
     let mut places: Vec<Place> = settings.map(|(setting, _)| place_of(setting)).to_vec();
-    places.extend([Setting::Normal, Setting::CoatNormal, Setting::Tangent].map(place_of));
+    places.extend([Setting::Normal, Setting::CoatNormal, Setting::Tangent].map(&mut place_of));
+    places.extend(
+        [
+            Setting::HairAbsorption,
+            Setting::HairTintR,
+            Setting::HairTintTt,
+            Setting::HairTintTrt,
+            Setting::HairRoughnessR,
+            Setting::HairRoughnessTt,
+            Setting::HairRoughnessTrt,
+            Setting::HairIor,
+            Setting::HairCuticleAngle,
+            Setting::ScatteringWeight,
+            Setting::DiffuseReflection,
+            Setting::DiffuseTransmission,
+        ]
+        .map(place_of),
+    );
     let looks = looks(&renderer, &mut scene, DVec3::ZERO, &places);
+    let (looks, [weight, reflected, transmitted]) = looks.split_last_chunk().unwrap();
+    assert_eq!(weight.weight.x, value.x);
+    assert_eq!(reflected.reflection.truncate(), value);
+    assert_eq!(transmitted.transmission.truncate(), value);
+    let (
+        looks,
+        [
+            absorption,
+            r,
+            tt,
+            trt,
+            rough_r,
+            rough_tt,
+            rough_trt,
+            ior,
+            angle,
+        ],
+    ) = looks.split_last_chunk().unwrap();
+    assert_eq!(absorption.absorption.truncate(), value);
+    for (i, look) in [r, tt, trt].into_iter().enumerate() {
+        assert_eq!(look.tints[i].truncate(), value);
+    }
+    for (i, look) in [rough_r, rough_tt, rough_trt].into_iter().enumerate() {
+        assert_eq!(look.roughness[i], value.truncate());
+    }
+    assert_eq!(ior.ior, value.x);
+    assert_eq!(angle.cuticle, value.x);
     let (settled, [normal, coat_normal, tangent]) = looks.split_last_chunk().unwrap();
     for ((setting, change), look) in settings.iter().zip(settled) {
         let mut right = OpenPbr::default();

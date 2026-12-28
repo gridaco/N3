@@ -1,5 +1,6 @@
 //! Whole scenes, read the way a program would. The numbers are worked out by hand.
 
+mod curves;
 mod inspect;
 mod places;
 mod smooth;
@@ -1284,20 +1285,30 @@ fn what_is_not_a_number_is_named() {
 fn a_strand_and_a_ribbon_report_geometry_and_shading_separately() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/stage/tests/brush.usda");
     let scene = Stage::open(path).unwrap().read().unwrap();
-    assert_eq!(paths(&scene), ["/World/Ribbon"]);
+    assert_eq!(
+        paths(&scene),
+        ["/World/Ribbon", "/World/Strand"],
+        "{:?}",
+        missing(&scene)
+    );
+    let strand = &objects(&scene)[1].1;
+    let shape = &scene.shapes[strand.shape as usize];
+    let curves = shape.curves.as_ref().unwrap();
+    assert!(shape.triangles.is_empty());
+    assert_eq!(shape.points, [vec3(-0.3, -0.5, 0.), vec3(-0.3, 0.5, 0.)]);
+    assert_eq!(curves.counts, [2]);
+    assert_eq!(curves.radii, [0.1, 0.1]);
+    assert_eq!(strand.material, objects(&scene)[0].1.material);
     let brush = &scene.materials[scene.objects[0].material.unwrap() as usize];
     assert_eq!(brush.path, "/World/Brush");
     assert_eq!(brush.surface_shader(), Some("UsdPreviewSurface"));
     let notes = missing(&scene);
-    for (path, feature) in [
-        ("/World/Strand", "basisCurves"),
-        ("/World/Brush", "ND_surface"),
-    ] {
-        assert!(
-            notes
-                .iter()
-                .any(|(p, why)| p == path && why.contains(feature)),
-            "{notes:?}"
-        );
-    }
+    assert!(
+        notes.iter().all(|(path, _)| path == "/World/Brush"),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|(_, why)| why.contains("ND_surface")),
+        "{notes:?}"
+    );
 }

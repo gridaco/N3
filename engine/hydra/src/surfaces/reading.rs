@@ -1,4 +1,4 @@
-//! Reads what the shapes of meshes and solids are made from.
+//! Reads what meshes, curves and solids are made from.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -45,6 +45,10 @@ impl<T: Target> Surface<T> {
         let Visit { hydra, prim, .. } = visit;
         let wanted = self.wanted();
         let mut names = vec!["points", "normals", DISPLAY_COLOR, DISPLAY_OPACITY];
+        let is_curves = prim.kind == "basisCurves";
+        if is_curves {
+            names.push("widths");
+        }
         names.extend(wanted.iter().map(|name| &**name));
         let new = hydra.primvars(&prim.path, &names)?;
         let old = self.primvars.as_deref();
@@ -59,6 +63,7 @@ impl<T: Target> Surface<T> {
             && !about.faces
             && same("points")
             && same("normals")
+            && (!is_curves || same("widths"))
             && wanted.iter().all(|name| same(name));
         let only_color = self.pieces.iter().any(|piece| piece.wants.is_none());
         let same_colors = !only_color || same(DISPLAY_COLOR) && same(DISPLAY_OPACITY);
@@ -80,14 +85,14 @@ impl<T: Target> Surface<T> {
         let has_colors = color.is_none() && !colors.spread.is_empty();
         self.color_missing = missing;
         let is_mesh = prim.kind == "mesh";
-        if has_colors && !is_mesh {
+        if has_colors && !is_mesh && !is_curves {
             self.color_missing.push(format!(
                 "Its colors change along the surface, which a `{}` cannot show yet.",
                 prim.kind
             ));
         }
         let had_colors = self.pieces.iter().any(|piece| piece.has_colors);
-        if same_shape && !(is_mesh && has_colors) && !had_colors {
+        if same_shape && !((is_mesh || is_curves) && has_colors) && !had_colors {
             return Ok(News::Color(color));
         }
 
@@ -97,10 +102,21 @@ impl<T: Target> Surface<T> {
             let values = values::read(primvars, &name, &mut self.shape_missing);
             given.insert(name, values);
         }
-        let (known, new) = if is_mesh {
-            if has_colors {
-                given.insert(DISPLAY_COLOR.into(), colors);
-            }
+        if has_colors && (is_mesh || is_curves) {
+            given.insert(DISPLAY_COLOR.into(), colors);
+        }
+        let (known, new) = if is_curves {
+            let curves = hydra.curves(&prim.path)?;
+            let made = super::curves::make(
+                &curves,
+                &primvars.values("points")?,
+                &primvars.values("widths")?,
+                primvars.count("normals") != 0,
+                &given,
+            );
+            let (known, new) = Known::of(None, made);
+            (known.into(), new)
+        } else if is_mesh {
             self.mesh(visit, given, has_colors, find)?
         } else {
             let made = solid(&prim.kind, &hydra.solid(&prim.path)?, &given);

@@ -48,6 +48,7 @@ pub fn run_blend(path: &Path) -> Result<(), OurError> {
             Ok(())
         }
         Some("picture") => draw(dir, job),
+        Some("preview") => preview(dir, job),
         Some("sheet") => sheet::blend::write(dir),
         _ => Err("unknown Blender qualification step".into()),
     }
@@ -93,6 +94,8 @@ fn inventory(scene: &Scene) -> Value {
                 "unique_shapes": part.shapes.len(), "materials": part.bindings,
                 "points": shapes.clone().map(|s| s.points.len()).sum::<usize>(),
                 "triangles": shapes.clone().map(|s| s.triangles.len()).sum::<usize>(),
+                "curves": shapes.clone().filter_map(|s|s.curves.as_ref()).map(|c|c.counts.len()).sum::<usize>(),
+                "curve_segments": shapes.clone().filter_map(|s|s.curves.as_ref()).map(|c|c.radii.len()-c.counts.len()).sum::<usize>(),
                 "with_normals": shapes.filter(|s| s.normals.is_some()).count(),
             }),
         );
@@ -116,6 +119,91 @@ fn inventory(scene: &Scene) -> Value {
         "lights": scene.lights.iter().map(|l| &l.path).collect::<Vec<_>>(),
         "skies": scene.dome_lights.iter().map(|l| &l.path).collect::<Vec<_>>(),
     })
+}
+
+/// Measure completed camera moves through LivePicture. Waiting for the GPU after
+/// each advance includes submission and readback overhead, but never mistakes an
+/// old picture or work merely queued for a fresh frame. No denoiser or UI.
+fn preview(dir: &Path, job: Job) -> Result<(), OurError> {
+    let mut request = Request::new(dir.join("scene.usdc"));
+    request.camera = job.usd_camera;
+    request.frame = Some(job.frames[0].into());
+    request.size = Some(job.size);
+    let view = Cycles::pinned()?.open(&request)?;
+    let mut ours = Ours::open()?;
+    let start = Instant::now();
+    let mut scene = OpenScene::new(&ours, &view)?;
+    let load = start.elapsed().as_secs_f64();
+    let size = job.size.into();
+    let base = scene.camera(size);
+    let mut live = ours.renderer.new_live_picture(size, base)?;
+    live.set_bounces(job.bounces);
+    let mut moves = Vec::new();
+    for shift in [0, 1, 2, 3, 2, 1, 0] {
+        let mut camera = base;
+        let offset = 0.01 * shift as f32 * (camera.window_high.x - camera.window_low.x);
+        camera.window_low.x += offset;
+        camera.window_high.x += offset;
+        let begin = Instant::now();
+        live.set_camera(camera);
+        let mut advances = 0;
+        let mut longest = 0.0_f64;
+        loop {
+            if begin.elapsed().as_secs() > 120 {
+                return Err("no new quick picture in two minutes".into());
+            }
+            let submitted = Instant::now();
+            let budget = live.usual_budget(&scene.scene);
+            live.advance(&mut ours.renderer, &mut scene.scene, budget)?;
+            ours.device.poll(wgpu::PollType::wait_indefinitely())?;
+            longest = longest.max(submitted.elapsed().as_secs_f64());
+            advances += 1;
+            let Some(quick) = live
+                .quick()
+                .filter(|p| *p.camera() == camera && !p.is_provisional())
+            else {
+                continue;
+            };
+            let colors = match scene.exposed(quick) {
+                Err(error)
+                    if matches!(error.downcast_ref(), Some(n3_render::Error::NotDrawnYet)) =>
+                {
+                    continue;
+                }
+                other => other?,
+            };
+            let seconds = begin.elapsed().as_secs_f64();
+            if live.broken_samples() != 0 {
+                return Err("broken samples in preview".into());
+            }
+            let mut hits = HashMap::new();
+            for seen in quick
+                .read_first_hits()?
+                .into_iter()
+                .filter_map(|hit| hit.seen)
+            {
+                *hits.entry(seen).or_insert(0_u32) += 1;
+            }
+            let mut pixels = BTreeMap::new();
+            for (seen, count) in hits {
+                *pixels.entry(scene.path(seen)).or_insert(0_u32) += count;
+            }
+            moves.push(json!({"shift_percent": shift,"seconds":seconds,"advances":advances,
+                "longest_advance_seconds":longest,"samples":quick.samples(),"visible_pixels":pixels}));
+            if moves.len() == 1 || shift == 3 {
+                colors.write(&dir.join(format!("preview-{shift}.exr")))?;
+            }
+            break;
+        }
+    }
+    fs::write(
+        dir.join("preview.json"),
+        serde_json::to_vec_pretty(&json!({
+            "open_seconds":load,"size":job.size,"quick_size":live.quick_size().to_array(),
+            "bounces":job.bounces,"moves":moves,"diagnostics":scene.leaves_out(),
+        }))?,
+    )?;
+    Ok(())
 }
 
 fn draw(dir: &Path, job: Job) -> Result<(), OurError> {

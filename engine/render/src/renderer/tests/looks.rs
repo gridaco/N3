@@ -45,6 +45,14 @@ pub struct Look {
     pub normal: Vec4,
     pub coat_normal: Vec4,
     pub tangent: Vec4,
+    pub absorption: Vec4,
+    pub tints: [Vec4; 3],
+    pub roughness: [Vec2; 3],
+    pub ior: f32,
+    pub cuticle: f32,
+    pub weight: Vec4,
+    pub reflection: Vec4,
+    pub transmission: Vec4,
 }
 
 impl Look {

@@ -97,9 +97,19 @@ def study(folder, report, blender, evaluated, usd, scene, read):
                 find("unresolved", "No flower prototype names matched. Inspect realized mesh paths.", path=path)
     elif name == "blend-fur":
         for p in paths("Fur - Highland Cattle"):
-            if p["usd"]["strands"] and not p["n3"]["surface"]:
-                find("N3 import", "Strands and their USD binding reach the adapter. No drawable consumes that material. See #14.",
-                     strands=p["usd"]["strands"], material=p["usd"]["material"])
+            strands = p["usd"]["strands"]
+            if not strands:
+                continue
+            color = p["binding"].get("constant_colors", {}).get("mtlx")
+            if color == [1., 0., 1.]:
+                find("USD export", "The emitted MaterialX base color is constant magenta. The strand geometry and its shading are separate checks.",
+                     color=color, material=p["usd"]["material"], shader=p["n3"]["shader"])
+            surface = p["n3"]["surface"] or {}
+            if surface.get("curves") != strands:
+                find("N3 import", "The drawable does not have the authored strand count.",
+                     strands=strands, drawn=surface.get("curves"))
+            elif not p["n3"].get("center_hits"):
+                find("N3 visibility", "The strands are present but no pixel center sees them.", strands=strands)
     elif name == "blend-pudding":
         report["sequential_frames"] = [step["frame"] for step in blender["playback"]]
         report["playback"] = motion(folder, job, blender, usd, read)

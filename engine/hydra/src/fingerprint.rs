@@ -44,6 +44,10 @@ pub fn of_shape(shape: &Shape) -> Print {
     let mut print = Fingerprint::new();
     print.add_list(&shape.points);
     print.add_list(&shape.triangles);
+    if let Some(curves) = &shape.curves {
+        print.add_list(&curves.counts);
+        print.add_list(&curves.radii);
+    }
     match &shape.normals {
         None => print.add(0, &[]),
         Some(normals) => print.add_values(normals),
@@ -79,6 +83,7 @@ mod tests {
     #[test]
     fn different_shapes_have_different_fingerprints() {
         let shape = Shape {
+            curves: None,
             points: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
             triangles: vec![[0, 1, 2]],
             normals: None,

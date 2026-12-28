@@ -894,3 +894,254 @@ fn rough_or_mixed_lobes_keep_the_fallback_instead_of_a_partial_material() {
         assert!(notes.iter().any(|n| n.contains("ND_surface")));
     }
 }
+
+#[test]
+fn chiang_hair_keeps_fiber_inputs_and_cutout_opacity() {
+    let paint = network(vec![
+        node(
+            "ND_surface",
+            &[("bsdf", link(1, "out")), ("opacity", numbers(&[0.25]))],
+        ),
+        node(
+            "ND_chiang_hair_bsdf",
+            &[
+                ("absorption_coefficient", link(2, "out")),
+                ("ior", numbers(&[1.48])),
+                ("roughness_TT", numbers(&[0.2, 0.3])),
+                ("tint_R", numbers(&[1., 0.5, 0.])),
+                ("cuticle_angle", numbers(&[0.52])),
+                ("curve_direction", numbers(&[0., 0., 1.])),
+            ],
+        ),
+        node(
+            "ND_constant_vector3",
+            &[("value", numbers(&[0.2, 0.4, 0.7]))],
+        ),
+    ]);
+    let (look, notes) = look(&paint, library(), &mut Album::default(), &surroundings());
+    assert!(notes.is_empty(), "{notes:?}");
+    let look = look.unwrap();
+    assert!(look.settings.geometry_thin_walled);
+    assert_eq!(look.settings.geometry_opacity, 0.25);
+    let values = make(&look.steps, &world());
+    let value = |setting| {
+        values[look
+            .made
+            .iter()
+            .find(|(key, _)| *key == setting)
+            .unwrap()
+            .1
+            .0 as usize]
+    };
+    assert_eq!(
+        value(Setting::HairAbsorption).truncate(),
+        vec3(0.2, 0.4, 0.7)
+    );
+    assert_eq!(value(Setting::HairIor).x, 1.48);
+    assert_eq!(value(Setting::HairTintR).truncate(), vec3(1., 0.5, 0.));
+    assert_eq!(value(Setting::HairCuticleAngle).x, 0.52);
+    assert_eq!(value(Setting::HairRoughnessTt).to_array()[..2], [0.2, 0.3]);
+    assert_eq!(value(Setting::Tangent).truncate().normalize(), Vec3::Y);
+}
+
+#[test]
+fn subsurface_scattering_on_part_of_a_mesh_still_needs_a_boundary() {
+    let needs = |radius| {
+        let paint = network(vec![
+            node(
+                OPEN_PBR,
+                &[
+                    ("subsurface_weight", link(1, "out")),
+                    ("subsurface_radius", numbers(&[radius])),
+                ],
+            ),
+            node("ND_geompropvalue_float", &[("geomprop", text("heat"))]),
+        ]);
+        let (answer, notes) = look(&paint, library(), &mut Album::default(), &surroundings());
+        assert!(notes.is_empty(), "{notes:?}");
+        answer.unwrap().wants().needs_closed_surface
+    };
+    assert!(needs(1.));
+    assert!(!needs(0.));
+}
+
+fn layers(paint: &Network) -> (OpenPbr, impl Fn(Setting) -> Vec4 + use<>) {
+    let (answer, notes) = look(paint, library(), &mut Album::default(), &surroundings());
+    assert!(notes.is_empty(), "{notes:?}");
+    let result = answer.unwrap();
+    let mut settings = result.settings;
+    let values = make(&result.steps, &world());
+    let mut extra = Vec::new();
+    for (key, wire) in result.made {
+        let value = values[wire.0 as usize];
+        if !put(&mut settings, key, value) {
+            extra.push((key, value));
+        }
+    }
+    (settings, move |key| {
+        extra.iter().find(|(setting, _)| *setting == key).unwrap().1
+    })
+}
+
+#[test]
+fn a_leaf_mixes_the_whole_reflecting_stack_with_diffuse_transmission() {
+    let normal = numbers(&[0., 0., 1.]);
+    let paint = network(vec![
+        node(
+            "ND_surface",
+            &[
+                ("bsdf", link(1, "out")),
+                ("edf", link(7, "out")),
+                ("opacity", numbers(&[0.625])),
+            ],
+        ),
+        node(
+            "ND_mix_bsdf",
+            &[
+                ("bg", link(2, "out")),
+                ("fg", link(3, "out")),
+                ("mix", link(9, "out")),
+            ],
+        ),
+        node(
+            "ND_layer_bsdf",
+            &[("base", link(4, "out")), ("top", link(5, "out"))],
+        ),
+        node(
+            "ND_translucent_bsdf",
+            &[
+                ("color", numbers(&[1., 0.5, 0.])),
+                ("weight", numbers(&[0.5])),
+                ("normal", normal.clone()),
+            ],
+        ),
+        node(
+            "ND_oren_nayar_diffuse_bsdf",
+            &[
+                ("normal", normal.clone()),
+                ("color", numbers(&[0.25, 0.5, 1.])),
+            ],
+        ),
+        node(
+            "ND_dielectric_bsdf",
+            &[
+                ("ior", numbers(&[1.45])),
+                ("weight", numbers(&[0.5])),
+                ("roughness", link(6, "out")),
+                ("normal", normal),
+            ],
+        ),
+        node(
+            "ND_roughness_anisotropy",
+            &[("roughness", numbers(&[0.375]))],
+        ),
+        node(
+            "ND_multiply_edfF",
+            &[("in1", link(8, "out")), ("in2", numbers(&[0.25]))],
+        ),
+        node("ND_uniform_edf", &[("color", numbers(&[4., 2., 1.]))]),
+        node("ND_constant_float", &[("value", numbers(&[0.25]))]),
+    ]);
+    let (s, extra) = layers(&paint);
+    assert_eq!(s.base_color, vec3(0.25, 0.5, 1.));
+    assert_eq!(
+        (s.specular_weight, s.specular_ior, s.specular_roughness),
+        (0.5, 1.45, 0.375)
+    );
+    assert_eq!(s.emission_color * s.emission_luminance, vec3(1., 0.5, 0.25));
+    assert_eq!(s.geometry_opacity, 0.625);
+    assert_eq!(extra(Setting::Normal).truncate().normalize(), Vec3::Y);
+    assert_eq!(extra(Setting::ScatteringWeight).x, 0.75);
+    assert_eq!(
+        extra(Setting::DiffuseTransmission).truncate(),
+        vec3(0.125, 0.0625, 0.)
+    );
+}
+
+#[test]
+fn adding_does_not_halve_the_lobes_and_a_mask_can_have_a_white_backing() {
+    let mut paint = network(vec![
+        node("ND_surface", &[("bsdf", link(1, "out"))]),
+        node(
+            "ND_mix_bsdf",
+            &[
+                ("bg", link(2, "out")),
+                ("fg", link(3, "out")),
+                ("mix", numbers(&[0.75])),
+            ],
+        ),
+        node(
+            "ND_oren_nayar_diffuse_bsdf",
+            &[("color", numbers(&[1.; 3]))],
+        ),
+        node(
+            "ND_add_bsdf",
+            &[("in2", link(4, "out")), ("in1", link(5, "out"))],
+        ),
+        node(
+            "ND_subsurface_bsdf",
+            &[
+                ("radius", numbers(&[5., 2., 1.])),
+                ("anisotropy", numbers(&[0.125])),
+            ],
+        ),
+        node("ND_translucent_bsdf", &[("color", numbers(&[0., 0.5, 0.]))]),
+    ]);
+    let (s, extra) = layers(&paint);
+    assert_eq!(
+        extra(Setting::DiffuseReflection).truncate(),
+        Vec3::splat(0.25)
+    );
+    assert_eq!(extra(Setting::ScatteringWeight).x, 0.75);
+    assert_eq!(
+        extra(Setting::DiffuseTransmission).truncate(),
+        Vec3::Y * 0.375
+    );
+    assert_eq!(s.subsurface_weight, 1.);
+    assert_eq!(s.subsurface_radius, 0.01);
+    assert_eq!(s.subsurface_radius_scale, vec3(5., 2., 1.));
+    assert_eq!(s.subsurface_scatter_anisotropy, 0.125);
+    paint.nodes[0].inputs[0].1 = link(3, "out");
+    let (_, extra) = layers(&paint);
+    assert_eq!(
+        extra(Setting::DiffuseTransmission).truncate(),
+        Vec3::Y * 0.5
+    );
+}
+
+#[test]
+fn a_cycle_a_second_transmission_or_an_active_sheen_declines_the_stack() {
+    let mut paint = network(vec![
+        node("ND_surface", &[("bsdf", link(1, "out"))]),
+        node(
+            "ND_mix_bsdf",
+            &[
+                ("bg", link(2, "out")),
+                ("fg", link(3, "out")),
+                ("mix", numbers(&[0.5])),
+            ],
+        ),
+        node(
+            "ND_layer_bsdf",
+            &[("top", link(4, "out")), ("base", link(5, "out"))],
+        ),
+        node("ND_translucent_bsdf", &[]),
+        node("ND_sheen_bsdf", &[("weight", numbers(&[0.]))]),
+        node("ND_oren_nayar_diffuse_bsdf", &[]),
+    ]);
+    assert_eq!(layers(&paint).0.specular_weight, 0.);
+    let rejected = |paint: &Network| {
+        let (answer, notes) = look(paint, library(), &mut Album::default(), &surroundings());
+        assert!(answer.is_none());
+        assert!(notes.iter().any(|s| s.contains("ND_mix_bsdf")), "{notes:?}");
+    };
+    paint.nodes[4].inputs[0].1 = numbers(&[0.1]);
+    rejected(&paint);
+    paint.nodes[2] = node(
+        "ND_add_bsdf",
+        &[("in1", link(5, "out")), ("in2", link(3, "out"))],
+    );
+    rejected(&paint);
+    paint.nodes[2] = node("ND_layer_bsdf", &[("base", link(2, "out"))]);
+    rejected(&paint);
+}

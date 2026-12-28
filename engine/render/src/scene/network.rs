@@ -188,8 +188,8 @@ pub enum Binary {
     Cross,
 }
 
-/// A setting that a [`Network`] can work out. All but the last three are those of
-/// [`OpenPbr`](crate::OpenPbr).
+/// A setting that a [`Network`] can work out. Up through [`Setting::GeometryOpacity`]
+/// they are those of [`OpenPbr`](crate::OpenPbr).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Setting {
@@ -236,6 +236,33 @@ pub enum Setting {
     /// The direction in which a brushed surface was brushed, in the world. [`Step::ToWorld`]
     /// takes it there from the shape.
     Tangent,
+    /// Selects Chiang fiber scattering. RGB absorption per radius, zero for white.
+    /// See [`Material::hair`](crate::Material::hair).
+    HairAbsorption,
+    /// Reflection, transmission and transmission after one internal reflection.
+    /// Each tint defaults to white.
+    HairTintR,
+    HairTintTt,
+    HairTintTrt,
+    /// Longitudinal variance and azimuthal scale for each path through a fiber.
+    /// The defaults are (0.1, 0.1), (0.05, 0.05) and (0.2, 0.2).
+    HairRoughnessR,
+    HairRoughnessTt,
+    HairRoughnessTrt,
+    /// Index of refraction, 1.55 by default.
+    HairIor,
+    /// From 0 to 1 for -90 to 90 degrees. The default is 0.5 (flat).
+    HairCuticleAngle,
+    /// Weight of the OpenPBR scattering, independent of its emission (default 1).
+    /// Allows mixing it with the two diffuse contributions below.
+    ScatteringWeight,
+    /// Additional Lambertian reflection, RGB including its weight, about the
+    /// shape's smooth normal. Defaults to black.
+    DiffuseReflection,
+    /// Additional Lambertian transmission, RGB including its weight, about
+    /// the reverse of [`Setting::Normal`]. Defaults to black. Unlike the
+    /// thin-wall base, it does not sit under the specular layer.
+    DiffuseTransmission,
 }
 
 const MOST_OCTAVES: u32 = 16;

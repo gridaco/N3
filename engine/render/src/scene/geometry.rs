@@ -8,7 +8,7 @@ use super::names::Names;
 use super::past::{Moment, Past};
 use super::tables::{NamedRow, ShapeRow, pack_direction};
 use crate::gpu::{Gpu, Pool};
-use crate::{Error, Shape};
+use crate::{Curves, Error, NamedValues, Shape, Values};
 
 /// The points, triangles and other values of every shape.
 #[derive(Debug)]
@@ -64,6 +64,43 @@ impl Geometry {
 
     /// Takes a copy of a shape that was checked before.
     pub fn add(&mut self, gpu: &Gpu, shape: &Shape) -> Result<Stored, Error> {
+        let bounds = Bounds::of_points(shape.points).expect("a checked shape has points");
+        let padded: Vec<[f32; 4]> = shape.points.iter().map(|p| p.extend(0.0).into()).collect();
+        self.add_with(bounds, |this, stored| {
+            stored.triangles = this.triangles.add(gpu, shape.triangles)?;
+            stored.row.first_triangle = stored.triangles.start as u32;
+            this.store(gpu, stored, &padded, shape.normals.as_ref(), shape.named)
+        })
+    }
+
+    pub fn add_curves(&mut self, gpu: &Gpu, curves: &Curves) -> Result<Stored, Error> {
+        // The fourth number of a point was padding. Keep the radius there, also for ray search.
+        let points: Vec<[f32; 4]> = curves
+            .points
+            .iter()
+            .zip(curves.radii)
+            .map(|(&point, &radius)| point.extend(radius).into())
+            .collect();
+        let bounds = curves
+            .points
+            .iter()
+            .zip(curves.radii)
+            .map(|(p, &r)| Bounds {
+                low: p.as_dvec3() - f64::from(r),
+                high: p.as_dvec3() + f64::from(r),
+            })
+            .reduce(Bounds::and)
+            .expect("checked curves have points");
+        self.add_with(bounds, |this, stored| {
+            this.store(gpu, stored, &points, None, curves.named)
+        })
+    }
+
+    fn add_with(
+        &mut self,
+        bounds: Bounds,
+        write: impl FnOnce(&mut Self, &mut Stored) -> Result<(), Error>,
+    ) -> Result<Stored, Error> {
         for points in self.past.let_go() {
             self.points.remove(points);
         }
@@ -74,10 +111,10 @@ impl Geometry {
             words: 0..0,
             light_nodes: 0..0,
             row: bytemuck::Zeroable::zeroed(),
-            bounds: Bounds::of_points(shape.points).expect("a checked shape has points"),
+            bounds,
             glow: None,
         };
-        match self.store(gpu, shape, &mut stored) {
+        match write(self, &mut stored) {
             Ok(()) => Ok(stored),
             Err(error) => {
                 self.remove(stored);
@@ -136,28 +173,34 @@ impl Geometry {
         Ok(())
     }
 
-    fn store(&mut self, gpu: &Gpu, shape: &Shape, stored: &mut Stored) -> Result<(), Error> {
-        let padded: Vec<[f32; 4]> = shape.points.iter().map(|p| p.extend(0.0).into()).collect();
-        stored.points = self.points.add(gpu, &padded)?;
+    fn store(
+        &mut self,
+        gpu: &Gpu,
+        stored: &mut Stored,
+        points: &[[f32; 4]],
+        normals: Option<&Values<Vec3>>,
+        named_values: &[(&str, NamedValues)],
+    ) -> Result<(), Error> {
+        stored.points = self.points.add(gpu, points)?;
         stored.row.first_point = stored.points.start as u32;
         stored.row.point_count = stored.points.len() as u32;
-        stored.triangles = self.triangles.add(gpu, shape.triangles)?;
-        stored.row.first_triangle = stored.triangles.start as u32;
 
         // The normals, then a list of the named values, then these themselves.
         let mut words: Vec<u32> = Vec::new();
-        if let Some(normals) = &shape.normals {
+        if let Some(normals) = normals {
             words.extend(normals.as_slice().iter().copied().map(pack_direction));
             stored.row.normals_spread = normals.spread();
         }
         let list = words.len();
-        let named = shape.named.len();
+        let named = named_values.len();
         let values = list + named * size_of::<NamedRow>() / size_of::<u32>();
-        let len = shape.named.iter().map(|(_, values)| values.numbers().len());
+        let len = named_values
+            .iter()
+            .map(|(_, values)| values.numbers().len());
         stored.words = self.words.make_room(gpu, values + len.sum::<usize>())?;
         let start = stored.words.start;
         let mut first_word = start + values;
-        for (name, values) in shape.named {
+        for (name, values) in named_values {
             let row = NamedRow {
                 name: self.names.number_of(name),
                 first_word: first_word as u32,
@@ -166,7 +209,7 @@ impl Geometry {
             words.extend_from_slice(bytemuck::cast_slice(&[row]));
             first_word += values.numbers().len();
         }
-        for (_, values) in shape.named {
+        for (_, values) in named_values {
             words.extend_from_slice(bytemuck::cast_slice(values.numbers()));
         }
         self.words.write(gpu, start, &words);

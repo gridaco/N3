@@ -25,6 +25,10 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   changes while it draws: meshes, the smooth surfaces that coarse meshes stand for, figures that
   bones move, copies, cameras, lamps, skies, and what moves over time. Materials can come as
   UsdPreviewSurface or from MaterialX, with their pictures and networks.
+- **Ropes, fur and leaves.** A round strand has a centerline and a radius at each point.
+  It can taper to zero. N3 reads USD BasisCurves and MaterialX Chiang hair. A leaf can
+  reflect and transmit different colors, with separate cutout opacity.
+  [Known answers and comparisons](../fixtures/usd/strands.md) cover both stills and moving views.
 - **Live pictures.** While something moves, the renderer draws half the width and height with one
   path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
   soon as it stands still, more and more light comes in, and Intel's noise remover takes over. A
@@ -54,10 +58,11 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 
 ## What is missing
 
-- MaterialX hair, flakes, cells, displacement and most surfaces built from separate lobes.
-  For `ND_surface`, N3 handles a fully transparent cutout, a single diffuse lobe at zero
-  roughness, uniform emission, or both. Other combinations can use a USD preview if present.
-- Curves, points and volumes.
+- MaterialX flakes, cells, displacement and arbitrary shader stacks. For `ND_surface`,
+  N3 handles cutouts, emission, Chiang hair and [specific combinations of layers](../fixtures/usd/strands.md#what-the-file-can-say).
+  Other combinations can use a USD preview if present.
+- Oriented ribbons, curves without widths, points and volumes. The experimental
+  hardware ray search only takes meshes. The inspector uses software ray search on the GPU.
 - Some of what moves figures. Balls, boxes and other solids stay where they are when bones should
   move them. Normals that belong to whole faces do not turn with the bones, and those that a file
   has for its blend shapes are not used.

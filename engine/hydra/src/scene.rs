@@ -56,7 +56,16 @@ impl Scene {
     }
 }
 
-/// A surface made of triangles. Its points are in its own space and its own unit; an
+/// A group of curves. Each centerline occupies consecutive points of its shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curves {
+    /// Number of points on each centerline, after evaluating the basis.
+    pub counts: Vec<u32>,
+    /// Radius in the shape's own space at each of those points.
+    pub radii: Vec<f32>,
+}
+
+/// A surface of triangles or round curves. Its points are in its own space and its own unit; an
 /// object's transform takes them to the world.
 ///
 /// It can be seen from both sides. USD's `doubleSided` is not handed over, because it only
@@ -64,6 +73,8 @@ impl Scene {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
     pub points: Vec<Vec3>,
+    /// Present on curves, which have no triangles.
+    pub curves: Option<Curves>,
     /// Three points each, counter-clockwise when seen from outside.
     pub triangles: Vec<[u32; 3]>,
     /// Of length one and pointing outside. Without them the triangles are flat, and also

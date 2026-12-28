@@ -13,7 +13,7 @@ import bpy
 import OpenImageIO
 from pxr import Ar, Gf, Sdf, Sdr, UsdShade
 
-from . import rules, steps
+from . import constructor, rules, steps
 from .nodes import Nodes, is_socket
 
 # Two families of layered materials that mean the same things by different names.
@@ -114,7 +114,7 @@ class Network(Nodes):
             "ND_open_pbr_surface_surfaceshader": lambda shader: self.layered(shader, OPENPBR),
             "ND_standard_surface_surfaceshader": lambda shader: self.layered(shader, STANDARD),
             "ND_surface_unlit": self.unlit,
-            "ND_surface": self.constructor,
+            "ND_surface": lambda shader: constructor.read(self, shader),
         }
         result = surfaces[kind](source) if kind in surfaces else None
         if result is None and kind == "ND_surface":
@@ -217,6 +217,9 @@ class Network(Nodes):
         thin = bool(value("thin"))
         depth, tint = 0 if thin else value("glass depth"), value("glass color")
         clear = is_socket(glass) or glass > 0
+        if not clear and names is STANDARD:
+            # There is no transmitted lobe to roughen.
+            self.read[shader.GetPath()][1].add("transmission_extra_roughness")
         if clear and thin:  # colored once by the whole pane
             color = tint
         elif clear:  # colored by the way through it, or, without a depth, by each of its surfaces
@@ -302,54 +305,6 @@ class Network(Nodes):
         node.inputs["Anisotropy"].default_value = lean
         return node.outputs[0]
 
-    def constructor(self, shader):
-        """The simple cases of MaterialX surface. Never keep just one part of a visible mixture."""
-        opacity = shader.GetInput("opacity")
-        if opacity and not opacity.HasConnectedSource() and opacity.Get(self.scene.time) == 0:
-            self.finish(self.add("BsdfTransparent").outputs[0])
-            return 0.0, "matte"
-
-        lobes = {}
-        for name, kind in (("bsdf", "ND_oren_nayar_diffuse_bsdf"), ("edf", "ND_uniform_edf")):
-            port = shader.GetInput(name)
-            # Blender also declares empty inputs of the shader.
-            if not port or not (port.GetAttr().HasAuthoredConnections() or port.GetAttr().HasValue()):
-                continue
-            sources = port.GetValueProducingAttributes()
-            if len(sources) != 1 or not UsdShade.Output.IsOutput(sources[0]) or sources[0].GetBaseName() != "out":
-                return None
-            node = UsdShade.Shader(sources[0].GetPrim())
-            if not node or node.GetIdAttr().Get() != kind:
-                return None
-            lobes[name] = node
-        if not lobes:
-            return None
-        diffuse, lamp = lobes.get("bsdf"), lobes.get("edf")
-        if diffuse:
-            roughness = diffuse.GetInput("roughness")
-            if roughness and (roughness.HasConnectedSource() or roughness.Get(self.scene.time) not in (None, 0)):
-                return None
-            color = self.scaled(self.value(diffuse, "color"), self.value(diffuse, "weight"))
-            light = self.matte(color)
-            normal = self.value(diffuse, "normal")
-            if normal is not None:
-                self.put(normal, light.node.inputs["Normal"])
-            self.read[diffuse.GetPath()][1].add("roughness")
-        if lamp:
-            glow = self.add("Emission")
-            self.put(self.value(lamp, "color"), glow.inputs["Color"])
-            if diffuse:
-                both = self.add("AddShader")
-                self.put(light, both.inputs[0])
-                self.put(glow.outputs[0], both.inputs[1])
-                light = both.outputs[0]
-            else:
-                light = glow.outputs[0]
-        solid = self.value(shader, "opacity")
-        self.read[shader.GetPath()][1].update(("bsdf", "edf", "thin_walled"))
-        self.finish(self.blend(solid, self.add("BsdfTransparent").outputs[0], light))
-        return solid, "matte"
-
     def unlit(self, shader):
         """Seen as it is by the camera, in mirrors and through glass. It gives no light to matte things."""
         value = lambda name: self.value(shader, name)
@@ -408,23 +363,34 @@ class Network(Nodes):
                 return self.channel(tuple(value("fallback")), output)
             value("fallback")
             return self.adjusted(picture, output, value("scale"), value("bias"))
-        if kind == "ND_convert_color4_color3":
+        if kind in ("ND_convert_color4_color3", "ND_convert_vector4_vector3"):
             # A Blender Color socket already gives RGB. The image's Alpha socket
             # is separate and CHANNEL_PACKED leaves the color unpremultiplied.
             color = value("in")
             return color if is_socket(color) else tuple(color)[:3]
-        if kind in ("ND_image_color3", "ND_image_color4", "ND_image_vector3", "ND_image_float"):
+        if kind in ("ND_image_color3", "ND_image_color4", "ND_image_vector3", "ND_image_vector4", "ND_image_float"):
             picture = self.picture(shader, self.color_space(shader), value("uaddressmode"), value("vaddressmode"), "texcoord")
             return value("default") if picture is None else picture.outputs["Color"]
-        if kind == "ND_normalmap_vector2":
+        if kind in ("ND_normalmap_vector2", "ND_normalmap_float"):
             direction = value("in")
             node = self.add("NormalMap", uv_map=self.places)
             self.put(direction, node.inputs["Color"])
+            if kind == "ND_normalmap_float":
+                self.put(value("scale"), node.inputs["Strength"])
             return node.outputs["Normal"]
         if kind == "UsdPrimvarReader_float3":
             name = str(value("varname"))
             self.fallbacks[name] = tuple(value("fallback"))
             return self.add("Attribute", attribute_name=name).outputs["Color"]
+        if kind == "ND_texcoord_vector2" and value("index") == 0:
+            self.places = "st"
+            return self.add("UVMap", uv_map="st").outputs[0]
+        if kind in ("ND_extract_vector4", "ND_extract_color4"):
+            data, index = value("in"), value("index")
+            if index == 3 and is_socket(data) and data.node.type == "TEX_IMAGE":
+                return data.node.outputs["Alpha"]
+            if index < 3 or not is_socket(data):
+                return self.part(data, index)
         found = steps.step(self, kind, value)
         if found is not None:
             return found
@@ -489,6 +455,9 @@ class Network(Nodes):
             self.put((*value("translation"), 0), moved.inputs["Location"])
             self.place(giver, "in", moved)
             return self.put(moved.outputs[0], node.inputs["Vector"])
+        if kind == "ND_convert_vector3_vector2":
+            self.put(self.value(giver, "in"), node.inputs["Vector"])
+            return
         names = {"UsdPrimvarReader_float2": "varname", "ND_geompropvalue_vector2": "geomprop"}
         places = str(self.value(giver, names[kind])) if kind in names else "st"  # the name USD uses unless told otherwise
         if kind and kind not in (*names, "ND_texcoord_vector2"):

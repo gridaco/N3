@@ -55,6 +55,21 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
     for (index, object) in scene.objects.iter().enumerate() {
         let facts = &facts[object.shape as usize];
         let [low, high] = world_box(&facts.points, object.to_world);
+        if let Some(curves) = &scene.shapes[object.shape as usize].curves {
+            // Centerline bounds above include every point. Check thickness
+            // independently, before the object's scale changes it.
+            let radii = curves.radii.iter().map(|&r| 2. * f64::from(r));
+            writeln!(
+                out,
+                "curves\t{}\t{}\t{}\t{}\t{}\t{}",
+                scene.object_path(index),
+                curves.counts.len(),
+                curves.radii.len(),
+                number(radii.clone().fold(f64::INFINITY, f64::min)),
+                number(radii.clone().fold(0., f64::max)),
+                number(radii.sum())
+            )?;
+        }
         let material = object
             .material
             .map(|index| &scene.materials[index as usize]);
@@ -217,7 +232,7 @@ fn print(scene: &Scene, out: &mut impl Write) -> io::Result<()> {
 
 /// What can be said about a shape without knowing how its polygons were cut.
 struct Facts {
-    /// Only the points that its triangles use.
+    /// Mesh vertices in use, or samples along a strand's centerline.
     points: Vec<DVec3>,
     /// In the shape's own unit.
     area: f64,
@@ -232,6 +247,25 @@ struct Facts {
 
 impl Facts {
     fn new(shape: &Shape) -> Self {
+        if shape.curves.is_some() {
+            let colors = match shape.named("displayColor") {
+                Some(NamedValues::Three(Values::Everywhere(value))) => everywhere(*value),
+                Some(NamedValues::Three(Values::Points(values))) => format!(
+                    "{} {}",
+                    values.len(),
+                    numbers(values.iter().map(|v| v.as_dvec3()).sum())
+                ),
+                _ => "-".into(),
+            };
+            return Self {
+                points: shape.points.iter().map(|p| p.as_dvec3()).collect(),
+                area: 0.,
+                volume: 0.,
+                normals: "-".into(),
+                distinct_normals: "-".into(),
+                colors,
+            };
+        }
         let used: BTreeSet<u32> = shape.triangles.iter().flatten().copied().collect();
         let points: Vec<DVec3> = used
             .iter()

@@ -34,6 +34,8 @@ N3 is open source and young, and it runs on Macs with Apple silicon.
 - **USD scenes, live.** Scenes come in through OpenUSD and Hydra, and the renderer follows
   changes while it draws. So it also works inside other USD programs, such as Pixar's
   `usdview`.
+- **Thin surfaces.** Round USD curves carry tapered ropes and fur. MaterialX can describe
+  how light scatters along a strand or shines through a leaf.
 - **Things that move.** The inspector plays a scene while N3 draws it, with figures that bones
   and blend shapes move. One command turns the scene into a film, with the blur of fast
   motion.
@@ -49,7 +51,8 @@ by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
 
 - **Moving glass.** While something moves, glass looks visibly different from the finished
   picture. It settles when you stop.
-- **Some kinds of things:** curves, points, volumes, and parts of MaterialX.
+- **Other geometry and materials.** Oriented ribbons, points, volumes and some MaterialX
+  networks are still missing.
 - **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and
   turns at six to seven pictures a second.
 - **Other computers.** The engine runs on Macs with Apple silicon. Removing noise while things

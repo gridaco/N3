@@ -76,6 +76,7 @@ impl Search {
                 concat!(
                     include_str!("../shaders/trace.wgsl"),
                     include_str!("../shaders/places.wgsl"),
+                    include_str!("../shaders/round_curves.wgsl"),
                     include_str!("../shaders/trace_software.wgsl")
                 ),
             ),
@@ -145,6 +146,25 @@ impl Tracer {
         match self {
             Self::Software(tracer) => tracer.set_shape(gpu, index, points, triangles),
             Self::Hardware(tracer) => tracer.set_shape(gpu, index, stored),
+        }
+    }
+
+    pub fn set_curves(
+        &mut self,
+        gpu: &Gpu,
+        index: u32,
+        stored: &Stored,
+        curves: &crate::Curves,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Software(tracer) => {
+                tracer.set_curves(gpu, index, stored.points.start as u32, curves)
+            }
+            Self::Hardware(_) => Err(crate::SceneError::OutOfRange {
+                what: "the search for round curves",
+                allowed: "the software search",
+            }
+            .into()),
         }
     }
 

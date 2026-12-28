@@ -62,6 +62,36 @@ class Downloads(unittest.TestCase):
             archive.writestr("Scene/scene.usda", "#usda 1.0\n")
         return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
+    def test_poly_haven_sources_are_complete_pointers(self):
+        self.assertEqual(set(fixtures.POLY_HAVEN), {"ship_pinnace", "fern_02", "potted_plant_02", "dandelion_01"})
+        for name, source in fixtures.POLY_HAVEN.items():
+            self.assertEqual(source["page"], "https://polyhaven.com/a/" + name)
+            self.assertEqual(source["license"], "CC0-1.0")
+            self.assertTrue(source["credit"])
+            self.assertIn(source["scene"], source["files"])
+            self.assertTrue(any(p.startswith("textures/") for p in source["files"]))
+            for path, record in source["files"].items():
+                self.assertFalse(Path(path).is_absolute() or ".." in Path(path).parts)
+                self.assertTrue(record["url"].startswith("https://dl.polyhaven.org/file/ph-assets/Models/"))
+                self.assertGreater(record["bytes"], 0)
+                self.assertRegex(record["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_a_layer_and_its_textures_are_verified_together(self):
+        files = {}
+        for name, data in [("root.usda", b"#usda 1.0"), ("textures/tile.png", b"tile")]:
+            path = self.temporary / Path(name).name
+            path.write_bytes(data)
+            files[name] = {"url": path.as_uri(), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        source = {"scene": "root.usda", "files": files}
+        self.offer(fixtures.from_files, source)
+        self.replace(mock.patch.dict(fixtures.POLY_HAVEN, {"scene": source}))
+        root = fixtures.fetch("scene")
+        self.assertEqual(fixtures.verified_usd("scene"), root / "root.usda")
+        (root / "textures/tile.png").write_bytes(b"Tile")
+        for check in fixtures.verified_usd, fixtures.fetch:
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                check("scene")
+
     def test_archive_is_unpacked_and_removed(self):
         path, digest = self.archive()
         self.offer(fixtures.from_zip, path.as_uri(), digest)

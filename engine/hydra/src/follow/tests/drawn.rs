@@ -273,3 +273,67 @@ fn a_million_copies_have_names() {
     );
     assert_eq!(drawn.follower.objects("/City/Blocks[7]").len(), 10_000);
 }
+
+#[test]
+fn changes_to_a_strand_reach_the_renderer() {
+    let stage = open_text(
+        "widths",
+        r#"
+    (metersPerUnit = 1)
+    def Camera "View" {
+        double3 xformOp:translate = (0,0,5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def BasisCurves "Wire" {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(0,-1,0),(0,1,0)]
+        float[] widths.timeSamples = { 0: [0.2,0.2], 1: [0.6,0.6] }
+        token visibility.timeSamples = { 0: "inherited", 2: "invisible" }
+    }"#,
+    );
+    let mut renderer = renderer();
+    let mut drawn = Drawn::new(&renderer, stage);
+    let camera = drawn.follower.cameras()[0].for_renderer();
+    let mut coverage = vec![];
+    for frame in [0, 1, 2, 0] {
+        drawn.follower.stage().show_frame(frame.into());
+        drawn.update();
+        drawn.check();
+        let (hits, _) = drawn.draw(&mut renderer, camera);
+        coverage.push(
+            hits.iter()
+                .filter(|hit| hit.1.as_deref() == Some("/Wire"))
+                .count(),
+        );
+    }
+    assert!(
+        coverage[0] > 0 && coverage[1] > 2 * coverage[0],
+        "{coverage:?}"
+    );
+    assert_eq!(coverage[2], 0);
+    assert_eq!(coverage[3], coverage[0]);
+}
+
+#[test]
+fn a_white_strand_and_leaf_are_only_visible_in_the_first_hits() {
+    let stage = Stage::open(repository("engine/hydra/src/stage/tests/white-fiber.usda")).unwrap();
+    let mut renderer = renderer();
+    let mut drawn = Drawn::new(&renderer, stage);
+    drawn.check();
+    let camera = drawn.follower.cameras()[0].for_renderer();
+    let (hits, colors) = drawn.draw(&mut renderer, camera);
+    for path in ["/World/Strand", "/World/Ribbon"] {
+        assert!(
+            hits.iter().any(|hit| hit.1.as_deref() == Some(path)),
+            "{path}"
+        );
+    }
+    // Neither material absorbs, even when one is seen through the other.
+    // Only rounding in the direction density and path weight remains.
+    let error = colors
+        .iter()
+        .map(|rgb| (*rgb - Vec3::ONE).abs().max_element())
+        .fold(0., f32::max);
+    assert!(error < 1e-5, "{error}");
+}

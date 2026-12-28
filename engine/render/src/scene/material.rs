@@ -27,6 +27,21 @@ impl Material {
         }
     }
 
+    /// Round fibers with Chiang scattering. `absorption` is the RGB extinction
+    /// over one radius. For example, [`Vec3::ZERO`] gives white hair. The curve
+    /// direction goes from root to tip. [`Setting::Tangent`] can override it.
+    ///
+    /// The other `Hair` settings select the tints, roughness, refractive index
+    /// and cuticle tilt. Only opacity, emission and directions are shared with
+    /// [`OpenPbr`]. Light crossing the fiber is accounted for at a single hit.
+    pub fn hair(absorption: Vec3) -> Self {
+        let mut material = Self::matte(Vec3::ONE);
+        material.settings.geometry_thin_walled = true;
+        let value = material.network.add(Step::color(absorption));
+        material.network.set(Setting::HairAbsorption, value);
+        material
+    }
+
     /// Shows its own color and nothing else, however bright or dark it is around it: what falls on
     /// it goes nowhere, and it gives off so many nits of red, green and blue. For drawings, titles
     /// and screens. A [`Network`] can take [the color](Setting::EmissionColor) from a texture.
@@ -117,6 +132,10 @@ impl Material {
             || self.has_skin()
         {
             WayThrough::Body
+        } else if self.network.sets(Setting::DiffuseTransmission)
+            || self.network.sets(Setting::HairAbsorption)
+        {
+            WayThrough::Sheet
         } else {
             WayThrough::Closed
         }
@@ -421,6 +440,8 @@ pub(crate) enum Kind {
     LayeredGlass,
     /// Also those with colors from a thin film, or from glass that splits light like a prism.
     Everything,
+    /// Light scattered by fibers.
+    Hair,
     /// Not a surface, but what light turns at inside of cloudy things.
     Cloud,
     /// Where light comes out from below the skin of things.
@@ -428,27 +449,31 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Matte,
         Self::Plain,
         Self::Layered,
         Self::Glass,
         Self::LayeredGlass,
         Self::Everything,
+        Self::Hair,
         Self::Cloud,
         Self::Exit,
     ];
 
-    /// Those of surfaces.
+    /// Programs for OpenPBR surfaces.
     #[cfg(test)]
-    pub const SURFACES: [Self; 6] = {
-        let [surfaces @ .., _, _] = Self::ALL;
+    pub const OPEN_PBR: [Self; 6] = {
+        let [surfaces @ .., _, _, _] = Self::ALL;
         surfaces
     };
 
     /// The kind of a surface.
     pub fn of(material: &Material) -> Self {
         let Material { settings, network } = material;
+        if network.sets(Setting::HairAbsorption) {
+            return Self::Hair;
+        }
         let uses = |weight: f32, setting| weight > 0.0 || network.sets(setting);
         let shines = uses(settings.specular_weight, Setting::SpecularWeight);
         let is_metal = uses(settings.base_metalness, Setting::BaseMetalness);
@@ -459,8 +484,16 @@ impl Kind {
         let has_layers = uses(settings.coat_weight, Setting::CoatWeight)
             || uses(settings.fuzz_weight, Setting::FuzzWeight);
         let has_skin = uses(settings.subsurface_weight, Setting::SubsurfaceWeight);
+        let has_mix = [
+            Setting::ScatteringWeight,
+            Setting::DiffuseReflection,
+            Setting::DiffuseTransmission,
+        ]
+        .into_iter()
+        .any(|s| network.sets(s));
         let lets_light_in = uses(settings.transmission_weight, Setting::TransmissionWeight)
-            || settings.geometry_thin_walled;
+            || settings.geometry_thin_walled
+            || has_mix;
         let has_film = uses(settings.thin_film_weight, Setting::ThinFilmWeight);
         let scale = Setting::TransmissionDispersionScale;
         let is_prism = uses(settings.transmission_dispersion_scale, scale) && lets_light_in;

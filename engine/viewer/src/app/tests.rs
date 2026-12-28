@@ -285,7 +285,7 @@ fn a_dropped_file_leaves_nothing_of_the_last_one() {
     // Everything that is not shown is told, each kind with its places.
     for text in [
         "Not shown (2)",
-        "It is a `basisCurves`, which is not shown yet.",
+        "Its basis curves are left out: there are no widths.",
         "/Corner/Hair",
         "It is a `points`, which is not shown yet.",
         "/Corner/Dust",

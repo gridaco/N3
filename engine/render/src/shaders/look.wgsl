@@ -1,3 +1,32 @@
+// Chiang scattering, in the units of the MaterialX PBR specification.
+struct Fiber {
+    absorption: vec3f,
+    tint_r: vec3f,
+    tint_tt: vec3f,
+    tint_trt: vec3f,
+    roughness_r: vec2f,
+    roughness_tt: vec2f,
+    roughness_trt: vec2f,
+    ior: f32,
+    cuticle: f32,
+}
+
+fn fiber_defaults() -> Fiber {
+    return Fiber(vec3f(0.0), vec3f(1.0), vec3f(1.0), vec3f(1.0),
+        vec2f(0.1), vec2f(0.05), vec2f(0.2), 1.55, 0.5);
+}
+
+// Independent of the OpenPBR stack. The colors already include their weights.
+struct DiffuseMix {
+    weight: f32,
+    reflection: vec3f,
+    transmission: vec3f,
+}
+
+fn no_mix() -> DiffuseMix {
+    return DiffuseMix(1.0, vec3f(0.0), vec3f(0.0));
+}
+
 // How a surface looks at one place.
 struct Look {
     settings: OpenPbr,
@@ -6,6 +35,8 @@ struct Look {
     coat_normal: vec3f,
     // Along the surface, or zero when nobody says where it should point.
     tangent: vec3f,
+    fiber: Fiber,
+    diffuse: DiffuseMix,
 }
 
 // Gives a setting of a look a new value, on this side of the surface. The numbers are those
@@ -52,6 +83,18 @@ fn put(look: ptr<function, Look>, side: f32, setting: u32, value: vec4f) {
         case 36u: { (*look).normal = side * value.xyz; }
         case 37u: { (*look).coat_normal = side * value.xyz; }
         case 38u: { (*look).tangent = value.xyz; }
+        case 39u: { (*look).fiber.absorption = value.xyz; }
+        case 40u: { (*look).fiber.tint_r = value.xyz; }
+        case 41u: { (*look).fiber.tint_tt = value.xyz; }
+        case 42u: { (*look).fiber.tint_trt = value.xyz; }
+        case 43u: { (*look).fiber.roughness_r = value.xy; }
+        case 44u: { (*look).fiber.roughness_tt = value.xy; }
+        case 45u: { (*look).fiber.roughness_trt = value.xy; }
+        case 46u: { (*look).fiber.ior = value.x; }
+        case 47u: { (*look).fiber.cuticle = value.x; }
+        case 48u: { (*look).diffuse.weight = saturate(value.x); }
+        case 49u: { (*look).diffuse.reflection = max(value.xyz, vec3f(0.0)); }
+        case 50u: { (*look).diffuse.transmission = max(value.xyz, vec3f(0.0)); }
         default: {}
     }
 }
@@ -59,7 +102,7 @@ fn put(look: ptr<function, Look>, side: f32, setting: u32, value: vec4f) {
 // How the material looks at this place.
 fn look_at(surface: Surface) -> Look {
     let material = materials[objects[surface.object].material];
-    var look = Look(material.settings, surface.normal, surface.normal, vec3f(0.0));
+    var look = Look(material.settings, surface.normal, surface.normal, vec3f(0.0), fiber_defaults(), no_mix());
     if material.step_count > 0u {
         run_network(material.first_step, material.step_count, surface, &look);
         look.normal = usable(look.normal, surface.normal);

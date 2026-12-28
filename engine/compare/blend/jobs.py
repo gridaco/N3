@@ -12,7 +12,7 @@ CONTROLS = {
     "control-tiles": "Still life with a packed texture",
     "control-materials": "Separate outputs on the ring and unused slots on the block",
 }
-THREE_WAY = (*CONTROLS, "blend-classroom")
+THREE_WAY = (*CONTROLS, "blend-classroom", "blend-fur")
 
 # On the splash the visible fur is mesh. Keep the hidden node example as a
 # separate subject, so absence at export is never assigned to the renderer.

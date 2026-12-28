@@ -14,6 +14,7 @@ mod borrowed;
 mod camera;
 mod changes;
 mod clouds;
+mod curves;
 mod far;
 mod floor;
 mod glow;

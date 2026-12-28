@@ -8,8 +8,7 @@ use super::materials::add;
 use super::*;
 use crate::{Binary, LightForm, OpenPbr, Setting, Space, Step, Unary};
 
-/// Has as many pixels as a slice may have paths. A good part of them only shows the sky. So one
-/// slice has time for all of them, even while other programs keep the card busy.
+/// Has as many pixels as a slice may have paths. Much of it shows only the sky.
 const SHOT: Shot = Shot {
     eye: dvec3(0.0, 1.0, 5.0),
     target: DVec3::ZERO,
@@ -140,6 +139,22 @@ fn light_a_candle(scene: &mut Scene) {
     add(scene, &cube(), wax, place);
 }
 
+fn hang_a_hair(scene: &mut Scene) {
+    let shape = scene
+        .add_curves(&super::curves::wire(&[0.1, 0.02]))
+        .unwrap();
+    let material = scene
+        .add_material(Material::hair(vec3(0.2, 0.5, 0.9)))
+        .unwrap();
+    scene
+        .add_object(Object {
+            shape,
+            material,
+            to_world: DAffine3::from_translation(dvec3(0., 0., 1.5)),
+        })
+        .unwrap();
+}
+
 /// Threads that search take one ray after the other. No ray gets lost, and none counts twice,
 /// whether each has a thread of its own or many share one.
 #[test]
@@ -159,7 +174,9 @@ fn slices_of_all_sizes_draw_the_same() {
     ];
     for search in searches() {
         let mut renderer = renderer(search);
-        for (what, changes) in changes {
+        let hair: (&str, &[Change]) = ("a hair", &[hang_a_hair]);
+        let extra = (search == RaySearch::Software).then_some(hair);
+        for (what, changes) in changes.into_iter().chain(extra) {
             let mut scene = balls_on_a_floor(&renderer);
             for change in changes {
                 change(&mut scene);
@@ -175,15 +192,20 @@ fn slices_of_all_sizes_draw_the_same() {
             };
             let everything = wgpu::PollType::wait_indefinitely();
 
-            // Slices grow. After a few samples, one holds the whole picture.
+            // A real warm-up leaves a used film, but a busy card may have learned to split
+            // even this picture. Start the comparison at a known pace.
             let mut large = new_picture(&mut renderer);
             renderer.finish(&mut scene, &mut large, 8).unwrap();
             large.set_seed(1);
+            large.use_pace_after_sky();
             renderer
                 .submit(&mut scene, &mut large, Duration::from_millis(1000), 1, true)
                 .unwrap();
             renderer.gpu.device.poll(everything.clone()).unwrap();
-            assert_eq!(large.counted().len(), 1);
+            let counted = large.counted();
+            assert_eq!(counted.len(), 1, "{search:?}, {what}");
+            let [limit, work, _] = counted[0];
+            assert!(work < limit, "{search:?}, {what}: {work} of {limit}");
             let at_once = film(&renderer, &large);
 
             // Without any time, there is only the least progress that a slice may be.

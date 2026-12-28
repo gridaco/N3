@@ -1,7 +1,7 @@
 #usda 1.0
 (
-    doc = """A wall under a sky that gives no light before the last of its three frames. Then there is also
-something that is not shown."""
+    doc = """A wall under a sky that gives no light before the last of its three frames. A round
+strand appears with the light."""
     endTimeCode = 2
     metersPerUnit = 1
     startTimeCode = 0
