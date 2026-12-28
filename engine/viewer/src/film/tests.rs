@@ -132,16 +132,38 @@ fn a_film_tells_once_what_it_does_not_show() {
     };
     let mut news = Vec::new();
     make(&order, &mut |what| news.push(what)).unwrap();
+    assert_eq!(news, [1, 2, 3].map(|count| News::Done(count, 3)));
+
+    // Remove only the widths. Hold the last frame for one more picture to check that
+    // the warning arrives when the strand appears and does not repeat.
+    let scene = folder.0.join("no-widths.usda");
+    let dawn = std::fs::read_to_string(DAWN).unwrap();
+    let widths = "float[] widths = [0.1, 0.1]";
+    assert!(dawn.contains(widths));
+    std::fs::write(&scene, dawn.replace(widths, "")).unwrap();
+    let without = Order {
+        scene,
+        film: folder.0.join("without"),
+        last_frame: Some(3.0),
+        ..order
+    };
+    news.clear();
+    make(&without, &mut |what| news.push(what)).unwrap();
     let [
-        News::Done(1, 3),
-        News::Done(2, 3),
+        News::Done(1, 4),
+        News::Done(2, 4),
         News::Missing(reason),
-        News::Done(3, 3),
+        News::Done(3, 4),
+        News::Done(4, 4),
     ] = &news[..]
     else {
         panic!("{news:?}");
     };
     assert_eq!(reason.place(), "/Hair");
+    assert_eq!(
+        reason.what,
+        "Its basis curves are left out: there are no widths."
+    );
 }
 
 /// The scene of [`order`], but its first camera only has a picture in the middle one of its frames.
