@@ -2,7 +2,7 @@ use super::lights::unseen;
 use super::*;
 use crate::{Curves, LightForm, Rays, Role};
 
-fn wire(radius: &[f32; 2]) -> Curves<'_> {
+pub(super) fn wire(radius: &[f32; 2]) -> Curves<'_> {
     const ENDS: [Vec3; 2] = [Vec3::NEG_Y, Vec3::Y];
     Curves {
         points: &ENDS,

@@ -227,7 +227,7 @@ fn whole_groups(paths: f64) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Part;
+    use super::super::{Part, Picture};
     use super::*;
 
     const FRAME: Duration = Duration::from_millis(10);
@@ -332,6 +332,18 @@ mod tests {
             card.frame(&mut pace, sight);
         }
         pace
+    }
+
+    impl Picture {
+        /// Start a one-slice comparison with the same estimate on a busy card as on a quiet one.
+        /// Only the history is simulated. The next slice still has its ordinary work limit.
+        pub(crate) fn use_pace_after_sky(&mut self) {
+            let card = Card {
+                slowness: Pace::new().slowness,
+                ..QUIET
+            };
+            self.pace = pace_for(card, SKY);
+        }
     }
 
     #[test]
