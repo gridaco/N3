@@ -1,8 +1,11 @@
 # Local OBJ viewer spike
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/research/viewer-spike.md).
+
 > Historical viewer checkpoint. The old `spikes/obj-viewer/` directory and its
 > launchers have been removed. Commands below are historical and no longer run;
-> use [current development commands](../development.md) (`just run`) and the
+> use [current development commands](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md) (`just run`) and the
 > [generated user guide](../guide/README.md) for the maintained editor.
 
 The disposable Rust viewer lived at `spikes/obj-viewer/`, which was gitignored.

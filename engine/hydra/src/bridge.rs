@@ -4,8 +4,8 @@
 //! it: its units, its axes, its words. What an answer means is decided in Rust, where it
 //! can be tested without OpenUSD.
 
-pub use ffi::Hydra;
 pub(crate) use ffi::*;
+pub use ffi::{Hydra, Inspection, PrimInfo, Property};
 
 #[cxx::bridge(namespace = "n3::hydra")]
 mod ffi {
@@ -394,6 +394,43 @@ mod ffi {
         number: String,
     }
 
+    /// One prim in the composed USD namespace, including instance proxies.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct PrimInfo {
+        path: String,
+        /// The USD type name, empty for an untyped prim.
+        type_name: String,
+        active: bool,
+        has_children: bool,
+        instance: bool,
+        proxy: bool,
+    }
+
+    /// A display value in the file's units, at the current time.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Property {
+        name: String,
+        /// The USD value type for an attribute, or `rel` for a relationship.
+        type_name: String,
+        /// A summary for arrays, which can be larger than the rest of the stage.
+        value: String,
+        /// Where the value came from, e.g. time samples or a schema fallback.
+        source: String,
+    }
+
+    /// Composed USD information independent of whether the renderer draws this prim.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Inspection {
+        prim: PrimInfo,
+        /// Computed visibility, empty for a prim without visibility semantics.
+        visibility: String,
+        /// Resolved all-purpose material and the relationship that bound it, if any.
+        material: String,
+        binding: String,
+        /// Authored properties and camera and light defaults.
+        properties: Vec<Property>,
+    }
+
     /// The animation of a file. The first and the last one are the same when there is none.
     #[derive(Debug, Clone, Copy)]
     struct Frames {
@@ -509,6 +546,8 @@ mod ffi {
         fn up_axis(&self) -> String;
         /// What OpenUSD could not put together.
         fn problems(&self) -> Vec<Problem>;
+        fn children(&self, path: &str) -> Result<Vec<PrimInfo>>;
+        fn inspect(&self, path: &str) -> Result<Inspection>;
 
         fn frames(&self) -> Frames;
         /// Shows the scene at a frame of its animation. At first that is the file's first one.

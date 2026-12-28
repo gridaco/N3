@@ -1,6 +1,6 @@
 # N3 egui pitfalls
 
-These are N3-specific checks learned while refining its Preferences and viewport appearance. Extend this file only when a real UI failure reveals a reusable lesson.
+The former mesh editor’s Preferences and viewport exposed these egui behaviors. Check them against the inspector’s current UI and egui version. Extend this file only when a real UI failure reveals a reusable lesson.
 
 ## Scrollable Preferences
 

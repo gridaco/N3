@@ -14,8 +14,7 @@ from hydra import openusd
 from . import macho, notices
 
 ROOT = Path(__file__).resolve().parents[2]
-# The editor builds its own N3.app directly in build/.
-BUILD = ROOT / "build/viewer"
+BUILD = ROOT / "build"
 APP = "N3.app"
 USD = openusd.PLAIN.destination
 OIDN = get_intel.CACHE / "oidn" / get_intel.VERSION

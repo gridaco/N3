@@ -1,5 +1,8 @@
 # Application frame meter
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/frame-meter.md).
+
 The shared **View → Developer → Show FPS Meter** action enables a transient,
 off-by-default observation of host frame cadence. Native and browser use the
 same arithmetic and overlay. The native host retains its presentation policy;

@@ -27,6 +27,11 @@ impl Follower {
         &mut self.stage
     }
 
+    /// Read the composed prims, including those with nothing to draw.
+    pub fn source(&self) -> &Stage {
+        &self.stage
+    }
+
     /// Takes over everything that changed since the last time, the first time all of it.
     /// Says whether that was anything. It has to be the same scene every time.
     ///

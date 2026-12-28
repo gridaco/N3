@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   mac:
-    name: Apple silicon viewer and renderer
+    name: Apple silicon inspector and renderer
     runs-on: macos-26
     timeout-minutes: 240
     env:
@@ -53,16 +53,17 @@ jobs:
             .cache/engine/src/OpenUSD-*
             .cache/engine/src/deps
           key: n3-openusd-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ runner.arch }}-${{ steps.mac.outputs.sdk }}-${{ hashFiles('engine/hydra/openusd.py') }}
-      - name: Build the viewer ZIP without Blender
+      - name: Build the inspector ZIP without Blender
         run: |
           python3 engine/hydra/openusd.py --jobs 3
           just engine bundle
           just engine verify-bundle --no-draw
-          shasum -a 256 build/viewer/*.zip >> "$GITHUB_STEP_SUMMARY"
+          swift tools/check_macos_bundle_icon.swift build/N3.app
+          shasum -a 256 build/*.zip >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the ad hoc signed ZIP for review
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          path: build/viewer/N3-*.zip
+          path: build/N3-*.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
@@ -125,7 +126,7 @@ jobs:
         if: steps.oidn.outputs.available == 'false'
         run: |
           just engine test-metal
-          echo "Host, artwork, camera, USD and viewer playback tests passed. Films and the full suite need an OIDN-capable Mac." >> "$GITHUB_STEP_SUMMARY"
+          echo "Host, artwork, camera, USD and inspector playback tests passed. Films and the full suite need an OIDN-capable Mac." >> "$GITHUB_STEP_SUMMARY"
       - name: Compare the unpacked ZIP and run the full drawing suite
         if: steps.oidn.outputs.available == 'true'
         run: |
@@ -138,7 +139,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: N3-pictures
-          path: build/viewer/verification/*.png
+          path: build/verification/*.png
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

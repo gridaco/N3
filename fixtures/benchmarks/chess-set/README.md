@@ -1,5 +1,8 @@
 # Chess Set benchmark fixture
 
+> Archived with the [mesh editor](../../../docs/history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/fixtures/benchmarks/chess-set/README.md).
+
 [Chess Set by Riley Queen](https://polyhaven.com/a/chess_set), distributed by
 Poly Haven under [CC0-1.0](LICENSE.md), is N3's first external benchmark scene.
 The recognizable board and pieces make missing geometry and placement mistakes

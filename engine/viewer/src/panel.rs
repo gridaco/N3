@@ -1,39 +1,85 @@
 //! The side of the window: what is open, how it is seen and what is missing.
 
-use egui::emath::round_to_decimals;
 use egui::{
-    Align, Button, ComboBox, DragValue, Label, Layout, Panel, ProgressBar, RichText, ScrollArea,
-    Slider, SliderClamping, Ui, vec2,
+    Align, Button, ComboBox, Label, Layout, Panel, ProgressBar, RichText, ScrollArea, Slider,
+    SliderClamping, Ui, vec2,
 };
 
 use crate::app::{App, Problem};
 use crate::canvas::{Canvas, ENOUGH};
+use crate::inspector::Selected;
 use crate::theme::{self, title};
 use crate::world::World;
 
 const WIDTH: f32 = 280.0;
 const PLAY_BAR: f32 = 36.0;
 
-/// Places are shown to the millimeter, or finer when a hand moves them in smaller steps.
-const FEWEST_DECIMALS: usize = 3;
+const TREE_WIDTH: f32 = 240.0;
 
 impl App {
     pub(crate) fn panel(&mut self, ui: &mut Ui) {
-        let panel = Panel::right("panel").exact_size(WIDTH).resizable(false);
-        panel.show(ui, |ui| {
-            ui.add_space(6.0);
-            self.file(ui);
-            if self.world.is_some() {
-                ui.separator();
-                self.camera_choice(ui);
-                ui.separator();
-                self.picture_settings(ui);
-                ui.separator();
-                self.selection(ui);
-                ui.separator();
-                self.missing(ui);
-            }
-        });
+        // At the minimum window size the two sidebars share a column.
+        let wide = self.world.is_some() && ui.available_width() >= 1000.0;
+        if wide {
+            Panel::left("stage")
+                .exact_size(TREE_WIDTH)
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.add_space(6.0);
+                    self.file(ui);
+                    ui.separator();
+                    ui.label(title("Stage hierarchy"));
+                    self.hierarchy(ui);
+                });
+        }
+        Panel::right("panel")
+            .exact_size(WIDTH)
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                if !wide {
+                    self.file(ui);
+                    if self.world.is_none() {
+                        return;
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.browsing, false, "Inspector");
+                        ui.selectable_value(&mut self.browsing, true, "Stage");
+                    });
+                    if self.browsing {
+                        self.hierarchy(ui);
+                        return;
+                    }
+                }
+                ScrollArea::vertical()
+                    .id_salt(("inspector", self.selected.as_ref().map(Selected::prim_path)))
+                    .show(ui, |ui| {
+                        let report = self.world.as_ref().is_some_and(|w| !w.missing().is_empty());
+                        if report {
+                            self.missing(ui);
+                            ui.separator();
+                        }
+                        self.camera_choice(ui);
+                        ui.separator();
+                        self.picture_settings(ui);
+                        ui.separator();
+                        if !report {
+                            ui.weak("No rendering issues reported.");
+                            ui.separator();
+                        }
+                        self.selection(ui);
+                    });
+            });
+    }
+
+    fn hierarchy(&mut self, ui: &mut Ui) {
+        let Some(world) = &self.world else { return };
+        let path = self.selected.as_ref().map(Selected::prim_path);
+        if let Some(path) = self.tree.show(ui, world.stage(), path) {
+            self.selected = Some(Selected::new(world, path));
+            self.browsing = false;
+        }
     }
 
     /// Below the picture: where the animation is. Files without one do not have it.
@@ -135,10 +181,11 @@ impl App {
         ui.horizontal(|ui| {
             let list = ComboBox::from_id_salt("camera").selected_text(shown);
             ui.add_enabled_ui(!cameras.is_empty(), |ui| {
-                list.width(140.0).show_ui(ui, |ui| {
+                list.width(168.0).truncate().show_ui(ui, |ui| {
                     for path in cameras.iter().map(|camera| &camera.path) {
                         let is_shown = self.camera.as_ref() == Some(path);
-                        let entry = ui.selectable_label(is_shown, last_part(path));
+                        let entry =
+                            ui.add(Button::selectable(is_shown, last_part(path)).truncate());
                         if entry.on_hover_text(path).clicked() {
                             chosen = Some(path.clone());
                         }
@@ -192,6 +239,16 @@ impl App {
             .text(RichText::new(text).color(ui.visuals().text_color()));
         ui.add(progress)
             .on_hover_text("The more samples, the less noise.");
+        self.render_settings(ui);
+        match &self.export {
+            Some(Ok(path)) => {
+                ui.weak(format!("Saved {}", path.display()));
+            }
+            Some(Err(error)) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            None => {}
+        }
         if self.world.as_ref().is_some_and(World::has_own_light) {
             ui.weak("There is no light to show, so this one is ours.");
         }
@@ -201,102 +258,142 @@ impl App {
     }
 
     fn selection(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(title("Selected"));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let redo = ui.add_enabled(self.moves.can_redo(), Button::new("Redo"));
-                if redo.on_hover_text("⇧⌘Z").clicked() {
-                    self.redo();
-                }
-                let undo = ui.add_enabled(self.moves.can_undo(), Button::new("Undo"));
-                if undo.on_hover_text("⌘Z").clicked() {
-                    self.undo();
-                }
-            });
-        });
-        let selected = self.selected.as_ref();
-        if let Some(path) = selected.map(|selected| selected.path.clone()) {
-            ui.label(last_part(&path)).on_hover_text(&path);
-            self.position(ui, &path);
-            if let Some(reason) = self.moves.refused(&path) {
-                let color = ui.visuals().error_fg_color;
-                ui.colored_label(color, stays(reason));
-            }
-        } else {
-            ui.weak("Click something to select it.");
+        ui.label(title("Prim"));
+        let Some(selected) = &self.selected else {
+            ui.weak("Select a prim in the stage or the picture.");
+            return;
+        };
+        ui.add(Label::new(&selected.path).wrap().selectable(true));
+        if selected.path != selected.prim_path() {
+            ui.weak("Point instance · values below describe its instancer.");
         }
-    }
-
-    /// Where something is, to drag or to type.
-    fn position(&mut self, ui: &mut Ui, path: &str) {
-        let place = match self.place_of(path) {
-            Ok(place) => place,
-            Err(reason) => {
-                ui.weak(stays(&reason));
+        let info = match &selected.details {
+            Ok(info) => info,
+            Err(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error.to_string());
                 return;
             }
         };
-        let step = self.step();
-        let decimals = FEWEST_DECIMALS.max((-step.log10()).round() as usize);
-        let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
-        // One below the other. Beside each other, long numbers would make the panel wider.
-        for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
-            let mut to = place;
-            let field = DragValue::new(&mut to.translation[axis])
-                .prefix(format!("{name} "))
-                .suffix(" m")
-                .speed(step)
-                .fixed_decimals(decimals)
-                .update_while_editing(false);
-            let field = ui.add_sized(size, field);
-            let shown = round_to_decimals(place.translation[axis], decimals);
-            let Some(world) = &mut self.world else { return };
-            let stage = world.stage();
-            if field.drag_started() {
-                self.moves.begin(stage, path, place);
+        let prim = &info.prim;
+        let kind = if prim.type_name.is_empty() {
+            "Untyped"
+        } else {
+            &prim.type_name
+        };
+        let copy = if prim.instance {
+            " · Instance"
+        } else if prim.proxy {
+            " · Instance proxy"
+        } else {
+            ""
+        };
+        let state = if prim.active { "Active" } else { "Inactive" };
+        ui.weak(format!("{kind}{copy} · {state}"));
+        if !info.visibility.is_empty() {
+            let visibility = if info.visibility == "invisible" {
+                "Hidden"
+            } else {
+                "Visible"
+            };
+            field(ui, "Visibility", visibility)
+                .on_hover_text("Computed USD visibility at the current time.");
+        }
+        if !info.material.is_empty() {
+            field(ui, "Material", &info.material)
+                .on_hover_text(format!("{}\nBound by {}", info.material, info.binding));
+        } else if !info.binding.is_empty() {
+            field(ui, "Unresolved binding", &info.binding);
+        }
+        let prominent =
+            |a: &&n3_hydra::Property| matches!(a.name.as_str(), "focalLength" | "inputs:intensity");
+        for attr in info.properties.iter().filter(prominent) {
+            property(ui, attr);
+        }
+        let camera = self
+            .world
+            .as_ref()
+            .and_then(|world| world.camera(&prim.path));
+        if camera.is_some() && ui.button("Look through camera").clicked() {
+            let path = prim.path.clone();
+            self.look_through(&path);
+            return;
+        }
+
+        ui.separator();
+        ui.label(title("World transform"));
+        match &selected.transform {
+            Ok(transform) => {
+                let p = transform.translation;
+                field(ui, "X", &format!("{:.4} m", p.x));
+                field(ui, "Y", &format!("{:.4} m", p.y));
+                field(ui, "Z", &format!("{:.4} m", p.z));
+                ui.collapsing("Basis · Y up", |ui| {
+                    for (axis, v) in ["X", "Y", "Z"]
+                        .into_iter()
+                        .zip(transform.matrix3.to_cols_array_2d())
+                    {
+                        let [x, y, z] = v;
+                        field(ui, axis, &format!("{x:.4}, {y:.4}, {z:.4}"));
+                    }
+                });
             }
-            if field.dragged() && field.changed() {
-                self.moves.put(stage, to);
-            } else if field.changed() && to.translation[axis] != shown {
-                // Typed. It arrives when the keys may already belong to another field, so it
-                // is a move by itself. Who only looks into a field leaves behind what it
-                // shows.
-                self.moves.begin(stage, path, place);
-                self.moves.put(stage, to);
-                self.moves.finish(stage);
+            Err(error) => {
+                ui.weak(error.to_string());
             }
-            if field.drag_stopped() {
-                self.moves.finish(stage);
-            }
-            field.on_hover_text("In meters. Y points up.");
+        }
+        ui.separator();
+        ui.label(title("USD properties"))
+            .on_hover_text("Composed values in the file’s units at the current time.");
+        if let Some(world) = &self.world {
+            let (meters, up) = world.stage().units();
+            ui.weak(format!("1 stage unit = {meters} m · {up} up"));
+        }
+        if info.properties.is_empty() {
+            ui.weak("No authored properties.");
+        }
+        for attr in info.properties.iter().filter(|a| !prominent(a)) {
+            property(ui, attr);
         }
     }
 
     /// Everything the picture does not show as the file has it.
     fn missing(&self, ui: &mut Ui) {
         let missing = self.world.as_ref().map_or(&[][..], World::missing);
-        if missing.is_empty() {
-            ui.label(title("Not shown"));
-            ui.weak("Everything in this file is shown.");
-            return;
-        }
         let places: usize = missing.iter().map(|reason| reason.paths.len()).sum();
         ui.label(title(&format!("Not shown ({places})")));
-        ScrollArea::vertical().show(ui, |ui| {
-            for reason in missing {
-                ui.label(&reason.what);
-                let few = reason.paths.iter().take(30).map(String::as_str);
-                ui.add(Label::new(RichText::new(reason.place()).small().weak()).truncate())
-                    .on_hover_text(few.collect::<Vec<_>>().join("\n"));
-                ui.add_space(4.0);
-            }
-        });
+        ScrollArea::vertical()
+            .id_salt("report")
+            .max_height(155.0)
+            .show(ui, |ui| {
+                for reason in missing {
+                    ui.label(&reason.what);
+                    let few = reason.paths.iter().take(30).map(String::as_str);
+                    ui.add(Label::new(RichText::new(reason.place()).small().weak()).truncate())
+                        .on_hover_text(few.collect::<Vec<_>>().join("\n"));
+                    ui.add_space(4.0);
+                }
+            });
     }
 }
 
-/// Some reasons are whole sentences.
-fn stays(reason: &str) -> String {
-    format!("It cannot be moved: {}.", reason.trim_end_matches('.'))
+fn property(ui: &mut Ui, attr: &n3_hydra::Property) {
+    field(ui, &attr.name, &attr.value).on_hover_text(format!(
+        "{} · {} · {}\n{}",
+        attr.name, attr.type_name, attr.source, attr.value
+    ));
+}
+
+/// Long identifiers must never take space from the picture.
+fn field(ui: &mut Ui, name: &str, value: &str) -> egui::Response {
+    ui.columns_const(|[left, right]| {
+        let key = left.add(Label::new(RichText::new(name).weak()).truncate());
+        let value = right
+            .with_layout(Layout::top_down(Align::RIGHT), |ui| {
+                ui.add(Label::new(value).truncate().selectable(true))
+            })
+            .inner;
+        key.union(value)
+    })
 }
 
 /// `/Room/Lamp` is called `Lamp`.

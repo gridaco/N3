@@ -1,4 +1,4 @@
-//! Shows a USD scene in a window, drawn by the N3 renderer, or makes a film of it.
+//! Inspects a USD stage in a window, drawn by the N3 renderer, or makes a film of it.
 
 mod app;
 mod arguments;
@@ -7,10 +7,9 @@ mod canvas;
 mod card;
 mod error;
 mod film;
-mod grab;
 mod hands;
+mod inspector;
 mod interface;
-mod moves;
 mod panel;
 mod player;
 #[cfg(test)]

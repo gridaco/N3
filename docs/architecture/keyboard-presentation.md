@@ -1,5 +1,8 @@
 # Keyboard presentation
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/keyboard-presentation.md).
+
 `src/ui/shortcut.rs` owns shortcut presentation. It consumes `Binding`,
 `BindingInput`, and egui modifiers from the existing input catalog, with an
 explicit `egui::os::OperatingSystem` argument. Menus pass `ctx.os()`; tests can

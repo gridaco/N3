@@ -1,5 +1,8 @@
 # RFC 0002: N3-owned scenes
 
+> Archived with the [mesh editor](../docs/history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/rfcs/0002-authored-scenes.md).
+
 Status: **Draft — architecture and implementation plan; not implemented**
 
 Date: 2026-09-30
@@ -55,19 +58,19 @@ question is resolved.
 
 These are observations from the local code, not proposed behavior:
 
-- [`Document`](../src/model/document.rs) has one `objects: Vec<Object>`.
+- [`Document`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/model/document.rs) has one `objects: Vec<Object>`.
   `eval_object`, `validate`, `render_mesh_with_assets`, and
   `DisplayFrame::from_document_with_assets` assume that one object domain.
-- [`Editor`](../src/editor/mod.rs) owns one document, selection, edit session,
+- [`Editor`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/mod.rs) owns one document, selection, edit session,
   display frame, geometry cache, and `EditHistory<Snapshot>`.
-- [`WorkspaceUi`](../src/ui/workspace_ui.rs) owns one camera/navigation state,
+- [`WorkspaceUi`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/ui/workspace_ui.rs) owns one camera/navigation state,
   Local View return state, ruler/inspector caches, and asset previews.
-- [`asset_io::load`](../src/asset_io/native/linked.rs) both loads external content and
+- [`asset_io::load`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/asset_io/native/linked.rs) both loads external content and
   immediately chooses its document organization. A scene asset becomes one
   object referencing `asset.default_scene`.
 - Imported `SceneAsset` retains multiple source scenes. An `AssetInstance` stores
   a source and source-scene index; the current UI does not switch that reference.
-- [`SceneRenderer`](../src/render/renderer.rs) already composes native and
+- [`SceneRenderer`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/render/renderer.rs) already composes native and
   imported objects in one viewport. Its input need not become format-specific.
 
 This is a cross-cutting migration of ownership and function arguments, not just
@@ -573,7 +576,7 @@ of the proposed signatures.
 
 ## Acceptance and docs-driven development
 
-Use the existing [DDD skill](../.agents/skills/docs-driven-development/SKILL.md).
+Use the existing [DDD skill](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/.agents/skills/docs-driven-development/SKILL.md).
 When implemented, add one `scenes` feature with a template, scenario, and registry
 entry. First demonstrate the experience with native geometry: create an
 alternative, change it, switch back, then undo/redo across scenes. Add source-entry

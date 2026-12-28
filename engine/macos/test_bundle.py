@@ -90,12 +90,14 @@ Load command 4
 
 
 class Distribution(unittest.TestCase):
-    def test_building_and_rebuilding_the_viewer_leaves_the_editor_alone(self):
+    def test_rebuilding_replaces_the_entire_previous_app_and_only_that_app(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            editor = root / "build/N3.app"
-            editor.mkdir(parents=True)
-            (editor / "marker").write_text("editor")
+            previous = root / "build/N3.app"
+            previous.mkdir(parents=True)
+            (previous / "stale").write_text("retired")
+            other = root / "build/other"
+            other.write_text("keep")
             destination = root / bundle.BUILD.relative_to(bundle.ROOT)
             cargo = {"packages": [{"name": "n3-viewer", "version": "0.1.0"}]}
 
@@ -107,9 +109,11 @@ class Distribution(unittest.TestCase):
                 with patch.object(bundle, "stage", stage), patch.object(bundle, "sign"), patch("builtins.print"):
                     bundle.main()
                     bundle.main()
-            self.assertEqual((editor / "marker").read_text(), "editor")
-            self.assertEqual((root / "build/viewer/N3.app/marker").read_text(), "viewer")
-            self.assertTrue((root / "build/viewer/N3-0.1.0-macOS-arm64.zip").is_file())
+            self.assertFalse((previous / "stale").exists())
+            self.assertEqual(other.read_text(), "keep")
+            self.assertEqual(list(destination.glob("*.app")), [previous])
+            self.assertEqual((root / "build/N3.app/marker").read_text(), "viewer")
+            self.assertTrue((root / "build/N3-0.1.0-macOS-arm64.zip").is_file())
 
     def test_both_the_ticket_and_gatekeeper_must_accept_the_app(self):
         app = Path("Viewer.app")

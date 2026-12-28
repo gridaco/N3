@@ -1,4 +1,4 @@
-"""Read-only local preview of N3's existing Markdown and generated guide media."""
+"""Read-only local preview of the archived mesh editor guide."""
 
 import argparse
 import functools
@@ -13,7 +13,7 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = "docs/guide/README.md"
-PUBLIC_DIRECTORIES = {"docs", "src", "examples", "fixtures", "assets"}
+PUBLIC_DIRECTORIES = {"docs", "examples", "fixtures", "assets"}
 PUBLIC_FILES = {"README.md", "AGENTS.md", "CONTRIBUTING.md", "LICENSE"}
 
 
@@ -50,7 +50,7 @@ def sidebar(root):
 
     Docsify resolves sidebar links against the active page. Absolute links keep
     navigation working when following a guide link into the contributor docs.
-    The bullet format here is owned by our Rust guide generator.
+    The index uses the archived generator's bullet format.
     """
     index = (root / GUIDE).read_text(encoding="utf-8")
     links = re.findall(r"^- \[([^\]\n]+)\]\(([^)\n]+\.md)\)$", index, re.MULTILINE)
@@ -107,7 +107,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def end_headers(self):
-        # Refresh after `just docs update` without stale browser assets.
+        # Always read the local copy.
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
@@ -137,7 +137,7 @@ def main(argv=None):
         parser.exit(1, f"Cannot start docs preview: {error}\n")
     with server:
         url = f"http://127.0.0.1:{server.server_port}/#/docs/guide/README"
-        print(f"N3 docs: {url}\nRefresh after regenerating docs. Ctrl-C stops the server.", flush=True)
+        print(f"Archived N3 mesh editor guide: {url}\n Ctrl-C stops the server.", flush=True)
         if not args.no_open:
             try:
                 opened = webbrowser.open(url)

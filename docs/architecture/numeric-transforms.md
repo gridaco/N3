@@ -1,5 +1,8 @@
 # Numeric transforms
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/numeric-transforms.md).
+
 A viewport transform has separate concerns: its semantic tool, its axis
 constraint, its current input method, and its document transaction. Numeric entry
 is another way to preview a constrained transform within that transaction. It is

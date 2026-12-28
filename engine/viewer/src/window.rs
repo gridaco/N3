@@ -172,7 +172,7 @@ impl OpenWindow {
 
     /// Draws a frame. Returns when the next one is due, if there is one.
     fn draw(&mut self) -> Result<Option<Instant>, Error> {
-        if self.is_hidden {
+        if self.is_hidden && !self.app.is_rendering() {
             // Nobody could see that it is being read.
             self.app.read();
             return Ok(None);
@@ -200,6 +200,17 @@ impl OpenWindow {
         }
         if frame.wants_file {
             self.choose_file();
+        }
+        if frame.wants_still {
+            let dialog = rfd::FileDialog::new()
+                .set_title("Render a new PNG")
+                .add_filter("PNG", &["png"])
+                .set_file_name("N3.png")
+                .set_parent(&self.window);
+            if let Some(path) = dialog.save_file() {
+                self.app.render_still(path);
+                self.window.request_redraw();
+            }
         }
         if frame.again.is_zero() {
             self.window.request_redraw();

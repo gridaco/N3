@@ -1,5 +1,8 @@
 # Platform boundaries and performance
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/platform-boundaries.md).
+
 This is the engineering contract for N3's native and browser hosts.
 
 > Share product semantics. Let each host own execution and realize its
@@ -27,7 +30,7 @@ host effect; it does not create an independent editing path.
 | Preferences | Typed values, validation, and merge semantics                     | Storage implementation, synchronization triggers, and persistence guarantees |
 
 For example, DOM pinch events enter the shared navigation router through the
-[browser gesture adapter](../../src/web/gestures.rs). The adapter handles browser
+[browser gesture adapter](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/web/gestures.rs). The adapter handles browser
 event delivery and duplicate signals; viewport ownership and camera behavior
 remain shared. Missing gesture phase information is an explicit host limitation,
 not a reason to discard native phase or momentum handling.
@@ -45,14 +48,14 @@ a public modeling kernel, or identical implementations of every service.
 
 Current boundaries illustrate this policy:
 
-- [`asset_io/native/`](../../src/asset_io/native/mod.rs) owns filesystem operations;
+- [`asset_io/native/`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/asset_io/native/mod.rs) owns filesystem operations;
   format parsers and retained-resource accounting remain portable.
-- [`WorkspaceRenderer`](../../src/render/workspace.rs) shares candidate preparation,
+- [`WorkspaceRenderer`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/render/workspace.rs) shares candidate preparation,
   cache synchronization, rollback, scene rendering, and egui composition. Hosts
   supply their actual device and target and retain presentation policy.
-- [Terminal implementations](../../src/terminal/mod.rs) and
-  [guide inspection hooks](../../src/ui/controls.rs) are selected as modules.
-- The [JavaScript wrapper](../../web/n3.js) forwards semantic commands and exposes
+- [Terminal implementations](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/terminal/mod.rs) and
+  [guide inspection hooks](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/ui/controls.rs) are selected as modules.
+- The [JavaScript wrapper](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/web/n3.js) forwards semantic commands and exposes
   application state. An embedding UX must reuse the editor's transactions and
   history. The existing Editor is still internal and depends on egui.
 
@@ -100,7 +103,7 @@ browser retains the existing egui window. Native multi-window delivery remains
 future work; this example does not declare it implemented.
 
 Keep build, embedding, and host limitations in the
-[development guide](../development.md#browser-build). This contract owns the
+[development guide](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md#browser-build). This contract owns the
 engineering policy; user-facing guides explain the shared features without
 linking back to engineering documents.
 
@@ -127,5 +130,5 @@ Review a boundary change with these questions:
 4. Does the shared UI express availability without splitting the feature or guide?
 5. What verifies native behavior, the affected host, and any performance claim?
 
-The [architecture overview](architecture.md) maps the modules, and
-[development](../development.md) owns the runnable verification commands.
+The [architecture overview](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/architecture.md) maps the modules, and
+[development](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md) owns the runnable verification commands.

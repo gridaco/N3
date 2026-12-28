@@ -1,5 +1,8 @@
 # Modern scene formats: viewer coverage and implementation order
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/research/modern-scene-formats.md).
+
 Research snapshot: September 30, 2026. This is repository-owned planning for the
 local viewer milestone, not a declaration that every listed feature is supported.
 No dependency choice, library integration, or USD rendering capability is proved

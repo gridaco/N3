@@ -1,14 +1,12 @@
 # The N3 engine 0.1.0
 
-A 3D renderer for creative tools, and a viewer that shows what it can do. It follows light
+A 3D renderer for creative tools and an experimental USD inspector. It follows light
 the way it travels, and its finished pictures should be true to the file and to how light
 behaves. We check them against known answers first. Cycles, the renderer in Blender, gives us a
-second opinion. The first picture is there at once and gets sharper while you look, also while
-you move things around.
+second opinion. The picture follows the camera and gets sharper when you stop.
 
-This first release candidate includes the [Mac app](macos/README.md), an experimental
-USD inspector built from the viewer, and the [Rust renderer](../README.md#use-the-renderer-in-rust).
-The legacy mesh editor stays outside this release.
+The [Mac app](macos/README.md) and [Rust renderer](../README.md#use-the-renderer-in-rust)
+live in this workspace. The renderer takes evaluated scenes. OpenUSD belongs to the adapter.
 
 ![The same room twice: a red wall, two white boxes and a lamp in the ceiling](docs/room.webp)
 
@@ -39,8 +37,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   [Jungle Ruins](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-processing-research/samples.html),
   a pyramid among 8.7 million plants and stones, opens in about two minutes on an M4 Pro, takes
   22 GB of memory and turns at six to seven pictures a second.
-- **The viewer.** Look around, play what moves, select things, move them and undo it. The file is
-  never changed.
+- **The [USD inspector](../docs/inspector.md).** Follow the composed hierarchy and inspect values
+  at any frame, select a prim, switch cameras, adjust exposure and render a PNG. The input
+  stage stays read-only.
 - **For other programs.** The renderer is a Rust library that works with your `wgpu` device. It
   gives color, depth, and which object is where, also the normals, surface colors and motion that
   noise removers ask for, and paints all of it into your textures.
@@ -86,7 +85,7 @@ You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https:
 [`just`](https://just.systems). From the root of the repository:
 
 ```sh
-just engine bundle                                  # build the viewer app and ZIP
+just engine bundle                                  # build the inspector app and ZIP
 just engine setup                                   # builds OpenUSD, gets the rest; once
 just engine view fixtures/usd/n3/room.usda          # opens a window
 just engine film fixtures/usd/n3/room-moves.usda    # makes a video, with `ffmpeg` 7.1 or newer

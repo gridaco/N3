@@ -9,10 +9,11 @@ just engine verify-bundle
 ```
 
 The first command builds the pinned plain OpenUSD SDK, gets Intel Open Image Denoise and
-builds the experimental USD inspector from the viewer. It creates `build/viewer/N3.app`
-and `build/viewer/N3-0.1.0-macOS-arm64.zip`. Only this app goes into the archive.
-The separate directory and bundle identifier avoid overwriting the legacy editor's
-`build/N3.app` during the transition.
+builds N3 from the `n3-viewer` target. It creates `build/N3.app`
+and `build/N3-0.1.0-macOS-arm64.zip`. Only this app goes into the archive.
+The app retains its `dev.n3.viewer` identity and original icon. `just build` invokes the
+same recipe. It replaces a previous generated `build/N3.app` as a unit. The former
+`build/viewer/` folder is unused.
 The version comes from [the engine workspace](../Cargo.toml). The build prints the highest
 minimum macOS version in its binaries and records it in the app's `Info.plist`.
 
@@ -21,13 +22,13 @@ in a fresh checkout. An existing OpenUSD build keeps its original deployment tar
 Check the printed minimum before sharing a ZIP.
 
 The ZIP includes **Artwork** and **Room Moving** from [our USD scenes](../../fixtures/usd/README.md).
-The app starts with Artwork. Opening an explicit file still takes precedence. The viewer
+The [inspector](../../docs/inspector.md) starts with Artwork. Opening an explicit file still takes precedence. The viewer
 built by Cargo alone still opens an empty window. For a film, the app has the same command
 line as the source viewer. Numbered PNGs work offline. Only MP4 needs `ffmpeg` 7.1 or newer
 on the caller's PATH.
 
 ```sh
-app="build/viewer/N3.app/Contents"
+app="build/N3.app/Contents"
 "$app/MacOS/n3-viewer" --version
 "$app/MacOS/n3-viewer" film "$app/Resources/Scenes/room-moves.usda" frames --size 640x360
 ```
@@ -55,7 +56,7 @@ app="build/viewer/N3.app/Contents"
   and read the definitions of image, OpenPBR and standard surface nodes.
 - The source binary renders Artwork and frames 1 and 24 of Room Moving twice each. The
   moved app renders each once. All decoded pixels must agree on that Mac. The room must
-  move. The film path requires the Intel cleaner. Stills go to `build/viewer/verification/`.
+  move. The film path requires the Intel cleaner. Stills go to `build/verification/`.
   On a Mac without Metal, `just engine verify-bundle --no-draw` runs the packaging checks only.
 
 [Engine CI](../../.github/workflows/engine.yml) first builds the renderer without OpenUSD.
@@ -71,7 +72,7 @@ and the full suite need Metal and Open Image Denoise.
 On [GitHub's macOS 15 virtual Mac](https://github.com/gridaco/n3/actions/runs/52229278421/job/161519564219)
 the host drew its poster, Intel rejected the device and Metal failed to compile a material
 shader. On Macs with Metal but without Intel's cleaner, `just engine test-metal` runs the host,
-artwork, camera, USD and playback checks in separate processes. A shader failure can no
+artwork, camera, USD, inspection and playback checks in separate processes. A shader failure can no
 longer spoil the other tests' devices. Any failed draw or missing library still fails CI.
 
 For review, open a completed Engine run and download the viewer ZIP from **Artifacts**.
@@ -102,7 +103,7 @@ before adjusting its count. Blender stays out of the app.
    ```sh
    N3_SIGN_IDENTITY="Developer ID Application: …" just engine bundle
    just engine notarize PROFILE
-   shasum -a 256 build/viewer/N3-0.1.0-macOS-arm64.zip
+   shasum -a 256 build/N3-0.1.0-macOS-arm64.zip
    ```
 
 3. Download the candidate on another Mac without a checkout. Open it from Finder.
@@ -114,4 +115,4 @@ before adjusting its count. Blender stays out of the app.
    `n3-render = { git = "https://github.com/gridaco/n3", tag = "v0.1.0" }`.
    Repeat the [host example](../render/examples/host.rs) with its
    [shader](../render/examples/host.wgsl) and confirm the poster retains its colors.
-   Report the results on [#10](https://github.com/gridaco/n3/issues/10).
+   Record the results with that release.

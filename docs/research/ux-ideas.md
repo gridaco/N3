@@ -1,5 +1,8 @@
 # UX ideas
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/research/ux-ideas.md).
+
 Working notes, begun September 28, 2026. These capture product ideas separately
 from the engineering foundation. They are not a feature checklist or approved
 interaction specification.

@@ -6,10 +6,10 @@ use glam::{UVec2, uvec2};
 use lexopt::prelude::*;
 use n3_render::Picture;
 
-use crate::film::Order;
+use crate::film::{Order, SAMPLES};
 
 pub const HELP: &str = "\
-Shows a USD scene in a window, or makes a film of it.
+N3 inspects a composed USD stage and renders stills and films.\nThe inspector is read-only. Use Render PNG for the current view.
 
   n3-viewer --version                      Print the viewer version.
   n3-viewer [SCENE]                        The app opens Artwork by default. The source viewer
@@ -32,9 +32,6 @@ For a film. The scene decides what is not said:
   --exposure STOPS       how much brighter, as in the window (what suits its bright pictures, unless
                          the camera has its own)
 ";
-
-/// How many paths of light are enough for a film, because the noise is taken out.
-const SAMPLES: u32 = 64;
 
 #[derive(Debug, PartialEq)]
 pub enum Wish {

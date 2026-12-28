@@ -4,10 +4,10 @@
   "embeddedLanguageFormatting": "off",
   "ignorePatterns": [
     "/TODO.md",
-    "/Cargo.lock",
+    "/engine/Cargo.lock",
+    "/docs/baselines/linux-vulkan-lavapipe.json",
     "/docs/guide/**",
     "/docs/preview/vendor/**",
-    "/vendor/**",
     "/examples/**",
     "/fixtures/gltf/*/**",
     "/fixtures/usd/*/**",

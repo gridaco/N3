@@ -1,5 +1,8 @@
 # Global user settings
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/user-settings.md).
+
 Settings are independent of documents. Native persists preferences in one
 user-level `settings.json`; the browser uses an origin-local store. Each store
 supplies preferences for every document opened by its host. There is no
@@ -27,7 +30,7 @@ workspace or project lookup, inheritance chain, or settings embedded in `.n3.jso
 
 Both hosts use the shared controller and Preferences UI. Persistence guarantees
 belong to each store; sharing the controller does not make their storage APIs
-equivalent. The [browser host constraints](../development.md#browser-host-constraints)
+equivalent. The [browser host constraints](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md#browser-host-constraints)
 describe its storage, synchronization, and omitted controls. Native file
 guarantees are specified below.
 

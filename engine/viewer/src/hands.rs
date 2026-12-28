@@ -53,10 +53,13 @@ const WHEEL_STEP: f32 = 1.15;
 const FINGERS_FOR_CLOSER: f32 = 200.0;
 
 impl Hands {
-    /// `is_taken` says that the drag already moves something else.
-    pub fn moved(&mut self, picture: &Response, is_taken: bool) -> Moved {
+    pub fn moved(&mut self, picture: &Response) -> Moved {
         let mut moved = Moved::default();
-        self.drag(picture, is_taken, &mut moved);
+        if !picture.ctx.input(|input| input.focused) {
+            *self = Self::default();
+            return moved;
+        }
+        self.drag(picture, &mut moved);
         if picture.hovered()
             && let Some(at) = picture.hover_pos()
         {
@@ -65,7 +68,7 @@ impl Hands {
         moved
     }
 
-    fn drag(&mut self, picture: &Response, is_taken: bool, moved: &mut Moved) {
+    fn drag(&mut self, picture: &Response, moved: &mut Moved) {
         let buttons = [
             PointerButton::Primary,
             PointerButton::Secondary,
@@ -77,7 +80,6 @@ impl Hands {
             .input(|input| (input.key_down(Key::Space), input.pointer.press_origin()));
         if let Some(button) = started {
             self.drag = match button {
-                _ if is_taken => None,
                 PointerButton::Middle => Some(Drag::Slide),
                 PointerButton::Primary if space => Some(Drag::Slide),
                 _ => Some(Drag::Turn),
@@ -187,7 +189,7 @@ mod tests {
             let mut moved = Moved::default();
             let output = self.context.run_ui(input, |ui| {
                 let picture = ui.allocate_rect(ui.max_rect(), Sense::click_and_drag());
-                moved = self.hands.moved(&picture, false);
+                moved = self.hands.moved(&picture);
             });
             output.drop_without_applying_deltas();
             moved

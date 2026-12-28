@@ -135,6 +135,9 @@ pub struct TestWindow {
     pub app: App,
     /// The window has its size.
     pub target: Target,
+    pub pixels_per_point: f32,
+    /// Optional recording of the actual render target for guide review.
+    pub recording: Option<std::fs::File>,
     /// Keys that somebody holds down.
     pub held: Modifiers,
     /// A file that falls into the window before the next frame.
@@ -169,6 +172,8 @@ impl TestWindow {
         Self {
             app,
             target: Target::new(SIZE),
+            pixels_per_point: 1.0,
+            recording: None,
             held: Modifiers::NONE,
             dropped: None,
             time: 0.0,
@@ -179,9 +184,9 @@ impl TestWindow {
     pub fn frame(&mut self, events: impl Into<Vec<Event>>) -> Frame {
         self.time += 1.0 / 60.0;
         let size = self.target.size;
-        let points = vec2(size.x as f32, size.y as f32);
+        let points = vec2(size.x as f32, size.y as f32) / self.pixels_per_point;
         let dropped = self.dropped.take().map(|path| Arc::new(Dropped(path)) as _);
-        let input = RawInput {
+        let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
             time: Some(self.time),
             focused: true,
@@ -189,10 +194,21 @@ impl TestWindow {
             dropped_files: dropped.into_iter().collect(),
             ..Default::default()
         };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(self.pixels_per_point);
         let frame = self.app.update(input, size);
         self.app.paint(&self.target.view);
         wait();
         assert_eq!(self.app.problem, None);
+        if let Some(output) = &mut self.recording {
+            use std::io::Write;
+            output
+                .write_all(bytemuck::cast_slice(&self.target.read()))
+                .unwrap();
+        }
         frame
     }
 
@@ -289,6 +305,8 @@ impl TestWindow {
 
     /// What the picture shows at a place of the window, by its name in the file.
     pub fn thing_at(&mut self, at: Pos2) -> Option<String> {
+        let [x, y, ..] = self.app.area;
+        let at = at * self.pixels_per_point - vec2(x as f32, y as f32);
         let place = dvec2(at.x.into(), at.y.into()) / self.picture().as_dvec2();
         let canvas = self.app.canvas.as_ref().unwrap();
         let seen = canvas.first_hit(place).unwrap()?.seen?;
@@ -316,7 +334,9 @@ impl TestWindow {
         let picture = self.picture();
         let places = (5..picture.y).step_by(10);
         let places = places.flat_map(|y| (5..picture.x).step_by(10).map(move |x| (x, y)));
-        let places = places.map(|(x, y)| pos2(x as f32, y as f32));
+        let [left, top, ..] = self.app.area;
+        let scale = self.pixels_per_point;
+        let places = places.map(|(x, y)| pos2((left + x) as f32 / scale, (top + y) as f32 / scale));
         places
             .filter(|&at| self.thing_at(at).is_some_and(|path| is_wanted(&path)))
             .collect()

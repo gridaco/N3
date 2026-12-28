@@ -1,7 +1,10 @@
 # Edit transactions
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/edit-transactions.md).
+
 The canonical history mechanism is
-[`EditHistory<T>`](../../src/editor/edit_history.rs). It is independent of Move, geometry,
+[`EditHistory<T>`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/edit_history.rs). It is independent of Move, geometry,
 widgets, and input devices. A transform, a future color picker, or another
 previewable edit uses the same transaction boundary. Move's axes, drag origins,
 confirmation keys, and input guards belong to its editor controller.
@@ -77,7 +80,7 @@ feature may have different controls while retaining this history contract.
 
 ## Editing a derived representation
 
-[`DerivedEdit<Source, Value>`](../../src/editor/derived_edit.rs) preserves an
+[`DerivedEdit<Source, Value>`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/derived_edit.rs) preserves an
 authored source while exposing an evaluated value for editing. It owns the
 original source and evaluated baseline, with no dependencies on geometry,
 widgets, input, history, or file formats. The caller evaluates and validates;

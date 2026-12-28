@@ -29,6 +29,7 @@ fn main() {
         "completed",
         "files",
         "hydra",
+        "inspect",
         "loops",
         "mended",
         "networks",

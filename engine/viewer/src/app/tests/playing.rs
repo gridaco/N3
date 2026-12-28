@@ -128,33 +128,6 @@ fn the_view_goes_with_its_camera_until_somebody_looks_around() {
     assert_eq!(look(&window), before);
 }
 
-/// It is held only as long as somebody holds it, or has put it somewhere.
-#[test]
-fn what_is_taken_back_plays_on() {
-    let mut window = TestWindow::open(MOVING_ROOM);
-    window.settle(1);
-    let at = window.middle_of(BOX);
-    window.click(at);
-    let hand = at + vec2(0.0, -40.0);
-    for is_let_go in [false, true] {
-        window.press(at);
-        window.frame([Event::PointerMoved(hand)]);
-        if is_let_go {
-            window.release(hand);
-            assert!(place_of(&mut window, BOX).y > 0.1);
-            window.key(Modifiers::COMMAND, Key::Z);
-        } else {
-            window.key(Modifiers::NONE, Key::Escape);
-            window.release(hand);
-        }
-        for frame in [24.0, 1.0] {
-            window.app.player.as_mut().unwrap().show(frame);
-            let place = place_of(&mut window, BOX);
-            assert!((place.x - way(frame)).abs() < 1e-6, "{place}");
-        }
-    }
-}
-
 #[test]
 fn a_file_without_an_animation_has_nothing_to_play() {
     let mut window = TestWindow::open(ROOM);

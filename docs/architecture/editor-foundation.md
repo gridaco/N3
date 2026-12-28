@@ -1,5 +1,8 @@
 # N3 editor foundation
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/editor-foundation.md).
+
 Implementation checkpoint, September 29, 2026. The editor is now maintained in
 the root package under `src/`. Integrated checks passed for editing,
 synchronized object feedback, three-button mouse controls and multiple-object

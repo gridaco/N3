@@ -1,245 +1,45 @@
 # Working on N3
 
-N3 has two parts. `engine/` is a standalone renderer in a workspace of its own, with
-[its own instructions](engine/AGENTS.md); there, only the boundaries at the end of this
-file apply as well. Everything else is the editor, and these instructions are about it.
+N3 is a renderer. The only N3 app is its experimental read-only USD inspector.
+The [engine workspace](engine/AGENTS.md) owns the Rust crates, OpenUSD bridge,
+GPU contracts and distribution. Read its instructions for work there. See the
+[architecture](docs/architecture/architecture.md) for the supported clients and
+[history](docs/history.md) for the retired editor.
 
-The editor is a minimal mesh editor built in Rust with wgpu, winit, and egui, starting
-with macOS. Keep the implemented scope small and understandable while preserving room
-to evolve the interaction design. Consult the current code and guide before treating an
-old proposal as a decision.
+## Product boundaries
 
-## Product and interaction principles
+- Route every live view, refinement, still and film through `n3-render`.
+  An overlay may consume its color, depth and masks. Keep scene rendering,
+  visibility and picking out of the overlay. Keep one workspace version of
+  `wgpu`. Use the public renderer entry points and the host's device and queue.
+- Keep USD canonical in the app. The adapter owns composition, prim paths,
+  instance context, units and diagnostics. The renderer accepts evaluated
+  scenes without any knowledge of USD, the window or a particular host.
+- Keep user state transient. Source files and stage opinions remain untouched.
+  Defer authoring, undo and features that would need a second scene renderer.
+  Explicitly report what cannot be rendered.
+- Preserve input ownership. Text entry, popups and active gestures take precedence
+  over viewport commands. Test press, hold, release, focus, display scale and
+  empty selection when relevant. Keep selection feedback independent of geometry.
+  Avoid new shortcuts without an explicit request.
+- The [egui skill](.agents/skills/egui/SKILL.md) covers native UI work.
+  For interaction design consult the [hotkey skill](.agents/skills/ux-design-hotkeys/SKILL.md).
 
-- Focus on hard-surface mesh modeling. Broader modeling tools and speculative
-  UX ideas are separate work; do not silently expand a task to add them.
-- Keep actions semantic and key bindings separate. UI controls, shortcuts, and
-  tutorial replay should reuse the same behavior rather than implement variants.
-- Respect input ownership: text fields, popups, active gestures, and edit sessions
-  must not accidentally trigger viewport commands. Keep tap, hold, and release
-  semantics distinct. Do not introduce unrequested shortcuts.
-- Allow an empty selection. Keep mode transitions and toggles symmetrical where
-  applicable, and resolve Enter/Escape through the current interaction context.
-- Prefer explicit, testable policies over hidden heuristics. Document the default
-  and its rationale when adding snapping, selection, or navigation behavior.
-- Performance is a priority. Preserve revision-based caches and separate selection
-  feedback from geometry updates. Measure representative behavior before a broad
-  optimization or architectural rewrite; do not claim speedups without evidence.
+## Documentation and verification
 
-For shortcut ideation, ergonomic review, or competing key meanings, use the
-[hotkey UX design skill](.agents/skills/ux-design-hotkeys/SKILL.md). It frames
-context, learnability, research, and focused design questions; the binding catalog
-remains the source of truth for the implemented keymap.
-
-## Model and editing invariants
-
-- N3's authored document owns editing semantics; versioned `.n3.json` is its
-  canonical persistence contract. Formats are adapters, not modeling authorities.
-  Preserve authored polygon boundaries, recipes, and stable IDs; display triangles
-  and normalized render coordinates are derived data.
-- **1 document unit = 1 centimeter.** Fractional lengths remain valid. Display-unit
-  changes must not resize geometry. The base unit does not prescribe the snap or
-  nudge increment; keep movement policy separate from coordinate storage.
-- Preserve parametric primitives during evaluation, mode entry, and selection.
-  An effective vertex edit materializes a mesh through the ordinary transaction;
-  returning exactly to its edit-session baseline restores the original recipe.
-  Never replace editable parameters merely to expose generated vertices.
-- Keep document data, selection, navigation, transient UI state, previews, and
-  committed history distinct. A continuous adjustment previews from a stable
-  session baseline; acceptance records one undo step and cancellation restores
-  the baseline. Reuse that session mechanism across interaction sources.
-- Validate candidates before applying them and refresh derived state through the
-  existing edit lifecycle. Do not bypass cache invalidation or history by adding
-  an independent document-mutation path.
-
-Imported glTF/GLB contents remain immutable, but their asset instances are ordinary
-placed objects in the same authored document and editor. Placement, duplication,
-and deletion use the existing transaction/history lifecycle. Keep decoded scenes,
-playback, and evaluation caches outside history; the document stores source
-references and scene indices, not embedded payloads. Opening resolves a snapshot;
-saving must preserve references, and missing sources must retain recoverable objects.
-Read-only access is an editor capability, never inferred from the imported format.
-The imported scene model is not a future authoring schema. Keep parsing, resource
-resolution, and source-unit conversion in `asset_io`; keep the scene model and
-evaluator independent of format types and filesystem access. Read
-[authoring and interchange](docs/architecture/authoring-and-interchange.md) for
-representation boundaries and the [imported asset contract](docs/architecture/scene-viewer.md)
-for loading, placement, playback, and PBR rendering.
-
-Read [architecture](docs/architecture/architecture.md) and
-[edit transactions](docs/architecture/edit-transactions.md) before changing these
-boundaries. The current Editor still depends on egui and is not a public kernel API.
-
-## Code organization
-
-Keep N3 as one application crate. Its documentation adapter consumes the portable
-[lgtmd SDK](https://github.com/lgtmd/lgtmd), maintained in its own repository.
-N3 pins an exact Git revision until a registry release is ready. The tested
-boundary separates application replay from document composition and publication;
-it does not make the editor a public kernel. Keep N3's replay, renderer, scenarios,
-fixtures, and guide outputs here. SDK authoring, compiler/store changes, portable
-Rust/Node examples, and SDK verification belong in lgtmd. Prefer focused modules
-over further speculative crates or APIs. See
-[executable documents](docs/architecture/executable-documents.md) for this boundary.
-
-Read [platform boundaries and performance](docs/architecture/platform-boundaries.md)
-before changing host adapters or platform-dependent behavior. Share product
-semantics, keep target selection at module boundaries, and preserve each host's
-execution policy. Browser constraints must not lower the primary native target's
-capabilities, performance policy, or verification baseline.
-
-| Location             | Responsibility                                                        |
-| -------------------- | --------------------------------------------------------------------- |
-| `src/model/`         | Authored documents, units, native text codec, geometry evaluation     |
-| `src/asset_io/`      | Format adapters, resource resolution, native document persistence     |
-| `src/scene/`         | Internal imported scene model, validation and pose evaluation         |
-| `src/scene_view.rs`  | Transient asset inspection and playback; separate from edit history   |
-| `src/editor/`        | Selection, edits, sessions, history, transform policies               |
-| `src/input/`         | Key mapping, semantic actions, pointer and navigation routing         |
-| `src/render/`        | Camera, wgpu rendering, derived visual feedback                       |
-| `src/ui/`            | Panels, controls, gizmo, rulers                                       |
-| `src/native.rs`      | Window lifecycle, native events, dialogs, filesystem effects          |
-| `src/settings/`      | Typed global preferences, validation, merge policy, storage interface |
-| `src/documentation/` | Headless replay, virtual input, annotations, capture, scenarios       |
-
-Keep code, identifiers, comments, tests, logs, and authored UI strings in English.
-Explain non-obvious behavior and platform limitations near the owning code.
-Preserve unrelated work when making changes.
-
-For changes to egui layout, theme, Preferences, or viewport overlays, consult the
-repo-local [N3 egui skill](.agents/skills/egui/SKILL.md) and its observed pitfalls.
-
-Keep global preferences separate from documents and edit history. Route settings
-through the typed model and storage interface; filesystem paths, polling, and
-opening files belong to the native host. Tests and tutorials must use isolated
-stores, never the user's actual settings. See
-[user settings](docs/architecture/user-settings.md) for persistence and merge rules.
-
-## Documentation is part of implementation
-
-Use the repo-local [docs-driven development skill](.agents/skills/docs-driven-development/SKILL.md)
-for user-visible feature work, executable guides, and changes to their harness.
-The user guide is a primary development and review contract: maintainers give
-feedback on the same narrative and evidence that real users read. Important
-promises must be executable and fail visibly when they drift.
-
-Native and web share one feature UI and user guide. Follow the
-[shared product contract](docs/architecture/platform-boundaries.md#one-product-experience)
-for capability-based availability and the boundary with contributor documentation.
-
-Every guide feature owns one Rust scenario in `src/documentation/scenarios/`
-and exactly one narrative source, selected in `src/documentation/features.rs`.
-Rust-authored guides compose their narrative in the scenario through the N3
-`Guide` adapter and register `template: None`; retained legacy features use one
-`docs/templates/*.md.in` template. `hand-tool` and `navigation` are Rust-authored.
-Do not keep a parallel template or generated-prose copy for an authored guide.
-Edit the registered source; never hand-edit pages, media, or the manifest in
-`docs/guide/`.
-
-- Assert actual behavior, including meaningful intermediate states for a gesture.
-  Fixture setup may prepare state; an illustrated interaction must use production
-  input routing and the real UI/renderer.
-- Bind labels and paths to witnessed controls. Bind callouts to live control IDs,
-  not stale screen coordinates. Virtual input and annotations only paint; they
-  must not alter focus, hover, selection, or document state.
-- Rust-authored guides use the `Guide` adapter's typed control, shortcut, and
-  captured-resource handles. A presented label is not evidence that an action
-  ran; retain the actual replay and behavioral assertions.
-- In retained templates, use `{{shortcut:semantic-id}}` for application shortcuts,
-  `{{control:id}}` for witnessed menu paths, and `{{key:Name}}` / `{{modifier:name}}` for literal
-  text-entry keys or physical gesture modifiers. Do not copy remappable keys
-  into prose or scenario values. Replay actions with `Session::shortcut` and its
-  held-key helpers; reserve raw keys for literal input or intentional ownership
-  probes. The canonical input bindings supply the rendered key labels.
-- Use the explicit scenario clock and timed replay for animation. Still and
-  animated media use lossless WebP through the same strict pipeline. Do not add a
-  separate manual screenshot or animation-generation path for the guide.
-- Keep checks strict: missing, orphaned, duplicate, unreferenced, or changed
-  artifacts fail. Do not add silent baseline updates, visual tolerances, or skips
-  for unavailable GPU access. Investigate drift before regenerating.
-- Review generated text and media. Assertions and byte comparisons do not prove
-  prose accuracy, legibility, useful pacing, or physical trackpad recognition.
-
-The [pipeline contract](docs/architecture/documentation-pipeline.md) documents
-replay, timing, bindings, overlays, encoding limits, and authoring examples.
-`just docs build --out .cache/docs-candidate` runs one replay and writes fresh
-Reader and Contributor review trees. It does not accept a canonical baseline;
-`just docs check/update` retain their existing reader-guide roles.
-
-## Iteration and verification
-
-For an implementation change:
-
-1. Identify the owning model/input/UI boundary and any affected guide scenario.
-2. Make a focused change and add meaningful behavioral regressions where needed.
-   For visible interactions, update the owning scenario and its registered
-   narrative together.
-3. If guide output intentionally changes, run `just docs update`, then inspect the
-   generated text, stills, and animation playback before accepting the baseline.
-   Use the native host renderer; local development must not require CI infrastructure.
-4. Run `just verify`: formatting, Clippy with warnings denied, tooling checks, and
-   all Rust tests, including required documentation replay and exact artifact checks,
-   on the native host.
-5. Report the result, validation performed, and any remaining manual checks. Do
-   not equate headless replay with physical-device testing.
-
-Contributor setup is `just setup` (Node.js 24/npm with `npx`, a warmed cache for
-the Oxfmt version pinned in `tools/format_docs.py`, and a repository-local
-pre-push hook). `just fmt` formats Rust and authored docs;
-`TODO.md` is excluded. Generated guide files are excluded from formatting: format
-the authored Rust scenario or retained template, then regenerate through the
-ordinary pipeline when its output intentionally changes.
-The pre-push hook verifies a clean current `HEAD`, not arbitrary refs or dirty
-working content. `just test`, `just docs update/check`, and `just verify` run
-natively, as does the pre-push hook. Developer experience comes first: never make
-these commands depend on Docker or a CI runner. `just ci`, `just ci-test`, and
-`just ci-docs check/update` explicitly opt into the pinned Ubuntu 24.04
-`linux/amd64` Docker environment through `tools/ci_runner.py`.
-Exact media checks require a baseline from the same renderer. Ubuntu uses a
-separate exact lavapipe receipt pinned to the complete published guide; its
-explicit update writes ignored review captures while preserving the native
-guide. A missing, stale or mismatched baseline must fail clearly, never silently
-skip images or introduce tolerances.
-The macOS CI lane runs
-`just ci-macos` for the native bundle, ad-hoc signing verification, and focused
-`native::` tests. `just test-metal` is a local real-Metal check when a Mac GPU is
-available. See the development guide for these boundaries.
-
-For changes limited to hand-authored documentation such as this file or the
-README, check links and factual claims; unchanged application/media output does
-not require rebuilding the renderer or regenerating the guide.
-
-Verify SDK or web adapter changes in the
-[lgtmd repository](https://github.com/lgtmd/lgtmd). An N3 dependency
-revision update still requires native `just verify`, including real replay and
-exact guide checks. Keep dependency updates explicit; do not add local path
-fallbacks or discover a sibling SDK checkout automatically.
-
-Use the root `justfile` for development commands (`just` 1.46 is the verified
-version). Useful commands from the repository root:
-
-```sh
-just run --empty
-just build
-just check
-just test
-just docs
-just docs update
-just docs check
-just verify
-```
-
-`just docs` opens a local browser preview of the existing guide using Python 3;
-it does not regenerate or verify the guide. Ctrl-C stops the server. Use
-`just docs check` for read-only replay verification and `just docs update` for
-intentional regeneration. `just docs-preview-test` checks the preview server and
-is included in `just verify`. Both replay commands run natively; only
-`docs update` can write `docs/guide/`. Use `just cargo ARGS...` for focused native
-Cargo commands not covered by a named recipe. After dependencies are available,
-use `CARGO_NET_OFFLINE=true` for offline runs. Native recipes respect explicit
-`CARGO_HOME` and `CARGO_TARGET_DIR` overrides; the optional CI container keeps
-separate caches. See
-[development](docs/development.md) for environment and format details.
+1. For a visible change, update the [inspector guide](docs/inspector.md) and
+   [window replay](engine/viewer/src/app/tests/guide.rs) together. Follow the
+   [docs-driven development skill](.agents/skills/docs-driven-development/SKILL.md).
+   Use production inputs, explicit time and real GPU output. Assert useful intermediate
+   and final states. Review the actual stills and motion.
+2. Preserve the archived editor's generated `docs/guide/`, templates, receipts
+   and fixture provenance. Never rewrite a baseline to make a test pass.
+3. Use `just fmt`, then `just verify`. The native checks require a Mac with
+   Metal and the full engine setup. Keep hardware ray tests off. Report which
+   checks ran and distinguish offscreen replay from physical device checks.
+4. Check packaging changes with `just build` and `just engine verify-bundle`.
+   Check Pages changes with `just pages`. See [testing](TESTING.md) for coverage
+   and [contributing](CONTRIBUTING.md) for the clean-HEAD pre-push check.
 
 ## Repository and documentation boundaries
 

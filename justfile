@@ -1,5 +1,4 @@
-# Keep argument values out of shell source: recipes forward quoted positional args.
-
+# One application, built by the engine workspace. Forward user paths as arguments.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set positional-arguments := true
 
@@ -7,243 +6,85 @@ root := justfile_directory()
 export N3_ROOT := root
 export N3_INVOCATION_DIR := invocation_directory()
 export CARGO_HOME := env("CARGO_HOME", root / ".cache/cargo")
-export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", root / "target")
+export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", root / "engine/target")
 
 # List available commands.
 default:
     @just --list
 
-# The renderer and its tools: a workspace of its own.
+# The renderer, inspector, film output and comparison tools.
 mod engine
 
-# Install contributor tools and activate the repository's Git hook.
-setup: tools-install hooks-install
-
-# Cache the pinned formatter through npx without package lifecycle scripts.
-tools-install:
-    python3 tools/format_docs.py --prepare
-
-# Use repository-owned hooks through local Git configuration.
-hooks-install:
-    python3 tools/git_hooks.py install
-
-# Build and locally sign build/N3.app without launching it.
+# Build the inspector and its ZIP in build/. No Blender or Node needed.
 build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cargo build --locked
-    bundle="$N3_ROOT/build/N3.app"
-    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources/licenses" "$N3_ROOT/.cache/review"
-    cp "$N3_ROOT/assets/logo/N3.icns" "$bundle/Contents/Resources/N3.icns"
-    cp "$N3_ROOT/assets/fonts/inter/LICENSE.txt" "$bundle/Contents/Resources/licenses/Inter.txt"
-    cp "$N3_ROOT/assets/fonts/lucide/LICENSE" "$bundle/Contents/Resources/licenses/Lucide.txt"
-    cp "$CARGO_TARGET_DIR/debug/n3" "$bundle/Contents/MacOS/n3.next"
-    mv -f "$bundle/Contents/MacOS/n3.next" "$bundle/Contents/MacOS/n3"
-    cat > "$bundle/Contents/Info.plist" <<'PLIST'
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0"><dict>
-    <key>CFBundleExecutable</key><string>n3</string>
-    <key>CFBundleIdentifier</key><string>dev.n3.editor</string>
-    <key>CFBundleName</key><string>N3</string>
-    <key>CFBundleDisplayName</key><string>N3</string>
-    <key>CFBundleIconFile</key><string>N3.icns</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>0.0.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    </dict></plist>
-    PLIST
-    # Ad-hoc signing is local only; this is not a distributable release.
-    codesign --force --sign - "$bundle"
-    # The bundle is rebuilt in place; refresh its directory timestamp so
-    # Finder and Launch Services notice changes to the icon and metadata.
-    touch "$bundle"
+    just engine bundle
 
-# Run an occasional asset/tooling task (currently: icon).
-tools task:
+# Launch the N3 inspector with Artwork or a USD file, relative to the caller.
+run scene="": build
     #!/usr/bin/env bash
     set -euo pipefail
     case "$1" in
-        icon) swift "$N3_ROOT/tools/macos_icon.swift" "$N3_ROOT/assets/logo/n3-logo-01-crisp.svg" "$N3_ROOT/assets/logo/N3.icns" ;;
-        *) echo 'Usage: just tools icon' >&2; exit 2 ;;
-    esac
-
-# Launch with the sample, a model path, or --empty. Paths are relative to your cwd.
-run model="": build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "$1" in
-        --empty) set -- ;;
-        "") set -- "$N3_ROOT/fixtures/obj/bracket.obj" ;;
-        --*) echo 'Usage: just run [MODEL | --empty]; use just build to build only' >&2; exit 2 ;;
+        "") exec open -n "$N3_ROOT/build/N3.app" ;;
         /*) ;;
         *) set -- "$N3_INVOCATION_DIR/$1" ;;
     esac
-    if [[ $# -gt 0 && ! -f "$1" ]]; then
-        printf 'Model does not exist: %s\n' "$1" >&2
-        exit 2
-    fi
-    open -n "$N3_ROOT/build/N3.app" --stdout "$N3_ROOT/.cache/review/session.log" --stderr "$N3_ROOT/.cache/review/stderr.log" --args "$@"
+    open -n "$N3_ROOT/build/N3.app" --args "$@"
 
-# Run Cargo with the same repository-local dependency and build directories.
-cargo +args:
-    @cargo "$@"
+# Export a film or numbered PNGs. Use --help for options.
+film *args:
+    cd "$N3_INVOCATION_DIR" && just engine film "$@"
 
-# Check the application without building the native bundle.
-check *args:
-    cargo check --locked "$@"
+# Set up the full contributor workspace, formatter and pre-push hook.
+setup: tools-install hooks-install
+    just engine setup
 
-# Install the optional browser target and the matching local WASM glue generator.
-web-setup:
-    python3 tools/web.py setup
+tools-install:
+    python3 -B tools/format_docs.py --prepare
 
-# Check browser compilation without linking or generating the static site.
-web-check:
-    cargo check --locked --target wasm32-unknown-unknown --lib
+hooks-install:
+    python3 -B tools/git_hooks.py install
 
-# Lint the browser library with warnings denied, independently of native lint.
-web-lint:
-    cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings
+# Regenerate the existing macOS icon from the N3 logo.
+tools task:
+    test "$1" = icon && swift tools/macos_icon.swift assets/logo/n3-logo-01-crisp.svg assets/logo/N3.icns
 
-# Check browser wrapper lifecycle and concurrency without building WASM.
-web-test:
-    node --test tools/tests/web_wrapper.test.mjs
-
-# Build the shared editor as WASM and write a self-contained site to build/web.
-web-build *args:
-    python3 tools/web.py build "$@"
-
-# Optional browser gate: lint Rust and generate runnable WASM/glue output.
-web-verify: web-test web-lint web-build
-
-# Build and serve the browser baseline locally (supports --port and --no-open).
-web *args: web-build
-    python3 tools/web.py serve "$@"
-
-# Opt-in real-host viewport measurements; raw evidence stays in ignored output.
-measure-viewport *args:
-    python3 -m tools.benchmark.measure "$@"
-
-# Repeat real host sessions and aggregate or compare their frame evidence.
-benchmark-viewport *args:
-    python3 -m tools.benchmark "$@"
-
-# Install an isolated optional Playwright/Chromium runner for viewport measurements.
-measure-browser-setup:
-    python3 -m tools.benchmark.measure setup-browser
-
-# Verify benchmark collection, reporting, browser policy, and Rust recorder contracts.
-# This needs no browser installation and records no performance baseline.
-benchmark-tools-test:
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/benchmark/tests -t . -p 'test_*.py'
-    node --test tools/benchmark/tests/*.test.mjs
-
-# Exercise feature-gated recorder contracts and exact renderer composition parity.
-benchmark-rust-test:
-    just cargo test --locked --features viewport-measure --lib measurement::
-    just cargo test --locked --features viewport-measure --lib scene_only_presentation_matches_egui_pixels_and_restores_texture_after_resize
-
-# Compile and lint the opt-in browser recorder without launching a browser.
-benchmark-web-check:
-    cargo clippy --locked --target wasm32-unknown-unknown --features viewport-measure --lib -- -D warnings
-
-# Complete benchmark correctness gate; does not collect timings or install Chromium.
-benchmark-test: benchmark-tools-test benchmark-rust-test
-
-# Browse production UI components, or capture their deterministic internal evidence.
-workbench *args:
-    cargo run --locked -- --workbench "$@"
-
-# Format Rust and authored documentation/configuration.
-fmt: fmt-rust fmt-docs
-
-# Format Rust source.
-fmt-rust:
-    cargo fmt --all
-
-# Check all supported formatting without changing files.
-fmt-check: fmt-rust-check fmt-docs-check
-
-fmt-rust-check:
-    cargo fmt --all --check
-
-# Format authored sources; generated guides remain owned by their pipeline.
-fmt-docs:
-    python3 tools/format_docs.py --write
-
-fmt-docs-check:
-    python3 tools/format_docs.py --check
-
-# Check every workspace package and target with warnings denied.
-lint:
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-
-# Run the complete suite, including exact docs replay, on the native host.
-test *args:
-    cargo test --locked "$@"
-
-# Open the local guide preview, check it, or intentionally regenerate it.
-docs mode="serve" *args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "$1" in
-        serve) shift; exec python3 "$N3_ROOT/tools/docs_preview.py" "$@" ;;
-        check|update)
-            if [[ $# -ne 1 ]]; then
-                echo 'check/update do not accept extra arguments' >&2
-                exit 2
-            fi
-            ;;
-        build) ;;
-        *) echo 'Usage: just docs [serve [--no-open] [--port PORT] | check | update | build --out PATH]' >&2; exit 2 ;;
-    esac
-    exec cargo run --locked -- --docs "$@"
-
-# Test the local preview server without a browser or GPU.
-docs-preview-test:
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_docs_preview.py'
-
-# List the test scenes that are too big for the repository, or download them by name.
+# List or download the large test scenes.
 fixtures *names:
-    python3 tools/fixtures.py "$@"
+    python3 -B tools/fixtures.py "$@"
 
-# Exercise Git hook behavior in temporary repositories without pushing anything.
-hooks-test:
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_git_hooks.py'
+# Run Cargo with the engine's workspace, toolchain and cache.
+cargo +args:
+    cd engine && cargo "$@"
 
-# Check the opt-in CI runner's filesystem and command boundaries.
-runner-test:
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_ci_runner.py'
+check *args:
+    cd engine && cargo check --locked --workspace "$@"
 
-# Run all development tooling regressions on the native host.
-tools-test: web-test benchmark-tools-test
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_*.py'
+fmt:
+    just engine format
+    python3 -B tools/format_docs.py --write
 
-# Opt in to the pinned Ubuntu CI environment; requires Docker.
-ci *args:
-    python3 tools/ci_runner.py ci "$@"
+fmt-check:
+    just engine format-check
+    python3 -B tools/format_docs.py --check
 
-# Explicit Ubuntu CI documentation replay/update; requires Docker.
-ci-docs mode="check":
-    python3 tools/ci_runner.py docs "$1"
+lint:
+    just engine lint
 
-# Explicit Ubuntu CI test run; native `just test` remains the default.
-ci-test *args:
-    python3 tools/ci_runner.py test "$@"
+test *args:
+    just engine test "$@"
 
-# The macOS lane owns bundle/signing and native integration, not general checks.
-ci-macos: build
-    codesign --verify --deep --strict "$N3_ROOT/build/N3.app"
-    plutil -lint "$N3_ROOT/build/N3.app/Contents/Info.plist"
-    test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$N3_ROOT/build/N3.app/Contents/Info.plist")" = N3.icns
-    cmp "$N3_ROOT/assets/logo/N3.icns" "$N3_ROOT/build/N3.app/Contents/Resources/N3.icns"
-    swift "$N3_ROOT/tools/check_macos_bundle_icon.swift" "$N3_ROOT/build/N3.app"
-    cargo test --locked native::
+# Preview the frozen mesh editor guide locally.
+archive-guide *args:
+    python3 -B tools/docs_preview.py "$@"
 
-# Focused real-Metal regressions for development on a Mac with an available GPU.
-test-metal:
-    cargo test --locked documentation::capture::tests::
+# Assemble the static GitHub Pages site.
+pages:
+    python3 -B tools/pages.py
 
-# Native development and pre-push checks. CI infrastructure is opt-in.
-verify: fmt-check lint tools-test test benchmark-rust-test
+tools-test:
+    python3 -B -m unittest discover -s tools/tests -p 'test_*.py'
+
+# Check the current app and renderer, distribution tooling, and archive.
+verify: tools-test
+    python3 -B tools/format_docs.py --check
+    just engine verify

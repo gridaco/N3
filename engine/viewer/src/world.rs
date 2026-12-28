@@ -127,9 +127,9 @@ impl World {
 
     /// What a person means who points at something: the whole instance it is part of, or
     /// the thing itself. This is a path in the file.
-    pub fn thing(&mut self, seen: Seen) -> Option<String> {
+    pub fn thing(&self, seen: Seen) -> Option<String> {
         let path = self.follower.path(seen)?;
-        self.follower.stage().handle(&path)
+        self.stage().handle(&path)
     }
 
     /// All that can be seen at a path and below it.
@@ -139,20 +139,25 @@ impl World {
         objects.chain(lights).collect()
     }
 
-    /// Where things can be moved. What is drawn stays as it is until [`Self::follow`].
-    pub fn stage(&mut self) -> &mut Stage {
-        self.follower.stage()
+    /// The same stage that feeds the renderer. Inspection has read access only.
+    pub fn stage(&self) -> &Stage {
+        self.follower.source()
+    }
+
+    pub fn frame(&self) -> Option<f64> {
+        self.frame
     }
 
     /// Hands the renderer what has changed.
-    pub fn follow(&mut self) -> Result<(), Error> {
-        self.is_outdated |= self.follower.update(&mut self.scene)?;
+    pub fn follow(&mut self) -> Result<bool, Error> {
+        let changed = self.follower.update(&mut self.scene)?;
+        self.is_outdated |= changed;
         if self.has_own_light {
             // When the follower starts over, it puts the file's sky there, which is black.
             let set = self.scene.set_sky(PLAIN_SKY);
             set.map_err(n3_render::Error::from)?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// Finds out again what is missing, if anything has changed. Says whether it has.
@@ -231,7 +236,7 @@ mod tests {
         let (device, queue) = gpu();
         let renderer = Renderer::new(device, queue, RaySearch::Software).unwrap();
         let scene = fixture("museum/materials/binding/binding/parts/backsplash.usda");
-        let mut world = World::open(&scene, None, &renderer).unwrap();
+        let world = World::open(&scene, None, &renderer).unwrap();
         let tiles = world.parts("/Backsplash/Tiles");
         assert_eq!(tiles.len(), 3, "white, blue and black ones");
         for part in tiles {

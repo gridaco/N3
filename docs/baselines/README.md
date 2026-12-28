@@ -1,5 +1,8 @@
 # Secondary documentation renderer baselines
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/baselines/README.md).
+
 The published user guide in `docs/guide/` uses macOS Metal. Ubuntu CI replays the
 same scenarios with the pinned lavapipe renderer and verifies its output against
 `linux-vulkan-lavapipe.json`, preserving the published guide.
@@ -64,5 +67,5 @@ the canonical guide or receipt. Review and paired host evidence are required
 before changing a renderer baseline.
 
 See the [pipeline contract](../architecture/documentation-pipeline.md) for
-ownership and the [development guide](../development.md#verification-and-git-hooks)
+ownership and the [development guide](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md#verification-and-git-hooks)
 for the native and container verification boundaries.

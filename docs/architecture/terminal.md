@@ -1,5 +1,8 @@
 # Terminal and the Tool Dock
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/terminal.md).
+
 The **Tool Dock** is the shared workspace container. **Animation** and
 **Terminal** are its individual panels; the **Tool Dock tab bar** switches between
 them. The current placement is below the viewport. The name identifies the

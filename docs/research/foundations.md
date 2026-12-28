@@ -1,5 +1,8 @@
 # Engineering foundations
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/research/foundations.md).
+
 Research draft, September 28, 2026. This is a component map and a shortlist for
 discussion. wgpu is selected as the GPU foundation; the rest of the stack remains
 open for the promoted application. Sources are official project documentation

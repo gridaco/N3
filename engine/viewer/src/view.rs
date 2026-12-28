@@ -19,6 +19,13 @@ pub struct View {
 /// Closer than this, the numbers of a scene run out of digits.
 const CLOSEST: f64 = 1e-4;
 
+impl Default for View {
+    fn default() -> Self {
+        let camera = Camera::centered(DAffine3::IDENTITY, Projection::Perspective, 0.36, 1.5);
+        Self::new(camera, 1.0)
+    }
+}
+
 impl View {
     pub fn new(camera: Camera, distance: f64) -> Self {
         let distance = distance.max(CLOSEST);
@@ -125,6 +132,7 @@ impl View {
         to_world.translation += to_world.matrix3 * (by * reach).extend(0.0);
     }
 
+    #[cfg(test)]
     /// How many meters wide a pixel is at the center's distance.
     pub fn pixel(&self, size: UVec2) -> f64 {
         let [left, right] = [0.0, 1.0].map(|x| self.on_window(dvec2(x, 0.5), size).x);
@@ -160,6 +168,7 @@ impl View {
         camera.to_world.translation += camera.to_world.matrix3 * step;
     }
 
+    #[cfg(test)]
     /// Where the line of sight at a place of the picture starts, and where it goes: to
     /// what is one meter ahead there.
     pub fn sight(&self, place: DVec2, size: UVec2) -> (DVec3, DVec3) {
