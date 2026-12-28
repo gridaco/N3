@@ -54,8 +54,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 
 ## What is missing
 
-- Some of MaterialX: hair, flakes, cells, materials put together from single layers, and bumps
-  that move the surface itself.
+- MaterialX hair, flakes, cells, displacement and most surfaces built from separate lobes.
+  For `ND_surface`, N3 handles a fully transparent cutout, a single diffuse lobe at zero
+  roughness, uniform emission, or both. Other combinations can use a USD preview if present.
 - Curves, points and volumes.
 - Some of what moves figures. Balls, boxes and other solids stay where they are when bones should
   move them. Normals that belong to whole faces do not turn with the bones, and those that a file
@@ -94,9 +95,9 @@ just engine film fixtures/usd/n3/room-moves.usda    # makes a video, with `ffmpe
 just engine compare sheet fixtures/usd/n3/room.usda --size 640x360 --samples 64
 ```
 
-[Blender qualification](../fixtures/blend/README.md) uses the same comparison tools
-to trace changes from an evaluated Blender scene through a USD file to an N3 picture.
-The inspector opens the resulting USD. Only the developer tools use Blender.
+[Blender export checks](../fixtures/blend/README.md) trace named objects in seven
+pinned scenes from Blender evaluation to the exported USD and N3. The reports show
+where a feature first changed or went missing. Only the developer tools use Blender.
 
 Setup takes about 20 minutes, the comparison command about two. Without its two options the
 comparison is larger and has less noise, but takes many times as long. `just engine` lists all

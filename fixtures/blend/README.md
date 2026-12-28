@@ -1,7 +1,27 @@
-# From Blender to N3
+# Find where a Blender scene changes on the way to N3
 
-Follow an object from Blender's render evaluation through a USD file to an N3
-picture. [The manifest](provenance.json) pins seven [Blender demos](https://www.blender.org/download/demo-files/),
+Use these seven cases to track a specific feature across an export. A successful
+run means there is evidence to inspect. It makes no general claim about importing
+Blender scenes or matching their finished pictures.
+
+Start with the named object or material in `subjects`. Compare Blender's render
+evaluation with the authored USD. Then compare that file with what N3 read and
+drew. The [existing USD comparison](../../engine/README.md) can test a USD file
+on its own. The Blender step adds the source evidence needed to tell a missing
+export from an unsupported N3 feature.
+
+| Question                                | Evidence to check                                                  | Example                                                 |
+| --------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------- |
+| Did Blender evaluate the feature?       | Objects, modifiers, driver warnings and frames                     | Pudding changes shape as the simulation advances.       |
+| Is that result in USD?                  | Prim type, points, transforms, material bindings and shader inputs | The flower indices outnumber the positions on disk.     |
+| Did N3 consume it?                      | Imported geometry, selected shader and diagnostics                 | The cattle's strands reach USD as curves that N3 skips. |
+| Which rendering step changed the image? | Source render, compositor taps, translator notes and N3 result     | OVERGROWN's paint filtering happens in the compositor.  |
+
+A pixel difference alone cannot assign responsibility. Use the small controls
+below to isolate a cause, or leave the difference unresolved. Preserve a tiny
+regression case for a confirmed defect.
+
+[The manifest](provenance.json) pins seven [Blender demos](https://www.blender.org/download/demo-files/),
 including the exact upstream file, credit, license, ZIP member, scene, camera and frames.
 Only the developer tools need Blender. N3 opens the exported USD.
 
@@ -72,7 +92,7 @@ exports, caches and pictures out of Git and LFS.
 ## What the seven scenes showed
 
 The linked sheets and measurements are from qualification with Blender 5.3.1.
-They are observations on those builds, not image baselines. Follow the
+They record the initial behavior of those builds. Follow the
 [engine's evidence rules](../../engine/AGENTS.md#what-decides-whether-a-picture-is-right)
 when attributing a difference.
 
@@ -108,6 +128,11 @@ the exported texture. The last changes the ring to separate Cycles and EEVEE
 outputs and assigns every face of the block to a later slot. Compare against
 the first control. In 5.3.1 the ring's MaterialX base color becomes magenta and
 the first slot wins on the block. Both changes are present in USD.
+
+The [surface test](../../engine/compare/tests/constructor.usda) isolates the
+Classroom window's zero MaterialX opacity, even when another input uses an
+unsupported shader. It also checks simple diffuse and emissive surfaces under
+a known sky. Run `just engine cycles --lib` to check the Cycles reference.
 
 Ordinary tests use [tiny local inputs](../../tools/tests/test_blend.py) and
 [a strand beside a ribbon](../../engine/hydra/src/stage/tests/brush.usda).

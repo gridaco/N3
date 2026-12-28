@@ -14,7 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "engine"))
 from compare.blend import __main__ as runner  # noqa: E402
-from compare.blend.findings import check_outputs, flowers  # noqa: E402
+from compare.blend.findings import check_outputs, flowers, study  # noqa: E402
 from compare.blend.report import trace  # noqa: E402
 from compare.blend.run import source_file  # noqa: E402
 from tools import fixtures  # noqa: E402
@@ -151,6 +151,23 @@ class LossAttribution(unittest.TestCase):
         usd["materials"]["/Hair"] = {"outputs": {"mtlx": "ND_surface", "universal": "UsdPreviewSurface"}}
         self.assertIsNone(check()["first_geometry_change"])
         self.assertEqual(check()["paths"]["/Strands"]["n3"]["first_change"], "N3 shading")
+
+    def test_a_window_needs_both_a_zero_mask_and_a_hit_to_report_blocked_light(self):
+        window = {"binding": {}, "usd": {"material": "/Portal"}, "n3": {"shader": None, "material_notes": []}}
+        report = {
+            "input": {"id": "blend-classroom", "three_way": True},
+            "subjects": {"windows": {"paths": {"/Window": window}}},
+            "source": {"warnings": {"restricted_expressions": [], "unsupported_nodes": []}},
+            "gaps": [],
+        }
+        for mask, hits, blocked in (({}, 8, False), ({"mtlx": 0.5}, 8, False),
+                                    ({"mtlx": 0.0}, 0, False), ({"mtlx": 0.0}, 8, True)):
+            report["findings"] = []
+            window["binding"]["constant_opacity"] = mask
+            window["n3"]["center_hits"] = hits
+            study(None, report, {"groups": {}}, {}, {}, {}, lambda *_: {})
+            found = [f["path"] for f in report["findings"] if f["stage"] == "N3 shading"]
+            self.assertEqual(found, ["/Window"] if blocked else [])
 
     def test_renderer_specific_outputs_and_sole_slot_are_independent(self):
         source = {"materials": ["Red", "Blue"], "polygon_materials": {"1": 6}}

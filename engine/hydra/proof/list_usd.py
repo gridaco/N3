@@ -194,10 +194,10 @@ class Reader:
             if name not in self.said:
                 self.said.add(name)
                 self.line("material", *name)
-            shown = has_surface(material)
+            shown = has_surface(material, self.time)
             if not shown:
                 self.missing(material.GetPrim(), group, "a surface")
-            for wanted in places_on_pictures(material) if shown else ():
+            for wanted in places_on_pictures(material, self.time) if shown else ():
                 if not self.has(wanted, prim, group):
                     self.missing(prim, group, f"places called {wanted}")
 
@@ -285,7 +285,7 @@ class Reader:
             ]
             for position, what in enumerate(("normals", "colors")):
                 # Nobody needs the colors when the material has its own.
-                if told[position] is None and not (what == "colors" and has_surface(material)):
+                if told[position] is None and not (what == "colors" and has_surface(material, self.time)):
                     self.missing(prim, group, f"{what} that do not fit")
             told = [text or "-" for text in told]
             out.append((material, faces.triangles, faces.reach, faces.area, outside * faces.volume, *told))
@@ -333,7 +333,7 @@ class Reader:
             self.missing(prim, group, "its bones")
         material = bound_material(prim)
         colors, primvar = "-", self.closest(prim, group)
-        if has_surface(material):
+        if has_surface(material, self.time):
             primvar = None
         if primvar and primvar.GetInterpolation() != UsdGeom.Tokens.constant:
             self.missing(prim, group, "colors along a solid")
@@ -520,20 +520,46 @@ def bound_material(prim):
     return UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(UsdShade.Tokens.full)[0] or None
 
 
-def surface(material):
+def known_surface(shader, time):
+    """Read simple MaterialX surface constructors, leaving composite lobes to the fallback."""
+    kind = shader.GetIdAttr().Get()
+    if kind != "ND_surface":
+        return kind in SURFACES
+    opacity = shader.GetInput("opacity")
+    if opacity and not opacity.HasConnectedSource() and opacity.Get(time) == 0:
+        return True
+    found = False
+    for name, expected in (("bsdf", "ND_oren_nayar_diffuse_bsdf"), ("edf", "ND_uniform_edf")):
+        port = shader.GetInput(name)
+        if not port or not (port.GetAttr().HasAuthoredConnections() or port.GetAttr().HasValue()):
+            continue
+        sources = port.GetValueProducingAttributes()
+        if len(sources) != 1 or sources[0].GetName() != "outputs:out":
+            return False
+        lobe = UsdShade.Shader(sources[0].GetPrim())
+        if not lobe or lobe.GetIdAttr().Get() != expected:
+            return False
+        roughness = lobe.GetInput("roughness")
+        if roughness and (roughness.HasConnectedSource() or roughness.Get(time) not in (None, 0)):
+            return False
+        found = True
+    return found
+
+
+def surface(material, time):
     """What the material looks like, for renderers that know MaterialX or for all, if we know that."""
     sources = (material.ComputeSurfaceSource(name) for name in ("mtlx", "")) if material else ()
-    return next((shader for shader, _, _ in sources if shader and shader.GetIdAttr().Get() in SURFACES), None)
+    return next((shader for shader, _, _ in sources if shader and known_surface(shader, time)), None)
 
 
-def has_surface(material):
-    return surface(material) is not None
+def has_surface(material, time):
+    return surface(material, time) is not None
 
 
-def places_on_pictures(material):
+def places_on_pictures(material, time):
     """The names of the places that the nodes of a material read from a shape. Nodes of MaterialX that
     look for `st` by themselves have tests in the crate."""
-    names, seen, nodes = set(), set(), [surface(material)]
+    names, seen, nodes = set(), set(), [surface(material, time)]
     while nodes:
         node = nodes.pop()
         if node.GetPath() in seen:
