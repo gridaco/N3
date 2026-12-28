@@ -111,12 +111,14 @@ class Building(unittest.TestCase):
 
     def test_a_plain_sdk_that_looks_in_the_checkout_needs_rebuilding(self):
         with tempfile.TemporaryDirectory() as folder:
-            plain = openusd.PLAIN._replace(destination=Path(folder))
+            plain = openusd.PLAIN._replace(destination=Path(folder) / "openusd" / openusd.VERSION)
             library = plain.library
-            library.parent.mkdir()
+            library.parent.mkdir(parents=True)
             with patch.object(openusd, "PLAIN", plain), patch.object(openusd, "recorded_name", return_value=str(library)):
                 library.write_bytes(b"prefix\0" + str(plain.destination / "libraries").encode() + b"\0")
                 self.assertFalse(openusd.is_finished(library))
+                library.write_bytes(f"/another/checkout/openusd/{openusd.VERSION}/libraries\0".encode())
+                self.assertTrue(openusd.searches_build_folder(library))
                 library.write_bytes(b"relative resources")
                 self.assertTrue(openusd.is_finished(library))
 

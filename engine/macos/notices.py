@@ -63,7 +63,9 @@ def collect(cargo, root, oidn, destination):
         "OpenSubdiv.txt": dependencies / "OpenSubdiv-3_6_1/LICENSE.txt",
         "OpenSubdiv NOTICE.txt": dependencies / "OpenSubdiv-3_6_1/NOTICE.txt",
         "oneTBB.txt": dependencies / "oneTBB-2021.12.0/LICENSE.txt",
+        "oneTBB third-party-programs.txt": dependencies / "oneTBB-2021.12.0/third-party-programs.txt",
         "MaterialX.txt": dependencies / "MaterialX-1.39.5/LICENSE",
+        "MaterialX third-party.txt": dependencies / "MaterialX-1.39.5/THIRD-PARTY.md",
         "OpenPBR.txt": shaders / "openpbr/LICENSE",
     }
     for name, source in files.items():

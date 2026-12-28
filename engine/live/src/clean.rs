@@ -357,6 +357,9 @@ impl CleanPicture {
 
     /// Paints the best picture there is over all of the target, which should have the size of
     /// the picture. False: there is nothing new, and the caller should keep showing what it has.
+    ///
+    /// The MetalFX picture in motion is opaque. For a transparent layer, take the picture
+    /// from [`Self::live`] and use [`Renderer::paint`] or [`Renderer::paint_layer`] directly.
     pub fn paint(
         &mut self,
         renderer: &mut Renderer,

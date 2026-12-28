@@ -210,8 +210,11 @@ def recorded_name(library):
 
 
 def searches_build_folder(library):
-    """UsdMtlx appends this path even when the caller supplies a search path."""
-    return os.fsencode(PLAIN.destination / "libraries") in library.read_bytes()
+    """UsdMtlx appends this path even when the caller supplies a search path.
+
+    Look for its ending so that we also catch a ZIP built on another Mac.
+    """
+    return f"/openusd/{VERSION}/libraries\0".encode() in library.read_bytes()
 
 
 def is_finished(library):

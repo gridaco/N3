@@ -102,7 +102,8 @@ impl Run {
 }
 
 impl Moving {
-    /// Whether this computer can do it. Apple wants an M3 or a later one, with macOS 26.
+    /// Whether this system and device support MetalFX temporal denoising.
+    /// It works on some earlier chips too, including an M2 Ultra on macOS 26.5.1.
     pub fn is_supported(device: &wgpu::Device) -> bool {
         metal::device_of(device).is_ok_and(|device| apple::is_there(&device))
     }

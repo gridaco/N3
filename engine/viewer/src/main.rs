@@ -47,6 +47,10 @@ fn main() -> ExitCode {
             print!("{HELP}");
             Ok(())
         }
+        Wish::Version => {
+            println!("N3 {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Wish::Window(scene) => window::run(bundle::initial(scene, bundle::samples())),
         Wish::Film(order) => {
             let mut start = Instant::now();

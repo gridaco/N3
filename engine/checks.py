@@ -1,5 +1,6 @@
-"""Run all ordinary Rust checks that need no Metal adapter, including the mixed suites."""
+"""Separate the CPU checks in mixed suites and probe drawing without Intel's cleaner."""
 
+import argparse
 import subprocess
 
 
@@ -78,10 +79,14 @@ def drawing_tests(names):
     return drawing - WITHOUT_METAL
 
 
-def main():
+def test_names(command, *filters):
+    listing = subprocess.check_output([*command, "--list", *filters], text=True)
+    return [line[:-6] for line in listing.splitlines() if line.endswith(": test")]
+
+
+def cpu():
     command = ["cargo", "test", "--locked", "--workspace", "--"]
-    listing = subprocess.check_output([*command, "--list"], text=True)
-    names = [line[:-6] for line in listing.splitlines() if line.endswith(": test")]
+    names = test_names(command)
     drawing = drawing_tests(names)
     if not drawing or not set(names) - drawing:
         raise ValueError("empty test selection")
@@ -92,5 +97,38 @@ def main():
     subprocess.run([*command, "--test-threads=1", "--exact", *skip], check=True)
 
 
+def probe(target, filters, count):
+    # The tests normally share one device. After a compiler error on a virtual
+    # Mac even a simple shader on that device can fail. Give each its own process.
+    command = ["cargo", "test", "--locked", "-p", *target, "--"]
+    tests = set(test_names(command, *filters)) - set(test_names(command, "--ignored", *filters))
+    if len(tests) != count:
+        raise ValueError(f"review {filters} in checks.py: expected {count} tests, found {len(tests)}")
+    failed = []
+    for name in sorted(tests):
+        if subprocess.run([*command, "--exact", name]).returncode:
+            failed.append(name)
+    return failed
+
+
+def metal():
+    groups = [
+        (["n3-render", "--example", "host"], ["tests::the_poster_keeps_its_colors"], 1),
+        (["n3-render", "--lib"], ["renderer::tests::artwork::", "renderer::tests::camera::"], 8),
+        (["n3-hydra", "--lib"], ["follow::tests::drawn::", "fill::drawn::"], 8),
+        (["n3-viewer"], ["app::tests::the_bundled_scenes_can_be_opened_without_a_dialog"], 1),
+    ]
+    failed = []
+    for target, filters, count in groups:
+        failed.extend(probe(target, filters, count))
+    if failed:
+        raise SystemExit("Failed drawing tests:\n" + "\n".join(failed))
+
+
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--metal", action="store_true", help="probe drawing instead of running CPU tests")
+    if parser.parse_args().metal:
+        metal()
+    else:
+        cpu()

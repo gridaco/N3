@@ -6,8 +6,9 @@ behaves. We check them against known answers first. Cycles, the renderer in Blen
 second opinion. The first picture is there at once and gets sharper while you look, also while
 you move things around.
 
-This first release candidate includes the [Mac viewer](macos/README.md) and the
-[Rust renderer](../README.md#use-the-renderer-in-rust). The N3 editor still uses its own renderer.
+This first release candidate includes the [Mac app](macos/README.md), an experimental
+USD inspector built from the viewer, and the [Rust renderer](../README.md#use-the-renderer-in-rust).
+The legacy mesh editor stays outside this release.
 
 ![The same room twice: a red wall, two white boxes and a lamp in the ceiling](docs/room.webp)
 
@@ -71,9 +72,11 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
   nobody says anything else, and then leaves straight. So a cloud that is 60 turns wide and swallows
   some of the light is up to a third too bright.
 - Moving glass can look different from still glass. Some films flicker from frame to frame.
-- Everything but Macs with Apple silicon. We have drawn on an M2 Ultra and an M4 Pro.
-  Removing noise in motion needs macOS 26 or newer and an M3 or later. On an M1 or M2,
-  pictures keep their noise while something moves.
+- MetalFX makes the moving picture opaque. If a host needs a transparent background while
+  the camera moves, use `LivePicture` and `Renderer::paint_layer` before noise removal.
+- Everything but Macs with Apple silicon. Removing noise in motion needs macOS 26 or newer
+  and a device that supports MetalFX temporal denoising. We have used it on an M2 Ultra and
+  an M4 Pro. On other Macs [ask the device](denoise/src/moving.rs) with `Moving::is_supported`.
 
 The viewer lists what it cannot show of a file, and so does each comparison with Cycles.
 

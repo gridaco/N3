@@ -1,4 +1,4 @@
-# N3 Viewer for Apple silicon
+# N3 for Apple silicon
 
 From the repository root on a Mac with Apple silicon, Xcode's command line tools,
 [`rustup`](https://rustup.rs) and [`just`](https://just.systems), run
@@ -9,10 +9,16 @@ just engine verify-bundle
 ```
 
 The first command builds the pinned plain OpenUSD SDK, gets Intel Open Image Denoise and
-builds the release viewer. It creates `build/N3 Viewer.app` and
-`build/N3-Viewer-0.1.0-macOS-arm64.zip`. The editor's `build/N3.app` is independent.
+builds the experimental USD inspector from the viewer. It creates `build/viewer/N3.app`
+and `build/viewer/N3-0.1.0-macOS-arm64.zip`. Only this app goes into the archive.
+The separate directory and bundle identifier avoid overwriting the legacy editor's
+`build/N3.app` during the transition.
 The version comes from [the engine workspace](../Cargo.toml). The build prints the highest
 minimum macOS version in its binaries and records it in the app's `Info.plist`.
+
+To target macOS 15 from a newer Mac, run `MACOSX_DEPLOYMENT_TARGET=15.0 just engine bundle`
+in a fresh checkout. An existing OpenUSD build keeps its original deployment target.
+Check the printed minimum before sharing a ZIP.
 
 The ZIP includes **Artwork** and **Room Moving** from [our USD scenes](../../fixtures/usd/README.md).
 The app starts with Artwork. Opening an explicit file still takes precedence. The viewer
@@ -21,7 +27,8 @@ line as the source viewer. Numbered PNGs work offline. Only MP4 needs `ffmpeg` 7
 on the caller's PATH.
 
 ```sh
-app="build/N3 Viewer.app/Contents"
+app="build/viewer/N3.app/Contents"
+"$app/MacOS/n3-viewer" --version
 "$app/MacOS/n3-viewer" film "$app/Resources/Scenes/room-moves.usda" frames --size 640x360
 ```
 
@@ -38,24 +45,48 @@ app="build/N3 Viewer.app/Contents"
 - `Contents/Resources/Licenses` holds the notices. The Cargo tree selects the viewer's
   dependencies. When changing a dependency, check licenses and [the MIT notices](MIT.txt)
   for crates that omit them from their archives.
-- `verify-bundle` unpacks the ZIP in a path with spaces and checks code signatures, arm64,
-  deployment targets, links, sample files and startup. A macOS sandbox denies the checkout,
-  SDK and network. A read attempt must prove that each original is inaccessible.
+- `verify-bundle` checks the signature after both `unzip` and Apple's `ditto` unpack the ZIP
+  in paths with spaces. The ZIP keeps Apple metadata outside the signed app. The check
+  covers arm64, deployment targets, links, Intel's device modules and startup. It compares every scene,
+  texture, OpenUSD resource, MaterialX file and license with the build inputs.
+  A macOS sandbox denies access to the checkout, SDK and network. Read attempts must
+  prove that the original files are inaccessible. After renaming the app, a small
+  [test program](materialx.cpp) asks its copy of OpenUSD to find the MaterialX library
+  and read the definitions of image, OpenPBR and standard surface nodes.
 - The source binary renders Artwork and frames 1 and 24 of Room Moving twice each. The
   moved app renders each once. All decoded pixels must agree on that Mac. The room must
-  move. The film path requires the Intel cleaner. Stills go to `build/verification/`.
+  move. The film path requires the Intel cleaner. Stills go to `build/viewer/verification/`.
   On a Mac without Metal, `just engine verify-bundle --no-draw` runs the packaging checks only.
 
-[Engine CI](../../.github/workflows/engine.yml) builds the renderer without OpenUSD first.
+[Engine CI](../../.github/workflows/engine.yml) first builds the renderer without OpenUSD.
+It then builds the ZIP for macOS 15 or later, checks it without drawing and saves it for
+review. It runs the CPU checks, including the long USD and Cycles comparisons, before
+asking for a graphics device.
+
 The [Metal probe](../render/examples/metal.rs) reports the adapter and reads back one white pixel.
-Only a missing adapter or insufficient limits can skip drawing. GitHub's Apple Paravirtual
-device can draw, but [Open Image Denoise](../denoise/examples/oidn.rs) rejects it. On such a
-Mac the workflow tests host composition, artwork, camera, USD and playback. Film comparisons
-and the full suite require both capabilities. A failed draw or missing library fails CI.
+Only a missing adapter or insufficient limits can skip drawing. The [second probe](../denoise/examples/oidn.rs)
+reports MetalFX temporal denoising support and tries to open Intel's cleaner. Film comparisons
+and the full suite need Metal and Open Image Denoise.
+
+On [GitHub's macOS 15 virtual Mac](https://github.com/gridaco/n3/actions/runs/52229278421/job/161519564219)
+the host drew its poster, Intel rejected the device and Metal failed to compile a material
+shader. On Macs with Metal but without Intel's cleaner, `just engine test-metal` runs the host,
+artwork, camera, USD and playback checks in separate processes. A shader failure can no
+longer spoil the other tests' devices. Any failed draw or missing library still fails CI.
+
+For review, open a completed Engine run and download the viewer ZIP from **Artifacts**.
+Compare its SHA-256 with the one in the run summary. The ZIP is available for seven days.
+It has an ad hoc signature. Use the signed and notarized release for distribution.
+
+To check that exact download, build the source viewer at the same commit first with
+`just engine bundle`. Leave the ZIP in Downloads, then run
+
+```sh
+just engine verify-bundle "$HOME/Downloads/N3-0.1.0-macOS-arm64.zip"
+```
 
 The [CPU selection](../checks.py) includes tests in mixed suites. Review a changed group
-before adjusting its count. The long USD and CPU Cycles checks run separately. Blender
-stays out of the app.
+before adjusting its count. Blender stays out of the app.
 
 ## Release checklist
 
@@ -64,13 +95,14 @@ stays out of the app.
 2. Local builds and CI artifacts have ad hoc signatures. For distribution, use a
    Developer ID Application identity and a stored `notarytool` keychain profile on the
    signing Mac. The second command below sends the verified ZIP to Apple. It requires
-   acceptance, staples the ticket, checks Gatekeeper and tests the repacked ZIP before
-   replacing the archive. Distribute that ZIP.
+   acceptance, staples the ticket and checks Gatekeeper. It unpacks the new ZIP and
+   repeats the picture, identity, ticket and Gatekeeper checks before replacing the
+   submitted archive. Distribute that ZIP.
 
    ```sh
    N3_SIGN_IDENTITY="Developer ID Application: …" just engine bundle
    just engine notarize PROFILE
-   shasum -a 256 build/N3-Viewer-0.1.0-macOS-arm64.zip
+   shasum -a 256 build/viewer/N3-0.1.0-macOS-arm64.zip
    ```
 
 3. Download the candidate on another Mac without a checkout. Open it from Finder.

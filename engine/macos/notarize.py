@@ -26,6 +26,24 @@ def submit(archive, profile):
     print(f"Accepted submission {receipt['id']}")
 
 
+def check_ticket(app):
+    subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+    subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
+
+
+def replace_archive(app, archive, cargo):
+    finished = app.parent / archive.name
+    bundle.pack(app, finished)
+    verify.verify(finished, cargo, True)
+    # A valid code signature alone does not tell us that the ticket survived the ZIP.
+    with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="n3 download ") as download:
+        subprocess.run(["ditto", "-x", "-k", finished, download], check=True)
+        moved = Path(download) / bundle.APP
+        require_developer_id(moved)
+        check_ticket(moved)
+    finished.replace(archive)
+
+
 def main(profile):
     cargo = bundle.metadata()
     archive = bundle.archive(bundle.version(cargo))
@@ -36,12 +54,8 @@ def main(profile):
         verify.verify(archive, cargo, True)
         submit(archive, profile)
         subprocess.run(["xcrun", "stapler", "staple", app], check=True)
-        subprocess.run(["xcrun", "stapler", "validate", app], check=True)
-        subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
-        finished = Path(scratch) / archive.name
-        bundle.pack(app, finished)
-        verify.verify(finished, cargo, True)
-        finished.replace(archive)
+        check_ticket(app)
+        replace_archive(app, archive, cargo)
     print(archive)
 
 
