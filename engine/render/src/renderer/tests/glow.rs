@@ -455,8 +455,7 @@ fn what_glows_shines_before_its_programs_are_ready() {
             live.advance(&mut renderer, &mut scene, budget).unwrap();
             let everything = wgpu::PollType::wait_indefinitely();
             test_gpu().device.poll(everything).unwrap();
-            if let Some(best) = live.best() {
-                let colors = best.read_color().unwrap();
+            if let Some((best, colors)) = live_colors(&live) {
                 let mean = colors.iter().sum::<Vec3>().x / colors.len() as f32;
                 if !best.is_provisional() {
                     break mean;

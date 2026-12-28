@@ -51,6 +51,16 @@ fn renderer(search: RaySearch) -> Renderer {
     Renderer::new(&gpu.device, &gpu.queue, search).expect("no renderer")
 }
 
+/// Even after the queue drains, a slice may have hit its work limit and need another
+/// advance. Only a whole picture can tell us which colors the window would show.
+fn live_colors(live: &LivePicture) -> Option<(&Picture, Vec<Vec3>)> {
+    let best = live.best()?;
+    match best.read_color() {
+        Err(Error::NotDrawnYet) => None,
+        colors => Some((best, colors.unwrap())),
+    }
+}
+
 /// Points and triangles.
 type Mesh = (Vec<Vec3>, Vec<[u32; 3]>);
 
