@@ -32,7 +32,9 @@ app="build/N3 Viewer.app/Contents"
   including the two different versions of TBB used by OpenUSD and Intel.
 - OpenUSD looks beside its library for `lib/usd` and `plugin/usd`. Relative links lead
   to the real folders in Resources, where macOS signs data. The MaterialX plugin ships
-  its own standard library there. The app needs no shell settings.
+  its own standard library there. The plain SDK omits the compiled-in search path. Even
+  checking the original folder can make macOS ask for access to Documents on launch.
+  The app needs no shell settings.
 - `Contents/Resources/Licenses` holds the notices. The Cargo tree selects the viewer's
   dependencies. When changing a dependency, check licenses and [the MIT notices](MIT.txt)
   for crates that omit them from their archives.
@@ -45,10 +47,15 @@ app="build/N3 Viewer.app/Contents"
   On a Mac without Metal, `just engine verify-bundle --no-draw` runs the packaging checks only.
 
 [Engine CI](../../.github/workflows/engine.yml) builds the renderer without OpenUSD first.
-The [probe](../render/examples/metal.rs) reports the adapter and reads back one white pixel.
-Only a missing adapter or insufficient limits can skip drawing. The [CPU selection](../checks.py)
-includes tests in mixed suites. Review a changed group before adjusting its count. The long
-USD and CPU Cycles checks run separately. Blender stays out of the app.
+The [Metal probe](../render/examples/metal.rs) reports the adapter and reads back one white pixel.
+Only a missing adapter or insufficient limits can skip drawing. GitHub's Apple Paravirtual
+device can draw, but [Open Image Denoise](../denoise/examples/oidn.rs) rejects it. On such a
+Mac the workflow tests host composition, artwork, camera, USD and playback. Film comparisons
+and the full suite require both capabilities. A failed draw or missing library fails CI.
+
+The [CPU selection](../checks.py) includes tests in mixed suites. Review a changed group
+before adjusting its count. The long USD and CPU Cycles checks run separately. Blender
+stays out of the app.
 
 ## Release checklist
 

@@ -28,12 +28,14 @@ fn the_bundled_scenes_can_be_opened_without_a_dialog() {
     window.frames(2);
     window.settle(1);
     window.text("room-moves.usda");
+    let start = window.middle_of(BOX);
     let play = window.text("Play");
     window.click(play);
     window.frames(12);
     window.click(window.text("Pause"));
     window.settle(4);
     window.text("Play");
+    assert!(window.middle_of(BOX).x < start.x);
     window.click(window.text("Artwork"));
     window.frames(2);
     window.settle(4);
