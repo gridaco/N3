@@ -27,7 +27,7 @@ def material(prim):
 def network(prim, time):
     surface = UsdShade.Material(prim)
     outputs, textures, nodes, mixes = {}, [], Counter(), {}
-    colors = {}
+    colors, opacity = {}, {}
     for context in ("mtlx", ""):
         port = surface.GetSurfaceOutput(context)
         if port and port.HasConnectedSource():
@@ -35,6 +35,9 @@ def network(prim, time):
             if source:
                 key = context or "universal"
                 outputs[key] = source.GetIdAttr().Get(time)
+                mask = source.GetInput("opacity")
+                if mask and not mask.HasConnectedSource() and isinstance(mask.Get(time), (int, float)):
+                    opacity[key] = float(mask.Get(time))
                 port = source.GetInput("base_color" if context else "diffuseColor")
                 if port and not port.HasConnectedSource() and port.Get(time) is not None:
                     colors[key] = list(port.Get(time))
@@ -57,7 +60,8 @@ def network(prim, time):
                         textures.append({"input": str(attr.GetPath()), "asset": asset.path,
                                          "resolved": bool(asset.resolvedPath)})
     return {"outputs": outputs, "nodes": nodes, "textures": textures, "color_mixes": mixes,
-            "blender_name": prim.GetAttribute("userProperties:blender:data_name").Get(), "constant_colors": colors}
+            "blender_name": prim.GetAttribute("userProperties:blender:data_name").Get(), "constant_colors": colors,
+            "constant_opacity": opacity}
 
 
 def point_instances(prim, time):

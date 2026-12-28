@@ -78,6 +78,12 @@ def study(folder, report, blender, evaluated, usd, scene, read):
     if name == "blend-classroom":
         if any("Sky Texture" in node for node in report["source"]["warnings"]["unsupported_nodes"]):
             find("USD export", "Blender reports an unsupported Sky Texture. Check windows and dayLight_portal.")
+        for path, window in subjects["windows"]["paths"].items():
+            opacity = window["binding"].get("constant_opacity", {}).get("mtlx")
+            hits = window["n3"].get("center_hits")
+            if opacity == 0 and hits:
+                find("N3 shading", "The window has zero MaterialX opacity but still intercepts camera rays.",
+                     path=path, material=window["usd"]["material"], shader=window["n3"]["shader"], center_hits=hits)
         if any(p["n3"]["material_notes"] for p in paths("windows")):
             find("N3 shading", "The window material has a surface diagnostic. Check the selected shader on blackBoard as a control.")
         find("unresolved", "The individual contributions of light, material and geometry changes to brightness are not isolated.")
