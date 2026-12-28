@@ -1279,3 +1279,25 @@ fn what_is_not_a_number_is_named() {
         expected.map(|(path, what)| (path.into(), what.into()))
     );
 }
+
+#[test]
+fn a_strand_and_a_ribbon_report_geometry_and_shading_separately() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/stage/tests/brush.usda");
+    let scene = Stage::open(path).unwrap().read().unwrap();
+    assert_eq!(paths(&scene), ["/World/Ribbon"]);
+    let brush = &scene.materials[scene.objects[0].material.unwrap() as usize];
+    assert_eq!(brush.path, "/World/Brush");
+    assert_eq!(brush.surface_shader(), Some("UsdPreviewSurface"));
+    let notes = missing(&scene);
+    for (path, feature) in [
+        ("/World/Strand", "basisCurves"),
+        ("/World/Brush", "ND_surface"),
+    ] {
+        assert!(
+            notes
+                .iter()
+                .any(|(p, why)| p == path && why.contains(feature)),
+            "{notes:?}"
+        );
+    }
+}

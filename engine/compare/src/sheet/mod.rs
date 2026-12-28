@@ -3,6 +3,7 @@
 //! The reader is not a programmer. Short sentences, no paths, and every number stands
 //! next to its goal and next to what chance alone does.
 
+pub(crate) mod blend;
 mod known;
 mod live;
 mod page;

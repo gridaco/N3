@@ -14,6 +14,7 @@ Keep `N3_TEST_RAY_HARDWARE` unset. The experimental hardware path has hung a Mac
 | `just engine proof`                                        | Compare the Hydra scene with an independent OpenUSD reader across the USD fixtures.                                                                                                          |
 | `just engine setup-usdview` and `just engine usdview-test` | Exercise the actual N3 Hydra delegate against a compatible OpenUSD installation.                                                                                                             |
 | `just engine openpbr --check`, `just engine cycles`        | Reproduce the translated material code and run the optional external comparison tests.                                                                                                       |
+| `just engine blend [ID…]`                                  | [Qualify cached Blender demos](fixtures/blend/README.md) through the built-in USD exporter. The offline runner is opt-in. CI tests its failure paths with tiny local inputs.                 |
 | `just pages`                                               | Inspect `build/pages/` at phone and desktop widths. After deployment, compare the served files and check that `demo.js`, `n3.js`, `pkg/n3.js` and `pkg/n3_bg.wasm` are gone.                 |
 
 ## A scene through every path

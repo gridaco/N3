@@ -17,6 +17,7 @@ setup:
     python3 hydra/openusd.py
     python3 compare/get_blender.py
     python3 denoise/get_intel.py
+    cargo fetch --locked --target aarch64-apple-darwin
 
 # Make N3.app and a versioned ZIP in build/. No Blender or ffmpeg needed.
 bundle:
@@ -67,6 +68,10 @@ usdview *args:
 compare *args:
     cargo build --locked --release -p n3-compare
     cd "$N3_CALLER" && "$CARGO_TARGET_DIR/release/n3-compare" "$@"
+
+# Qualify verified Blender fixtures offline. Defaults to the four small scenes.
+blend *names:
+    python3 -B -m compare.blend "$@"
 
 # Everything a commit has to pass. After a change in `compare/cycles/`, run `cycles` as well.
 verify: format-check lint docs test

@@ -1,0 +1,89 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """Two strokes with the same binding. The left one is a strand.
+The right one is a strip of triangles. Testing the OVERGROWN shadow fallback
+and the missing Highland Cattle hair requires no files from either scene."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 1
+    }
+
+    def Material "Brush"
+    {
+        token outputs:mtlx:surface.connect = </World/Brush/Surface.outputs:out>
+        token outputs:surface.connect = </World/Brush/Preview.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_surface"
+            token inputs:bsdf.connect = </World/Brush/Mix.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "Mix"
+        {
+            uniform token info:id = "ND_mix_bsdf"
+            token inputs:bg.connect = </World/Brush/Paint.outputs:out>
+            token inputs:fg.connect = </World/Brush/Ink.outputs:out>
+            float inputs:mix = 0.5
+            token outputs:out
+        }
+
+        def Shader "Ink"
+        {
+            uniform token info:id = "ND_oren_nayar_diffuse_bsdf"
+            color3f inputs:color = (0, 0, 0)
+            token outputs:out
+        }
+
+        def Shader "Paint"
+        {
+            uniform token info:id = "ND_oren_nayar_diffuse_bsdf"
+            color3f inputs:color = (1, 0, 0)
+            token outputs:out
+        }
+
+        def Shader "Preview"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 1)
+            token outputs:surface
+        }
+    }
+
+    def BasisCurves "Strand" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Brush>
+        uniform token type = "linear"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [2]
+        point3f[] points = [(-0.3, -0.5, 0), (-0.3, 0.5, 0)]
+        float[] widths = [0.2, 0.2]
+    }
+
+    def Mesh "Ribbon" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Brush>
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(0.2, -0.5, 0), (0.4, -0.5, 0), (0.4, 0.5, 0), (0.2, 0.5, 0)]
+    }
+}

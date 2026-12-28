@@ -12,6 +12,7 @@ use n3_compare::{
 const HELP: &str = "\
 Compares our pictures of a USD scene with Cycles.
 
+  n3-compare blend JOB                Inspect one export for the offline 'just engine blend' tool.
   n3-compare sheet SCENE [options]    Draw it with both, measure ours and lay out a sheet.
   n3-compare known SCENE --value 0.5  The same for a scene that must have one value everywhere.
   n3-compare draw SCENE [options]     Only draw with Cycles, and say where the picture is.
@@ -101,6 +102,10 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let (Some(command), Some(scene)) = (command, scene) else {
         return Err("say what to do and with which scene; --help explains".into());
     };
+    if command == "blend" {
+        n3_compare::run_blend(&scene).map_err(Error::Ours)?;
+        return Ok(true);
+    }
     request.scene = scene;
     let for_a_window = match &*command {
         "live" => Some(1024),
