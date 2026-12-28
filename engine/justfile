@@ -5,6 +5,8 @@ set positional-arguments := true
 
 export CARGO_HOME := env("CARGO_HOME", source_directory() / "../.cache/cargo")
 export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", source_directory() / "target")
+export N3_ENGINE_DIR := source_directory()
+export N3_CALLER := invocation_directory()
 
 # List the commands.
 default:
@@ -16,7 +18,7 @@ setup:
     python3 compare/get_blender.py
     python3 denoise/get_intel.py
 
-# Make N3.app and a versioned ZIP in build/viewer/. No Blender or ffmpeg needed.
+# Make N3.app and a versioned ZIP in build/. No Blender or ffmpeg needed.
 bundle:
     python3 hydra/openusd.py
     python3 denoise/get_intel.py
@@ -35,24 +37,36 @@ notarize profile:
 setup-usdview:
     python3 hydra/openusd.py --usdview
 
-# Show a USD file in a window.
+# Inspect a USD file in N3.
 view *file:
     cargo build --locked --release -p n3-viewer
-    cd "{{ invocation_directory() }}" && "$CARGO_TARGET_DIR/release/n3-viewer" "$@"
+    cd "$N3_CALLER" && "$CARGO_TARGET_DIR/release/n3-viewer" "$@"
+
+# Replay the inspector guide and capture the real offscreen window.
+capture:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p ../build/inspector
+    N3_INSPECTOR_CAPTURE=$(mktemp -d "$N3_ENGINE_DIR/../build/inspector/replay.XXXXXXXX")
+    export N3_INSPECTOR_CAPTURE
+    trap 'rm -rf "$N3_INSPECTOR_CAPTURE"' EXIT
+    cargo test --locked -p n3-viewer -- --exact app::tests::guide::inspect_room_moving
+    ffmpeg -v error -y -f rawvideo -pixel_format rgb24 -video_size 1280x760 -framerate 60 -i "$N3_INSPECTOR_CAPTURE/guide.rgb" -an -vf fps=30 -c:v libx264 -pix_fmt yuv420p -crf 16 -movflags +faststart "$N3_INSPECTOR_CAPTURE/guide.mp4"
+    mv "$N3_INSPECTOR_CAPTURE/"{artwork.png,inspector.png,last.png,guide.mp4} ../build/inspector/
 
 # Make a film of a USD file in which something moves. `--help` lists the options.
 film *args:
     cargo build --locked --release -p n3-viewer
-    cd "{{ invocation_directory() }}" && "$CARGO_TARGET_DIR/release/n3-viewer" film "$@"
+    cd "$N3_CALLER" && "$CARGO_TARGET_DIR/release/n3-viewer" film "$@"
 
 # Show a USD file in Pixar's usdview, drawn by our renderer.
 usdview *args:
-    cd "{{ invocation_directory() }}" && python3 -B "{{ source_directory() }}/usdview/start.py" usdview --renderer N3 "$@"
+    cd "$N3_CALLER" && python3 -B "$N3_ENGINE_DIR/usdview/start.py" usdview --renderer N3 "$@"
 
 # Compare our picture of a USD file with Cycles. `--help` lists the options.
 compare *args:
     cargo build --locked --release -p n3-compare
-    cd "{{ invocation_directory() }}" && "$CARGO_TARGET_DIR/release/n3-compare" "$@"
+    cd "$N3_CALLER" && "$CARGO_TARGET_DIR/release/n3-compare" "$@"
 
 # Everything a commit has to pass. After a change in `compare/cycles/`, run `cycles` as well.
 verify: format-check lint docs test

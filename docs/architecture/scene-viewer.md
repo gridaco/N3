@@ -1,5 +1,8 @@
 # Imported assets in the editor
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/scene-viewer.md).
+
 Imported glTF/GLB assets are ordinary placed objects in the authored document.
 `Geometry::Asset` stores a source reference and scene index; the surrounding object
 owns its stable ID, name, and transform. Native primitives, editable meshes, and

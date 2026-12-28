@@ -1,5 +1,8 @@
 # Modern scene viewer milestone
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/milestones/modern-scene-viewer.md).
+
 Status: **glTF profile and unified editor integration implemented and verified locally**.
 Started 2026-09-30. Initial viewer evidence appears below. OpenUSD and the expansion
 checklist remain open. The earlier local-only gates below remain historical

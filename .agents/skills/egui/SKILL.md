@@ -5,10 +5,12 @@ description: Apply N3-specific egui layout, theme, icon, overlay, and guide-capt
 
 # N3 egui UI
 
-Use this skill for changes to N3's egui panels, Preferences, theme, icons, or viewport overlays. Inspect the owning UI code, `src/theme.rs`, and the relevant executable guide scenario before editing.
-
-For reusable component development, fixture cases, input isolation, or internal
-visual evidence, use the [UI workbench skill](../ui-workbench/SKILL.md).
+Inspect the [panels](../../../engine/viewer/src/panel.rs),
+[window input](../../../engine/viewer/src/app.rs),
+[theme](../../../engine/viewer/src/theme.rs) and
+[inspector replay](../../../engine/viewer/src/app/tests/guide.rs).
+Test reusable components in the production window and inspect captures from
+`just engine capture`.
 
 ## Interpreting HTML/CSS references
 
@@ -39,12 +41,11 @@ than assuming CSS box-model rules apply.
 
 ## Implementation practices
 
-- Start with egui's built-in widgets and light/dark styles. Keep the small shared overrides in `src/theme.rs`; avoid a parallel component or CSS-like system. Apply style changes when the resolved theme or accent changes, rather than rebuilding them every frame.
+- Start with egui's built-in widgets and light/dark styles. Keep the small shared overrides in `engine/viewer/src/theme.rs`; avoid a parallel component or CSS-like system. Apply style changes when the resolved theme or accent changes, rather than rebuilding them every frame.
 - Keep layout geometry distinct: a scrollable window's outer frame and scrollbar should reach the window content edge, while spacing around controls belongs inside the scroll area. Do not globally alter window margins to repair one dialog.
 - Derive neutral overlay text and surfaces from the active theme. Preserve semantic error, selection, and X/Y/Z axis colors where their identity matters.
 - Check egui layer order, clipping, and pointer ownership when changing viewport overlays. A readable overlay must not hide a menu or intercept an unrelated viewport gesture.
-- Keep the bundled Lucide font in its dedicated named egui family and its codepoints in `src/ui/lucide.rs`. Icon-only controls still need semantic labels and shortcut tooltips; inspect the resulting guide captures for legibility after changing icons.
-- Author action menus through `src/ui/menu.rs`: `content`, `submenu`, `separator`, and `WorkspaceUi::menu_action` with an `ActionId`. Labels and shortcut hints come from the action catalog and binding table; availability is queried from current workspace state. Keep adjacent rows gapless. The shared family supplies the Lucide ChevronRight, minimum width, and full-width dividers. See [actions and menus](../../../docs/architecture/actions-and-menus.md) for the authoring contract.
-- For generated guide images, choose Light or Dark explicitly. Exercise real scroll/input routing and verify that illustrated controls are visible and reachable; a recorded control rectangle alone does not prove that.
+- Give icon-only controls clear labels. Verify that the stage, controls, disclosure arrows and selected values are readable and reachable after actual scrolling.
+- Verify the shared panel on narrow windows, the two panels on wide windows and pointer alignment at high display scale. Keep text, popup and modal ownership ahead of viewport input.
 
 Read [observed pitfalls](references/pitfalls.md) when adjusting scrollable dialogs, overlays, or executable UI documentation. Follow the repository's `AGENTS.md` for documentation generation and verification.

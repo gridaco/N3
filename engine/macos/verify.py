@@ -126,6 +126,10 @@ def verify(zip_file, cargo, draw):
         subprocess.run(["ditto", "-x", "-k", zip_file, root], check=True)
         app = (root / bundle.APP).rename(root / "Renamed Viewer.app")
         contents = app / "Contents"
+        if sorted(p.name for p in root.glob("*.app")) != [app.name]:
+            raise ValueError("expected one N3 app in the ZIP")
+        if sorted(p.name for p in (contents / "MacOS").iterdir()) != ["n3-viewer"]:
+            raise ValueError("unexpected executable in the app")
         subprocess.run([*signature, app], check=True)
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         if (info["CFBundleName"], info["CFBundleDisplayName"], info["CFBundleIdentifier"]) != ("N3", "N3", "dev.n3.viewer"):

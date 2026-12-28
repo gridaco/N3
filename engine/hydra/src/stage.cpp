@@ -157,9 +157,8 @@ void Stage::hand_on_changes() {
 
 UsdPrim Stage::something(rust::Str path) const {
     std::string problem;
-    const UsdPrim prim = SdfPath::IsValidPathString(std::string(path), &problem)
-                             ? stage_->GetPrimAtPath(PathOf(path))
-                             : UsdPrim();
+    const auto name = SdfPath::IsValidPathString(std::string(path), &problem) ? PathOf(path) : SdfPath();
+    const UsdPrim prim = name.IsAbsoluteRootOrPrimPath() ? stage_->GetPrimAtPath(name) : UsdPrim();
     if (!prim) {
         throw std::runtime_error("the file has nothing there");
     }

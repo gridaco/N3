@@ -7,9 +7,10 @@ use crate::testing::{DAWN, SIZE, Target, TestWindow, fixture};
 use crate::theme::BACKGROUND;
 
 mod cameras;
-mod moving;
+mod guide;
+mod inspection;
+mod output;
 mod playing;
-mod typing;
 
 const ROOM: &str = "n3/room.usda";
 const CORNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/app/tests/corner.usda");
@@ -127,30 +128,17 @@ fn a_picture_that_stands_still_gets_sharp_and_then_rests() {
     assert!(again >= selected + 16, "{selected} {again}");
 }
 
-/// A change throws away what is half drawn. When that happens at every frame, as while a
-/// hand moves something, there would never be a new picture.
+/// A seek during a partial frame cannot starve the renderer.
 #[test]
 fn a_change_waits_until_a_picture_is_whole() {
-    let mut window = TestWindow::open(ROOM);
-    let version = |window: &TestWindow| window.app.world.as_ref().unwrap().scene.version();
+    let mut window = TestWindow::open("n3/room-moves.usda");
     window.frame([]);
-    let canvas = window.app.canvas.as_ref().unwrap();
-    assert!(!canvas.is_ready_for_changes(), "it takes several frames");
-    let before = version(&window);
-    let from = window.app.place_of(BOX).unwrap();
-    let to = DAffine3::from_translation(DVec3::X) * from;
-    let App { world, moves, .. } = &mut window.app;
-    let stage = world.as_mut().unwrap().stage();
-    moves.begin(stage, BOX, from);
-    moves.put(stage, to);
-    moves.finish(stage);
+    assert!(!window.app.canvas.as_ref().unwrap().is_ready_for_changes());
+    window.app.player.as_mut().unwrap().show(24.0);
     window.frame([]);
-    assert_eq!(version(&window), before);
-    // The panel already says where the box is now.
-    assert_eq!(window.app.place_of(BOX), Ok(to));
+    assert_eq!(window.app.world.as_ref().unwrap().frame(), Some(1.0));
     window.settle(1);
-    assert_ne!(version(&window), before);
-    assert_eq!(place_of(&mut window, BOX), to.translation);
+    assert_eq!(place_of(&mut window, BOX), dvec3(-0.2, 0.3, 0.4));
 }
 
 #[test]
@@ -215,28 +203,22 @@ const BOX: &str = "/Room/ShortBox";
 const CAMERA: &str = "/Room/Camera";
 
 #[test]
-fn what_is_selected_follows_the_hand_and_can_be_taken_back() {
+fn dragging_the_selection_navigates_without_an_edit() {
     let mut window = TestWindow::open(ROOM);
     window.settle(1);
     let at = window.middle_of(BOX);
     window.click(at);
-    let (before, view) = (place_of(&mut window, BOX), window.app.view);
-    let hand = vec2(-40.0, 0.0);
-    window.drag(at, hand);
-    let after = place_of(&mut window, BOX);
-    let by = after - before;
-    assert!(
-        by.x < -0.1 && by.y.abs() < 1e-9 && by.z.abs() < 1e-9,
-        "{by}"
-    );
-    assert_eq!(window.app.view, view);
-    assert_eq!(window.thing_at(at + hand).as_deref(), Some(BOX));
-
+    let before = place_of(&mut window, BOX);
+    let view = window.app.view;
+    window.drag(at, vec2(-40.0, 0.0));
+    assert_ne!(window.app.view, view);
+    assert_eq!(selected(&window), Some(BOX));
     window.key(Modifiers::COMMAND, Key::Z);
-    assert_eq!(place_of(&mut window, BOX), before);
-    assert_eq!(window.thing_at(at).as_deref(), Some(BOX));
     window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(place_of(&mut window, BOX), after);
+    assert_eq!(place_of(&mut window, BOX), before);
+    for text in ["Undo", "Redo", "X ", "Y ", "Z "] {
+        assert!(!window.has_text(text));
+    }
 }
 
 #[test]
@@ -260,60 +242,27 @@ fn a_drag_for_the_view_leaves_everything_in_its_place() {
 }
 
 #[test]
-fn escape_ends_a_move_as_if_it_had_never_begun() {
-    let mut window = TestWindow::open(ROOM);
-    window.settle(1);
-    let at = window.middle_of(BOX);
-    window.click(at);
-    let (before, view) = (place_of(&mut window, BOX), window.app.view);
-    window.press(at);
-    window.frame([Event::PointerMoved(at + vec2(40.0, 0.0))]);
-    assert_ne!(place_of(&mut window, BOX), before);
-    window.key(Modifiers::NONE, Key::Escape);
-    assert_eq!(place_of(&mut window, BOX), before);
-    // The hand is still down, but it moves nothing any more.
-    window.frame([Event::PointerMoved(at + vec2(60.0, 0.0))]);
-    window.release(at + vec2(60.0, 0.0));
-    assert_eq!(place_of(&mut window, BOX), before);
-    assert_eq!(window.app.view, view);
-    assert_eq!(selected(&window), Some(BOX));
-    assert!(!window.app.moves.can_undo());
-}
-
-#[test]
-fn a_place_can_be_typed() {
-    let mut window = TestWindow::open(ROOM);
-    window.settle(1);
-    let at = window.middle_of(BOX);
-    window.click(at);
-    let before = place_of(&mut window, BOX);
-    let field = window.text("Z ");
-    window.click(field);
-    window.frame([Event::Text("0.75".to_owned())]);
-    // The keys belong to the text now.
-    window.key(Modifiers::NONE, Key::Escape);
-    assert_eq!(selected(&window), Some(BOX));
-    assert_eq!(place_of(&mut window, BOX), before);
-
-    window.click(field);
-    window.frame([Event::Text("0.75".to_owned())]);
-    window.key(Modifiers::NONE, Key::Enter);
-    let after = place_of(&mut window, BOX);
-    assert_eq!(after, DVec3 { z: 0.75, ..before });
-    let undo = window.text("Undo");
-    window.click(undo);
-    assert_eq!(place_of(&mut window, BOX), before);
-}
-
-/// It is only a number in a list, so there is nothing to put elsewhere.
-#[test]
-fn a_copy_without_a_place_of_its_own_says_so() {
+fn a_point_pick_keeps_its_number_and_inspects_its_instancer() {
     let mut window = TestWindow::open("n3/million.usda");
     window.settle(1);
     let on_a_copy = window.middle_where(|path| path.ends_with(']'));
     window.click(on_a_copy);
     window.frames(1);
-    window.text("It cannot be moved: ");
+    assert!(selected(&window).unwrap().ends_with(']'));
+    assert_eq!(
+        window
+            .app
+            .selected
+            .as_ref()
+            .unwrap()
+            .details
+            .as_ref()
+            .unwrap()
+            .prim
+            .type_name,
+        "PointInstancer"
+    );
+    window.text("Point instance");
     let view = window.app.view;
     window.drag(on_a_copy, vec2(30.0, 0.0));
     assert_ne!(window.app.view, view);
@@ -326,13 +275,13 @@ fn a_dropped_file_leaves_nothing_of_the_last_one() {
     let at = window.middle_of(BOX);
     window.click(at);
     window.drag(at, vec2(-40.0, 0.0));
-    assert!(window.app.moves.can_undo());
+    assert_eq!(selected(&window), Some(BOX));
     window.dropped = Some(fixture(CORNER));
     window.frames(2);
     window.settle(1);
     assert_eq!(window.app.world.as_ref().unwrap().name(), "corner.usda");
     assert_eq!(selected(&window), None);
-    assert!(!window.app.moves.can_undo());
+    assert!(!window.has_text("ShortBox"));
     // Everything that is not shown is told, each kind with its places.
     for text in [
         "Not shown (2)",

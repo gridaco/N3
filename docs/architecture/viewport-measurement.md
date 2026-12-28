@@ -1,12 +1,15 @@
 # Viewport measurement
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/viewport-measurement.md).
+
 This contributor tool starts the investigation in [issue #2](https://github.com/gridaco/n3/issues/2).
 It builds the real native or WASM application with the optional `viewport-measure`
 feature, runs a bounded workload through the production rendering path, and saves
 raw frame samples and summaries. Ordinary builds do not enable the feature.
 Measurement output and compiled browser artifacts belong in ignored local storage.
 
-The [benchmark package](../../tools/benchmark/README.md) documents code ownership,
+The [benchmark package](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/tools/benchmark/README.md) documents code ownership,
 test layers, and producer/consumer contract checks. `just benchmark-test` verifies
 the measurement tooling without collecting a performance baseline or installing
 a browser; ordinary `just verify` and CI include those correctness checks.
@@ -211,7 +214,7 @@ work happened. A repeated stage cost suggests a focused profile, while a long
 frame-start interval with little CPU work suggests scheduling or presentation
 investigation. Neither alone measures GPU execution or input-to-display latency.
 
-The [methodology references](../../TESTING.md#benchmark-methodology) cover process
+The [methodology references](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/TESTING.md#benchmark-methodology) cover process
 isolation, warm-up, repeated runs, randomized ordering, and retaining raw data.
 N3 keeps a small orchestration/report layer around its real application: timing
 the entire command would include startup and loading, while an isolated function
@@ -364,9 +367,9 @@ revision or immutable download identity, license, checksums, authored and evalua
 counts, materials, image dimensions, and required extensions. Preserve upstream
 files; any derived fixture needs its own reproducible recipe and provenance.
 
-The [testing index](../../TESTING.md#external-reference-suites-and-tools) keeps
+The [testing index](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/TESTING.md#external-reference-suites-and-tools) keeps
 authoritative links to importer validators, graphics conformance suites, and
-[fixture sources](../../TESTING.md#fixture-sources-and-provenance). Choose a bounded
+[fixture sources](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/TESTING.md#fixture-sources-and-provenance). Choose a bounded
 subset for the missing workload. Conformance and source validity complement the
 editor's performance evidence; they do not supply its camera, editing, or
 frame-time benchmark.

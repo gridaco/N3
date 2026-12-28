@@ -1,12 +1,15 @@
 # Foundation review agenda
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/foundation-review.md).
+
 Status: proposed agenda for day-zero review, before the first commit and push.
 The current implementation is evidence for discussion, not a ratified architecture.
 CI, formatting, and local hooks establish a verification baseline; they do not
 approve these boundaries or authorize a refactor. This document proposes no new
 features, crate split, public API, or changes to the generated user guide.
 
-Read this alongside [architecture](architecture.md),
+Read this alongside [architecture](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/architecture.md),
 [edit transactions](edit-transactions.md), and
 [user settings](user-settings.md). Those documents describe the current contracts;
 the questions below identify what to review before changing them.
@@ -41,38 +44,38 @@ type hierarchy or a decision to move fields between modules.
 ## Proposed review sequence
 
 1. **State and model authority.** Review the table against
-   [`Editor` and its `Snapshot`](../../src/editor/mod.rs) and
-   [`WorkspaceUi`](../../src/ui/workspace_ui.rs). Public document, selection, and
+   [`Editor` and its `Snapshot`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/mod.rs) and
+   [`WorkspaceUi`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/ui/workspace_ui.rs). Public document, selection, and
    revision fields currently make consistency partly a caller responsibility.
    Use empty selection, edit-mode transitions, display-unit changes, and Local
    View to distinguish document changes from session changes.
-2. **Intent and bindings.** Trace [`Command`](../../src/input/shortcuts.rs) and
-   the [binding table](../../src/input/bindings.rs). Commands currently include
+2. **Intent and bindings.** Trace [`Command`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/input/shortcuts.rs) and
+   the [binding table](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/input/bindings.rs). Commands currently include
    application effects, editing, navigation, numeric characters, and nudge
    release events. Review that vocabulary before introducing another action
    abstraction. Use Cursor aliases, physical number-key identity, and numeric
    input taking precedence over view presets as examples.
 3. **Context and gesture lifetime.** Review `KeyboardOwner`, `ShortcutFrame`,
-   [held navigation](../../src/input/temporary_navigation.rs), and workspace
+   [held navigation](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/input/temporary_navigation.rs), and workspace
    gesture state together. Ownership spans both sides of an egui UI pass and
    layout retries; numeric routing predicts context changes within an input
    batch. Existing editor pointer gestures still use egui frame summaries, with
    a documented same-batch release/new-press limitation. Use popup dismissal,
    Space/Option precedence, focus loss, and Enter/Escape to make the policy explicit.
 4. **An edit's lifetime.** Distinguish
-   [`Document::transact`](../../src/model/document.rs), which validates a candidate,
+   [`Document::transact`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/model/document.rs), which validates a candidate,
    from `Editor::commit`, which also integrates history and derived-state refresh.
-   [`EditHistory`](../../src/editor/edit_history.rs) stores baselines and snapshots;
+   [`EditHistory`](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/edit_history.rs) stores baselines and snapshots;
    the caller owns preview validation, restoration, and interaction ownership.
    Review one accepted edit, one cancelled edit, one invalid candidate, and one no-op.
 5. **Evaluation and invalidation.** Review
-   [primitive adaptation](../../src/editor/geometry_edit.rs), document render-mesh
+   [primitive adaptation](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/geometry_edit.rs), document render-mesh
    construction, and editor candidate validation. Validation currently invokes
    `render_mesh`, and cache invalidation relies on reaching the editor's change
    lifecycle. Use reversible primitive materialization, preserved polygon IDs,
    and selection feedback without geometry uploads to evaluate this coupling.
 6. **UI and host boundary.** Review `WorkspaceUi::dispatch` and
-   [navigation routing](../../src/input/navigation_events.rs). Dispatch requires
+   [navigation routing](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/input/navigation_events.rs). Dispatch requires
    egui context and combines eligibility, editor calls, repainting, and host
    requests; some UI controls call editor methods directly. Trace equivalent
    menu, shortcut, and replay paths before deciding whether another host needs
@@ -105,22 +108,22 @@ was newly run for this document.
 
 ## Existing evidence to inspect
 
-- [Editing](../../src/documentation/scenarios/editing.rs) and
-  [axis locks](../../src/documentation/scenarios/axis_locks.rs): primitive entry,
+- [Editing](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/editing.rs) and
+  [axis locks](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/axis_locks.rs): primitive entry,
   pointer and constrained previews, acceptance, cancellation, and undo.
-- [Numeric transforms](../../src/documentation/scenarios/numeric_transforms.rs):
+- [Numeric transforms](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/numeric_transforms.rs):
   pointer-to-numeric handoff on an object, total-baseline numeric previews, and
-  command ownership. [Primitive edit tests](../../src/editor/primitive_edit_tests.rs)
-  and [numeric tests](../../src/editor/editor_numeric_tests.rs) cover the related
+  command ownership. [Primitive edit tests](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/primitive_edit_tests.rs)
+  and [numeric tests](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/editor_numeric_tests.rs) cover the related
   vertex and source-representation invariants.
-- [Hand tool](../../src/documentation/scenarios/hand_tool.rs),
-  [orbit tool](../../src/documentation/scenarios/orbit_tool.rs),
-  [view pie](../../src/documentation/scenarios/view_pie.rs), and
-  [shortcut tests](../../src/input/shortcuts_tests.rs): held input, interruptions,
+- [Hand tool](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/hand_tool.rs),
+  [orbit tool](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/orbit_tool.rs),
+  [view pie](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/view_pie.rs), and
+  [shortcut tests](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/input/shortcuts_tests.rs): held input, interruptions,
   focus ownership, numeric provenance, and layout retries.
-- [Local View](../../src/documentation/scenarios/local_view.rs),
-  [length units](../../src/documentation/scenarios/length_units.rs), and
-  [object feedback](../../src/documentation/scenarios/object_feedback.rs): session,
+- [Local View](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/local_view.rs),
+  [length units](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/length_units.rs), and
+  [object feedback](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/object_feedback.rs): session,
   presentation, selection, and document boundaries.
 
 For each discussion, record the behavior to preserve, the unresolved choice,

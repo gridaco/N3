@@ -4,7 +4,7 @@
 mod print;
 mod reel;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod times;
 
 use std::collections::HashSet;
@@ -18,9 +18,12 @@ use crate::canvas::fitting_exposure;
 use crate::view::View;
 use crate::world::{Reason, World, stops};
 use crate::{Error, card};
-use print::Printer;
+pub(crate) use print::Printer;
 use reel::Reel;
 use times::Times;
+
+/// How many paths through each pixel for a denoised still or film frame by default.
+pub const SAMPLES: u32 = 64;
 
 /// What somebody wants to have as a film. What it leaves open, the file decides.
 #[derive(Debug, Clone, PartialEq)]

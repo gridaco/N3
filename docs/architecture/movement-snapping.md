@@ -1,5 +1,8 @@
 # Movement snapping
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/movement-snapping.md).
+
 This describes the implementation. The
 [adaptive precision rationale](adaptive-movement-snapping.md) records why the
 centimeter remains the canonical unit while pointer precision adapts to scale.

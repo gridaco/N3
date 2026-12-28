@@ -1,5 +1,8 @@
 # Evolving N3's documentation harness
 
+> Archived with the [mesh editor](../../../../docs/history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/.agents/skills/docs-driven-development/references/evolving-the-harness.md).
+
 Use this reference when a real feature exceeds the current replay or presentation
 capabilities. These are extension criteria; they do not authorize building a
 future feature merely because it appears here.
@@ -11,15 +14,15 @@ Distinguish a missing product behavior from a missing way to replay, assert, or
 present behavior that the product supports. A more elaborate picture cannot
 substitute for an absent application capability.
 
-| Need                                             | First place to inspect                                                                                         |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| Input cannot be reproduced faithfully            | Production input adapter and [Session](../../../../src/documentation/mod.rs)                                   |
-| A claim can regress without detection            | Scenario assertions and observable application state                                                           |
-| A target or key name drifts                      | [Controls](../../../../src/ui/controls.rs), [bindings](../../../../src/input/bindings.rs), template resolution |
-| Motion or ordering is unclear                    | [Tutorial clock and replay](../../../../src/documentation/tutorial.rs), virtual input, annotations             |
-| State is correct but the image is unclear        | Saved layout and [presentation](../../../../src/documentation/presentation.rs)                                 |
-| The renderer cannot capture the required surface | [Capture](../../../../src/documentation/capture.rs) and the owning production renderer                         |
-| New output is not checked or attributable        | [Artifacts and manifest](../../../../src/documentation/artifacts.rs), encoding and inventory validation        |
+| Need                                             | First place to inspect                                                                                                                                                                                                                         |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Input cannot be reproduced faithfully            | Production input adapter and [Session](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/mod.rs)                                                                                                   |
+| A claim can regress without detection            | Scenario assertions and observable application state                                                                                                                                                                                           |
+| A target or key name drifts                      | [Controls](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/ui/controls.rs), [bindings](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/input/bindings.rs), template resolution |
+| Motion or ordering is unclear                    | [Tutorial clock and replay](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/tutorial.rs), virtual input, annotations                                                                             |
+| State is correct but the image is unclear        | Saved layout and [presentation](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/presentation.rs)                                                                                                 |
+| The renderer cannot capture the required surface | [Capture](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/capture.rs) and the owning production renderer                                                                                         |
+| New output is not checked or attributable        | [Artifacts and manifest](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/artifacts.rs), encoding and inventory validation                                                                        |
 
 A narrow change may only need a better assertion, an existing callout, or an
 additional checkpoint. Introduce a shared concept when the workflow needs a new

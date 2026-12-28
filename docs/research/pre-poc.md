@@ -1,9 +1,12 @@
 # Viewer-first scope and later editing proposal
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/research/pre-poc.md).
+
 > Historical scope from September 28, 2026, preserved for context. The editor has
 > since been promoted and the old `spikes/obj-viewer/` directory removed; see
-> [current architecture](../architecture/architecture.md) and
-> [development commands](../development.md) (`just run`) for the maintained implementation.
+> [current architecture](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/architecture.md) and
+> [development commands](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md) (`just run`) for the maintained implementation.
 
 September 28, 2026. The current authorized slice is a disposable local OBJ viewer.
 Rust, macOS first, and wgpu are agreed directions. The bracket fixture has rendered

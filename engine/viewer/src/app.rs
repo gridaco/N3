@@ -1,23 +1,24 @@
 //! Everything the window shows and does. It only gets input and a texture to paint on, so
 //! tests can use it without a window.
 
+mod still;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::epaint::{ImageDelta, TextureAtlas};
 use egui::{
-    CentralPanel, Key, Modifiers, PlatformOutput, PointerButton, Popup, Pos2, RawInput, Rect,
-    Sense, TextureId, TexturesDelta, Ui, ViewportId,
+    CentralPanel, Key, Modifiers, PlatformOutput, Popup, Pos2, RawInput, Rect, Sense, TextureId,
+    TexturesDelta, Ui, ViewportId,
 };
-use glam::{DAffine3, DVec2, UVec2, Vec3, dvec2, uvec2};
-use n3_render::{Camera, FirstHit, RaySearch, Renderer, Seen};
+use glam::{DVec2, UVec2, Vec3, dvec2, uvec2};
+use n3_render::{Camera, RaySearch, Renderer};
 
 use crate::Error;
 use crate::canvas::{Canvas, Look, Screen};
-use crate::grab::Grab;
 use crate::hands::{Hands, Motion};
+use crate::inspector::{Selected, Tree};
 use crate::interface::{Painted, Painter, pixels};
-use crate::moves::{Moves, why_not};
 use crate::player::Player;
 use crate::theme;
 use crate::view::View;
@@ -59,9 +60,8 @@ pub struct App {
     pub(crate) shows_noise: bool,
     pub(crate) selected: Option<Selected>,
     hands: Hands,
-    /// What is selected, while a hand has it.
-    grab: Option<Grab>,
-    pub(crate) moves: Moves,
+    pub(crate) tree: Tree,
+    pub(crate) browsing: bool,
     /// Only for a file with an animation.
     pub(crate) player: Option<Player>,
 
@@ -72,6 +72,11 @@ pub struct App {
     /// The card may have lost the letters of the interface.
     needs_letters: bool,
     pub(crate) wants_file: bool,
+    pub(crate) wants_still: bool,
+    still: Option<still::Still>,
+    still_samples: u32,
+    use_stage_size: bool,
+    pub(crate) export: Option<Result<PathBuf, String>>,
     /// Somebody types into a field, so the next keys belong to the text.
     is_typing: bool,
     /// What the last update prepared to be painted.
@@ -95,14 +100,6 @@ struct Interface {
     painted: Painted,
     images: TexturesDelta,
     pixels_per_point: f32,
-}
-
-/// Something in the scene that was clicked.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Selected {
-    pub path: String,
-    /// Everything that can be seen of it.
-    pub parts: Vec<Seen>,
 }
 
 /// A file that somebody wants to see.
@@ -134,6 +131,8 @@ pub struct Frame {
     pub again: Duration,
     /// Let somebody choose a file, and [`App::open`] it.
     pub wants_file: bool,
+    /// Choose a new PNG path for the current view.
+    pub wants_still: bool,
 }
 
 impl App {
@@ -145,12 +144,6 @@ impl App {
     ) -> Result<Self, Error> {
         let context = egui::Context::default();
         theme::install(&context);
-        let nowhere = Camera::centered(
-            glam::DAffine3::IDENTITY,
-            n3_render::Projection::Perspective,
-            0.36,
-            1.5,
-        );
         Ok(Self {
             device: device.clone(),
             queue: queue.clone(),
@@ -163,7 +156,7 @@ impl App {
             canvas: None,
             area: [0; 4],
             asked: None,
-            view: View::new(nowhere, 1.0),
+            view: View::default(),
             camera: None,
             needs_distance: false,
             exposure: 0.0,
@@ -172,14 +165,19 @@ impl App {
             shows_noise: false,
             selected: None,
             hands: Hands::default(),
-            grab: None,
-            moves: Moves::default(),
+            tree: Tree::default(),
+            browsing: false,
             player: None,
             opening: None,
             problem: None,
             restarts: Vec::new(),
             needs_letters: false,
             wants_file: false,
+            wants_still: false,
+            still: None,
+            still_samples: crate::film::SAMPLES,
+            use_stage_size: false,
+            export: None,
             is_typing: false,
             interface: None,
             #[cfg(test)]
@@ -218,10 +216,21 @@ impl App {
             Ok(world) => {
                 self.problem = None;
                 self.selected = None;
-                self.grab = None;
-                self.moves = Moves::default();
+                self.still = None;
+                self.use_stage_size = false;
+                self.export = None;
+                self.tree = Tree::new(world.stage());
+                self.browsing = false;
+                self.hands = Hands::default();
+                self.asked = None;
+                self.needs_distance = false;
                 self.canvas = None;
                 self.camera = None;
+                // A stage of only scopes and materials has no bounds to frame and
+                // no camera of its own. Never show it through the previous file’s lens.
+                self.view = View::default();
+                self.camera_exposure = 0.0;
+                self.exposure = 0.0;
                 self.player = Player::new(world.time());
                 let camera = world.first_camera().map(|camera| camera.path.clone());
                 self.world = Some(world);
@@ -286,10 +295,13 @@ impl App {
     /// Takes the input since the last frame, for a window of `size` pixels, and gives the
     /// card its work. Whatever has to wait for the screen comes after it.
     pub fn update(&mut self, input: RawInput, size: UVec2) -> Frame {
+        // This frame still contains the progress dialog when its last sample finishes
+        // or the user cancels. Schedule the frame that replaces it, even at rest.
+        let rendering = self.is_rendering();
         if self.opening.as_ref().is_some_and(|opening| opening.is_told) {
             self.read();
         }
-        if let Some(dropped) = input.dropped_files.first() {
+        if !rendering && let Some(dropped) = input.dropped_files.first() {
             self.open(dropped.path());
         }
         let context = self.context.clone();
@@ -297,7 +309,9 @@ impl App {
         if let Some(opening) = &mut self.opening {
             opening.is_told = true;
         }
-        if !matches!(self.problem, Some(Problem::Drawing(_)))
+        if self.is_rendering() {
+            self.render_next();
+        } else if !matches!(self.problem, Some(Problem::Drawing(_)))
             && let Err(error) = self.draw()
         {
             self.drawing_failed(&error);
@@ -328,12 +342,13 @@ impl App {
         let shown = &output.viewport_output[&ViewportId::ROOT];
         Frame {
             platform: output.platform_output,
-            again: if self.is_drawing() || self.plays() || self.opening.is_some() {
+            again: if rendering || self.is_drawing() || self.plays() || self.opening.is_some() {
                 Duration::ZERO
             } else {
                 shown.repaint_delay
             },
             wants_file: std::mem::take(&mut self.wants_file),
+            wants_still: std::mem::take(&mut self.wants_still),
         }
     }
 
@@ -416,7 +431,7 @@ impl App {
             if let Some(player) = &self.player {
                 world.show_frame(player.frame());
             }
-            world.follow()?;
+            let changed = world.follow()?;
             let camera = self.camera.as_deref();
             if let Some(camera) = camera.and_then(|path| world.camera(path)) {
                 self.view.look_through(camera.for_renderer());
@@ -424,14 +439,12 @@ impl App {
                     self.camera_exposure = stops(camera);
                 }
             }
-            // While things move, by a hand or because they play, what comes into the picture or
-            // goes out of it has to wait.
-            if !self.moves.is_moving()
-                && !self.player.as_ref().is_some_and(Player::is_moving)
-                && world.look_again()
-                && let Some(selected) = &mut self.selected
-            {
-                selected.parts = world.parts(&selected.path);
+            if let Some(selected) = &mut self.selected {
+                selected.refresh(world, changed);
+            }
+            // Rebuilding the full diagnostic list can take longer than one frame.
+            if !self.player.as_ref().is_some_and(Player::is_moving) {
+                world.look_again();
             }
         }
         let selected = self.selected.as_ref();
@@ -475,7 +488,11 @@ impl App {
     }
 
     fn interface(&mut self, ui: &mut Ui, size: UVec2) {
-        self.follow_keys(ui);
+        if self.is_rendering() {
+            ui.disable();
+        } else {
+            self.follow_keys(ui);
+        }
         self.panel(ui);
         self.play_bar(ui);
         CentralPanel::no_frame().show(ui, |ui| {
@@ -495,6 +512,7 @@ impl App {
             }
         });
         self.is_typing = ui.ctx().text_edit_focused();
+        self.render_progress(ui);
     }
 
     fn follow_keys(&mut self, ui: &Ui) {
@@ -503,22 +521,8 @@ impl App {
         if self.is_typing || Popup::is_any_open(ui.ctx()) {
             return;
         }
-        // In a heavy scene one frame takes so long that a key can be pressed more than once.
-        let presses =
-            |modifiers, key| ui.input_mut(|input| input.count_and_consume_key(modifiers, key));
-        // The longer one first, because the shorter one is a part of it.
-        for _ in 0..presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
-            self.redo();
-        }
-        for _ in 0..presses(Modifiers::COMMAND, Key::Z) {
-            self.undo();
-        }
-        for _ in 0..presses(Modifiers::NONE, Key::Escape) {
-            self.grab = None;
-            let world = self.world.as_mut();
-            if !world.is_some_and(|world| self.moves.cancel(world.stage())) {
-                self.selected = None;
-            }
+        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.selected = None;
         }
     }
 
@@ -529,8 +533,7 @@ impl App {
         {
             self.select(place_in(rect, at))?;
         }
-        let is_taken = self.drag_selected(picture)?;
-        let moved = self.hands.moved(picture, is_taken);
+        let moved = self.hands.moved(picture);
         if moved.motions.is_empty() {
             return Ok(());
         }
@@ -567,95 +570,17 @@ impl App {
 
     /// Selects what is at a place of the picture, or nothing.
     fn select(&mut self, place: DVec2) -> Result<(), Error> {
-        let (Some(canvas), Some(world)) = (&self.canvas, &mut self.world) else {
+        let (Some(canvas), Some(world)) = (&self.canvas, &self.world) else {
             return Ok(());
         };
         let seen = canvas.first_hit(place)?.and_then(|hit| hit.seen);
         let path = seen.and_then(|seen| world.thing(seen));
-        self.selected = path.map(|path| Selected {
-            parts: world.parts(&path),
-            path,
-        });
-        Ok(())
-    }
-
-    /// Moves what is selected when a hand drags it. With Option or Space the drag is for
-    /// the view, as it is everywhere else. Says whose it is.
-    fn drag_selected(&mut self, picture: &egui::Response) -> Result<bool, Error> {
-        let (is_for_view, pressed_at) = picture.ctx.input(|input| {
-            let is_for_view = input.modifiers.alt || input.key_down(Key::Space);
-            (is_for_view, input.pointer.press_origin())
-        });
-        if picture.drag_started_by(PointerButton::Primary)
-            && !is_for_view
-            && let Some(at) = pressed_at
-        {
-            self.grab(place_in(picture.rect, at))?;
-        }
-        let size = self.size();
-        let (Some(grab), Some(world)) = (&self.grab, &mut self.world) else {
-            return Ok(false);
-        };
-        if let Some(at) = picture.interact_pointer_pos() {
-            let sight = self.view.sight(place_in(picture.rect, at), size);
-            if let Some(to) = grab.follow(sight) {
-                self.moves.put(world.stage(), to);
-            }
-        }
-        if picture.drag_stopped() {
-            self.moves.finish(world.stage());
-        }
-        if !self.moves.is_moving() {
-            self.grab = None;
-        }
-        Ok(true)
-    }
-
-    /// Takes hold of what is selected, if that is what a place of the picture shows. What
-    /// cannot go anywhere stays, and the panel says why.
-    fn grab(&mut self, place: DVec2) -> Result<(), Error> {
-        let size = self.size();
-        let (Some(canvas), Some(selected), Some(world)) =
-            (&self.canvas, &self.selected, &mut self.world)
-        else {
-            return Ok(());
-        };
-        let hit = canvas.first_hit(place)?;
-        if let Some(FirstHit { depth, seen }) = hit
-            && seen.is_some_and(|seen| selected.parts.contains(&seen))
-            && let Ok(start) = world.stage().place_of(&selected.path)
-        {
-            let sight = self.view.sight(place, size);
-            self.grab = Some(Grab::new(start, sight, depth.into()));
-            self.moves.begin(world.stage(), &selected.path, start);
+        self.selected = path.map(|path| Selected::new(world, path));
+        if let Some(selected) = &self.selected {
+            self.tree.reveal(world.stage(), selected.prim_path());
+            self.browsing = false;
         }
         Ok(())
-    }
-
-    /// Where something is. The error says why it cannot go anywhere else.
-    pub(crate) fn place_of(&mut self, path: &str) -> Result<DAffine3, String> {
-        let world = self.world.as_mut().ok_or("nothing is open")?;
-        world.stage().place_of(path).map_err(why_not)
-    }
-
-    pub(crate) fn undo(&mut self) {
-        if let Some(world) = &mut self.world {
-            self.moves.undo(world.stage());
-        }
-    }
-
-    pub(crate) fn redo(&mut self) {
-        if let Some(world) = &mut self.world {
-            self.moves.redo(world.stage());
-        }
-    }
-
-    /// How many meters something moves for each point that a hand moves on its numbers.
-    /// This is a round number, and about as many as the picture shows there.
-    pub(crate) fn step(&self) -> f64 {
-        let pixel = self.view.pixel(self.size().max(UVec2::ONE));
-        let point = pixel * f64::from(self.context.pixels_per_point());
-        10f64.powi(point.log10().round() as i32)
     }
 
     /// Finds the exposure again.

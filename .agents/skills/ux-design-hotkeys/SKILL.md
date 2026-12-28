@@ -43,10 +43,8 @@ release; crossing another object or UI region must not silently reinterpret an
 ongoing gesture.
 
 Shared keys are useful when contexts are mutually exclusive and visible. For
-example, N3 currently reserves Z for axis locking in transform tools and uses it
-for the shading pie in Cursor. The distinction is the selected tool, not whether
-a transform has already moved anything. Recheck the live implementation before
-using this example in a future proposal. If users cannot tell which action will
+example, the retired mesh editor used Z to lock the axis in a transform tool
+and to open a shading menu in the Cursor tool. If users cannot tell which action will
 win, reconsider the mapping or improve the mode feedback.
 
 ## Compare candidates as a system
@@ -122,36 +120,20 @@ orbit. Favor a small comparison of plausible choices and explain the selected
 tradeoff. Keep proposed changes distinct from accepted decisions. Research notes
 can stay in the task response unless a durable document is requested.
 
-## Ground changes in N3's implementation and guides
+## Ground changes in the inspector
 
-Use these entry points, then follow the relevant code rather than auditing every
-module for a small change:
+Trace the [native window](../../../engine/viewer/src/window.rs),
+[app input](../../../engine/viewer/src/app.rs),
+[mouse and trackpad gestures](../../../engine/viewer/src/hands.rs) and
+[controls](../../../engine/viewer/src/panel.rs). Apply the same ownership
+rules across these layers. Check the user’s requested scope before adding bindings.
 
-- [bindings.rs](../../../src/input/bindings.rs): semantic binding IDs, primary keys,
-  aliases, modifiers, and trigger kinds; this owns displayed shortcut labels.
-- [shortcuts.rs](../../../src/input/shortcuts.rs): keyboard ownership, context,
-  ordered command resolution, numeric entry, and tap handling.
-- [pie_input.rs](../../../src/input/pie_input.rs) and
-  [temporary_navigation.rs](../../../src/input/temporary_navigation.rs): shared
-  hold/release ownership and temporary pointer behavior.
-- [keyboard_input.rs](../../../src/input/keyboard_input.rs): physical number-key
-  identity; inspect native event routing when platform delivery matters.
-- [workspace_ui.rs](../../../src/ui/workspace_ui.rs) and
-  [editor](../../../src/editor/mod.rs): semantic dispatch, tool/session state,
-  and commit/cancel/history effects.
-
-Keep the action separate from its binding. Reuse existing routing and ownership;
-do not add independent native, UI, and documentation interpretations. An alias
-invokes the same semantic action, while guides retain the intended primary key.
-
-For implementation work, use the
-[docs-driven development skill](../docs-driven-development/SKILL.md). Describe
-the user sequence through semantic shortcut bindings, not copied key strings.
-Cover the relevant successful action and competing context: text/popups, empty
-selection, tool changes in one event batch, modifiers, repeats, cancellation,
-focus loss, and releases after ownership changes as applicable. Assert that
-unrelated geometry, camera, selection, and history remain unchanged. A duplicate
-key scan alone cannot validate contextual behavior.
+Use the [docs-driven development skill](../docs-driven-development/SKILL.md).
+Exercise the successful action and its competing contexts in
+[window tests](../../../engine/viewer/src/app/tests.rs). Cover text input,
+popups, export cancellation, empty selection, modifier changes, repeat, focus
+loss and releases after ownership changes as applicable. Check that unrelated
+camera, time, selection and source data are unchanged.
 
 Report the chosen mapping and rationale, what it displaces or preserves, the
 evidence checked, and any remaining human trial. A skill-only edit needs content,

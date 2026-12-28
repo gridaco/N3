@@ -1,129 +1,41 @@
 # Testing N3
 
-This is the contributor index for verification, benchmark tooling, reference
-suites, and test assets. Setup and environment details live in
-[development](docs/development.md); change and review rules live in
-[AGENTS.md](AGENTS.md). The [justfile](justfile) defines the executable commands.
+Run `just verify` on Apple silicon with the [contributor setup](CONTRIBUTING.md).
+Keep `N3_TEST_RAY_HARDWARE` unset. The experimental hardware path has hung a Mac.
 
-## Choose the evidence you need
+| Check                                                      | What it establishes                                                                                                                                                                          |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `just tools-test`                                          | The [workspace, host shaders and generated site](tools/tests/test_product.py), frozen guide digest, fixture fetches, hook, formatter and archive preview.                                    |
+| `just engine verify`                                       | Rust format, Clippy, dependency direction, documentation, the complete default CPU and GPU test suites and Python packaging tests.                                                           |
+| `just engine test-cpu`                                     | CPU cases from every crate, including [composed USD inspection](engine/hydra/src/stage/tests/inspect.rs). [The inventory](engine/checks.py) fails when a reviewed device group changes size. |
+| `just engine test-metal`                                   | Isolated Metal host, artwork, camera, Hydra, playback and inspector checks, also on a device without the still cleaner.                                                                      |
+| `just engine capture`                                      | [Input replay](engine/viewer/src/app/tests/guide.rs) with the app's GPU renderer. Review the stills and motion. Physical trackpad feel and Finder launch need separate checks.               |
+| `just build` and `just engine verify-bundle`               | [App identity, contents, relocation, offline launch and pixel comparison](engine/macos/README.md). `--no-draw` covers packaging alone.                                                       |
+| `just engine proof`                                        | Compare the Hydra scene with an independent OpenUSD reader across the USD fixtures.                                                                                                          |
+| `just engine setup-usdview` and `just engine usdview-test` | Exercise the actual N3 Hydra delegate against a compatible OpenUSD installation.                                                                                                             |
+| `just engine openpbr --check`, `just engine cycles`        | Reproduce the translated material code and run the optional external comparison tests.                                                                                                       |
+| `just pages`                                               | Inspect `build/pages/` at phone and desktop widths. After deployment, compare the served files and check that `demo.js`, `n3.js`, `pkg/n3.js` and `pkg/n3_bg.wasm` are gone.                 |
 
-| Task                               | Entry point                      | What it establishes                                                                                      |
-| ---------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Verify an implementation change    | `just verify`                    | Native formatting, Clippy, tooling regressions, and the complete Rust suite including exact guide replay |
-| Run Rust behavior tests            | `just test`                      | The native Rust suite, including guide checks; accepts Cargo test arguments for focused runs             |
-| Check generated user documentation | `just docs check`                | Read-only replay and exact artifact verification on the native renderer                                  |
-| Check the browser build            | `just web-verify`                | Node wrapper regressions, WASM Clippy, and static-site generation; does not launch a browser             |
-| Check development tooling          | `just tools-test`                | Python tooling tests and Node wrapper tests                                                              |
-| Check real Metal capture           | `just test-metal`                | Focused capture regressions on a Mac with an available GPU                                               |
-| Reproduce CI environments          | `just ci`, `just ci-macos`       | Explicit Ubuntu Docker checks, or macOS bundle/signing and native integration checks, respectively       |
-| Measure the viewport               | `just measure-viewport --help`   | Discover the opt-in native/browser build-run-measure workflow and its workload options                   |
-| Repeat and compare measurements    | `just benchmark-viewport --help` | Run a controlled suite, aggregate raw reports, and compare a baseline with a candidate                   |
-| Verify benchmark correctness       | `just benchmark-test`            | Recorder, evidence admission, statistics, lifecycle, browser policy, and renderer parity contracts       |
+## A scene through every path
 
-`just verify` remains the native development gate. Browser installation and
-performance measurements are separate, optional workflows. See
-[verification and hooks](docs/development.md#verification-and-git-hooks) for
-the full environment and CI boundaries.
+[Room Moving](fixtures/usd/n3/room-moves.usda) composes [the room](fixtures/usd/n3/room.usda)
+and [its shapes](fixtures/usd/n3/shapes.usda). Use `/Room/Camera` and
+`/Room/ShortBox`. At times 1 and 24, its world translations in meters are
+(0.6, 0.3, 0.35) and (−0.2, 0.3, 0.4). The box moves left in the image.
 
-`just benchmark-web-check` compiles and lints the optional WASM measurement
-adapter; the WASM CI lane includes this check alongside the ordinary browser
-build. It does not install or launch a browser.
+- [Inspection](engine/viewer/src/app/tests/inspection.rs) exercises the tree, hits,
+  visibility, outlines, light and group selection, instance proxies, material
+  subsets, unsupported content, keyboard focus and display scale.
+- [Output](engine/viewer/src/app/tests/output.rs) compares every live primary hit
+  and depth with the frozen view and verifies the selected box’s mask. It compares
+  all RGB pixels of the 64-sample view, PNG and zero-shutter film frame at each
+  time and checks that all source layers are byte-identical afterwards.
+  A live preview has a variable budget. Its sample counter alone cannot establish
+  equality with a finished render.
+- [Film tests](engine/viewer/src/film/tests.rs) separately cover shutter intervals,
+  motion, frame counts, partial output and encoding failures. The renderer's
+  [known answers](engine/AGENTS.md#what-decides-whether-a-picture-is-right)
+  take precedence over another renderer's output.
 
-Compilation, replay, device interaction, and performance measurements answer
-different questions. Report which evidence was collected. In particular, a
-successful WASM build does not prove browser input behavior, and a short CPU
-submission time does not measure GPU completion or display latency.
-
-## Browser runtime and performance
-
-The [browser development guide](docs/development.md#browser-build) owns runtime
-interaction checks, embedding, and host limitations. Native and web share one
-feature UI and user guide.
-
-The [viewport measurement guide](docs/architecture/viewport-measurement.md) owns
-setup, commands, report fields, workload definitions, fixture selection, and
-comparison methodology. Its `editor`, `viewport`, and `renderer` modes measure the
-complete app, editor viewport without egui, and scene renderer without editor
-projection/feedback, respectively. They preserve the scene dimensions and record
-execution counters to verify exclusions; **Hide UI** is not an isolation mode.
-Its Playwright runner launches a fresh isolated Chromium
-profile, supports headless and headed execution, and saves browser/GPU diagnostics
-with raw samples. This currently automates the measurement loop, not every editor
-interaction. The [Playwright browser documentation](https://playwright.dev/docs/browsers)
-explains browser installation and execution modes; N3's tooling owns its version
-pin and local cache paths.
-
-Use the [repeated benchmark workflow](docs/architecture/viewport-measurement.md#repeated-benchmark-workflow)
-for performance investigations. It runs fresh application/browser instances in
-seeded shuffled rounds and writes raw reports, logs, and CLI/JSON summaries. The
-suite defaults to a visible isolated browser because headless mode can change
-frame pacing. It summarizes independent runs without treating every frame as an
-independent repetition. Results are descriptive evidence, not a statistical
-significance claim or a performance CI gate.
-
-The implementation lives in [`tools/benchmark/`](tools/benchmark/README.md), with
-its own tests and wire-contract fixtures. These correctness tests run in ordinary
-verification and CI; timing collection stays opt-in.
-
-Benchmark internal workloads: authored topology, scene rendering, object count,
-or deformation. Keep format decoding correctness and loading performance distinct
-from steady-state rendering. The
-[authoring and interchange contract](docs/architecture/authoring-and-interchange.md)
-explains why editable meshes and immutable scene assets need different coverage
-even when an optimization uses shared code. Each platform retains its own
-[capabilities and performance policy](docs/architecture/platform-boundaries.md).
-
-## External reference suites and tools
-
-These are resources to select from for a concrete investigation. Listing an
-upstream suite here does not mean N3 runs or passes it in CI. Keep selected cases
-and tool versions reproducible, and record their purpose alongside the result.
-
-| Resource                                                                             | Use in N3                                                                                                                                      |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Khronos glTF Asset Generator](https://github.com/KhronosGroup/glTF-Asset-Generator) | Targeted importer cases covering accessors, buffers, materials, primitives, animation, and other glTF semantics                                |
-| [Khronos glTF Validator](https://github.com/KhronosGroup/glTF-Validator)             | Validate source assets independently of N3; valid input does not establish correct rendered output                                             |
-| [WebGPU Conformance Test Suite](https://github.com/gpuweb/cts)                       | Investigate behavior defined by the graphics API; the suite can run inside WPT or standalone, and does not provide an editor performance score |
-| [wgpu testing guide](https://github.com/gfx-rs/wgpu/blob/trunk/docs/testing.md)      | Find upstream validation, GPU, shader, and benchmark coverage when reducing a problem to wgpu or naga                                          |
-
-Use the [executable documentation pipeline](docs/architecture/documentation-pipeline.md)
-for N3's feature behavior and rendered guide evidence. Upstream conformance tests
-complement that application-specific contract.
-
-## Benchmark methodology
-
-These primary references explain the practices used by N3's benchmark tooling.
-They are useful beyond any one renderer optimization; they are not dependencies
-of the suite or evidence that N3 implements each framework's statistical model.
-
-| Resource                                                                                                                                  | Practice to apply                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| [pyperf runner](https://pyperf.readthedocs.io/en/stable/runner.html) and [analysis](https://pyperf.readthedocs.io/en/stable/analyze.html) | Fresh worker processes, explicit warm-up, repeated measurements, raw samples and metadata, and visible noise rather than a single score |
-| [Google Benchmark user guide](https://google.github.io/benchmark/user_guide.html)                                                         | Random interleaving to reduce ordering bias, repeated-run aggregates, and machine-readable results                                      |
-| [Criterion analysis](https://bheisler.github.io/criterion.rs/book/analysis.html)                                                          | Separate warm-up, measurement, and comparison; inspect outliers and distinguish small changes from noise                                |
-
-N3's harness measures the real application's retained frame window. Whole-command
-timing includes startup/import/shutdown, and a function microbenchmark has a
-different execution model. Use those tools for a matching question rather than
-substituting them for end-to-end frame measurements.
-
-## Fixture sources and provenance
-
-| Source                                                                                      | Role                                                                                                            |
-| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| [N3 geometry fixtures](fixtures/README.md)                                                  | Canonical small geometry and import cases, with expected topology and source attribution                        |
-| [N3 glTF fixtures](fixtures/gltf/README.md)                                                 | The existing pinned Khronos subset, license records, checksums, and validator evidence                          |
-| [Chess Set benchmark fixture](fixtures/benchmarks/chess-set/README.md)                      | Pinned CC0 Poly Haven scene, reproducible GLB, and source/derivative validation for native/browser measurements |
-| [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets)            | Curated representative and feature-focused models; licensing is per asset, not uniformly CC0                    |
-| [Poly Haven](https://polyhaven.com/) and its [asset license](https://polyhaven.com/license) | CC0 models, textures, and environment maps when the existing corpus lacks a needed workload                     |
-
-Reuse existing fixtures first. Keep canonical assets and attribution in
-`fixtures/`; keep disposable experiments and review output in ignored local
-storage. Preserve upstream files and record exact revisions, bytes, and checksums.
-Derived fixtures need a reproducible recipe and their own provenance. The
-[benchmark fixture policy](docs/architecture/viewport-measurement.md#workloads-and-fixture-selection)
-defines the initial workload plan and suggested size budgets.
-
-When adopting another suite or tool, add its authoritative link here and explain
-which layer it tests. Put detailed instructions beside the owning workflow;
-keep execution receipts and temporary results out of this index.
+Keep source revisions, licenses and provenance with [USD inputs](fixtures/usd/README.md).
+The [archive](docs/history.md) preserves the previous editor tests, guide and workloads.

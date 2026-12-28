@@ -11,7 +11,7 @@ promise a feature or schedule.
   alternatives, constraints, risks, or unresolved decisions. Link it from TODO.
 - Use [docs/research](../docs/research/) for exploratory research and historical
   notes, and [docs/architecture](../docs/architecture/) for implemented contracts.
-- Keep the [user guide](../docs/guide/README.md) about implemented behavior.
+- Keep the [user guide](../docs/inspector.md) about implemented behavior.
   RFCs are repository-owned documentation; user guides must not link to them.
 
 ## Keeping proposals lightweight
@@ -32,11 +32,13 @@ the actual behavior in architecture and executable user guides as appropriate.
 Keep unresolved ideas out of those implemented contracts. Discarded fragments
 that contain no useful reasoning do not need an RFC.
 
-## Index
+## Editor archive
 
-| RFC                                                | Status                    | Topic                                                                                          |
-| -------------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- |
-| [0001](0001-paired-selection-in-2d.md)             | Deferred                  | Pair corresponding front/back vertices during selection in an aligned 2D view.                 |
-| [0002](0002-authored-scenes.md)                    | Draft                     | N3-owned scenes, editor/history boundaries, migration, and interchange feasibility.            |
-| [0003](0003-executable-documentation-framework.md) | Implemented and extracted | A reusable Rust-first documentation SDK and N3 adapter, maintained in separate repositories.   |
-| [0004](0004-lgtmd-web-incubation.md)               | Implemented and extracted | Rust/web incubation completed; N3 consumes an exact lgtmd Git revision until registry release. |
+These statuses describe the [former mesh editor](../docs/history.md) at retirement.
+
+| RFC                                                | Status                    | Topic                                                                                        |
+| -------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------- |
+| [0001](0001-paired-selection-in-2d.md)             | Deferred                  | Pair corresponding front/back vertices during selection in an aligned 2D view.               |
+| [0002](0002-authored-scenes.md)                    | Draft                     | N3-owned scenes, editor/history boundaries, migration, and interchange feasibility.          |
+| [0003](0003-executable-documentation-framework.md) | Implemented and extracted | A reusable Rust-first documentation SDK and N3 adapter, maintained in separate repositories. |
+| [0004](0004-lgtmd-web-incubation.md)               | Implemented and extracted | Rust/web incubation completed; the editor used an exact lgtmd Git revision.                  |

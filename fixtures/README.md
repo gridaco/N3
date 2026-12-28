@@ -5,13 +5,9 @@ September 28, 2026 and use the repository's MIT license. Suzanne is a downloaded
 reference mesh with separate upstream attribution below. No textures or material
 libraries are included.
 
-The files are canonical, trackable repository fixtures. N3's application source
-is maintained under `src/`; see the [opening-models guide](../docs/guide/opening-models.md)
-for importing these fixtures. Dependency caches, builds, application bundles,
-and local review output remain ignored under `.cache/`, `target/`, and `build/`.
-Generated user-guide media lives in `docs/guide/` and is checked with the source.
-The fixtures exercise importing and display; they do not define the editor's
-canonical document format.
+These files are canonical inputs for the [archived editor](../docs/history.md).
+The [original opening guide](../docs/guide/opening-models.md) explains its OBJ
+import. Use the [USD fixtures](usd/README.md) for the current inspector.
 
 | File                       | Positions |              Polygon faces | Expected triangles | Unique polygon edges | Source extent X/Y/Z            |
 | -------------------------- | --------: | -------------------------: | -----------------: | -------------------: | ------------------------------ |

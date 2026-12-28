@@ -1,5 +1,6 @@
 //! Whole scenes, read the way a program would. The numbers are worked out by hand.
 
+mod inspect;
 mod places;
 mod smooth;
 

@@ -177,6 +177,12 @@ impl Canvas {
         best.is_some_and(|picture| picture.size() == size && !picture.is_provisional())
     }
 
+    /// The full resolution picture before denoising, display exposure or outlines.
+    #[cfg(test)]
+    pub fn full(&self) -> Option<&Picture> {
+        self.clean.live().full()
+    }
+
     /// Whether there is anything selected. The line around that gets smooth a few samples later,
     /// also when the picture was finished before. It takes so much memory that there should not be
     /// any for a line that nobody sees.

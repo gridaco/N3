@@ -86,6 +86,27 @@ impl Stage {
         }
     }
 
+    /// Length of one stage unit in meters, and its up axis, before Hydra conversion.
+    pub fn units(&self) -> (f64, &str) {
+        (self.units.meters, &self.units.up_axis)
+    }
+
+    /// The direct children at an absolute USD prim path. Start at `/`. Includes inactive
+    /// prims, instance proxies and things that have no counterpart in the renderer.
+    pub fn children(&self, path: &str) -> Result<Vec<crate::PrimInfo>, Error> {
+        self.stage.children(path).map_err(|e| Error::Read {
+            reason: format!("{path}: {e}"),
+        })
+    }
+
+    /// Reads a prim at the current time from the composed stage. Values use the file's
+    /// units. [`Self::place_of`] gives its world transform in meters with Y up.
+    pub fn inspect(&self, path: &str) -> Result<crate::Inspection, Error> {
+        self.stage.inspect(path).map_err(|e| Error::Read {
+            reason: format!("{path}: {e}"),
+        })
+    }
+
     /// Goes to another frame of the animation, or between two.
     pub fn show_frame(&mut self, frame: f64) {
         self.stage.pin_mut().show_frame(frame);

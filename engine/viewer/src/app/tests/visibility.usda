@@ -1,0 +1,14 @@
+#usda 1.0
+(
+    startTimeCode = 1
+    endTimeCode = 3
+    metersPerUnit = 1
+    upAxis = "Y"
+    subLayers = [@../../../../../fixtures/usd/n3/room.usda@]
+)
+
+over "Room" {
+    over "ShortBox" {
+        token visibility.timeSamples = {1: "inherited", 2: "invisible", 3: "inherited"}
+    }
+}

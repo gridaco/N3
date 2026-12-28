@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="N3 is an open-source path tracer with a read-only USD inspector for Apple silicon."
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="icon" href="./n3.svg" />
+    <link rel="stylesheet" href="./site.css" />
+    <title>N3 — Renderer and USD inspector</title>
+  </head>
+  <body>
+    <header>
+      <span class="name"
+        ><img src="./n3.svg" alt="" width="40" height="40" /> N3</span
+      >
+      <nav aria-label="Project">
+        <a href="https://github.com/gridaco/n3#use-the-renderer-in-rust"
+          >Rust library</a
+        >
+        <a href="https://github.com/gridaco/n3">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div>
+        <p class="platform">Experimental · Apple silicon</p>
+        <h1>Inspect USD in&nbsp;N3.</h1>
+        <p>
+          Explore a stage, look through its cameras and play an animation. One
+          path tracer draws the live view, the finished still and every frame of
+          a film.
+        </p>
+        <div class="actions">
+          <a
+            class="primary"
+            href="https://github.com/gridaco/n3#build-from-source"
+            >Build for Mac</a
+          >
+          <a href="https://github.com/gridaco/n3/blob/main/docs/inspector.md"
+            >Inspector guide ↗</a
+          >
+        </div>
+      </div>
+      <figure>
+        <img
+          src="./artwork.webp"
+          width="1280"
+          height="760"
+          alt="N3 showing the bundled Artwork stage, its prim hierarchy, camera, exposure and render controls."
+        />
+        <figcaption>Artwork <span>Included with N3</span></figcaption>
+      </figure>
+    </main>
+    <footer>
+      <span
+        >N3 is an open-source renderer. The desktop inspector is
+        read-only.</span
+      >
+      <a href="https://github.com/gridaco/n3/blob/main/docs/history.md"
+        >Browser editor archive ↗</a
+      >
+    </footer>
+  </body>
+</html>

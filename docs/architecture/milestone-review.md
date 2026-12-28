@@ -1,5 +1,8 @@
 # Promotion review
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/milestone-review.md).
+
 This milestone promotes the editor from an ignored experiment into one maintained
 `n3` package. It is a source-organization checkpoint, not a promise of a stable
 extension API, completed modeling tools, or browser support.
@@ -79,13 +82,13 @@ On September 29, 2026, from the promoted root package on macOS with Rust 1.92:
 These are checkpoint results, not substitutes for rerunning verification after
 future changes. They used the then-current shell launchers, which have since been
 retired; the current verification command is `just verify`. See
-[development commands](../development.md) for the maintained workflow. This review
+[development commands](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/development.md) for the maintained workflow. This review
 did not retest physical device gestures.
 
 ## Deliberately deferred
 
 - A public model/editing library or multiple crates. The present editor is still
-  egui-coupled; see [architecture](architecture.md) for the seam to establish first.
+  egui-coupled; see [architecture](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/architecture.md) for the seam to establish first.
 - A fully enforced document mutation API. Current application paths invalidate
   caches and record history correctly, but a future public consumer must not be
   able to bypass those responsibilities through unrestricted fields.

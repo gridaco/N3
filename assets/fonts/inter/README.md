@@ -12,8 +12,8 @@ font duplicates are bundled. The `opsz` axis retains its default 14.
 - Size: 879,708 bytes (about 859 KiB)
 - SHA-256: `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`
 
-Registration and weight choices live in `src/ui/typography.rs`; the application
-keeps egui's default monospace fonts and glyph fallback chains. Inter is not
-added to the monospace family, and Lucide remains an independent icon family.
-When updating the font, update this pinned provenance and checksum, run the font
-regressions, and regenerate and visually review the guide through `just docs update`.
+See the [inspector theme](../../../engine/viewer/src/theme.rs) and
+[comparison sheet](../../../engine/compare/src/sheet/page.rs). The inspector
+also uses the regular weight for monospace labels. When updating the font,
+verify the license, checksum and distribution notices. Run `just engine capture`
+and review legibility in both wide and narrow windows.

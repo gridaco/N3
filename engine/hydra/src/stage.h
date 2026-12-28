@@ -22,6 +22,8 @@ namespace n3::hydra {
 // Written by cxx from bridge.rs.
 struct Frames;
 struct Problem;
+struct PrimInfo;
+struct Inspection;
 
 // A material stands for all that the file has below it, so Hydra has nothing there. But OpenUSD can
 // put something there when things change, or leave it there when something turns into a material.
@@ -56,6 +58,8 @@ class Stage : public pxr::TfWeakBase {
     double meters_per_unit() const;
     rust::String up_axis() const;
     rust::Vec<Problem> problems() const;
+    rust::Vec<PrimInfo> children(rust::Str path) const;
+    Inspection inspect(rust::Str path) const;
 
     Frames frames() const;
     void show_frame(double frame);

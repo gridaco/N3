@@ -1,5 +1,8 @@
 # Authoring and interchange
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/authoring-and-interchange.md).
+
 N3 owns its authoring semantics. External formats enter through adapters; their
 schemas do not define what an N3 object is or how editing works. Imported scenes
 also have an N3-owned representation, but that representation serves viewing and

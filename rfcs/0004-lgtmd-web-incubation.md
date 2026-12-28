@@ -1,5 +1,8 @@
 # RFC 0004: Incubate lgtmd's Rust and web contracts together
 
+> Archived with the [mesh editor](../docs/history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/rfcs/0004-lgtmd-web-incubation.md).
+
 Status: **Implemented and extracted; release deferred**
 
 Date: 2026-10-13

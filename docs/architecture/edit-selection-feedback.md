@@ -1,5 +1,8 @@
 # Vertex selection feedback
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/edit-selection-feedback.md).
+
 This feature changes the presentation of the current vertex selection. It does
 not add edge/face selection modes, select more geometry, or change click,
 Shift-click, marquee, visibility, transform, or history semantics.

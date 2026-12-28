@@ -34,7 +34,7 @@ METAL = {
     "trace::tests::": 17,
     "tests::the_poster_keeps_its_colors": 1,
     "handover::tests::": 1,
-    "app::tests::": 37,
+    "app::tests::": 38,
     "canvas::tests::": 6,
     "film::tests::": 16,
     "interface::tests::": 4,
@@ -116,7 +116,10 @@ def metal():
         (["n3-render", "--example", "host"], ["tests::the_poster_keeps_its_colors"], 1),
         (["n3-render", "--lib"], ["renderer::tests::artwork::", "renderer::tests::camera::"], 8),
         (["n3-hydra", "--lib"], ["follow::tests::drawn::", "fill::drawn::"], 8),
-        (["n3-viewer"], ["app::tests::the_bundled_scenes_can_be_opened_without_a_dialog"], 1),
+        (["n3-viewer"], [
+            "app::tests::the_bundled_scenes_can_be_opened_without_a_dialog",
+            "app::tests::inspection::",
+        ], 9),
     ]
     failed = []
     for target, filters, count in groups:

@@ -1,5 +1,8 @@
 # RFC 0001: Paired selection in 2D
 
+> Archived with the [mesh editor](../docs/history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/rfcs/0001-paired-selection-in-2d.md).
+
 - **Status:** Deferred
 - **Date:** 2026-09-30
 - **Decision:** Preserve the idea for further design. Do not implement it or
@@ -74,7 +77,7 @@ Neither meets the original requirement of exact correspondence.
 N3 stores object-local vertex coordinates as `f64`, applies object transforms,
 and derives lower-precision screen coordinates. Qualification should belong to
 canonical/evaluated geometry rather than rendered pixel positions. See
-[the document model and primitive evaluator](../src/model/document.rs).
+[the document model and primitive evaluator](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/model/document.rs).
 
 The cylinder evaluator copies its first ring to create the opposite cap, giving
 those vertices exact local correspondence. Side-view reflection pairs are
@@ -120,7 +123,7 @@ cube or cylinder. No canonical format change or metadata design is chosen here.
 
 ## Architectural fit, if revisited
 
-The current [editor selection path](../src/editor/mod.rs) already separates
+The current [editor selection path](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/editor/mod.rs) already separates
 selection depth from shading and retains projected depth/occlusion information.
 Partner expansion could follow visible hit collection without changing X-ray's
 global depth policy. Geometry correspondence should use stable vertex IDs and
@@ -155,6 +158,6 @@ approved by this RFC.
 - [Maya Select Tool](https://help.autodesk.com/cloudhelp/ENU/MayaCRE-Basics/files/GUID-60FD5F79-AC1D-46DE-B66D-2FBE73E15A30.htm): camera-based selection and symmetry are separate settings. Symmetry defaults to off; reflection matching has a tolerance. This is a comparator, not evidence that automatic pairing is safe.
 - [Maya symmetry command](https://help.autodesk.com/cloudhelp/ENU/MayaCRE-Tech-Docs/Commands/symmetricModelling.html): explicit controls for reflection tolerance, coordinate space, and topological symmetry.
 - [N3 X-ray guide](../docs/guide/xray.md): implemented selection-through-surfaces behavior, including the select-then-orbit comparison.
-- [N3 selection architecture](../docs/architecture/architecture.md): current depth policy, picking, and rendering boundaries.
+- [N3 selection architecture](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/architecture.md): current depth policy, picking, and rendering boundaries.
 
 The external references were reviewed on 2026-09-30.

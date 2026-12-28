@@ -1,5 +1,8 @@
 # Executable documents and the N3 adapter
 
+> Archived with the [mesh editor](../history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/docs/architecture/executable-documents.md).
+
 The [lgtmd SDK](https://github.com/lgtmd/lgtmd) separates document
 composition and artifact publication from the application being documented.
 N3 remains one application crate and consumes lgtmd from an exact Git revision.
@@ -96,13 +99,13 @@ does not add a configuration file format, plugin loader, or repository abstracti
 
 ## N3 ownership
 
-| Layer                                                        | Responsibility                                                                                                                               |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Session` and the production application                     | Real input routing, fixture setup, witnessed controls, behavioral assertions, explicit time, rendering, and capture.                         |
-| [Guide adapter](../../src/documentation/guide.rs)            | Convert witnessed controls, canonical key labels, and captured N3 media into typed SDK bindings and resources.                               |
-| SDK `Doc` and `Document`                                     | Compose narrative, retain immutable evidence and contributor notes, validate handles, and render the selected audience.                      |
-| [N3 artifact pipeline](../../src/documentation/artifacts.rs) | Select the registered narrative, assemble the existing guide tree and text manifest, validate guide-only links, and enforce renderer policy. |
-| SDK `lifecycle`                                              | Validate output paths and inventories, compare complete trees, stage updates, publish, and retain recovery material on interruption.         |
+| Layer                                                                                                                              | Responsibility                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Session` and the production application                                                                                           | Real input routing, fixture setup, witnessed controls, behavioral assertions, explicit time, rendering, and capture.                         |
+| [Guide adapter](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/guide.rs)            | Convert witnessed controls, canonical key labels, and captured N3 media into typed SDK bindings and resources.                               |
+| SDK `Doc` and `Document`                                                                                                           | Compose narrative, retain immutable evidence and contributor notes, validate handles, and render the selected audience.                      |
+| [N3 artifact pipeline](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/artifacts.rs) | Select the registered narrative, assemble the existing guide tree and text manifest, validate guide-only links, and enforce renderer policy. |
+| SDK `lifecycle`                                                                                                                    | Validate output paths and inventories, compare complete trees, stage updates, publish, and retain recovery material on interruption.         |
 
 `Guide::control` requires that the same replay witnessed the control. Shortcut
 labels come from the production binding catalog; requesting a label does not
@@ -129,7 +132,7 @@ one authored document, and its ID must match the registered feature.
 ## Exactly one narrative source
 
 Every feature owns one scenario and one registry entry in
-[features.rs](../../src/documentation/features.rs). The registry selects exactly
+[features.rs](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/features.rs). The registry selects exactly
 one source of user prose:
 
 | Registration          | Narrative source                                                                 |
@@ -142,8 +145,8 @@ templates and scenarios. A source migration removes the old template instead of
 keeping a second prose copy. Existing template-based features remain supported;
 an unrelated behavior fix does not require a broader migration.
 
-The [hand-tool](../../src/documentation/scenarios/hand_tool.rs) and
-[navigation](../../src/documentation/scenarios/navigation.rs) guides now author
+The [hand-tool](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/hand_tool.rs) and
+[navigation](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/navigation.rs) guides now author
 their narrative in Rust alongside the scenario. The other 26 registered features
 still use templates. Their eventual migration remains work to schedule and
 review, not evidence that all N3 authoring has already moved to the SDK.

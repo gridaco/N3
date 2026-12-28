@@ -1,5 +1,8 @@
 # RFC 0003: A reusable executable documentation framework
 
+> Archived with the [mesh editor](../docs/history.md). Instructions and status refer to the
+> [original revision](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/rfcs/0003-executable-documentation-framework.md).
+
 Status: **Implemented and extracted — experimental SDK and N3 bridge; independent adoption and release remain open**
 
 Date: 2026-10-04
@@ -62,17 +65,17 @@ The pipeline and development skill established the working precedent. The
 following observations describe N3 before this extraction; the linked source
 files now contain the maintained implementation described later in this RFC.
 See the [current pipeline](../docs/architecture/documentation-pipeline.md) and
-[development skill](../.agents/skills/docs-driven-development/SKILL.md) for the
+[development skill](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/.agents/skills/docs-driven-development/SKILL.md) for the
 updated contract.
 
-| Current source                                                 | Useful foundation                                                                         | Coupling or limitation                                                                   |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| [Feature registry](../src/documentation/features.rs)           | Stable feature identity, scenario, and narrative registration                             | One N3 scenario and template per page                                                    |
-| [Session](../src/documentation/mod.rs)                         | Real interactions, assertions, values, control witnesses, captures                        | Owns N3 workspace state, egui, input, and capture                                        |
-| [Artifact pipeline](../src/documentation/artifacts.rs)         | Reference resolution, unique paths, complete inventory, exact comparison, explicit update | Constructs a GPU capture before running any feature; templates know N3 controls and WebP |
-| [Replay and animation](../src/documentation/tutorial.rs)       | Explicit time and meaningful intermediate states                                          | N3 input and frame sampling policy                                                       |
-| [Capture](../src/documentation/capture.rs)                     | Production rendering and separate UI-only capture                                         | wgpu, egui, scene rendering, window composition                                          |
-| [Renderer receipts](../src/documentation/renderer_baseline.rs) | Independent exact baselines tied to the published guide                                   | N3 renderer profiles and output paths                                                    |
+| Current source                                                                                                                          | Useful foundation                                                                         | Coupling or limitation                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [Feature registry](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/features.rs)           | Stable feature identity, scenario, and narrative registration                             | One N3 scenario and template per page                                                    |
+| [Session](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/mod.rs)                         | Real interactions, assertions, values, control witnesses, captures                        | Owns N3 workspace state, egui, input, and capture                                        |
+| [Artifact pipeline](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/artifacts.rs)         | Reference resolution, unique paths, complete inventory, exact comparison, explicit update | Constructs a GPU capture before running any feature; templates know N3 controls and WebP |
+| [Replay and animation](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/tutorial.rs)       | Explicit time and meaningful intermediate states                                          | N3 input and frame sampling policy                                                       |
+| [Capture](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/capture.rs)                     | Production rendering and separate UI-only capture                                         | wgpu, egui, scene rendering, window composition                                          |
+| [Renderer receipts](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/renderer_baseline.rs) | Independent exact baselines tied to the published guide                                   | N3 renderer profiles and output paths                                                    |
 
 The artifact collection already stored paths and arbitrary bytes. The reusable
 seam was collection, validation, composition, and verification of evidence. N3's
@@ -404,9 +407,9 @@ document functions, prose, helper definitions, fixtures, registration, and
 adapter configuration. Moving hundreds of lines into a one-use helper does not
 establish a reduction in complexity.
 
-The current [navigation scenario](../src/documentation/scenarios/navigation.rs)
-and [editing scenario](../src/documentation/scenarios/editing.rs) are each over
-900 lines; [gizmo](../src/documentation/scenarios/gizmo.rs) exceeds 800. These
+The current [navigation scenario](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/navigation.rs)
+and [editing scenario](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/editing.rs) are each over
+900 lines; [gizmo](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/gizmo.rs) exceeds 800. These
 files include multiple states and regression cases, not just one screenshot's
 setup. Preserve their relevant coverage while addressing the actual repetition:
 
@@ -556,7 +559,7 @@ must not force a new baseline format merely because the portable SDK has one.
 Any intentional N3 output change gets its own explained migration and follows
 the normal regeneration and visual review workflow.
 
-The bridge started with [the hand-tool scenario](../src/documentation/scenarios/hand_tool.rs)
+The bridge started with [the hand-tool scenario](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/hand_tool.rs)
 and its former template, now removed. Together they exercised
 production input, held/released state, control and shortcut bindings, stills, and
 animation. This checks substantially more than copying one screenshot through
@@ -688,8 +691,8 @@ The local implementation now includes:
   existing file format; recorded trees retain explicit ownership metadata. Exact
   comparisons, safe output paths, deliberate updates, failure recovery, and
   incompatible producer profiles have regression coverage.
-- [The hand-tool](../src/documentation/scenarios/hand_tool.rs) and the entire
-  [navigation scenario](../src/documentation/scenarios/navigation.rs) author
+- [The hand-tool](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/hand_tool.rs) and the entire
+  [navigation scenario](https://github.com/gridaco/n3/blob/aed8ff0979b535813088a13c51488d118512c30b/src/documentation/scenarios/navigation.rs) author
   their narratives beside real replay. Their old templates are removed. All
   production input and behavioral assertions remain in place. The other 26
   features keep one legacy narrative source each.

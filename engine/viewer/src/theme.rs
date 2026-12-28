@@ -44,7 +44,7 @@ pub fn install(context: &egui::Context) {
         visuals.extreme_bg_color = FIELD;
         visuals.weak_text_color = Some(WEAK_TEXT);
         visuals.selection.bg_fill = SELECTED.gamma_multiply(0.5);
-        visuals.selection.stroke = Stroke::new(1.0, SELECTED);
+        visuals.selection.stroke = Stroke::new(1.0, TEXT);
         let widgets = &mut visuals.widgets;
         widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
         widgets.noninteractive.fg_stroke.color = TEXT;

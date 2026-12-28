@@ -63,6 +63,7 @@ mod values;
 
 /// The Hydra scene of another program. In C++, where it comes from, this is `n3::hydra::Hydra`.
 pub use bridge::Hydra as HostScene;
+pub use bridge::{Inspection, PrimInfo, Property};
 pub use follow::Purposes;
 pub use follower::Follower;
 pub use host::HostFollower;
