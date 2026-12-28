@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 
+from hydra import openusd
 from . import bundle, macho
 
 
@@ -89,6 +90,8 @@ def verify(zip_file, cargo, draw):
             raise ValueError("wrong viewer version")
         if info["LSMinimumSystemVersion"] != macho.inspect(contents):
             raise ValueError("wrong macOS version")
+        if openusd.searches_build_folder(contents / "Frameworks/lib/libusd_ms.dylib"):
+            raise ValueError("the app searches the build folder for MaterialX")
         scenes = contents / "Resources/Scenes"
         for name in bundle.FILES:
             if (scenes / name).read_bytes() != (bundle.SCENES / name).read_bytes():
