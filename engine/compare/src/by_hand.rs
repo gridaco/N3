@@ -173,6 +173,14 @@ fn check_materials(draw: Draw) {
         [0.25, 0.5, 0.75],
     ];
     check_squares(draw, "materials.usda", 4, expected);
+
+    // Zero opacity reveals the colored sky. Diffuse light is sky × weight ×
+    // reflectance, whereas an emitter adds its own radiance at any brightness.
+    let sky = [0.5, 0.25, 1.0];
+    let paper = [0.1, 0.1, 0.25];
+    let lamp = [1.5, 0.3, 0.1];
+    let both = [1.6, 0.4, 0.35];
+    check_squares(draw, "constructor.usda", 4, [sky, paper, lamp, both]);
 }
 
 /// Chance decides where light turns in a cloud, so this takes many pixels together. If the way were

@@ -183,6 +183,38 @@ fn planes_faces_prototypes_and_the_space_of_the_camera() {
     );
 }
 
+#[test]
+#[ignore = "draws the USD brush with Blender"]
+fn an_unsupported_mixture_uses_the_authored_preview() {
+    let cycles = Cycles::pinned().unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hydra/src/stage/tests/brush.usda");
+    let request = Request {
+        size: Some([96, 96]),
+        samples: 16,
+        ..Request::new(path)
+    };
+    let view = cycles.open(&request).unwrap();
+    let drawing = cycles.draw(&view, How::new(Look::Fair, 0)).unwrap();
+    assert!(drawing.notes.iter().any(|n| {
+        n.text == "An unsupported MaterialX surface uses its USD preview."
+            && n.paths == ["/World/Brush"]
+    }));
+    // The ribbon is blue in the preview, red and black in the unsupported mixture.
+    let row = 48 * 96..49 * 96;
+    let ribbon: Vec<_> = row
+        .filter(|&i| {
+            let id = drawing.shown[i];
+            id != 0 && drawing.objects[id as usize - 1].path == "/World/Ribbon"
+        })
+        .collect();
+    assert!(!ribbon.is_empty());
+    let [red, green, blue] = drawing.picture.pixels()[ribbon[ribbon.len() / 2]];
+    assert!(
+        blue > 0.8 && red < 0.2 && green < 0.2,
+        "{red} {green} {blue}"
+    );
+}
+
 /// Whoever compares pictures must know where Cycles does not draw what the scene says. There is
 /// one thing in the scene for each sentence.
 #[test]

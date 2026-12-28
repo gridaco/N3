@@ -1,5 +1,6 @@
 //! Turns the surface of a material into the settings of OpenPBR.
 
+mod constructor;
 mod open_pbr;
 mod preview;
 mod standard;
@@ -130,6 +131,7 @@ pub fn look(
         "open_pbr_surface" => open_pbr::read(&mut surface),
         "standard_surface" => standard::read(&mut surface),
         "surface_unlit" => unlit::read(&mut surface),
+        "surface" if constructor::read(&mut surface, network, link.node) => {}
         _ => {
             let what = surface
                 .call

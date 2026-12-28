@@ -805,3 +805,92 @@ fn a_surface_that_waits_for_itself_is_still_shown() {
         assert_eq!(missing.len(), 1, "{identifier}: {missing:?}");
     }
 }
+
+#[test]
+fn a_hole_in_an_unsupported_surface_still_lets_the_light_through() {
+    // A window in Blender's Classroom export. Its scattering and emission
+    // cannot contribute where the surface has no coverage at all.
+    let portal = |opacity| {
+        network(vec![
+            node(
+                "ND_surface",
+                &[
+                    ("bsdf", link(1, "out")),
+                    ("edf", link(2, "out")),
+                    ("opacity", numbers(&[opacity])),
+                ],
+            ),
+            node("ND_multiply_bsdfF", &[]),
+            node("ND_multiply_edfF", &[]),
+        ])
+    };
+    let hole = see(&portal(0.0));
+    assert_eq!(hole.settings.geometry_opacity, 0.0);
+    assert_eq!(hole.settings.emission_luminance, 0.0);
+    assert!(hole.missing.is_empty());
+    let covered = portal(0.001);
+    let (answer, notes) = look(&covered, library(), &mut Album::default(), &surroundings());
+    assert!(answer.is_none());
+    assert!(notes.iter().any(|n| n.contains("ND_surface")));
+}
+
+#[test]
+fn a_surface_can_reflect_diffuse_light_and_emit_its_own() {
+    let paint = network(vec![
+        node(
+            "ND_surface",
+            &[
+                ("bsdf", link(1, "out")),
+                ("edf", link(2, "out")),
+                ("opacity", numbers(&[0.75])),
+            ],
+        ),
+        node(
+            "ND_oren_nayar_diffuse_bsdf",
+            &[
+                ("color", link(3, "out")),
+                ("weight", numbers(&[0.5])),
+                ("roughness", numbers(&[0.])),
+            ],
+        ),
+        node("ND_uniform_edf", &[("color", numbers(&[2., 1., 0.5]))]),
+        node(
+            "ND_constant_color3",
+            &[("value", numbers(&[0.25, 0.5, 0.75]))],
+        ),
+    ]);
+    let seen = see(&paint);
+    assert!(!seen.is_unlit && seen.missing.is_empty());
+    let values = seen.settings;
+    assert_eq!(values.geometry_opacity, 0.75);
+    assert_eq!(values.base_weight, 0.5);
+    assert_eq!(values.base_color, vec3(0.25, 0.5, 0.75));
+    assert_eq!(values.specular_weight, 0.);
+    assert_eq!(
+        values.emission_color * values.emission_luminance,
+        vec3(2., 1., 0.5)
+    );
+}
+
+#[test]
+fn rough_or_mixed_lobes_keep_the_fallback_instead_of_a_partial_material() {
+    for bsdf in [
+        node(
+            "ND_oren_nayar_diffuse_bsdf",
+            &[("roughness", numbers(&[0.25]))],
+        ),
+        node("ND_mix_bsdf", &[]),
+    ] {
+        let paint = network(vec![
+            node(
+                "ND_surface",
+                &[("bsdf", link(1, "out")), ("edf", link(2, "out"))],
+            ),
+            bsdf,
+            node("ND_uniform_edf", &[]),
+        ]);
+        let (answer, notes) = look(&paint, library(), &mut Album::default(), &surroundings());
+        assert!(answer.is_none());
+        assert!(notes.iter().any(|n| n.contains("ND_surface")));
+    }
+}

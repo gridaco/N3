@@ -1,4 +1,4 @@
-"""USD materials as Cycles nodes: UsdPreviewSurface, OpenPBR, Autodesk Standard Surface and the unlit surface.
+"""USD materials as Cycles nodes: UsdPreviewSurface, OpenPBR, Autodesk Standard Surface and simple MaterialX surfaces.
 
 Defaults come from the shader definitions that ship with USD and MaterialX. A setting
 that the scene changes and nothing here reads is noted by its name.
@@ -114,11 +114,18 @@ class Network(Nodes):
             "ND_open_pbr_surface_surfaceshader": lambda shader: self.layered(shader, OPENPBR),
             "ND_standard_surface_surfaceshader": lambda shader: self.layered(shader, STANDARD),
             "ND_surface_unlit": self.unlit,
+            "ND_surface": self.constructor,
         }
-        if kind not in surfaces:
+        result = surfaces[kind](source) if kind in surfaces else None
+        if result is None and kind == "ND_surface":
+            preview = material.ComputeSurfaceSource()[0]
+            if preview and preview.GetIdAttr().Get() == "UsdPreviewSurface":
+                self.scene.note("An unsupported MaterialX surface uses its USD preview.", prim)
+                source, result = preview, self.preview(preview)
+        if result is None:
             self.scene.note("Some materials cannot be read; their shapes have their plain display color.", prim)
             return self.plain()
-        solid, look = surfaces[kind](source)
+        solid, look = result
         self.report_unread()
         for what, other in (("Bumps that move the surface itself", material.ComputeDisplacementSource("mtlx")[0]),
                             ("Fog and other fillings of a shape", material.ComputeVolumeSource("mtlx")[0])):  # fmt: skip
@@ -294,6 +301,54 @@ class Network(Nodes):
         self.put(scattered, node.inputs["Scatter Coefficients"])
         node.inputs["Anisotropy"].default_value = lean
         return node.outputs[0]
+
+    def constructor(self, shader):
+        """The simple cases of MaterialX surface. Never keep just one part of a visible mixture."""
+        opacity = shader.GetInput("opacity")
+        if opacity and not opacity.HasConnectedSource() and opacity.Get(self.scene.time) == 0:
+            self.finish(self.add("BsdfTransparent").outputs[0])
+            return 0.0, "matte"
+
+        lobes = {}
+        for name, kind in (("bsdf", "ND_oren_nayar_diffuse_bsdf"), ("edf", "ND_uniform_edf")):
+            port = shader.GetInput(name)
+            # Blender also declares empty inputs of the shader.
+            if not port or not (port.GetAttr().HasAuthoredConnections() or port.GetAttr().HasValue()):
+                continue
+            sources = port.GetValueProducingAttributes()
+            if len(sources) != 1 or not UsdShade.Output.IsOutput(sources[0]) or sources[0].GetBaseName() != "out":
+                return None
+            node = UsdShade.Shader(sources[0].GetPrim())
+            if not node or node.GetIdAttr().Get() != kind:
+                return None
+            lobes[name] = node
+        if not lobes:
+            return None
+        diffuse, lamp = lobes.get("bsdf"), lobes.get("edf")
+        if diffuse:
+            roughness = diffuse.GetInput("roughness")
+            if roughness and (roughness.HasConnectedSource() or roughness.Get(self.scene.time) not in (None, 0)):
+                return None
+            color = self.scaled(self.value(diffuse, "color"), self.value(diffuse, "weight"))
+            light = self.matte(color)
+            normal = self.value(diffuse, "normal")
+            if normal is not None:
+                self.put(normal, light.node.inputs["Normal"])
+            self.read[diffuse.GetPath()][1].add("roughness")
+        if lamp:
+            glow = self.add("Emission")
+            self.put(self.value(lamp, "color"), glow.inputs["Color"])
+            if diffuse:
+                both = self.add("AddShader")
+                self.put(light, both.inputs[0])
+                self.put(glow.outputs[0], both.inputs[1])
+                light = both.outputs[0]
+            else:
+                light = glow.outputs[0]
+        solid = self.value(shader, "opacity")
+        self.read[shader.GetPath()][1].update(("bsdf", "edf", "thin_walled"))
+        self.finish(self.blend(solid, self.add("BsdfTransparent").outputs[0], light))
+        return solid, "matte"
 
     def unlit(self, shader):
         """Seen as it is by the camera, in mirrors and through glass. It gives no light to matte things."""

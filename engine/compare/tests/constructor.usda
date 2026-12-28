@@ -1,0 +1,142 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    doc = """Four MaterialX surface constructors under a uniform sky. The first square is
+a hole over the sky even though the shader behind the zero opacity is unsupported.
+The remaining three have a diffuse lobe, an emitter, or both."""
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Scene"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 80
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        color3f inputs:color = (0.5, 0.25, 1)
+    }
+
+    def Xform "Hole" (
+        references = </Panel>
+    )
+    {
+        double3 xformOp:translate = (-3, 0, 0)
+        over "Mesh"
+        {
+            color3f[] primvars:displayColor = [(0.8, 0.1, 0.1)] (
+                interpolation = "constant"
+            )
+        }
+        over "Paint"
+        {
+            over "Surface"
+            {
+                float inputs:opacity = 0
+                token inputs:bsdf.connect = <../Mix.outputs:out>
+            }
+            def Shader "Mix"
+            {
+                uniform token info:id = "ND_mix_bsdf"
+                token inputs:bg.connect = <../Dull.outputs:out>
+                token inputs:fg.connect = <../Dull.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+
+    def Xform "Paper" (
+        references = </Panel>
+    )
+    {
+        double3 xformOp:translate = (-1, 0, 0)
+        over "Paint"
+        {
+            over "Surface"
+            {
+                token inputs:bsdf.connect = <../Dull.outputs:out>
+            }
+        }
+    }
+
+    def Xform "Lamp" (
+        references = </Panel>
+    )
+    {
+        double3 xformOp:translate = (1, 0, 0)
+        over "Paint"
+        {
+            over "Surface"
+            {
+                token inputs:edf.connect = <../Light.outputs:out>
+            }
+        }
+    }
+
+    def Xform "Both" (
+        references = </Panel>
+    )
+    {
+        double3 xformOp:translate = (3, 0, 0)
+        over "Paint"
+        {
+            over "Surface"
+            {
+                token inputs:bsdf.connect = <../Dull.outputs:out>
+                token inputs:edf.connect = <../Light.outputs:out>
+            }
+        }
+    }
+}
+
+class Xform "Panel" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = <Paint>
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "Mesh"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)]
+    }
+
+    def Material "Paint"
+    {
+        token outputs:mtlx:surface.connect = <Surface.outputs:out>
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_surface"
+            # Blender declares unused inputs too. Neither has a value here.
+            token inputs:bsdf
+            token inputs:edf
+            float inputs:opacity
+            token outputs:out
+        }
+        def Shader "Dull"
+        {
+            uniform token info:id = "ND_oren_nayar_diffuse_bsdf"
+            float inputs:roughness
+            color3f inputs:color = (0.4, 0.8, 0.5)
+            float inputs:weight = 0.5
+            token outputs:out
+        }
+        def Shader "Light"
+        {
+            uniform token info:id = "ND_uniform_edf"
+            color3f inputs:color = (1.5, 0.3, 0.1)
+            token outputs:out
+        }
+    }
+}
