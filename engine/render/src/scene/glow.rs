@@ -11,7 +11,15 @@ use crate::Error;
 impl Scene {
     /// What kind of thing an object is, if it glows and surfaces can choose it. If only some rays
     /// see it, only those that meet it bring its light, and nobody chooses in vain.
-    pub(super) fn glow_kind(&self, StoredObject { object, role }: &StoredObject) -> Option<Kind> {
+    pub(super) fn glow_kind(&self, stored: &StoredObject) -> Option<Kind> {
+        // A curve can give off light when hit. Only triangles take part in direct light sampling.
+        if self.shape(stored.object.shape).triangles.is_empty() {
+            return None;
+        }
+        self.emission(stored)
+    }
+
+    pub(super) fn emission(&self, StoredObject { object, role }: &StoredObject) -> Option<Kind> {
         if !role.is_seen_from_surfaces() {
             return None;
         }

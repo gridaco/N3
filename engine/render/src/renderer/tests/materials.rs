@@ -76,7 +76,7 @@ fn one_of_each() -> [OpenPbr; 6] {
         },
     ];
     let kinds = all.map(|settings| Kind::of(&made_of(settings)));
-    assert_eq!(kinds, Kind::SURFACES);
+    assert_eq!(kinds, Kind::OPEN_PBR);
     all
 }
 
@@ -123,7 +123,7 @@ fn answer(q: Question) -> Answer {
     surface.side = sign(q.view.y);
     surface.facing = vec3f(0.0, surface.side, 0.0);
     surface.normal = surface.facing;
-    let look = Look(q.settings, surface.normal, surface.normal, vec3f(0.0));
+    let look = Look(q.settings, surface.normal, surface.normal, vec3f(0.0), fiber_defaults(), no_mix());
     let scattering = scattering_at(surface, look, surface.normal, q.view, vec3f(1.0));
     var sum: Answer;
     for (var i = 0u; i < COUNT; i++) {
@@ -145,9 +145,8 @@ fn answer(q: Question) -> Answer {
 }
 ";
 
-/// Asks the card about 16,384 directions for each question, with the program for all kinds or
-/// the one for matte materials.
-fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> {
+/// Asks the card about 16,384 directions for each question, with the chosen program.
+fn light_from_everywhere(program: Kind, questions: &[Question]) -> Vec<Answer> {
     // Many parts, because one answer has to be quick.
     const PARTS: u32 = 256;
     let parts: Vec<Question> = questions
@@ -174,7 +173,9 @@ fn light_from_everywhere(is_matte: bool, questions: &[Question]) -> Vec<Answer> 
         include_str!("../../shaders/traits.wgsl"),
         include_str!("../../shaders/skin.wgsl"),
     ];
-    shader.extend(if is_matte {
+    shader.extend(if program == Kind::Hair {
+        vec![include_str!("../../shaders/hair.wgsl")]
+    } else if program == Kind::Matte {
         vec![include_str!("../../shaders/matte.wgsl")]
     } else {
         vec![
@@ -224,8 +225,8 @@ fn what_is_chosen_is_what_there_is() {
         })
         .collect()
     };
-    for (is_matte, materials) in [(true, &all[..1]), (false, &all[..])] {
-        let answers = light_from_everywhere(is_matte, &ask_about(materials));
+    for (program, materials) in [(Kind::Matte, &all[..1]), (Kind::Everything, &all[..])] {
+        let answers = light_from_everywhere(program, &ask_about(materials));
         for (i, answers) in answers.chunks(SEEDS).enumerate() {
             let mean = |of: fn(&Answer) -> Vec3| {
                 answers.iter().map(of).sum::<Vec3>() / answers.len() as f32
@@ -340,7 +341,7 @@ fn white_materials_keep_all_light() {
             ..Zeroable::zeroed()
         })
         .collect();
-    let answers = light_from_everywhere(false, &questions);
+    let answers = light_from_everywhere(Kind::Everything, &questions);
     let mut wrong = Vec::new();
     for ((case, _, _, allowed), answer) in cases.iter().zip(answers) {
         if !answer.chosen.abs_diff_eq(Vec3::ONE, *allowed) {
@@ -378,7 +379,7 @@ fn rough_metal_colors_light_with_every_bounce() {
         seed: 7,
         ..Zeroable::zeroed()
     });
-    let answers = light_from_everywhere(false, &questions);
+    let answers = light_from_everywhere(Kind::Everything, &questions);
     for ((roughness, angle, [dark, bright], allowed), answer) in known.into_iter().zip(answers) {
         let off = answer.chosen / vec3(dark, bright, 1.0) - 1.0;
         assert!(
@@ -480,7 +481,7 @@ fn three_ways_to_find_light_agree_for_every_kind() {
         for (add_lights, for_glass) in [(lamps as fn(&mut Scene), 0.004), (glowing_panels, 0.02)] {
             let [both, chosen, met] =
                 (renderers.each_mut()).map(|renderer| light_from_tiles(renderer, 1.0, add_lights));
-            for (i, kind) in Kind::SURFACES.iter().enumerate() {
+            for (i, kind) in Kind::OPEN_PBR.iter().enumerate() {
                 let is_glass = one_of_each()[i].transmission_weight > 0.0;
                 let limit = if is_glass { for_glass } else { 0.004 };
                 for (way, other) in [("chosen", chosen[i]), ("met", met[i])] {
@@ -502,7 +503,7 @@ fn what_is_half_there_gives_half_the_light() {
     for search in searches() {
         let mut renderer = renderer(search);
         let [all, half] = [1.0, 0.5].map(|opacity| light_from_tiles(&mut renderer, opacity, lamps));
-        for (i, kind) in Kind::SURFACES.iter().enumerate() {
+        for (i, kind) in Kind::OPEN_PBR.iter().enumerate() {
             let off = (half[i] / all[i] - 0.5).abs().max_element();
             assert!(off < 0.003, "{search:?}, {kind:?}: off by {off}");
         }
@@ -537,7 +538,7 @@ fn a_material_looks_the_same_next_to_others() {
             shot.draw(&mut renderer, &mut scene, 0, 8).0
         };
         let together = draw(&|_| true);
-        for (i, kind) in Kind::SURFACES.iter().enumerate() {
+        for (i, kind) in Kind::OPEN_PBR.iter().enumerate() {
             let alone = draw(&|other| other == i);
             // Each ball has a sixth of the width.
             let mine = |at: usize| at % 288 / 48 == i;
@@ -865,4 +866,94 @@ fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
     picture.leave_out(left_out.as_slice());
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
     assert!(!picture.is_provisional() && average(&picture.read_color().unwrap()).y > 0.9);
+}
+
+/// Integrate the BSDF using uniform directions as well. Sampling a wrong
+/// density and dividing it out could otherwise hide an energy error.
+#[test]
+fn hair_scattering_integrates_to_one() {
+    const SEEDS: usize = 128;
+    let views = [view(0.), view(50.), view(80.), vec3(0.6, 0.48, 0.64)];
+    let questions: Vec<_> = views
+        .iter()
+        .flat_map(|&view| {
+            (0..SEEDS as u32).map(move |seed| Question {
+                settings: OpenPbr::default().numbers(),
+                view,
+                seed,
+                ..Zeroable::zeroed()
+            })
+        })
+        .collect();
+    let answers = light_from_everywhere(Kind::Hair, &questions);
+    for (v, group) in views.iter().zip(answers.chunks(SEEDS)) {
+        let eval = group.iter().map(|a| a.evaluated).sum::<Vec3>() / SEEDS as f32;
+        let pdf = group.iter().map(|a| a.density).sum::<f32>() / SEEDS as f32;
+        // Uniform quadrature resolves the narrow transmitted lobe more
+        // slowly than importance sampling it, especially along the strand.
+        assert!(eval.abs_diff_eq(Vec3::ONE, 0.005), "{v}: {eval}");
+        assert!((pdf - 1.).abs() < 0.005, "{v}: {pdf}");
+        for a in group {
+            assert!(a.chosen.abs_diff_eq(Vec3::ONE, 2e-6), "{v}: {}", a.chosen);
+        }
+    }
+}
+
+/// The two sides of a leaf can have different colors. Mixing scales both
+/// reflection and transmission, adding keeps both at full strength.
+#[test]
+fn diffuse_light_through_a_sheet_is_independent_of_its_front() {
+    use crate::scene::known::received;
+    use crate::{Setting, Step};
+    let mut renderer = renderer(RaySearch::Software);
+    let shot = Shot {
+        size: uvec2(32, 16),
+        ..floor_shot()
+    };
+    let red = vec3(0.6, 0.1, 0.);
+    let green = vec3(0., 0.5, 0.2);
+    for weight in [0., 0.25, 1.] {
+        let mut material = Material::matte(red);
+        let blue = (1. - weight) * Vec3::Z;
+        let net = &mut material.network;
+        let w = net.add(Step::value(weight));
+        net.set(Setting::ScatteringWeight, w);
+        let r = net.add(Step::color(blue));
+        net.set(Setting::DiffuseReflection, r);
+        let t = net.add(Step::color(green));
+        net.set(Setting::DiffuseTransmission, t);
+        let front = weight * red + blue;
+        for (direction, expected) in [(Vec3::Y, green), (-Vec3::Y, front)] {
+            let mut scene = renderer.new_scene().unwrap();
+            add(&mut scene, &floor(), material.clone(), DAffine3::IDENTITY);
+            let sun = LightForm::Sun {
+                direction,
+                angle: 0.05,
+            };
+            let flux = received(&sun, DVec3::ZERO, -direction.as_dvec3()) as f32;
+            scene
+                .add_light(unseen(sun, Vec3::splat(PI / flux)))
+                .unwrap();
+            let (colors, _) = shot.draw(&mut renderer, &mut scene, 4, 32);
+            let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+            // One small disk sampled across a 32 x 16 patch. Projection varies
+            // by at most 0.00032 across the disk, plus single precision rounding.
+            assert!(
+                mean.abs_diff_eq(expected, 0.001),
+                "{direction} {weight}: {mean} vs {expected}"
+            );
+        }
+        let mut scene = renderer.new_scene().unwrap();
+        add(&mut scene, &floor(), material, DAffine3::IDENTITY);
+        scene.set_sky(Sky::even(Vec3::ONE)).unwrap();
+        let (colors, _) = shot.draw(&mut renderer, &mut scene, 4, 256);
+        let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+        // A mixture sample picks one of three colors. The mean over 131k
+        // samples must recover their sum, including overlap on the front.
+        assert!(
+            mean.abs_diff_eq(front + green, 0.004),
+            "{weight}: {mean} vs {}",
+            front + green
+        );
+    }
 }

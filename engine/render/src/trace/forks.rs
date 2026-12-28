@@ -78,6 +78,86 @@ impl Forks {
         Self::new(tree).or_even(items, per_leaf, most_waiting)
     }
 
+    /// Build short pieces in parallel. A single temporary binary tree over
+    /// millions of strand segments takes several times as much memory as the
+    /// final four-way tree. Only the centers need to be sorted together.
+    pub fn over_segments(curves: &crate::Curves, first_point: usize, room: u32) -> Self {
+        let mut first = 0u32;
+        let mut starts = Vec::with_capacity(curves.points.len() - curves.counts.len());
+        for &count in curves.counts {
+            starts.extend(first..first + count - 1);
+            first += count;
+        }
+        let points = curves.points;
+        let (order, ranges) = super::tree::blocks(starts.len(), |i| {
+            let j = starts[i] as usize;
+            ((points[j] + points[j + 1]) * 0.5).into()
+        });
+        let knot = |j: usize| {
+            let p = Vec3A::from(points[j]);
+            let r = curves.radii[j];
+            Cuboid {
+                low: p - r,
+                high: p + r,
+            }
+        };
+        let parts = share(ranges, |range| {
+            let chunk = &order[range];
+            let start = |i: u32| starts[chunk[i as usize] as usize] as usize;
+            let boxes: Vec<_> = (0..chunk.len() as u32)
+                .map(|i| {
+                    let j = start(i);
+                    knot(j).with(knot(j + 1))
+                })
+                .collect();
+            let mut local = Self::over_objects(&boxes, room / 2);
+            // Three in the count field identifies one curve segment. The
+            // address is the first of two consecutive points, so no leaf
+            // records, point copies or index buffer are needed.
+            for fork in &mut local.list {
+                for b in &mut fork.branches {
+                    if *b != Branch::NOTHING && !b.is_fork() {
+                        *b = Branch::new(3, first_point + start(local.order[b.place()]));
+                    }
+                }
+            }
+            (local.bounds, local.list)
+        });
+        drop(order);
+        drop(starts);
+        let bounds: Vec<_> = parts.iter().map(|(bounds, _)| *bounds).collect();
+        let mut top = Self::over_objects(&bounds, room / 2);
+        let mut next = top.list.len();
+        let mut offsets = Vec::with_capacity(parts.len());
+        for (_, list) in &parts {
+            offsets.push(next);
+            next += list.len();
+        }
+        for fork in &mut top.list {
+            for b in &mut fork.branches {
+                if *b != Branch::NOTHING && !b.is_fork() {
+                    *b = Branch::new(0, offsets[top.order[b.place()] as usize]);
+                }
+            }
+        }
+        let first = top.list.len();
+        top.list.resize(next, Fork::zeroed());
+        let dest = cut(
+            &mut top.list[first..],
+            parts.iter().map(|(_, list)| list.len()),
+        );
+        share(
+            dest.into_iter().zip(parts).zip(offsets),
+            |((dest, (_, list)), offset)| {
+                for (out, fork) in dest.iter_mut().zip(list) {
+                    *out = fork.led(|i| i + offset, |j| j);
+                }
+            },
+        );
+        top.order.clear();
+        top
+    }
+
     /// Makes the boxes fit to the same items in other places.
     pub fn fit(&mut self, items: &[Cuboid]) {
         // Forks come before all that is below them.

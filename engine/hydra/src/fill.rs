@@ -39,11 +39,32 @@ impl Target for render::Scene {
     }
 
     fn add_shape(&mut self, shape: Shape) -> Result<render::ShapeId, render::Error> {
-        with_borrowed(&shape, |shape| self.add_shape(shape))
+        if let Some(curves) = &shape.curves {
+            self.add_curves(&render::Curves {
+                points: &shape.points,
+                radii: &curves.radii,
+                counts: &curves.counts,
+                named: &named(&shape),
+            })
+        } else {
+            with_borrowed(&shape, |shape| self.add_shape(shape))
+        }
     }
 
     fn set_shape(&mut self, id: render::ShapeId, shape: Shape) -> Result<(), render::Error> {
-        with_borrowed(&shape, |shape| self.set_shape(id, shape))
+        if let Some(curves) = &shape.curves {
+            self.set_curves(
+                id,
+                &render::Curves {
+                    points: &shape.points,
+                    radii: &curves.radii,
+                    counts: &curves.counts,
+                    named: &named(&shape),
+                },
+            )
+        } else {
+            with_borrowed(&shape, |shape| self.set_shape(id, shape))
+        }
     }
 
     fn remove_shape(&mut self, id: render::ShapeId) -> Result<(), render::Error> {
@@ -257,21 +278,28 @@ fn with_network(look: &Look, pictures: &[render::TextureId]) -> render::Material
 
 /// Calls `take` with a shape in the renderer's words.
 pub fn with_borrowed<Taken>(shape: &Shape, take: impl FnOnce(&render::Shape) -> Taken) -> Taken {
-    let named = shape.named.iter().map(|(name, values)| {
-        let values = match values {
-            NamedValues::One(values) => render::NamedValues::One(borrowed(values)),
-            NamedValues::Two(values) => render::NamedValues::Two(borrowed(values)),
-            NamedValues::Three(values) => render::NamedValues::Three(borrowed(values)),
-            NamedValues::Four(values) => render::NamedValues::Four(borrowed(values)),
-        };
-        (&**name, values)
-    });
     take(&render::Shape {
         points: &shape.points,
         triangles: &shape.triangles,
         normals: shape.normals.as_ref().map(borrowed),
-        named: &named.collect::<Vec<_>>(),
+        named: &named(shape),
     })
+}
+
+fn named(shape: &Shape) -> Vec<(&str, render::NamedValues<'_>)> {
+    shape
+        .named
+        .iter()
+        .map(|(name, values)| {
+            let values = match values {
+                NamedValues::One(values) => render::NamedValues::One(borrowed(values)),
+                NamedValues::Two(values) => render::NamedValues::Two(borrowed(values)),
+                NamedValues::Three(values) => render::NamedValues::Three(borrowed(values)),
+                NamedValues::Four(values) => render::NamedValues::Four(borrowed(values)),
+            };
+            (&**name, values)
+        })
+        .collect()
 }
 
 /// Values in the renderer's words.

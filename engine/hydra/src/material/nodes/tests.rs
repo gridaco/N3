@@ -1159,9 +1159,6 @@ fn the_whole_library_is_covered() {
             // Only layers of surfaces need these, and those have settings instead.
             "artistic_ior",
             "bump",
-            "chiang_hair_absorption_from_color",
-            "chiang_hair_roughness",
-            "deon_hair_absorption_from_melanin",
             "facingratio",
             "flake2d",
             "flake3d",
@@ -1251,5 +1248,46 @@ fn definitions_have_something_for_all_inputs() {
                 assert!(!nothing, "{} of {}", input.name, definition.name);
             }
         }
+    }
+}
+
+#[test]
+fn hair_pigments_and_roughness() {
+    // exp(-1) and exp(-2) transmit 1 and 2 optical depths respectively.
+    check(
+        "ND_deon_hair_absorption_from_melanin",
+        &[
+            ("melanin_concentration", &[1. - (-1_f32).exp()]),
+            ("melanin_redness", &[0.25]),
+            ("eumelanin_color", &[(-1_f32).exp(), 1., 1.]),
+            ("pheomelanin_color", &[1., (-2_f32).exp(), 1.]),
+        ],
+        &[0.75, 0.5, 0.],
+    );
+    check(
+        "ND_chiang_hair_absorption_from_color",
+        &[
+            ("color", &[1., (-1_f32).exp(), (-2_f32).exp()]),
+            ("azimuthal_roughness", &[0.]),
+        ],
+        &[0., 1. / 5.969_f32.powi(2), 4. / 5.969_f32.powi(2)],
+    );
+    let graph = Network {
+        nodes: vec![node(
+            "ND_chiang_hair_roughness",
+            &[
+                ("longitudinal", numbers(&[1.])),
+                ("azimuthal", numbers(&[1.])),
+            ],
+        )],
+        ..Default::default()
+    };
+    for (name, factor) in [
+        ("roughness_R", 1.),
+        ("roughness_TT", 0.25),
+        ("roughness_TRT", 4.),
+    ] {
+        let result = follow(&graph, 0, name, &World::default());
+        compare(name, &result, &[5.238_f32.powi(2) * factor, 6.831]);
     }
 }

@@ -51,9 +51,9 @@ capture:
     N3_INSPECTOR_CAPTURE=$(mktemp -d "$N3_ENGINE_DIR/../build/inspector/replay.XXXXXXXX")
     export N3_INSPECTOR_CAPTURE
     trap 'rm -rf "$N3_INSPECTOR_CAPTURE"' EXIT
-    cargo test --locked -p n3-viewer -- --exact app::tests::guide::inspect_room_moving
+    cargo test --locked -p n3-viewer -- app::tests::guide:: --test-threads=1
     ffmpeg -v error -y -f rawvideo -pixel_format rgb24 -video_size 1280x760 -framerate 60 -i "$N3_INSPECTOR_CAPTURE/guide.rgb" -an -vf fps=30 -c:v libx264 -pix_fmt yuv420p -crf 16 -movflags +faststart "$N3_INSPECTOR_CAPTURE/guide.mp4"
-    mv "$N3_INSPECTOR_CAPTURE/"{artwork.png,inspector.png,last.png,guide.mp4} ../build/inspector/
+    mv "$N3_INSPECTOR_CAPTURE/"{artwork.png,inspector.png,last.png,strand.png,unsupported.png,guide.mp4} ../build/inspector/
 
 # Make a film of a USD file in which something moves. `--help` lists the options.
 film *args:
@@ -72,6 +72,14 @@ compare *args:
 # Qualify verified Blender fixtures offline. Defaults to the four small scenes.
 blend *names:
     python3 -B -m compare.blend "$@"
+
+# Compare the three plants and both ropes offline. Ask for blend-fur separately.
+strands *args:
+    python3 -B -m compare.blend.strands "$@"
+
+# Open the measured study layers in the offscreen window and pick their subjects.
+inspect-strands run:
+    N3_STRANDS_STUDY="$1" cargo test --locked -p n3-viewer -- --ignored --exact app::tests::guide::inspect_study --nocapture
 
 # Everything a commit has to pass. After a change in `compare/cycles/`, run `cycles` as well.
 verify: format-check lint docs test

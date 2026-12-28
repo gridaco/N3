@@ -46,7 +46,7 @@ pub use network::{Beyond, Binary, Network, Setting, Space, Step, Unary, Wire};
 pub(crate) use past::Moment;
 pub use role::{Layer, Rays, Role};
 use role::{Ranks, Roles};
-pub use shape::{NamedValues, Shape, Values};
+pub use shape::{Curves, NamedValues, Shape, Values};
 pub(crate) use slots::Key;
 use slots::Slots;
 use table::{Shared, Table};
@@ -304,6 +304,35 @@ impl Scene {
         Ok(ShapeId(self.shapes.add(Shared::new(stored))))
     }
 
+    /// Adds a group of round curves. Like a triangle shape it can be placed many times.
+    pub fn add_curves(&mut self, curves: &Curves) -> Result<ShapeId, Error> {
+        let stored = self.store_curves(curves, self.shapes.things.next_index())?;
+        self.changed(false);
+        Ok(ShapeId(self.shapes.add(Shared::new(stored))))
+    }
+
+    /// Replaces a shape with round curves. If this fails all its objects keep their old shape.
+    pub fn set_curves(&mut self, id: ShapeId, curves: &Curves) -> Result<(), Error> {
+        self.shapes
+            .things
+            .get(id.0)
+            .ok_or(SceneError::Unknown("shape"))?;
+        let stored = self.store_curves(curves, id.0.index)?;
+        self.replace_shape(id, stored);
+        Ok(())
+    }
+
+    fn store_curves(&mut self, curves: &Curves, index: u32) -> Result<Stored, Error> {
+        curves.check()?;
+        let gpu = &self.gpu;
+        let stored = self.geometry.add_curves(gpu, curves)?;
+        if let Err(error) = self.tracer.set_curves(gpu, index, &stored, curves) {
+            self.geometry.remove(stored);
+            return Err(error);
+        }
+        Ok(stored)
+    }
+
     /// Changes the shape of every object that has it. When this fails, the scene stays as
     /// it was.
     ///
@@ -315,13 +344,22 @@ impl Scene {
         let before = before.ok_or(SceneError::Unknown("shape"))?;
         let glows = before.thing.glow.is_some();
         let stored = self.store(shape, id.0.index, glows)?;
+        self.replace_shape(id, stored);
+        Ok(())
+    }
+
+    fn replace_shape(&mut self, id: ShapeId, stored: Stored) {
         let shared = self.shapes.change(id.0).expect("it was just there");
         let before = std::mem::replace(&mut shared.thing, stored);
         let used = shared.users > 0;
-        self.lights_changed |= used && glows;
+        self.lights_changed |= used && before.glow.is_some();
+        if used && before.triangles.is_empty() != shared.thing.triangles.is_empty() {
+            self.glowing_changed = true;
+            self.glow_kinds = None;
+            self.lights_changed = true;
+        }
         self.changed(used);
         self.geometry.remove(before);
-        Ok(())
     }
 
     pub fn remove_shape(&mut self, id: ShapeId) -> Result<(), SceneError> {
@@ -730,7 +768,7 @@ impl Scene {
         let mut objects = self.objects.things.iter();
         self.lights.len() > 0
             || self.sky.light != Vec3::ZERO
-            || objects.any(|(_, object)| self.glow_kind(object).is_some())
+            || objects.any(|(_, object)| self.emission(object).is_some())
     }
 
     /// How many places the tables of objects and of lights have, the empty ones included.

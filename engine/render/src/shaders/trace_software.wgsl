@@ -47,6 +47,8 @@ struct LeafTriangle {
 const STACK = 160u;
 // The most triangles in one leaf.
 const LEAF = 2u;
+// Count three names one segment by the absolute index of its first point.
+const SEGMENT = 3u;
 
 // Leads nowhere. The upper four bits of any other branch say how many things are in the leaf at
 // its end, and zero is for another fork. The lower ones say where that is, or the first thing.
@@ -78,6 +80,8 @@ struct Walk {
     asks: bool,
     // The answer was that the next triangle has no hole there.
     is_told: bool,
+    // The hit that may lie in a hole.
+    question: Hit,
     // What comes next, and how many branches wait on the stack.
     branch: u32,
     height: u32,
@@ -191,14 +195,34 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         enter_shape(walk, placed_shapes[place]);
         return;
     }
-    let count = min((*walk).branch >> COUNT_SHIFT, LEAF);
+    let curve = (*walk).branch >> COUNT_SHIFT == SEGMENT;
+    let count = select(min((*walk).branch >> COUNT_SHIFT, LEAF), 1u, curve);
+    let origin = (*walk).origin;
+    let direction = 1.0 / (*walk).inverse;
     for (var i = 0u; i < count; i++) {
-        let triangle = leaf_triangles[place + i];
-        let origin = (*walk).origin;
-        let met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, (*walk).shear);
         let ray = (*walk).ray;
+        var triangle: LeafTriangle;
+        var met: vec3f;
+        var upright: vec3f;
+        var farthest = 0.0;
+        if curve {
+            if !may_do(1u, 8u * WORK_PER_SEARCH_STEP) {
+                return;
+            }
+            let a = points[place];
+            let b = points[place + 1u];
+            met = meet_segment(a, b, origin, direction, ray.t_min);
+            triangle.index = CURVE | place;
+            if KNOWS_PLACES || EXITS_FIRST {
+                upright = facing_in(u32(met.z));
+                farthest = max(distance(a.xyz, origin) + a.w, distance(b.xyz, origin) + b.w);
+            }
+        } else {
+            triangle = leaf_triangles[place + i];
+            met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, (*walk).shear);
+        }
         var along = met.x;
-        if EXITS_FIRST && !is_exit(triangle, 1.0 / (*walk).inverse) {
+        if EXITS_FIRST && !select(is_exit(triangle, direction), dot(upright, direction) > 0.0, curve) {
             along += lead_of_exits;
         }
         let is_near = along < ray.t_max || (GOES_ON && along == ray.t_max);
@@ -207,16 +231,20 @@ fn look_at_leaf(walk: ptr<function, Walk>, any: bool) {
         }
         var found: Place;
         if KNOWS_PLACES && (*walk).is_careful {
-            let corners = array(triangle.a, triangle.b, triangle.c);
-            found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, 1.0 / (*walk).inverse, corners);
+            if curve {
+                found = place_by(ray, met.x, (*walk).role, (*walk).object, origin, direction, farthest, upright);
+            } else {
+                let corners = array(triangle.a, triangle.b, triangle.c);
+                found = place_on(ray, met.x, (*walk).role, (*walk).object, origin, direction, corners);
+            }
             if is_behind_start(walk, found) {
                 // Nobody asks about that. A veil would take its share of light that leaves it.
                 continue;
             }
         }
         if ASKS && !(i == 0u && (*walk).is_told) && may_have_hole((*walk).object) {
-            // Goes on with this triangle.
             (*walk).branch += i - (i << COUNT_SHIFT);
+            (*walk).question = Hit(met.x, (*walk).object, triangle.index, 0u, met.yz);
             (*walk).asks = true;
             (*walk).is_done = true;
             return;
@@ -252,10 +280,7 @@ const ASKS = HAS_HOLES;
 
 // The surface that the walk asks about.
 fn asked_about(walk: ptr<function, Walk>) -> Hit {
-    let triangle = leaf_triangles[(*walk).branch & PLACE];
-    let origin = (*walk).origin;
-    let met = meet_triangle(triangle.a - origin, triangle.b - origin, triangle.c - origin, (*walk).shear);
-    return seen_from_start(walk, Hit(met.x, (*walk).object, triangle.index, 0u, met.yz));
+    return seen_from_start(walk, (*walk).question);
 }
 
 // The answer. The walk goes on, past the surface if it has met nothing but a hole in that.
@@ -264,8 +289,9 @@ fn hear(walk: ptr<function, Walk>, has_hole: bool) {
     (*walk).is_done = false;
     (*walk).is_told = !has_hole;
     if has_hole {
+        let curve = (*walk).branch >> COUNT_SHIFT == SEGMENT;
         (*walk).branch += 1u - (1u << COUNT_SHIFT);
-        if is_at_fork(walk) {
+        if curve || is_at_fork(walk) {
             // Nothing is left of the leaf.
             go_back(walk);
         }

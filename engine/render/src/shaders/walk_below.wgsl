@@ -336,6 +336,9 @@ fn come_out(task: ptr<function, Task>, hit: Hit, outside: vec3f) {
 // Upright on what a ray has met, to the outside, and of any length.
 fn upright_on(hit: Hit) -> vec3f {
     let object = objects[hit.object];
+    if (hit.triangle & CURVE) != 0u {
+        return normalize(to_world_normal(object, facing_in(u32(hit.weights.y))));
+    }
     let shape = shapes[object.shape];
     let first = 3u * (shape.first_triangle + hit.triangle);
     let a = points[shape.first_point + triangles[first]].xyz;

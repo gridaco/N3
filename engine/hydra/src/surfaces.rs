@@ -1,5 +1,6 @@
-//! Meshes and solids with their materials and copies, on the way from Hydra to a target.
+//! Meshes, curves and solids with their materials and copies, on the way from Hydra to a target.
 
+mod curves;
 mod known;
 mod making;
 mod reading;

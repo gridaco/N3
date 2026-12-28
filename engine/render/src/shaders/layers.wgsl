@@ -13,6 +13,10 @@ struct Scattering {
     // How much of the light does that, and how likely `scatter` chooses it.
     below: vec3f,
     chance_below: f32,
+    // Reflection and transmission mixed with the whole stack.
+    diffuse: DiffuseMix,
+    unpainted_normal: vec3f,
+    chances: vec3f,
 }
 
 // Prepares the questions below, for one place and one direction of view.
@@ -40,7 +44,15 @@ fn scattering_at(surface: Surface, look: Look, matte_normal: vec3f, view: vec3f,
     let base = &prepared.fuzz_lobe.coating_lobe.base_lobe;
     (*base).diffuse_lobe.normal_ff = matte_normal;
     (*base).thin_wall_diffuse_trans_lobe.flipped_lobe.normal_ff = -matte_normal;
-    var scattering = Scattering(prepared.emission, prepared, surface.facing, matte_normal, vec3f(0.0), vec3f(0.0), 0.0);
+    var diffuse = no_mix();
+    var chances = vec3f(1.0, 0.0, 0.0);
+    if EnableTranslucency {
+        diffuse = look.diffuse;
+        let weights = vec3f(diffuse.weight, average(diffuse.reflection), average(diffuse.transmission));
+        chances = weights / max(dot(weights, vec3f(1.0)), 1e-30);
+    }
+    var scattering = Scattering(prepared.emission, prepared, surface.facing, matte_normal,
+        vec3f(0.0), vec3f(0.0), 0.0, diffuse, surface.normal, chances);
     if HAS_SKIN && skin > 0.0 && surface.side > 0.0 && is_deep(surface, look.settings) {
         open_skin(&scattering, look.settings, skin, view, carries);
     }
@@ -82,7 +94,8 @@ fn has_inside(settings: OpenPbr) -> bool {
 // Whether light from behind can come through.
 fn is_open(look: Look) -> bool {
     let is_thin = EnableThinWall && look.settings.geometry_thin_walled == 1.0;
-    return is_thin || (EnableTranslucency && look.settings.transmission_weight > 0.0);
+    return is_thin || (EnableTranslucency && (look.settings.transmission_weight > 0.0
+        || any(look.diffuse.transmission > vec3f(0.0))));
 }
 
 // What light is in below the surface.
@@ -147,6 +160,15 @@ fn traits_of(scattering: Scattering, viewer: vec3f) -> Traits {
     }
     add_layer(&traits, left * sharp, alpha, glossy.normal_ff);
     add_layer(&traits, left * even, 1.0, scattering.matte_normal);
+    if EnableTranslucency {
+        let weight = scattering.diffuse.weight;
+        traits.even *= weight;
+        traits.sharp *= weight;
+        traits.normal *= weight;
+        traits.roughness *= weight;
+        add_layer(&traits, scattering.diffuse.reflection, 1.0, scattering.unpainted_normal);
+        add_layer(&traits, scattering.diffuse.transmission, 1.0, scattering.matte_normal);
+    }
     return mean_of_layers(traits, glossy.normal_ff);
 }
 
@@ -164,14 +186,14 @@ fn passed_by_shine(matte: OpenPBR_EnergyConservingRoughDiffuseLobe, viewer: vec3
 
 // Which part of the light from a direction goes on to the viewer. The cosine is in it.
 fn share_from(scattering: Scattering, direction: vec3f) -> vec3f {
-    return sum_of(openpbr_eval(scattering.prepared, direction), scattering, direction);
+    return with_diffuse(openpbr_eval(scattering.prepared, direction), scattering, direction);
 }
 
 // The same, and which rays would have found this light. If more than one kind could have, one of
 // them is chosen by chance, about as often as `scatter` takes it for this direction.
 fn share_and_rays_from(scattering: Scattering, direction: vec3f, u: f32, rays: ptr<function, u32>) -> vec3f {
     let share = openpbr_eval(scattering.prepared, direction);
-    let all = sum_of(share, scattering, direction);
+    let all = with_diffuse(share, scattering, direction);
     var clear = share.specular;
     let fuzz = scattering.prepared.fuzz_lobe;
     if EnableSheenAndCoat && fuzz.presence > 0.0 {
@@ -180,7 +202,7 @@ fn share_and_rays_from(scattering: Scattering, direction: vec3f, u: f32, rays: p
         clear -= openpbr_disney_sheen_f(fuzz, fuzz.view_dir_local, towards);
     }
     *rays = RAYS_FROM_MATTE;
-    if u * dot(all, vec3f(1.0)) < dot(clear, vec3f(1.0)) {
+    if u * dot(all, vec3f(1.0)) < scattering.diffuse.weight * dot(clear, vec3f(1.0)) {
         *rays = select(RAYS_GLASS, RAYS_MIRROR, dot(direction, scattering.facing) > 0.0);
     }
     return all;
@@ -193,9 +215,33 @@ fn sum_of(share: OpenPBR_DiffuseSpecular, scattering: Scattering, direction: vec
     return share.specular + select(vec3f(0.0), share.diffuse, agree);
 }
 
-// How likely `scatter` chooses a direction.
+fn with_diffuse(share: OpenPBR_DiffuseSpecular, s: Scattering, direction: vec3f) -> vec3f {
+    var result = sum_of(share, s, direction);
+    if EnableTranslucency {
+        result *= s.diffuse.weight;
+        if dot(direction, s.facing) > 0.0 {
+            result += s.diffuse.reflection * (max(0.0, dot(direction, s.unpainted_normal)) / PI);
+        } else {
+            result += s.diffuse.transmission * (max(0.0, -dot(direction, s.matte_normal)) / PI);
+        }
+    }
+    return result;
+}
+
+// The density for weighing a direction against a lamp includes every way
+// the path could have found that direction.
+fn mixed_density(s: Scattering, direction: vec3f, density: f32) -> f32 {
+    if EnableTranslucency {
+        let reflection = max(0.0, dot(direction, s.unpainted_normal)) / PI;
+        let transmission = max(0.0, -dot(direction, s.matte_normal)) / PI;
+        return dot(s.chances, vec3f(density, reflection, transmission));
+    }
+    return density;
+}
+
 fn scatter_density(scattering: Scattering, direction: vec3f) -> f32 {
-    return (1.0 - chance_below(scattering)) * openpbr_pdf(scattering.prepared, direction);
+    let density = (1.0 - chance_below(scattering)) * openpbr_pdf(scattering.prepared, direction);
+    return mixed_density(scattering, direction, density);
 }
 
 // How likely the path goes below the skin instead.
@@ -226,12 +272,27 @@ fn into_skin(scattering: Scattering, u: vec2f) -> vec3f {
 
 // A direction for a path to go on, by chance.
 fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
-    let chance = chance_below(scattering);
-    if u.x < chance {
-        let inwards = into_skin(scattering, u.yz);
-        return Scattered(inwards, scattering.below / chance, 1.0, RAYS_FROM_MATTE, true);
+    let p = scattering.chances;
+    if EnableTranslucency && u.x >= p.x {
+        let through = u.x >= p.x + p.y;
+        let probability = select(p.y, p.z, through);
+        if probability <= 0.0 { return Scattered(); }
+        let normal = select(scattering.unpainted_normal, -scattering.matte_normal, through);
+        let direction = on_matte_hemisphere(u.yz, normal);
+        if (dot(direction, scattering.facing) < 0.0) != through { return Scattered(); }
+        let color = select(scattering.diffuse.reflection, scattering.diffuse.transmission, through);
+        return Scattered(direction, color / probability, scatter_density(scattering, direction), RAYS_FROM_MATTE, false);
     }
-    let rest = min((u.x - chance) / (1.0 - chance), 0.99999994);
+    // Sample just the chosen contribution, dividing by that choice. Its MIS
+    // weight still uses the mixture density, even for overlapping lobes.
+    let within = min(u.x / p.x, 0.99999994);
+    let weight = scattering.diffuse.weight / p.x;
+    let chance = chance_below(scattering);
+    if within < chance {
+        let inwards = into_skin(scattering, u.yz);
+        return Scattered(inwards, weight * scattering.below / chance, 1.0, RAYS_FROM_MATTE, true);
+    }
+    let rest = min((within - chance) / (1.0 - chance), 0.99999994);
     var direction: vec3f;
     var share: OpenPBR_DiffuseSpecular;
     var density: f32;
@@ -246,5 +307,6 @@ fn scatter(scattering: Scattering, u: vec3f) -> Scattered {
         rays = RAYS_FROM_MATTE;
     }
     let sum = sum_of(share, scattering, direction) / (1.0 - chance);
-    return Scattered(normalize(direction), sum, density * (1.0 - chance), rays, false);
+    let pdf = mixed_density(scattering, direction, density * (1.0 - chance));
+    return Scattered(normalize(direction), weight * sum, pdf, rays, false);
 }

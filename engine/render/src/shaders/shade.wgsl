@@ -133,7 +133,7 @@ fn follow(
         // Whatever was on the way here, the path has collected before it went below the skin.
         may_do(WORK / 2u, WORK);
         let stop = stop_at(ray, rays, hit, around, (*path).carries);
-        return send_on(path, index, stop, around, false, to_light, goal);
+        return send_on(path, index, stop, hit.weights, around, false, to_light, goal);
     }
     let medium = medium_of(around, turns);
     let chances = chances_of_colors(medium, (*path).carries);
@@ -233,7 +233,7 @@ fn follow(
     if !IN_CLOUD && stops - turns > view.max_bounces {
         return ENDS;
     }
-    return send_on(path, index, stop, around, is_news, to_light, goal);
+    return send_on(path, index, stop, hit.weights, around, is_news, to_light, goal);
 }
 
 // The second half: asks a light, and chooses where the path goes on. `is_news` is whether nobody
@@ -242,6 +242,7 @@ fn send_on(
     path: ptr<function, Path>,
     index: u32,
     stop: Stop,
+    hit_weights: vec2f,
     around: Around,
     is_news: bool,
     to_light: ptr<function, ShadowRay>,
@@ -313,7 +314,7 @@ fn send_on(
         }
         let skin = skin_of(surface, look.settings);
         ways_below[index] = WayBelow(
-            skin.extinction, surface.object, skin.albedo, surface.triangle, surface.facing, clearance(surface), surface.weights.yz);
+            skin.extinction, surface.object, skin.albedo, surface.triangle, surface.facing, clearance(surface), hit_weights);
         return GOES_BELOW;
     }
     (*path).density = next.density;
@@ -474,6 +475,8 @@ fn light_from_glow(
 
 // How likely `light_from_glow` was to choose the direction in which a path has met a triangle.
 fn glow_density(ray: Ray, hit: Hit, left: Receiver) -> f32 {
+    // Curve emission is found only by following the path.
+    if (hit.triangle & CURVE) != 0u { return 0.0; }
     let chance = chance_of_triangle(left, hit.object, hit.triangle);
     if chance <= 0.0 {
         return 0.0;

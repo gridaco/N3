@@ -505,16 +505,49 @@ fn joined_with(partners: &[u32], row: &[TreeNode], free: &mut [TreeNode]) -> Vec
 /// The items in the order in which a curve meets their middles that stays in one
 /// neighborhood for as long as it can.
 fn along_a_curve(items: &[Cuboid]) -> Vec<u32> {
-    let middle = |item: usize| Cuboid::around([items[item].middle()]);
-    let all = sum(items.len(), middle, Cuboid::NOTHING, Cuboid::with);
+    let places = by_position(items.len(), |index| items[index].middle());
+    each(items.len(), |i| places[i].1)
+}
+
+/// Morton order without having to keep every box in memory at once.
+fn by_position(count: usize, center: impl Fn(usize) -> Vec3A + Sync) -> Vec<(u64, u32)> {
+    let middle = |item: usize| Cuboid::around([center(item)]);
+    let all = sum(count, middle, Cuboid::NOTHING, Cuboid::with);
     let steps = (1 << 21) as f32 / (all.high - all.low).max_element().max(f32::MIN_POSITIVE);
-    let mut places: Vec<(u64, u32)> = each(items.len(), |index| {
-        let [x, y, z] = ((items[index].middle() - all.low) * steps).to_array();
+    let mut places: Vec<(u64, u32)> = each(count, |index| {
+        let [x, y, z] = ((center(index) - all.low) * steps).to_array();
         let place = [x, y, z].map(|steps| spread((steps as u64).min((1 << 21) - 1)));
         (place[0] | place[1] << 1 | place[2] << 2, index as u32)
     });
     sort(&mut places);
-    each(items.len(), |place| places[place].1)
+    places
+}
+
+/// Break at cell boundaries. A fixed number of items per piece often joins
+/// distant ends of neighboring cells, giving them large overlapping boxes.
+pub(super) fn blocks(
+    count: usize,
+    center: impl Fn(usize) -> Vec3A + Sync,
+) -> (Vec<u32>, Vec<std::ops::Range<usize>>) {
+    fn divide(places: &[(u64, u32)], start: usize, parts: &mut Vec<std::ops::Range<usize>>) {
+        if places.len() <= 65536 {
+            parts.push(start..start + places.len());
+            return;
+        }
+        let different = places[0].0 ^ places[places.len() - 1].0;
+        let split = if different == 0 {
+            places.len() / 2
+        } else {
+            let bit = 1u64 << (63 - different.leading_zeros());
+            places.partition_point(|(key, _)| key & bit == 0)
+        };
+        divide(&places[..split], start, parts);
+        divide(&places[split..], start + split, parts);
+    }
+    let places = by_position(count, center);
+    let mut parts = Vec::new();
+    divide(&places, 0, &mut parts);
+    (each(count, |i| places[i].1), parts)
 }
 
 /// Leaves room for two more between any two of 21 bits.

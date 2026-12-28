@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include <pxr/imaging/hd/basisCurvesSchema.h>
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/capsuleSchema.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
@@ -76,8 +77,8 @@ unsigned TopicsOf(const HdDataSourceLocatorSet &dirty) {
           HdInstancedBySchema::GetDefaultLocator(), HdPrimOriginSchema::GetDefaultLocator(),
           HdLightSchema::GetDefaultLocator()}},
         {SHAPE,
-         {HdMeshSchema::GetDefaultLocator(), HdSphereSchema::GetDefaultLocator(), HdCubeSchema::GetDefaultLocator(),
-          HdCylinderSchema::GetDefaultLocator(), HdConeSchema::GetDefaultLocator(),
+         {HdBasisCurvesSchema::GetDefaultLocator(), HdMeshSchema::GetDefaultLocator(), HdSphereSchema::GetDefaultLocator(),
+          HdCubeSchema::GetDefaultLocator(), HdCylinderSchema::GetDefaultLocator(), HdConeSchema::GetDefaultLocator(),
           HdCapsuleSchema::GetDefaultLocator(), HdPlaneSchema::GetDefaultLocator()}},
         // Any of them. When a thing's own primvars change together with one that it inherits, OpenUSD
         // only tells about its own.

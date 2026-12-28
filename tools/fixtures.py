@@ -5,7 +5,7 @@
 
 A scene appears under its name only when it is complete, so an interrupted run
 leaves nothing that looks finished. Every source is pinned: Git checks files
-against a commit, an archive is checked against its SHA-256.
+against a commit, downloads are checked against their SHA-256 hashes.
 """
 
 import argparse
@@ -20,6 +20,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache/fixtures"
 BLEND = json.loads((ROOT / "fixtures/blend/provenance.json").read_text(encoding="utf-8"))
+POLY_HAVEN = json.loads((ROOT / "fixtures/usd/polyhaven.json").read_text(encoding="utf-8"))
 USD_ASSETS = "https://github.com/usd-wg/assets"
 USD_ASSETS_COMMIT = "091bb5c6f8eb665ad4cf9d6c10025cecc07eda88"
 
@@ -83,6 +84,26 @@ def from_zip(scratch, url, expected):
     return contents
 
 
+def from_files(scratch, source):
+    """Keep the USD layer and textures at their authored relative paths."""
+    contents = scratch / "contents"
+    for name, record in source["files"].items():
+        if Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError(f"unexpected fixture path {name!r}")
+        target = contents / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        download(record["url"], record["sha256"], ".part", record["bytes"]).rename(target)
+    return contents
+
+
+def verified_usd(name):
+    """Verify every file before measuring. This never initiates a download."""
+    source = POLY_HAVEN[name]
+    for relative, record in source["files"].items():
+        verify(CACHE / name / relative, record["sha256"], record["bytes"])
+    return CACHE / name / source["scene"]
+
+
 def from_blend(scratch, source):
     """Keep the upstream file, including the ZIP, so offline checks can verify every asset."""
     contents = scratch / "contents"
@@ -116,6 +137,12 @@ SCENES = {
 }
 
 
+for name, source in POLY_HAVEN.items():
+    size = sum(file["bytes"] for file in source["files"].values())
+    summary = f'{source["title"]}, Poly Haven USD 1k, {size / 1e6:.1f} MB, {source["license"]}'
+    SCENES[name] = (summary, from_files, source)
+
+
 for name, source in BLEND.items():
     summary = f'{source["title"]}, {source["bytes"] / 1e6:g} MB, {source["license"]}'
     if source["large"]:
@@ -130,6 +157,8 @@ def fetch(name):
     if destination.exists():
         if name in BLEND:
             verified_blend(name)
+        if name in POLY_HAVEN:
+            verified_usd(name)
         return destination
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE, prefix=".unfinished-") as scratch:

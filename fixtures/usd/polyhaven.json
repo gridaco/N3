@@ -1,0 +1,278 @@
+{
+  "ship_pinnace": {
+    "title": "Ship Pinnace",
+    "credit": [
+      "James Ray Cock",
+      "Rico Cilliers",
+      "Nicolò Zubbini",
+      "Yann Kervran"
+    ],
+    "page": "https://polyhaven.com/a/ship_pinnace",
+    "license": "CC0-1.0",
+    "scene": "ship_pinnace_1k.usdc",
+    "files": {
+      "ship_pinnace_1k.usdc": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/usd/1k/ship_pinnace/ship_pinnace_1k.usdc",
+        "bytes": 12956341,
+        "sha256": "480488de224e7e71c55e2511322926c726fb0cd6c5387de5160924eeea5f15af"
+      },
+      "textures/ship_pinnace_aft_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_aft_diff_1k.png",
+        "bytes": 5113145,
+        "sha256": "b940776cd56fe2fac9ac9df273a5b91fde4e3bf4fcc6606129178676b4c06a0f"
+      },
+      "textures/ship_pinnace_aft_metal_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_aft_metal_1k.png",
+        "bytes": 5588,
+        "sha256": "065510e60497a72dd29851ddfe85e23668a41b96fe5daffafb66c840b3b27b37"
+      },
+      "textures/ship_pinnace_aft_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_aft_nor_gl_1k.png",
+        "bytes": 4893374,
+        "sha256": "a6e596c57b30e8320cfda8460d639df0329dc69aa97854c24c520f4739e936eb"
+      },
+      "textures/ship_pinnace_aft_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_aft_rough_1k.png",
+        "bytes": 912820,
+        "sha256": "0399c0e60d91b414d275d11a77ec4252b05281fe23a4e86cd1fcfb3634a3651c"
+      },
+      "textures/ship_pinnace_deck_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_deck_diff_1k.png",
+        "bytes": 5467581,
+        "sha256": "7bc54387142d34cb858d159de0aa8dd57e7224ec76937b9c15d3c3e6565d053b"
+      },
+      "textures/ship_pinnace_deck_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_deck_nor_gl_1k.png",
+        "bytes": 4053967,
+        "sha256": "27636ad2562857b446fa08cc5da5dde6bcb467957f884089b40815bc87ac379e"
+      },
+      "textures/ship_pinnace_deck_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_deck_rough_1k.png",
+        "bytes": 1497373,
+        "sha256": "87f4875d3059012d6f7a46a6b9dcb0a6146208648eade6cb72f8a778ec76f70e"
+      },
+      "textures/ship_pinnace_details_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_details_diff_1k.png",
+        "bytes": 5108779,
+        "sha256": "ca67c81d7f3180fc1fbf6bda7cd9d7286d763999e73c786e0f2d3f4dc8925460"
+      },
+      "textures/ship_pinnace_details_metal_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_details_metal_1k.png",
+        "bytes": 188101,
+        "sha256": "f973a40a066e7d8e232033db0c82591c0fa33b6ee72eadaa0f07093dcecef338"
+      },
+      "textures/ship_pinnace_details_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_details_nor_gl_1k.png",
+        "bytes": 4939633,
+        "sha256": "dc66606071737a2dd61faf9830259e12b2bc4e365449917919a78170f3777dd7"
+      },
+      "textures/ship_pinnace_details_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_details_rough_1k.png",
+        "bytes": 1806349,
+        "sha256": "ddafad56196208285d5cbab708f6e0978b7f67c7eb679aa44f8518525e51101f"
+      },
+      "textures/ship_pinnace_hull_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_hull_diff_1k.png",
+        "bytes": 5134068,
+        "sha256": "855bce9faefc14603cdb8dbcf85e26522f94b7935689b4b7f2e0fb99fbea96bd"
+      },
+      "textures/ship_pinnace_hull_metal_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_hull_metal_1k.png",
+        "bytes": 46904,
+        "sha256": "8bcfdf482885506a4c36f38bf23afa4966b2326c577591a2ce1f603998a1400c"
+      },
+      "textures/ship_pinnace_hull_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_hull_nor_gl_1k.png",
+        "bytes": 4462730,
+        "sha256": "271b4292bf98620334fdc92fe3e92e380ee5f0453359bb69f641c00a01221fc4"
+      },
+      "textures/ship_pinnace_hull_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_hull_rough_1k.png",
+        "bytes": 1565423,
+        "sha256": "17b3e5f0f47224383d72330e5043df9d281b1e4939132b2bcb1a138737fa7880"
+      },
+      "textures/ship_pinnace_interior_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_interior_diff_1k.png",
+        "bytes": 5257673,
+        "sha256": "0f778869f2717ba470dc7db0f4ef72c71171f7cf04ed92247e387b23fd262bdb"
+      },
+      "textures/ship_pinnace_interior_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_interior_nor_gl_1k.png",
+        "bytes": 4177185,
+        "sha256": "9524b71ec05a9aae5d3cd093d6e3fc84ac1ca783cddddaa1911529e862c4c903"
+      },
+      "textures/ship_pinnace_interior_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_interior_rough_1k.png",
+        "bytes": 1733818,
+        "sha256": "e77aed4dc27dbf86fa0427131b5207f6ca8150510b02ed7c99e20e5e3492dbd5"
+      },
+      "textures/ship_pinnace_rigging_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_rigging_diff_1k.png",
+        "bytes": 4916779,
+        "sha256": "67739f9e9e28d001c43bd580c147276005420893520406eaec6de43c205dc778"
+      },
+      "textures/ship_pinnace_rigging_metal_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_rigging_metal_1k.png",
+        "bytes": 402433,
+        "sha256": "d5d51e19f61a318cc4fd84a981db13bfcafb263aea80dbe367b0ad3422a35d2e"
+      },
+      "textures/ship_pinnace_rigging_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_rigging_nor_gl_1k.png",
+        "bytes": 4390629,
+        "sha256": "b946d8bdb763b79b805dc6c1c5f7af2062a77bb4c494a44d8507e4abf04b1164"
+      },
+      "textures/ship_pinnace_rigging_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_rigging_rough_1k.png",
+        "bytes": 1596890,
+        "sha256": "e2a9ccc16e71fe5e23fbad5d2f3a41bb2942f9100c17dae4add8be02eb3e7c60"
+      },
+      "textures/ship_pinnace_sails_alpha_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_sails_alpha_1k.png",
+        "bytes": 19052,
+        "sha256": "e99b5fdd04fcf0b90f7818ab7cf93223b437d6924409b9f80ea86147e7b0e3a1"
+      },
+      "textures/ship_pinnace_sails_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_sails_diff_1k.png",
+        "bytes": 4732530,
+        "sha256": "90948f9cf48e16a3dec8d4753e75119a61601fd7fc24618a4efe0533f60fbfeb"
+      },
+      "textures/ship_pinnace_sails_metal_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_sails_metal_1k.png",
+        "bytes": 2260,
+        "sha256": "990804b20b3eb143c6d87e897906a6688d36bdae20aa1dc7327a2748d88a2f0f"
+      },
+      "textures/ship_pinnace_sails_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_sails_nor_gl_1k.png",
+        "bytes": 4993693,
+        "sha256": "7cb8c3a854b0a8c81092eee67ef2c4c4ca4c80c25f4f48bc31676f4ee3f8bcc6"
+      },
+      "textures/ship_pinnace_sails_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/ship_pinnace/ship_pinnace_sails_rough_1k.png",
+        "bytes": 1479208,
+        "sha256": "5d3a9d72dd9f1439177c0e8671f49e44bf3c8769f702f9bd58c6368edd2f58e8"
+      }
+    }
+  },
+  "fern_02": {
+    "title": "Fern 02",
+    "credit": ["Rob Tuytel", "Rico Cilliers"],
+    "page": "https://polyhaven.com/a/fern_02",
+    "license": "CC0-1.0",
+    "scene": "fern_02_1k.usdc",
+    "files": {
+      "fern_02_1k.usdc": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/usd/1k/fern_02/fern_02_1k.usdc",
+        "bytes": 313398,
+        "sha256": "f23bf11236dbeccc08a8ff3f17a680073ce0e40c567f2fd7eb7650cd40d72131"
+      },
+      "textures/fern_02_alpha_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/fern_02/fern_02_alpha_1k.png",
+        "bytes": 114589,
+        "sha256": "ea3c64284c7ebdeedf484d2d816eae92825ec526140c3bb83859ddc7a64001f9"
+      },
+      "textures/fern_02_diff_1k.jpg": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fern_02/fern_02_diff_1k.jpg",
+        "bytes": 315705,
+        "sha256": "a828a6e7b4c01c826911e2eac4b3afc7457dab7b3b392a31c681ed88b7d50029"
+      },
+      "textures/fern_02_nor_gl_1k.exr": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/fern_02/fern_02_nor_gl_1k.exr",
+        "bytes": 801563,
+        "sha256": "318209d70836a9b078c395a2df26bcc732dae3df248ecd5d827005da7c8ff174"
+      },
+      "textures/fern_02_rough_1k.exr": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/fern_02/fern_02_rough_1k.exr",
+        "bytes": 267009,
+        "sha256": "6bde0113a818f78ebcce524fe417b9617a8aadf2873a1948fdbb200cc27eaf3c"
+      }
+    }
+  },
+  "potted_plant_02": {
+    "title": "Potted Plant 02",
+    "credit": ["Rico Cilliers"],
+    "page": "https://polyhaven.com/a/potted_plant_02",
+    "license": "CC0-1.0",
+    "scene": "potted_plant_02_1k.usdc",
+    "files": {
+      "potted_plant_02_1k.usdc": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/usd/1k/potted_plant_02/potted_plant_02_1k.usdc",
+        "bytes": 4359137,
+        "sha256": "5939efe27dfc8449e1eab3de4225fc71a23e5c3a305e2d5f6080e0c14706c465"
+      },
+      "textures/potted_plant_02_leaves_alpha_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_leaves_alpha_1k.png",
+        "bytes": 100823,
+        "sha256": "af56887c4a14b1ace924906529ee56d46ad102e0738bcdf53569a57ce1a56bd1"
+      },
+      "textures/potted_plant_02_leaves_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_leaves_diff_1k.png",
+        "bytes": 4282900,
+        "sha256": "c664ad56c2117d82ea3b6907d0e6554f1d627da05e0f3e28f71e31bea98c667f"
+      },
+      "textures/potted_plant_02_leaves_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_leaves_nor_gl_1k.png",
+        "bytes": 4442426,
+        "sha256": "b77d02419d03704b5551fdd797493822dfe083e0661aafd5778e6cd5aa4229f8"
+      },
+      "textures/potted_plant_02_leaves_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_leaves_rough_1k.png",
+        "bytes": 1348122,
+        "sha256": "41e2714a8647e4f189f0c48708960eec38817f566e10949e4dae66d0084f80b8"
+      },
+      "textures/potted_plant_02_pot_diff_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_pot_diff_1k.png",
+        "bytes": 4980098,
+        "sha256": "8988e4ce4d985162e5753b9864eb0971c72532d6f1e9914a513b04570a5b3449"
+      },
+      "textures/potted_plant_02_pot_nor_gl_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_pot_nor_gl_1k.png",
+        "bytes": 3580734,
+        "sha256": "ca1e14ed985c58c4a3f64b48d1f9efd51e407e8e99eafa6d92ccab3e8de664b1"
+      },
+      "textures/potted_plant_02_pot_rough_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/potted_plant_02/potted_plant_02_pot_rough_1k.png",
+        "bytes": 1220537,
+        "sha256": "d848d54ff81db3818cc4df8c75e617362098e3677fc545551d62e386b7345be5"
+      }
+    }
+  },
+  "dandelion_01": {
+    "title": "Dandelion 01",
+    "credit": ["Rob Tuytel", "Rico Cilliers"],
+    "page": "https://polyhaven.com/a/dandelion_01",
+    "license": "CC0-1.0",
+    "scene": "dandelion_01_1k.usdc",
+    "files": {
+      "dandelion_01_1k.usdc": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/usd/1k/dandelion_01/dandelion_01_1k.usdc",
+        "bytes": 2737789,
+        "sha256": "babc9ad1f82ae655a5aff5aa1d6b10a0e1aab3dc6a2313eb7e5ecb3e02d52db3"
+      },
+      "textures/dandelion_01_alpha_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/dandelion_01/dandelion_01_alpha_1k.png",
+        "bytes": 130962,
+        "sha256": "8fa462009b79d58741ba058418cd0ac7e9ec61b049b601f1351179204256c8eb"
+      },
+      "textures/dandelion_01_diff_1k.jpg": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/dandelion_01/dandelion_01_diff_1k.jpg",
+        "bytes": 470035,
+        "sha256": "17e49d535dfce890e539038a80eaa77d90dab5f1781350266dd8f736ee7370d6"
+      },
+      "textures/dandelion_01_mask_1k.png": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/dandelion_01/dandelion_01_mask_1k.png",
+        "bytes": 12650,
+        "sha256": "4dddc23570f264502aa41797209d7f68b7318d27196da9032297c91c17b078a1"
+      },
+      "textures/dandelion_01_nor_gl_1k.exr": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/dandelion_01/dandelion_01_nor_gl_1k.exr",
+        "bytes": 1082158,
+        "sha256": "c31ff18d9c53b95dda567b621b5dcd71a268f44ad30fef975d08bd3bf8cc1479"
+      },
+      "textures/dandelion_01_rough_1k.exr": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/dandelion_01/dandelion_01_rough_1k.exr",
+        "bytes": 411740,
+        "sha256": "6d9cbf9118fb98d264eece432e40263a7b20e5bbf7799749e13a7d34f6ed2872"
+      }
+    }
+  }
+}

@@ -68,7 +68,7 @@ pub use follow::Purposes;
 pub use follower::Follower;
 pub use host::HostFollower;
 pub use scene::{
-    Camera, DomeLight, Lens, Light, Material, Missing, NamedValues, Object, Projection, Scene,
-    Settings, Shape, Values,
+    Camera, Curves, DomeLight, Lens, Light, Material, Missing, NamedValues, Object, Projection,
+    Scene, Settings, Shape, Values,
 };
 pub use stage::{Error, Placed, Stage, Time};

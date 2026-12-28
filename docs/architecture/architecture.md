@@ -20,6 +20,33 @@ editing and UI. A host can pass an evaluated scene directly. Use the same
 The host's render budget, resolution and denoiser may vary. Geometry, visibility,
 lighting, material evaluation and scene picking always belong to N3.
 
+## Round curves and layered materials
+
+The [USD adapter](../../engine/hydra/src/surfaces/curves.rs) resolves BasisCurves
+topology, width interpolation, primvars and material bindings. It turns polynomial spans
+into centerline samples. The [renderer](../../engine/render/src/scene/shape.rs)
+accepts borrowed points, radii, strand lengths and named values through `Curves`.
+Hosts use `Scene::add_curves` and `set_curves` with ordinary shape and object handles.
+Neither file formats nor client identities enter the renderer.
+
+Each pair of successive points in a strand describes a ball moving in a straight
+line with linearly changing radius. An [analytic intersection](../../engine/render/src/shaders/round_curves.wgsl)
+covers the taper, spherical ends and shared joints. The point buffer stores radius
+in its fourth component. The [box tree](../../engine/render/src/trace/forks.rs)
+names a segment by its first point. The builder sorts centers in Morton order and
+splits at spatial cell boundaries to build subtrees in parallel. This bounds the
+temporary trees and avoids a second GPU copy of the segment endpoints. A curve
+emitter contributes when a ray hits it. The light picker samples triangles directly.
+
+The [MaterialX adapter](../../engine/hydra/src/material/surface/constructor.rs) recognizes
+the [supported arrangements](../../fixtures/usd/strands.md#what-the-file-can-say) and
+converts colors, weights and directions into renderer inputs. In a moving or still
+picture, a strand uses the same [fiber scattering](../../engine/render/src/shaders/hair.wgsl).
+The [leaf model](../../engine/render/src/shaders/layers.wgsl) evaluates the weighted
+surface, extra reflection and transmission together. Both path sampling and light
+sampling use the mixture density. Only the comparison tool knows how to express
+these cases using Cycles nodes.
+
 ## The inspector
 
 - The composed [stage](../../engine/hydra/src/stage.rs) owns the hierarchy and

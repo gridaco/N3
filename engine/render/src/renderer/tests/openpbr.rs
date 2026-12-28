@@ -40,7 +40,7 @@ fn a_pixel_shows_what_adobes_code_says() {
     let light = scene.add_light(small_lamp(Vec3::Z)).unwrap();
     // It is brushed at an angle. Without a tangent, X would do as well as any other direction.
     let turn = Mat3::from_rotation_z(0.7);
-    let mut drawn = [0; Kind::SURFACES.len()];
+    let mut drawn = [0; Kind::OPEN_PBR.len()];
     for (i, (name, Case { question, answer })) in cases().enumerate() {
         let settings = question.settings();
         // Light that goes below a skin comes out somewhere else, and Adobe's code does not say

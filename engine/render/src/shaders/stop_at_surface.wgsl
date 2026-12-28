@@ -71,6 +71,7 @@ fn lifted(given: vec3f, viewer: vec3f, facing: vec3f) -> vec3f {
 // the same way as the lifted one, but further. Whatever is above it and the triangle is above
 // the lifted one, too. Only if it is on the wrong side, the matte part gets no light.
 fn can_go(surface: Surface, look: Look, direction: vec3f) -> bool {
+    if KIND == HAIR { return true; }
     var above = dot(direction, look.normal);
     if look.settings.coat_weight > 0.0 {
         above = max(above, dot(direction, look.coat_normal));

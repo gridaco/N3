@@ -10,12 +10,12 @@ drew. The [existing USD comparison](../../engine/README.md) can test a USD file
 on its own. The Blender step adds the source evidence needed to tell a missing
 export from an unsupported N3 feature.
 
-| Question                                | Evidence to check                                                  | Example                                                 |
-| --------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------- |
-| Did Blender evaluate the feature?       | Objects, modifiers, driver warnings and frames                     | Pudding changes shape as the simulation advances.       |
-| Is that result in USD?                  | Prim type, points, transforms, material bindings and shader inputs | The flower indices outnumber the positions on disk.     |
-| Did N3 consume it?                      | Imported geometry, selected shader and diagnostics                 | The cattle's strands reach USD as curves that N3 skips. |
-| Which rendering step changed the image? | Source render, compositor taps, translator notes and N3 result     | OVERGROWN's paint filtering happens in the compositor.  |
+| Question                                | Evidence to check                                                  | Example                                                |
+| --------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
+| Did Blender evaluate the feature?       | Objects, modifiers, driver warnings and frames                     | Pudding changes shape as the simulation advances.      |
+| Is that result in USD?                  | Prim type, points, transforms, material bindings and shader inputs | The flower indices outnumber the positions on disk.    |
+| Did N3 consume it?                      | Imported geometry, selected shader and diagnostics                 | N3 now reads all 312,215 cattle strands from USD.      |
+| Which rendering step changed the image? | Source render, compositor taps, translator notes and N3 result     | OVERGROWN's paint filtering happens in the compositor. |
 
 A pixel difference alone cannot assign responsibility. Use the small controls
 below to isolate a cause, or leave the difference unresolved. Preserve a tiny
@@ -100,11 +100,16 @@ when attributing a difference.
 | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Classroom](https://github.com/gridaco/n3/issues/18#issuecomment-8151631701)           | A renders the original in Cycles. B uses our Cycles translator on the USD. C uses N3 on that same file. All use the active camera, frame 1, 640 × 360, 64 samples, 16 bounces, no compositor or denoiser. Follow the sky warning, ceiling lights, window portal and blackboard. A→B includes the translator.                                                                                                                                                                                  |
 | [Flower Scattering](https://github.com/gridaco/n3/issues/18#issuecomment-8151631701)   | Compare evaluated copies against prototype indices **and** positions. The first export had 325 flower indices beyond the 113,841 positions. Look for separate meshes before concluding that copies vanished.                                                                                                                                                                                                                                                                                  |
-| [Animal Fur Examples](https://github.com/gridaco/n3/issues/18#issuecomment-8151631701) | The Highland Cattle's 312,215 strands and material survive as USD BasisCurves. N3 reports unsupported curves. See [#14](https://github.com/gridaco/n3/issues/14).                                                                                                                                                                                                                                                                                                                             |
+| [Animal Fur Examples](https://github.com/gridaco/n3/issues/18#issuecomment-8151631701) | The original run found 312,215 Highland Cattle strands in USD that N3 could not draw. N3 now draws them. Both USD readers show the exported magenta base color. See the [hair study](../usd/strands.md) for a separate MaterialX control.                                                                                                                                                                                                                                                     |
 | [Jiggly Pudding](https://github.com/gridaco/n3/issues/18#issuecomment-8151631701)      | Step from 0 through 5 in order. The first and last shapes differ in one open N3 scene. Compare the plate instance with the repeated pudding mesh and the separate instancing-on export.                                                                                                                                                                                                                                                                                                       |
 | [OVERGROWN](https://github.com/gridaco/n3/issues/18#issuecomment-8151796402)           | The [artist's study](https://studio.blender.org/blog/blender-5-3-splash-screen-study/) guides the inspection at 396. Separate the hidden curve example from the visible fur meshes. Check the spike binding, hat, gouache and brush. Compare the same render at each compositor tap. The pass merge includes denoising. The shadow control changes only brush shadow visibility. A separate N3 picture hides camera-excluded rim lights from primary rays while retaining their illumination. |
 | [Charge](https://github.com/gridaco/n3/issues/18#issuecomment-8152089960)              | Follow the archived shot's libraries, lens, skin texture and chosen shader. The one-sample image measures time to a first picture.                                                                                                                                                                                                                                                                                                                                                            |
 | [DOGWALK](https://github.com/gridaco/n3/issues/18#issuecomment-8152098532)             | Compare Pinda and the snowman with EEVEE before and after compositing. For each, compare Cryptomatte coverage above 0.5 with N3 center hits. Color means use their intersection. Both silhouettes overlap by over 99%, while the exported color mixes select white.                                                                                                                                                                                                                           |
+
+Run `just engine blend blend-fur` to render all three paths on the same frame at
+512 × 512, 64 samples and 16 bounces. The report separates the color exported
+by Blender from the strand count and visibility in N3. The controlled material
+in `just engine strands blend-fur` leaves these original renders intact.
 
 The first seven runs had unsupported BasisCurves in five scenes, unsupported
 `ND_surface` networks in five, USD reference cycles in three, camera-hidden lamps
@@ -138,3 +143,5 @@ Ordinary tests use [tiny local inputs](../../tools/tests/test_blend.py) and
 [a strand beside a ribbon](../../engine/hydra/src/stage/tests/brush.usda).
 They cover bad checksums, unavailable scenes, failed workers, geometry omissions,
 unsupported primitives and material fallback without downloading a demo.
+[White fiber](../../engine/hydra/src/stage/tests/white-fiber.usda) binds a hair
+and a leaf over the same tiny scene for a known light return.

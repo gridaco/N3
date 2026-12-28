@@ -57,6 +57,7 @@ mod tests {
     fn tangents(places: [Vec2; 3]) -> Option<NamedValues> {
         let of_shape_with = |places| {
             let shape = Shape {
+                curves: None,
                 points: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
                 triangles: vec![[0, 1, 2]],
                 normals: None,

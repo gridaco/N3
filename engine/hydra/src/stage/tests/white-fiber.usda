@@ -1,0 +1,81 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """A nonabsorbing hair and a lossless leaf in a white furnace.
+Both should be invisible in radiance but present in depth and picking.
+The two shapes, camera, white dome and blue fallback come from brush."""
+    metersPerUnit = 1
+    upAxis = "Y"
+    subLayers = [@./brush.usda@]
+)
+
+over "World"
+{
+    over "Brush"
+    {
+        over "Surface"
+        {
+            token inputs:bsdf.connect = </World/Brush/Hair.outputs:out>
+        }
+
+        def Shader "Hair"
+        {
+            uniform token info:id = "ND_chiang_hair_bsdf"
+            vector3f inputs:absorption_coefficient = (0, 0, 0)
+            float2 inputs:roughness_R.connect = </World/Brush/Spread.outputs:roughness_R>
+            float2 inputs:roughness_TT.connect = </World/Brush/Spread.outputs:roughness_TT>
+            float2 inputs:roughness_TRT.connect = </World/Brush/Spread.outputs:roughness_TRT>
+            token outputs:out
+        }
+
+        def Shader "Spread"
+        {
+            uniform token info:id = "ND_chiang_hair_roughness"
+            float inputs:longitudinal = 0.32
+            float inputs:azimuthal = 0.31
+            float2 outputs:roughness_R
+            float2 outputs:roughness_TT
+            float2 outputs:roughness_TRT
+        }
+    }
+
+    over "Ribbon"
+    {
+        rel material:binding = </World/Leaf>
+    }
+
+    def Material "Leaf"
+    {
+        token outputs:mtlx:surface.connect = </World/Leaf/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_surface"
+            token inputs:bsdf.connect = </World/Leaf/Equal.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "Equal"
+        {
+            uniform token info:id = "ND_mix_bsdf"
+            token inputs:bg.connect = </World/Leaf/Front.outputs:out>
+            token inputs:fg.connect = </World/Leaf/Back.outputs:out>
+            float inputs:mix = 0.5
+            token outputs:out
+        }
+
+        def Shader "Front"
+        {
+            uniform token info:id = "ND_oren_nayar_diffuse_bsdf"
+            color3f inputs:color = (1, 1, 1)
+            token outputs:out
+        }
+
+        def Shader "Back"
+        {
+            uniform token info:id = "ND_translucent_bsdf"
+            color3f inputs:color = (1, 1, 1)
+            token outputs:out
+        }
+    }
+}

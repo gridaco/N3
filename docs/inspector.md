@@ -30,6 +30,18 @@ to see its binding. Large arrays are identified by type. A prim can be in the
 tree even when hidden or unsupported. Check **Not shown** for rendering
 limitations. A scene with no lights or emissive surfaces may use a preview light.
 
+## Inspect a strand
+
+In a stage with round **BasisCurves**, click a rope or strand in the picture.
+The inspector selects its curves prim, which can contain many strands.
+Look for `widths` or `primvars:widths` in **USD properties**. Each width is
+a diameter in the shape’s local units. A taper can end at zero.
+
+If you can’t see the strand, try **Show all** and check **Not shown** for its
+path. Missing widths, invalid counts and ribbons with authored normals are
+reported there. Select the prim in **Stage hierarchy** to inspect its
+properties even when it can’t be drawn.
+
 ## Look around
 
 | Action | Mouse                              | Trackpad                         |

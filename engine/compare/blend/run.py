@@ -8,12 +8,27 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 
-from .jobs import SCRIPTS
+from compare import get_blender
+from .jobs import ENGINE, ROOT, SCRIPTS
 from .sheets import layout
+
+sys.path.insert(0, str(ROOT))
+from tools import fixtures  # noqa: E402
+
+
+def prepare():
+    app = get_blender.CACHE / f"blender-{get_blender.VERSION}/Blender.app/Contents/MacOS/Blender"
+    if not app.is_file():
+        raise FileNotFoundError(f"missing {app}")
+    subprocess.run(["cargo", "build", "--locked", "--offline", "--release", "-p", "n3-compare"],
+                   check=True, cwd=ENGINE)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ENGINE / "target"))
+    return app, (ENGINE / target / "release/n3-compare").resolve()
 
 
 def save(path, value):

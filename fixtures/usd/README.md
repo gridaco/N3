@@ -96,10 +96,13 @@ Things to know before trusting a difference:
 ```sh
 just fixtures                         # what is available, and what is here
 just fixtures chess-set shader-ball
+just fixtures fern_02 potted_plant_02 dandelion_01 ship_pinnace
 just fixtures jungle-ruins            # 4.3 GB
 ```
 
-They go to `.cache/fixtures/`, which Git ignores.
+They go to `.cache/fixtures/`, which Git ignores. The [plants, ropes and fur study](strands.md)
+uses the [Poly Haven manifest](polyhaven.json). It pins the four USD files and their
+43 textures by URL, byte count and SHA-256. Keep these files out of Git and LFS.
 
 | Name           | What it is                                                                                                                     | Open                                     |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |

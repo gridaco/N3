@@ -36,7 +36,7 @@ mod ffi {
     struct Topics {
         /// [`Hydra::prim`].
         prim: bool,
-        /// [`Hydra::mesh`] or [`Hydra::solid`].
+        /// [`Hydra::mesh`], [`Hydra::curves`] or [`Hydra::solid`].
         shape: bool,
         /// [`Hydra::primvars`].
         primvars: bool,
@@ -99,6 +99,15 @@ mod ffi {
         spread: String,
         /// The name USD has for the space of colors. Empty when nothing is said.
         color_space: String,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct Curves {
+        counts: Vec<i32>,
+        indices: Vec<i32>,
+        kind: String,
+        basis: String,
+        wrap: String,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -473,6 +482,7 @@ mod ffi {
         /// What there is at a path. A group without anything when there is nothing.
         fn prim(&self, path: &str) -> Prim;
         fn mesh(&self, path: &str) -> Result<Mesh>;
+        fn curves(&self, path: &str) -> Result<Curves>;
         fn solid(&self, path: &str) -> Result<Solid>;
         fn primvars(&self, path: &str, names: &[&str]) -> Result<UniquePtr<Primvars>>;
         /// What moves a mesh or a solid. Its primvars are already where that takes them.

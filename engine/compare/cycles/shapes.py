@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 from pxr import Sdf, UsdGeom, UsdShade
 
-from . import rules, smoothing
+from . import curves, rules, smoothing
 
 AROUND = 128  # pieces a round shape is cut into, all the way around
 PLACES = Sdf.ValueTypeNames
@@ -29,7 +29,7 @@ class Form(NamedTuple):
 class Mesh(NamedTuple):
     """A finished Blender mesh. Shapes that look the same share one."""
 
-    data: bpy.types.Mesh
+    data: bpy.types.Mesh | bpy.types.Curves
     kind: str  # matte, shiny or glass
 
 
@@ -40,8 +40,12 @@ def add(scene, prim, place, group):
     if solid and min(solid) < 1 and surfaces[0] is scene.materials.get(None):
         scene.note("See-through shapes without a material are solid.", prim)
     if key not in scene.meshes:
-        form = form_of(scene, prim)
-        scene.meshes[key] = build(scene, prim, form, surfaces, subsets, group.color) if form else None
+        if prim.IsA(UsdGeom.BasisCurves):
+            data = curves.build(scene, prim, surfaces[0], group.color)
+            scene.meshes[key] = Mesh(data, surfaces[0].kind) if data else None
+        else:
+            form = form_of(scene, prim)
+            scene.meshes[key] = build(scene, prim, form, surfaces, subsets, group.color) if form else None
     mesh = scene.meshes[key]
     if not mesh:
         return
@@ -92,7 +96,7 @@ def form_of(scene, prim):
             bottom = scene.value(prim, "radius", 1.0)
             top = 0.0 if kind == "Cone" else bottom
         return round_form(round_kind, bottom, top, scene.value(prim, "height", 2.0), axis)
-    names = {"BasisCurves": "Curves", "NurbsCurves": "Curves", "HermiteCurves": "Curves", "Points": "Points"}
+    names = {"NurbsCurves": "Curves", "HermiteCurves": "Curves", "Points": "Points"}
     scene.note(f"{names.get(kind, f'Shapes of the kind {kind}')} are not drawn.", prim)
     return None
 

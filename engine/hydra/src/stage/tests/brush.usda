@@ -3,7 +3,7 @@
     defaultPrim = "World"
     doc = """Two strokes with the same binding. The left one is a strand.
 The right one is a strip of triangles. Testing the OVERGROWN shadow fallback
-and the missing Highland Cattle hair requires no files from either scene."""
+and the geometry of a Highland Cattle strand requires no files from either scene."""
     metersPerUnit = 1
     upAxis = "Y"
 )

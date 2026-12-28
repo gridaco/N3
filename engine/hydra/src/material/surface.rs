@@ -1,4 +1,4 @@
-//! Turns the surface of a material into the settings of OpenPBR.
+//! Turns the surface of a material into renderer settings and networks.
 
 mod constructor;
 mod open_pbr;
@@ -46,14 +46,25 @@ pub struct Wants {
     pub places: BTreeSet<Arc<str>>,
     /// The names of places on pictures that tangents are needed for.
     pub tangents: BTreeSet<Arc<str>>,
+    /// A subsurface walk must be able to find the outside of the same piece.
+    pub needs_closed_surface: bool,
     /// To light nothing, like [`Look::is_unlit`].
     pub is_unlit: bool,
 }
 
 impl Look {
     pub fn wants(&self) -> Wants {
+        // A network can enable subsurface scattering on just one patch.
+        let positive = |value, setting| value > 0. || self.made.iter().any(|(s, _)| *s == setting);
         let mut wants = Wants {
             is_unlit: self.is_unlit,
+            needs_closed_surface: !self.settings.geometry_thin_walled
+                && positive(self.settings.subsurface_weight, Setting::SubsurfaceWeight)
+                && positive(self.settings.subsurface_radius, Setting::SubsurfaceRadius)
+                && positive(
+                    self.settings.subsurface_radius_scale.max_element(),
+                    Setting::SubsurfaceRadiusScale,
+                ),
             ..Default::default()
         };
         for step in &self.steps {
@@ -133,9 +144,26 @@ pub fn look(
         "surface_unlit" => unlit::read(&mut surface),
         "surface" if constructor::read(&mut surface, network, link.node) => {}
         _ => {
-            let what = surface
-                .call
-                .complaint("is not a surface that can be shown.");
+            let node = &network.nodes[link.node];
+            let inputs: Vec<_> = ["bsdf", "edf"]
+                .into_iter()
+                .filter_map(|name| {
+                    let super::network::Given::Link(link) = node.given(name)? else {
+                        return None;
+                    };
+                    Some(format!("`{}`", network.nodes.get(link.node)?.identifier))
+                })
+                .collect();
+            let what = if node.identifier == "ND_surface" && !inputs.is_empty() {
+                surface.call.complaint(&format!(
+                    "cannot show this arrangement of {}.",
+                    inputs.join(" and ")
+                ))
+            } else {
+                surface
+                    .call
+                    .complaint("is not a surface that can be shown.")
+            };
             return (None, vec![what]);
         }
     }
@@ -305,7 +333,21 @@ fn put(settings: &mut OpenPbr, setting: Setting, value: glam::Vec4) -> bool {
         Setting::ThinFilmThickness => settings.thin_film_thickness = number,
         Setting::ThinFilmIor => settings.thin_film_ior = number,
         Setting::GeometryOpacity => settings.geometry_opacity = number,
-        Setting::Normal | Setting::CoatNormal | Setting::Tangent => return false,
+        Setting::Normal
+        | Setting::CoatNormal
+        | Setting::Tangent
+        | Setting::HairAbsorption
+        | Setting::HairTintR
+        | Setting::HairTintTt
+        | Setting::HairTintTrt
+        | Setting::HairRoughnessR
+        | Setting::HairRoughnessTt
+        | Setting::HairRoughnessTrt
+        | Setting::HairIor
+        | Setting::HairCuticleAngle
+        | Setting::ScatteringWeight
+        | Setting::DiffuseReflection
+        | Setting::DiffuseTransmission => return false,
     }
     true
 }

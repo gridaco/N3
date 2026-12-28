@@ -22,6 +22,7 @@ namespace n3::hydra {
 struct Bones;
 struct Camera;
 struct Light;
+struct Curves;
 struct Mesh;
 struct Network;
 struct Prim;
@@ -91,6 +92,7 @@ class Hydra {
 
     Prim prim(rust::Str path) const;
     Mesh mesh(rust::Str path) const;
+    Curves curves(rust::Str path) const;
     Solid solid(rust::Str path) const;
     std::unique_ptr<Primvars> primvars(rust::Str path, rust::Slice<const rust::Str> names) const;
     Bones bones(rust::Str path) const;

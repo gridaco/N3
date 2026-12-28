@@ -87,13 +87,18 @@ fn place_on(
     // The search computes with the ray's start in the world and in the shape's own space, and
     // with the corners as they are seen from there. How large these numbers are says how much
     // rounding changes the result.
-    let speed = length(direction);
     let farthest = max(
         distance(corners[0], origin),
         max(distance(corners[1], origin), distance(corners[2], origin)),
     );
-    let numbers = length(ray.origin) / length(ray.direction) + (length(origin) + farthest) / speed;
     let upright = cross(corners[1] - corners[0], corners[2] - corners[0]);
+    return place_by(ray, along, role, object, origin, direction, farthest, upright);
+}
+
+fn place_by(ray: Ray, along: f32, role: u32, object: u32,
+            origin: vec3f, direction: vec3f, farthest: f32, upright: vec3f) -> Place {
+    let speed = length(direction);
+    let numbers = length(ray.origin) / length(ray.direction) + (length(origin) + farthest) / speed;
     let slope = dot(upright, direction) / max(length(upright) * speed, 1e-30);
     return Place(along, object, order_of(role, slope), SAME_PLACE * numbers, slope, 0.0);
 }

@@ -99,6 +99,7 @@ fn row(values: &[(String, Vec<Vec4>)]) -> Shape {
     });
     let twice = |values: &[Vec4]| values.iter().flat_map(|&value| [value; 2]).collect();
     Shape {
+        curves: None,
         points: points.collect(),
         triangles: triangles.collect(),
         normals: None,

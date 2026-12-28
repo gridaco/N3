@@ -176,6 +176,8 @@ class Reader:
     def shape(self, prim, group):
         if prim.IsA(UsdGeom.Mesh):
             pieces = self.mesh(prim, group)
+        elif prim.IsA(UsdGeom.BasisCurves):
+            pieces = self.strands(prim, group)
         elif prim.GetTypeName() in SOLIDS:
             pieces = self.solid(prim, group)
         else:
@@ -279,6 +281,8 @@ class Reader:
         out = []
         same = SAME if self.is_moved(prim) else None
         for material, faces in pieces:
+            if needs_volume(material, self.time) and faces.has_boundary(points):
+                self.missing(prim, group, "open edges in a subsurface material")
             told = [
                 faces.summary(*normals, same) if normals else "-",
                 faces.summary(*colors, None) if colors else "-",
@@ -304,6 +308,60 @@ class Reader:
             path = material.GetPath() if material else None
             found.setdefault(path, (material, np.zeros(count, bool)))[1][faces] = True
         return found.values()
+
+    def strands(self, prim, group):
+        """Check the linear wires in the museum against the authored knots and widths."""
+        curves = UsdGeom.BasisCurves(prim)
+        attrs = UsdGeom.PrimvarsAPI(prim)
+        own = attrs.FindPrimvarWithInheritance("widths")
+        if own and own.HasValue():
+            widths, spread = own.ComputeFlattened(self.time), own.GetInterpolation()
+        else:
+            widths, spread = curves.GetWidthsAttr().Get(self.time), curves.GetWidthsInterpolation()
+        if not widths or curves.GetNormalsAttr().Get(self.time) or attrs.HasPrimvar("normals"):
+            return self.missing(prim, group, "curves without widths or with normals")
+        counts = np.array(curves.GetCurveVertexCountsAttr().Get(self.time) or [], "i8")
+        points = np.array(curves.GetPointsAttr().Get(self.time) or [], "f4").reshape(-1, 3)
+        if not len(counts) or counts.sum() != len(points) or (counts < 2).any():
+            return self.missing(prim, group, "curve topology")
+        if curves.GetTypeAttr().Get(self.time) != "linear":
+            raise NotImplementedError("The independent knot comparison covers linear curves. Cubics have stage tests.")
+        indices = np.arange(len(points))
+        if curves.GetWrapAttr().Get(self.time) == "periodic":
+            ends = counts.cumsum()
+            indices = np.insert(indices, ends, ends - counts)
+            points = points[indices]
+
+        def at_points(values, interpolation):
+            if interpolation == "constant" and len(values) == 1:
+                return np.repeat(values, len(indices), axis=0)
+            if interpolation == "uniform" and len(values) == len(counts):
+                return np.repeat(values, counts, axis=0)[indices]
+            if interpolation in ("vertex", "varying") and len(values) == counts.sum():
+                return values[indices]
+            return None
+
+        diameters = at_points(np.array(widths, "f8"), spread)
+        if diameters is None or not np.isfinite(diameters).all() or diameters.min() < 0:
+            return self.missing(prim, group, "curve widths")
+        for name, place in zip(group.names, self.place(prim, group)):
+            if place[:3, :3].any():
+                self.line("curves", name + group.inside(prim.GetPath()), str(len(counts)), str(len(points)),
+                          number(diameters.min()), number(diameters.max()), number(diameters.sum()))
+        material, colors = bound_material(prim), "-"
+        color = self.closest(prim, group)
+        if color and not has_surface(material, self.time):
+            values = at_points(self.linear(color), color.GetInterpolation())
+            if values is None:
+                self.missing(prim, group, "curve colors")
+            elif color.GetInterpolation() == "constant":
+                colors = f"all {numbers(values[0])}"
+            else:
+                colors = f"{len(values)} {numbers(values.sum(axis=0, dtype='f8'))}"
+
+        def reach(directions):
+            return (points @ directions).max(1)
+        return [(material, 0, reach, 0, 0, "-", colors)]
 
     def solid(self, prim, group):
         def value(name):
@@ -552,6 +610,27 @@ def surface(material, time):
     return next((shader for shader, _, _ in sources if shader and known_surface(shader, time)), None)
 
 
+def needs_volume(material, time):
+    """Check the authored subsurface amounts on the standard materials of the proof scenes."""
+    shader = surface(material, time)
+    if not shader:
+        return False
+
+    def given(name, default):
+        port = shader.GetInput(name)
+        values = port.GetValueProducingAttributes() if port else ()
+        value = values[0].Get(time) if len(values) == 1 else None
+        return default if value is None else value
+
+    kind = shader.GetIdAttr().Get()
+    if kind == "ND_standard_surface_surfaceshader":
+        return given("subsurface", 0) > 0 and given("subsurface_scale", 1) > 0 and not given("thin_walled", False)
+    if kind == "ND_open_pbr_surface_surfaceshader":
+        return (given("subsurface_weight", 0) > 0 and given("subsurface_radius", 1) > 0
+                and not given("geometry_thin_walled", False))
+    return False
+
+
 def has_surface(material, time):
     return surface(material, time) is not None
 
@@ -623,6 +702,21 @@ class Faces:
             parts = np.linalg.norm(fan, axis=2).sum(0)
             self.area += np.where(is_fan, parts, np.linalg.norm(whole, axis=1)).sum() / 2
             self.volume += (whole * polygons[:, 0]).sum() / 6
+
+    def has_boundary(self, points):
+        """Count polygon sides in position space, independent of triangulation and seams."""
+        sides = {}
+        for index, face in enumerate(self.faces):
+            other = index + 1
+            if other == len(self.faces) or self.faces[other] != face:
+                other = index
+                while other and self.faces[other-1] == face:
+                    other -= 1
+            a, b = tuple(points[self.used[index]]), tuple(points[self.used[other]])
+            if a != b:
+                edge = min(a, b), max(a, b)
+                sides[edge] = sides.get(edge, 0) + 1
+        return 1 in sides.values()
 
     def reach(self, directions):
         """How far the points go along the columns of some matrices."""

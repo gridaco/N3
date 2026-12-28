@@ -7,6 +7,7 @@ use super::*;
 use crate::gpu::testing::{LONELY_WORK_SHADER, ask, searches, test_gpu};
 
 mod changes;
+mod curves;
 mod everything;
 mod roles;
 mod touching;
@@ -135,17 +136,35 @@ impl World {
     fn ask_with<Q: NoUninit, A: AnyBitPattern>(&mut self, answer: &str, questions: &[Q]) -> Vec<A> {
         let (enables, functions) = self.search.shader();
         let bound = self.tracer.bind_group(&self.gpu);
+        let layout = self
+            .gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("points for ray search"),
+                entries: &crate::gpu::storage_entries(0..1, true),
+            });
+        let points = self.gpu.bind_group(
+            "points for ray search",
+            &layout,
+            &[self.geometry.points.buffer()],
+        );
         ask(
             &self.gpu,
             &[
                 enables,
                 RAY_SHADER,
                 WHOLE_SHADER,
+                include_str!("../shaders/octahedron.wgsl"),
+                "@group(1) @binding(0) var<storage, read> points: array<vec4f>;",
                 LONELY_WORK_SHADER,
                 functions,
                 answer,
             ],
-            [None, None, Some((self.search.layout(), &bound))],
+            [
+                None,
+                Some((&layout, &points)),
+                Some((self.search.layout(), &bound)),
+            ],
             |encoder| self.tracer.record_changes(encoder),
             questions,
         )

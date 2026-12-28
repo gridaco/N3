@@ -2,29 +2,14 @@
 
 import argparse
 from pathlib import Path
-import os
 import subprocess
 import sys
 import tempfile
 import traceback
 
-from compare import get_blender
-from .jobs import CONTROLS, ENGINE, OUTPUT, ROOT, job_for
+from .jobs import CONTROLS, OUTPUT, job_for
 from .report import inspect
-from .run import qualify, save
-
-sys.path.insert(0, str(ROOT))
-from tools import fixtures  # noqa: E402
-
-
-def prepare():
-    app = get_blender.CACHE / f"blender-{get_blender.VERSION}/Blender.app/Contents/MacOS/Blender"
-    if not app.is_file():
-        raise FileNotFoundError(f"missing {app}")
-    subprocess.run(["cargo", "build", "--locked", "--offline", "--release", "-p", "n3-compare"],
-                   check=True, cwd=ENGINE)
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ENGINE / "target"))
-    return app, (ENGINE / target / "release/n3-compare").resolve()
+from .run import fixtures, prepare, qualify, save
 
 
 def main(arguments=None):

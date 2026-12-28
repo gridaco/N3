@@ -129,7 +129,7 @@ def inspect(folder, report):
     report["measurements"] = read(folder, "measurements")
     report["findings"] = []
     gaps = []
-    for label, text in (("unsupported BasisCurves", "basisCurves"), ("unsupported ND_surface", "`ND_surface`"),
+    for label, text in (("unsupported BasisCurves", "basis curves are left out"), ("unsupported ND_surface", "`ND_surface`"),
                         ("USD reference cycles", "Cycle detected"), ("height to normal", "ND_heighttonormal")):
         if any(text in note for notes in diagnostics.values() for note in notes):
             gaps.append(label)

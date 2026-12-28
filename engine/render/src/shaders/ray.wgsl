@@ -20,13 +20,15 @@ struct Hit {
     distance: f32,
     // Where the placed object is in the scene's table.
     object: u32,
-    // Which of its triangles, counted from the shape's first.
+    // Local triangle number, or absolute first point of a segment with CURVE set.
     triangle: u32,
     // 1: the search was cut short, and the rest of this says nothing.
     gave_up: u32,
-    // Weights of the triangle's second and third corner.
+    // Triangle's other two weights. On curves: fraction along the segment and packed normal.
     weights: vec2f,
 }
+
+const CURVE = 0x80000000u;
 
 const NOTHING_MET = Hit(-1.0, 0u, 0u, 0u, vec2f(0.0));
 
@@ -48,4 +50,3 @@ fn safe_inverse(direction: vec3f) -> vec3f {
     let tiny = select(vec3f(1e-20), vec3f(-1e-20), direction < vec3f(0.0));
     return 1.0 / select(direction, tiny, abs(direction) < vec3f(1e-20));
 }
-

@@ -677,7 +677,9 @@ fn role(prim: &Prim, missing: &mut Vec<String>) -> Role {
         return Role::Nothing;
     }
     match kind {
-        "mesh" | "sphere" | "cube" | "cylinder" | "cone" | "capsule" | "plane" => Role::Surface,
+        "mesh" | "basisCurves" | "sphere" | "cube" | "cylinder" | "cone" | "capsule" | "plane" => {
+            Role::Surface
+        }
         "rectLight" => Role::Lamp(Kind::Rectangle),
         "diskLight" => Role::Lamp(Kind::Disk),
         "sphereLight" => Role::Lamp(Kind::Sphere),

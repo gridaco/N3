@@ -169,9 +169,9 @@ fn is_among(objects: vec4u, object: u32) -> bool {
 
 // How many kinds of things there are that a path can meet, each with its own shading program:
 // those of materials, a cloud, and a place where it comes out of the skin of something.
-const KINDS = 8u;
-const CLOUD = 6u;
-const EXIT = 7u;
+const KINDS = 9u;
+const CLOUD = 7u;
+const EXIT = 8u;
 
 // What `next_number` counts in each round: paths, shadow rays and paths below the skin for the next
 // passes, those of this round that some thread has taken, and for each kind of material the paths

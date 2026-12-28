@@ -223,6 +223,42 @@ impl Software {
         Ok(())
     }
 
+    pub fn set_curves(
+        &mut self,
+        gpu: &Gpu,
+        index: u32,
+        first_point: u32,
+        curves: &crate::Curves,
+    ) -> Result<(), Error> {
+        if first_point as usize + curves.points.len() > MOST_PLACES {
+            return Err(TOO_MANY);
+        }
+        let tree = Forks::over_segments(curves, first_point as usize, STACK - LEFT_FOR_OBJECTS);
+        let forks = self.make_room(gpu, tree.list.len())?;
+        let shape = Shape {
+            outline: tree.outline(),
+            most_waiting: tree.most_waiting(),
+            changes: 0,
+            bends: None,
+            triangles: 0..0,
+            forks: forks.clone(),
+        };
+        // Only fork addresses need moving. Point addresses already name
+        // the scene's shared point pool.
+        let mut list = tree.list;
+        crate::threads::share(list.chunks_mut(4096), |piece| {
+            for fork in piece {
+                *fork = fork.led(|i| i + forks.start, |i| i);
+            }
+        });
+        self.forks.write(gpu, forks.start, &list);
+        if let Some(before) = put(&mut self.shapes, index, shape) {
+            self.forget(before);
+            self.reshaped.push(index);
+        }
+        Ok(())
+    }
+
     /// For items that start at this place in their list.
     fn add_tree(
         &mut self,
@@ -257,7 +293,9 @@ impl Software {
 
     fn forget(&mut self, shape: Shape) {
         self.forks.remove(shape.forks);
-        self.leaf_triangles.remove(shape.triangles);
+        if !shape.triangles.is_empty() {
+            self.leaf_triangles.remove(shape.triangles);
+        }
     }
 
     fn shape(&self, index: u32) -> &Shape {

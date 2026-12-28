@@ -1,6 +1,7 @@
 //! The nodes that MaterialX only has code for. All others are made of these.
 
 mod blending;
+mod hair;
 mod images;
 mod matrices;
 mod patterns;
@@ -54,6 +55,9 @@ fn numbers(call: &mut Call, kind: Option<Kind>, output: &str) -> Option<Result<N
     }
     Some(Ok(match call.node() {
         "constant" => call.numbers("value"),
+        "chiang_hair_roughness" => hair::roughness(call, output),
+        "chiang_hair_absorption_from_color" => hair::from_color(call),
+        "deon_hair_absorption_from_melanin" => hair::from_melanin(call),
         "dot" | "convert" if is_plain(call) => call.numbers("in"),
         "multiply" => {
             let b = call.numbers("in2");
