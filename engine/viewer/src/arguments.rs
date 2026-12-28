@@ -11,8 +11,9 @@ use crate::film::Order;
 pub const HELP: &str = "\
 Shows a USD scene in a window, or makes a film of it.
 
-  n3-viewer [SCENE]                        Without a scene the window is empty. Drop a file on
-                                           it, or open one there.
+  n3-viewer --version                      Print the viewer version.
+  n3-viewer [SCENE]                        The app opens Artwork by default. The source viewer
+                                           starts empty. Drop a file or open one there.
   n3-viewer film SCENE [FILM] [options]    FILM ends in `.mp4`, for which this needs `ffmpeg`, or
                                            it is an empty folder, which gets numbered pictures.
                                            Without a name it is a video called like the scene. An
@@ -38,6 +39,7 @@ const SAMPLES: u32 = 64;
 #[derive(Debug, PartialEq)]
 pub enum Wish {
     Help,
+    Version,
     Window(Option<PathBuf>),
     Film(Order),
 }
@@ -47,6 +49,7 @@ pub fn read(mut arguments: lexopt::Parser) -> Result<Wish, lexopt::Error> {
     while let Some(argument) = arguments.next()? {
         match argument {
             Short('h') | Long("help") => return Ok(Wish::Help),
+            Short('V') | Long("version") => return Ok(Wish::Version),
             Value(word) if scene.is_none() && word == "film" => return film(arguments),
             Value(path) if scene.is_none() => scene = Some(PathBuf::from(path)),
             _ => return Err(argument.unexpected()),
@@ -142,6 +145,8 @@ mod tests {
         assert_eq!(wish(&["room.usda"]), Ok(Wish::Window(Some(scene))));
         assert!(wish(&["room.usda", "film"]).is_err());
         assert_eq!(wish(&["--help"]), Ok(Wish::Help));
+        assert_eq!(wish(&["--version"]), Ok(Wish::Version));
+        assert_eq!(wish(&["-V"]), Ok(Wish::Version));
         assert_eq!(wish(&["film", "a.usda", "-h"]), Ok(Wish::Help));
     }
 

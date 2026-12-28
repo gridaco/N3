@@ -99,7 +99,8 @@ class Archives(Folder):
 class Building(unittest.TestCase):
     def test_the_command(self):
         script = openusd.SOURCE / "build_scripts/build_usd.py"
-        without_drawing = " -DPXR_ENABLE_GL_SUPPORT=OFF -DPXR_ENABLE_METAL_SUPPORT=OFF"
+        without_drawing = (" -DPXR_ENABLE_GL_SUPPORT=OFF -DPXR_ENABLE_METAL_SUPPORT=OFF"
+                           " -DCMAKE_CXX_FLAGS=-UPXR_MATERIALX_STDLIB_DIR")
         for kind, python, more in [(openusd.PLAIN, "--no-python", without_drawing), (openusd.USDVIEW, "--python", "")]:
             command = [str(part) for part in openusd.build_command(kind, "some-python", 3)]
             self.assertEqual(command[:3], ["some-python", str(script), str(kind.destination)])
@@ -107,6 +108,19 @@ class Building(unittest.TestCase):
             self.assertEqual(command[command.index("-j") + 1], "3")
             self.assertEqual(command[command.index("--build-args") + 1], "USD,-DPXR_BUILD_EXEC=OFF" + more)
             self.assertEqual(command[command.index("--codesign-id") + 1], "-", "needs no certificate, and no whole Xcode")
+
+    def test_a_plain_sdk_that_looks_in_the_checkout_needs_rebuilding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            plain = openusd.PLAIN._replace(destination=Path(folder) / "openusd" / openusd.VERSION)
+            library = plain.library
+            library.parent.mkdir(parents=True)
+            with patch.object(openusd, "PLAIN", plain), patch.object(openusd, "recorded_name", return_value=str(library)):
+                library.write_bytes(b"prefix\0" + str(plain.destination / "libraries").encode() + b"\0")
+                self.assertFalse(openusd.is_finished(library))
+                library.write_bytes(f"/another/checkout/openusd/{openusd.VERSION}/libraries\0".encode())
+                self.assertTrue(openusd.searches_build_folder(library))
+                library.write_bytes(b"relative resources")
+                self.assertTrue(openusd.is_finished(library))
 
     def test_a_finished_build_is_left_alone(self):
         for wanted, kind in [([], openusd.PLAIN), (["--usdview"], openusd.USDVIEW)]:

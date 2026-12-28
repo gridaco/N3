@@ -18,6 +18,33 @@ const CORNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/app/tests/corner.
 const MIDDLE: UVec2 = uvec2(260, 200);
 
 #[test]
+fn the_bundled_scenes_can_be_opened_without_a_dialog() {
+    let mut window = TestWindow::open("n3/artwork.usda");
+    window.settle(1);
+    assert!(!window.has_text("Room Moving"));
+    window.app.samples = Some(fixture("n3"));
+    window.frames(2);
+    window.click(window.text("Room Moving"));
+    window.frames(2);
+    window.settle(1);
+    window.text("room-moves.usda");
+    let start = window.middle_of(BOX);
+    let play = window.text("Play");
+    window.click(play);
+    window.frames(12);
+    window.click(window.text("Pause"));
+    window.settle(4);
+    window.text("Play");
+    assert!(window.middle_of(BOX).x < start.x);
+    window.click(window.text("Artwork"));
+    window.frames(2);
+    window.settle(4);
+    window.text("artwork.usda");
+    window.text("Open…");
+    assert!(!window.has_text("Play"));
+}
+
+#[test]
 fn the_window_shows_the_room_beside_the_panel() {
     let mut window = TestWindow::open(ROOM);
     window.settle(64);

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use glam::UVec2;
-use n3_live::{CleanPicture, Cleaner};
+use n3_live::Cleaner;
 use n3_render::{Bounds, Camera, Guides, RaySearch, Renderer};
 
 use crate::canvas::fitting_exposure;
@@ -114,7 +114,7 @@ enum Looks {
 impl Studio {
     fn open(order: &Order, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, Error> {
         let renderer = Renderer::new(device, queue, RaySearch::Software)?;
-        let cleaner = Cleaner::new(device, queue, &CleanPicture::intel())?;
+        let cleaner = Cleaner::new(device, queue, &crate::bundle::intel())?;
         // Other frames of the file can have other cameras and other light.
         let mut world = World::open(&order.scene, order.first_frame, &renderer)?;
         let camera = match &order.camera {

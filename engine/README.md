@@ -1,4 +1,4 @@
-# The N3 engine
+# The N3 engine 0.1.0
 
 A 3D renderer for creative tools, and a viewer that shows what it can do. It follows light
 the way it travels, and its finished pictures should be true to the file and to how light
@@ -6,7 +6,9 @@ behaves. We check them against known answers first. Cycles, the renderer in Blen
 second opinion. The first picture is there at once and gets sharper while you look, also while
 you move things around.
 
-It is young, and the N3 editor does not use it yet.
+This first release candidate includes the [Mac app](macos/README.md), an experimental
+USD inspector built from the viewer, and the [Rust renderer](../README.md#use-the-renderer-in-rust).
+The legacy mesh editor stays outside this release.
 
 ![The same room twice: a red wall, two white boxes and a lamp in the ceiling](docs/room.webp)
 
@@ -69,8 +71,12 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - The last turns of light in deep milk or fog. It turns there as often as it may bounce, 16 times if
   nobody says anything else, and then leaves straight. So a cloud that is 60 turns wide and swallows
   some of the light is up to a third too bright.
-- Everything but Macs with Apple silicon. Nobody has tried it on an M1, M2 or M3 yet. On the first
-  two, pictures keep their noise while something moves.
+- Moving glass can look different from still glass. Some films flicker from frame to frame.
+- MetalFX makes the moving picture opaque. If a host needs a transparent background while
+  the camera moves, use `LivePicture` and `Renderer::paint_layer` before noise removal.
+- Everything but Macs with Apple silicon. Removing noise in motion needs macOS 26 or newer
+  and a device that supports MetalFX temporal denoising. We have used it on an M2 Ultra and
+  an M4 Pro. On other Macs [ask the device](denoise/src/moving.rs) with `Moving::is_supported`.
 
 The viewer lists what it cannot show of a file, and so does each comparison with Cycles.
 
@@ -80,6 +86,7 @@ You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https:
 [`just`](https://just.systems). From the root of the repository:
 
 ```sh
+just engine bundle                                  # build the viewer app and ZIP
 just engine setup                                   # builds OpenUSD, gets the rest; once
 just engine view fixtures/usd/n3/room.usda          # opens a window
 just engine film fixtures/usd/n3/room-moves.usda    # makes a video, with `ffmpeg` 7.1 or newer
@@ -88,7 +95,7 @@ just engine film fixtures/usd/n3/room-moves.usda    # makes a video, with `ffmpe
 just engine compare sheet fixtures/usd/n3/room.usda --size 640x360 --samples 64
 ```
 
-The first one takes about 20 minutes, the last one about two. Without its two options the
+Setup takes about 20 minutes, the last command about two. Without its two options the
 comparison is larger and has less noise, but takes many times as long. `just engine` lists all
 commands. How the parts fit together, the rules for changing them, and
 [what decides whether a picture is right](AGENTS.md#what-decides-whether-a-picture-is-right) are

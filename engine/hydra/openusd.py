@@ -120,7 +120,13 @@ PLAIN = Kind(
     CACHE / f"openusd/{VERSION}",
     CACHE / "build/openusd",
     ("--no-python", "--no-tools", "--no-usdValidation", "--no-usdview"),
-    ("-DPXR_ENABLE_GL_SUPPORT=OFF", "-DPXR_ENABLE_METAL_SUPPORT=OFF"),
+    (
+        "-DPXR_ENABLE_GL_SUPPORT=OFF", "-DPXR_ENABLE_METAL_SUPPORT=OFF",
+        # CMake installs the standard library in the usdMtlx plugin. Keep that copy
+        # and drop the other location. Even looking there can trigger a Documents
+        # permission prompt on the Mac that built the app.
+        "-DCMAKE_CXX_FLAGS=-UPXR_MATERIALX_STDLIB_DIR",
+    ),
 )
 USDVIEW = Kind(
     CACHE / f"openusd/{VERSION}-usdview",
@@ -203,8 +209,19 @@ def recorded_name(library):
     return lines[-1]
 
 
+def searches_build_folder(library):
+    """UsdMtlx appends this path even when the caller supplies a search path.
+
+    Look for its ending so that we also catch a ZIP built on another Mac.
+    """
+    return f"/openusd/{VERSION}/libraries\0".encode() in library.read_bytes()
+
+
 def is_finished(library):
-    return library.exists() and recorded_name(library) == str(library)
+    if not library.exists() or recorded_name(library) != str(library):
+        return False
+    # Upgrade earlier plain SDKs. Pixar's separate usdview installation stays as it is.
+    return library != PLAIN.library or not searches_build_folder(library)
 
 
 def finish(library):
@@ -237,6 +254,8 @@ def main():
             python = USDVIEW_PYTHON / "bin/python3"
         path = f"{TOOLS / 'bin'}:{USDVIEW_PYTHON / 'bin'}:{os.environ['PATH']}"
         run(*build_command(kind, python, wanted.jobs), env={**os.environ, "PATH": path})
+        if kind == PLAIN and searches_build_folder(kind.library):
+            raise ValueError("OpenUSD still searches the build folder for MaterialX")
         finish(kind.library)
     print(kind.destination)
     return 0

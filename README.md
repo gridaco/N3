@@ -14,7 +14,7 @@ by Moeen and Mujtaba Sayed, Academy Software Foundation,
 
 N3 is open source and young, and it runs on Macs with Apple silicon.
 
-[What it can do](engine/README.md) · [Try it](#try-it) ·
+[What it can do](engine/README.md) · [Download](#try-it) · [Rust library](#use-the-renderer-in-rust) ·
 [The viewer and the editor](#the-viewer-and-the-editor) · [Contributing](#contributing)
 
 ## What it is
@@ -52,17 +52,52 @@ by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
 - **Some kinds of things:** curves, points, volumes, and parts of MaterialX.
 - **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and
   turns at six to seven pictures a second.
-- **Other computers.** It only runs on Macs with Apple silicon, and we have only tried it on
-  an M4 Pro.
+- **Other computers.** The engine runs on Macs with Apple silicon. Removing noise while things
+  move needs macOS 26 or newer and support from MetalFX. It worked on an M2 Ultra and an M4 Pro.
+  Without it the picture still clears up when you stop.
 
 The [renderer's own page](engine/README.md) has the full lists.
 
 ## Try it
 
+**N3 0.1.0** is being prepared for [GitHub Releases](https://github.com/gridaco/n3/releases).
+The desktop app is an experimental USD inspector built from the viewer.
+When it is available, download `N3-0.1.0-macOS-arm64.zip` for Apple silicon. Check the
+macOS version in the release notes. Unzip it and double-click **N3**. It opens **Artwork**
+and the picture gets sharper as you watch. Click **Room Moving**, then **Play** and **Pause**.
+Open your own USD file with **Open…** or drop it on the window.
+
+The two scenes work offline. Only MP4 export needs another program, `ffmpeg` 7.1 or newer.
+[Build and check the app](engine/macos/README.md) · [What works and what is missing](engine/README.md)
+
+For testing before the release, sign in to GitHub and open a recent
+[Engine run](https://github.com/gridaco/n3/actions?query=workflow%3AEngine).
+Download the viewer ZIP under **Artifacts** and check its SHA-256 against the run summary.
+These review builds have an ad hoc signature. macOS may block them. Wait for the signed
+and notarized release to use the app without that warning.
+
+## Use the renderer in Rust
+
+With Rust **1.100 or newer**, add this under `[dependencies]` in `Cargo.toml`:
+
+```toml
+n3-render = { git = "https://github.com/gridaco/n3" }
+```
+
+Commit your `Cargo.lock` to keep the revision you tested. The [host example](engine/render/examples/host.rs)
+uses `n3_render::wgpu` and `n3_render::glam` to draw a 3D picture over its own background.
+Use `Renderer::finish` for a finished picture. In a window, keep one `LivePicture`, update its
+camera and call `advance` each frame. The library needs no OpenUSD, viewer or Blender.
+
+## Build from source
+
 You need a Mac with Apple silicon, Xcode's command line tools, [`rustup`](https://rustup.rs)
 and [`just`](https://just.systems). From the root of the repository:
 
 ```sh
+# The standalone viewer and its ZIP in build/viewer/
+just engine bundle
+
 # Once, about 20 minutes: builds OpenUSD and gets the rest
 just engine setup
 
@@ -87,9 +122,8 @@ There are [many more scenes](fixtures/usd/README.md), and `just engine` lists al
 
 ## The viewer and the editor
 
-The renderer is the project, and nearly all work goes into it. The viewer and the editor are
-the small part that people touch: a place to open a scene, grab things, and see whether the
-picture keeps up.
+N3 is the renderer. Its desktop app opens a USD scene directly. The view while you move,
+the picture that refines when you stop and the finished film all use `n3-render`.
 
 ![The viewer. On the left the chess set, with a line around a white knight. On the right a panel with the camera, the exposure and the place of the knight](docs/pictures/viewer.webp)
 
@@ -98,9 +132,9 @@ _The same chess set in the viewer, just after somebody has moved a white knight.
 - **The viewer** opens USD files. Look around, play what moves, select things, move them and
   undo it. The file is never changed, and the viewer lists what it cannot show. It also makes
   videos of scenes that move, with the blur of a real camera.
-- **The editor** is where N3 began: a small mesh editor, which also
-  [runs in the browser](https://gridaco.github.io/n3/). It draws with an older, simpler
-  renderer of its own and does not use the new one yet. `just run` starts it.
+- **The legacy editor** is a mesh experiment that also
+  [runs in the browser](https://gridaco.github.io/n3/). It still uses its own renderer.
+  It stays outside the 0.1.0 app. In a checkout, `just run` still starts this editor.
   [About the editor](src/README.md) · [Its guide](docs/guide/README.md)
 
 ## What is where

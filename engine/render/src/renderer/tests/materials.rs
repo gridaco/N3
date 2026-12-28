@@ -827,10 +827,7 @@ fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
         let left_out = is_left_out.then_some(Seen::Object(ball));
         (renderer, scene, left_out)
     };
-    let average = |picture: &Picture| {
-        let colors = picture.read_color().unwrap();
-        colors.iter().sum::<Vec3>() / colors.len() as f32
-    };
+    let average = |colors: &[Vec3]| colors.iter().sum::<Vec3>() / colors.len() as f32;
 
     let (mut renderer, mut scene, left_out) = open();
     let mut live = renderer.new_live_picture(size, camera).unwrap();
@@ -846,10 +843,9 @@ fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
         live.advance(&mut renderer, &mut scene, budget).unwrap();
         let everything = wgpu::PollType::wait_indefinitely();
         test_gpu().device.poll(everything).unwrap();
-        shown.extend(
-            live.best()
-                .map(|best| (average(best), best.is_provisional())),
-        );
+        if let Some((best, colors)) = live_colors(&live) {
+            shown.push((average(&colors), best.is_provisional()));
+        }
     }
     // It is red for as long as the picture says that it may be, and no longer.
     let ((last, _), provisional) = shown.split_last().unwrap();
@@ -868,5 +864,5 @@ fn programs_come_later(settings: OpenPbr, role: Role, is_left_out: bool) {
     let mut picture = renderer.new_picture(size, camera).unwrap();
     picture.leave_out(left_out.as_slice());
     renderer.finish(&mut scene, &mut picture, 16).unwrap();
-    assert!(!picture.is_provisional() && average(&picture).y > 0.9);
+    assert!(!picture.is_provisional() && average(&picture.read_color().unwrap()).y > 0.9);
 }

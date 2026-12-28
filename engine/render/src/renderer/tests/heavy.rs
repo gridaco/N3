@@ -7,7 +7,7 @@ use super::networks::add;
 use super::*;
 use crate::picture::{Exposed, FULL_LOAD};
 use crate::renderer::steps::{SOURCES, Sources};
-use crate::{Binary, Error, Light, LightForm, Network, Setting, Space, Step};
+use crate::{Binary, Light, LightForm, Network, Setting, Space, Step};
 
 /// To find out how gray this is takes almost as long as a material may take.
 const LABORIOUS_STEPS: u32 = 250 * 16 + 500;
@@ -279,12 +279,8 @@ fn a_surprise_is_shown_whole() {
             live.advance(&mut renderer, &mut scene, budget).unwrap();
             let everything = wgpu::PollType::wait_indefinitely();
             renderer.gpu.device.poll(everything).unwrap();
-            let Some(best) = live.best() else {
+            let Some((best, colors)) = live_colors(&live) else {
                 continue;
-            };
-            let colors = match best.read_color() {
-                Err(Error::NotDrawnYet) => continue,
-                colors => colors.unwrap(),
             };
             let is_sky = *best.camera() == AT_THE_SKY.camera();
             let color = if is_sky { 1.0 } else { 0.5 };
