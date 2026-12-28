@@ -322,8 +322,9 @@ class Network(Nodes):
             found = self.node(UsdShade.Shader(made[0].GetPrim()), made[0].GetBaseName())
             return default if found is None else found
         found = made[0].Get(self.scene.time)
-        if isinstance(found, Gf.Vec3f) and "color" in str(made[0].GetTypeName()):
-            found = Gf.Vec3f(*self.scene.linear(made[0], [found])[0])
+        if isinstance(found, (Gf.Vec3f, Gf.Vec4f)) and "color" in str(made[0].GetTypeName()):
+            rgb = self.scene.linear(made[0], [tuple(found)[:3]])[0]
+            found = type(found)(*rgb, *tuple(found)[3:])
         return default if found is None else found
 
     def report_unread(self):
@@ -352,7 +353,12 @@ class Network(Nodes):
                 return self.channel(tuple(value("fallback")), output)
             value("fallback")
             return self.adjusted(picture, output, value("scale"), value("bias"))
-        if kind in ("ND_image_color3", "ND_image_vector3", "ND_image_float"):
+        if kind == "ND_convert_color4_color3":
+            # A Blender Color socket already gives RGB. The image's Alpha socket
+            # is separate and CHANNEL_PACKED leaves the color unpremultiplied.
+            color = value("in")
+            return color if is_socket(color) else tuple(color)[:3]
+        if kind in ("ND_image_color3", "ND_image_color4", "ND_image_vector3", "ND_image_float"):
             picture = self.picture(shader, self.color_space(shader), value("uaddressmode"), value("vaddressmode"), "texcoord")
             return value("default") if picture is None else picture.outputs["Color"]
         if kind == "ND_normalmap_vector2":

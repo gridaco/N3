@@ -1,7 +1,7 @@
 #usda 1.0
 (
     defaultPrim = "Scene"
-    doc = """Eight squares, each for a rule about materials that is easy to get wrong. The sky is white, so every square shows its own
+    doc = """Ten squares, each for a rule about materials that is easy to get wrong. The sky is white, so every square shows its own
 color. For by_hand.rs."""
     metersPerUnit = 1
     upAxis = "Y"
@@ -9,14 +9,14 @@ color. For by_hand.rs."""
 
 def Xform "Scene"
 {
-    # It shows 16 by 2 meters.
+    # It shows 20 by 2 meters.
     def Camera "Camera"
     {
         token projection = "orthographic"
-        float horizontalAperture = 160
+        float horizontalAperture = 200
         float verticalAperture = 20
         float2 clippingRange = (1, 100)
-        double3 xformOp:translate = (3, 0, 10)
+        double3 xformOp:translate = (5, 0, 10)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
@@ -153,6 +153,50 @@ def Xform "Scene"
             float inputs:specular_ior = 1.5
             float inputs:specular_roughness = 0
             token outputs:out
+        }
+    }
+
+    # Blender's MaterialX export takes the first three channels of a four-channel image.
+    def Xform "FromFile" (
+        references = </Square>
+    )
+    {
+        rel material:binding = <Paint>
+        double3 xformOp:translate = (12, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Paint" (
+            references = </FourChannels>
+        )
+        {
+            over "RGB"
+            {
+                color4f inputs:in.connect = <../Photo.outputs:out>
+            }
+            def Shader "Photo"
+            {
+                uniform token info:id = "ND_image_color4"
+                asset inputs:file = @../../../fixtures/usd/museum/materials/surfaces/materialx/parts/textures/cs_orange_linear.png@ (
+                    colorSpace = "raw"
+                )
+                color4f outputs:out
+            }
+        }
+    }
+
+    # Dropping alpha must preserve all three channels, even for a transparent color.
+    def Xform "FromValue" (
+        references = </Square>
+    )
+    {
+        rel material:binding = <Paint>
+        double3 xformOp:translate = (14, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Material "Paint" (
+            references = </FourChannels>
+        )
+        {
         }
     }
 
@@ -316,5 +360,24 @@ class Material "Picture"
         uniform token info:id = "UsdPrimvarReader_float2"
         string inputs:varname = "st"
         float2 outputs:result
+    }
+}
+
+class Material "FourChannels"
+{
+    token outputs:mtlx:surface.connect = <Surface.outputs:out>
+
+    def Shader "Surface"
+    {
+        uniform token info:id = "ND_surface_unlit"
+        color3f inputs:emission_color.connect = <../RGB.outputs:out>
+        token outputs:out
+    }
+
+    def Shader "RGB"
+    {
+        uniform token info:id = "ND_convert_color4_color3"
+        color4f inputs:in = (0.25, 0.5, 0.75, 0)
+        color3f outputs:out
     }
 }

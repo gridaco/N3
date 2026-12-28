@@ -161,7 +161,16 @@ fn check_materials(draw: Draw) {
     let worked = [0.6885, 0.1793, 1.246];
     let copies = [[0.8, 0.1, 0.3], [0.2, 0.6, 0.4]];
     let expected = [
-        sheet, block, light, screen, [0.04; 3], worked, copies[0], copies[1],
+        sheet,
+        block,
+        light,
+        screen,
+        [0.04; 3],
+        worked,
+        copies[0],
+        copies[1],
+        light,
+        [0.25, 0.5, 0.75],
     ];
     check_squares(draw, "materials.usda", 4, expected);
 }
