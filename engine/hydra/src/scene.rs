@@ -132,6 +132,11 @@ pub struct Material {
 }
 
 impl Material {
+    /// USD identifier of the surface actually read, including a fallback to preview.
+    pub fn surface_shader(&self) -> Option<&str> {
+        self.look.as_ref().map(|(look, _)| look.shader.as_ref())
+    }
+
     /// Without a surface that we know, a material leaves things their own colors.
     pub fn is_shown(&self) -> bool {
         self.look.is_some()

@@ -24,6 +24,8 @@ use super::wiring::Numbers;
 /// How a surface looks.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Look {
+    /// The USD shader that supplied this surface, after trying the networks in order.
+    pub shader: Arc<str>,
     pub settings: OpenPbr,
     /// These work out what some of the settings are at each place on the surface.
     pub steps: Vec<Step>,
@@ -88,6 +90,7 @@ impl Look {
     /// Without what changes along the surface, for when that is too much for the renderer.
     pub fn without_steps(&self) -> Self {
         Self {
+            shader: self.shader.clone(),
             settings: self.settings,
             is_unlit: self.is_unlit,
             ..Default::default()
@@ -153,6 +156,7 @@ pub fn look(
         .zip(wires)
         .collect();
     let look = Look {
+        shader: network.nodes[link.node].identifier.as_str().into(),
         settings,
         steps,
         made,

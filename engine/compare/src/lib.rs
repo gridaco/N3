@@ -7,6 +7,7 @@
 //! [`watch`] looks at the other half of the question: how soon a window gets that close. And
 //! [`play`] keeps what it shows, for people to look at.
 
+mod blend;
 mod brightness;
 #[cfg(test)]
 mod by_hand;
@@ -25,6 +26,7 @@ mod testing;
 mod visible;
 mod window;
 
+pub use blend::run_blend;
 pub use brightness::{BrightnessGoal, Measured, Ratio, Verdict};
 pub use compare::{Comparison, Goals, JudgedSpot, Light, Numbers, OurError, WholePicture, compare};
 pub use cycles::{Angle, Cycles, Drawing, Filter, How, Kind, Look, Note, Object, Request, View};

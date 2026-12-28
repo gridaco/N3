@@ -94,7 +94,11 @@ just engine film fixtures/usd/n3/room-moves.usda    # makes a video, with `ffmpe
 just engine compare sheet fixtures/usd/n3/room.usda --size 640x360 --samples 64
 ```
 
-Setup takes about 20 minutes, the last command about two. Without its two options the
+[Blender qualification](../fixtures/blend/README.md) uses the same comparison tools
+to trace changes from an evaluated Blender scene through a USD file to an N3 picture.
+The inspector opens the resulting USD. Only the developer tools use Blender.
+
+Setup takes about 20 minutes, the comparison command about two. Without its two options the
 comparison is larger and has less noise, but takes many times as long. `just engine` lists all
 commands. How the parts fit together, the rules for changing them, and
 [what decides whether a picture is right](AGENTS.md#what-decides-whether-a-picture-is-right) are

@@ -76,6 +76,12 @@ revision, licenses, and exact bytes are recorded separately from the OBJ fixture
 that each check one thing, and three larger ones to download. Each entry says what
 it checks and when a picture is right.
 
+## Blender scenes
+
+[Blender qualification](blend/README.md) follows seven verified demo files through
+Blender’s built-in USD exporter, OpenUSD and N3. The repository stores pointers and
+provenance. The downloads and pictures stay in the local cache.
+
 ## Benchmark scenes
 
 [Chess Set](benchmarks/chess-set/README.md) is a bounded CC0 Poly Haven scene for

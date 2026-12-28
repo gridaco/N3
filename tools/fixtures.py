@@ -10,6 +10,7 @@ against a commit, an archive is checked against its SHA-256.
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache/fixtures"
+BLEND = json.loads((ROOT / "fixtures/blend/provenance.json").read_text(encoding="utf-8"))
 USD_ASSETS = "https://github.com/usd-wg/assets"
 USD_ASSETS_COMMIT = "091bb5c6f8eb665ad4cf9d6c10025cecc07eda88"
 
@@ -45,22 +47,56 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def verify(path, expected, size=None):
+    if not path.is_file():
+        raise FileNotFoundError(f"missing {path}")
+    if (size is not None and path.stat().st_size != size) or sha256(path) != expected:
+        raise ValueError(f"{path} is not the recorded file (size or SHA-256 mismatch)")
+    return path
+
+
+def download(url, expected, suffix, size=None):
+    """Keep only interrupted transfers. A complete file with the wrong digest cannot be resumed."""
+    part = CACHE / f"{expected[:16]}{suffix}"
+    if not part.exists() or sha256(part) != expected:
+        if size is not None and part.is_file() and part.stat().st_size >= size:
+            # A complete corrupt transfer would otherwise loop on HTTP 416.
+            part.unlink()
+        run("curl", "--fail", "--location", "--continue-at", "-", "--output", part, url)
+    try:
+        return verify(part, expected, size)
+    except ValueError:
+        part.unlink()
+        raise ValueError(f"{url} is not the recorded file; the download was removed") from None
+
+
 def from_zip(scratch, url, expected):
     """Download an archive, check it and return its contents.
 
     The archive stays beside the finished scenes until it is unpacked, so a
     broken download of several gigabytes can continue where it stopped.
     """
-    archive = CACHE / f"{expected[:16]}.zip"
-    if not archive.exists() or sha256(archive) != expected:
-        run("curl", "--fail", "--location", "--continue-at", "-", "--output", archive, url)
-        if sha256(archive) != expected:
-            archive.unlink()
-            raise ValueError(f"{url} is not the recorded file; the download was removed")
+    archive = download(url, expected, ".zip")
     contents = scratch / "contents"
     run("unzip", "-q", archive, "-d", contents)
     archive.unlink()
     return contents
+
+
+def from_blend(scratch, source):
+    """Keep the upstream file, including the ZIP, so offline checks can verify every asset."""
+    contents = scratch / "contents"
+    contents.mkdir()
+    url = source["url"]
+    download(url, source["sha256"], ".part", source["bytes"]).rename(contents / Path(url).name)
+    return contents
+
+
+def verified_blend(name):
+    """The offline runner uses this, never fetch()."""
+    source = BLEND[name]
+    path = CACHE / name / Path(source["url"]).name
+    return verify(path, source["sha256"], source["bytes"])
 
 
 SCENES = {
@@ -80,11 +116,20 @@ SCENES = {
 }
 
 
+for name, source in BLEND.items():
+    summary = f'{source["title"]}, {source["bytes"] / 1e6:g} MB, {source["license"]}'
+    if source["large"]:
+        summary += " (large, opt-in)"
+    SCENES[name] = (summary, from_blend, source)
+
+
 def fetch(name):
     """Download one scene unless it is already here."""
     _, download, *source = SCENES[name]
     destination = CACHE / name
     if destination.exists():
+        if name in BLEND:
+            verified_blend(name)
         return destination
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE, prefix=".unfinished-") as scratch:
