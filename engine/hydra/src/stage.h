@@ -24,6 +24,7 @@ struct Frames;
 struct Problem;
 struct PrimInfo;
 struct Inspection;
+struct SourceMesh;
 
 // A material stands for all that the file has below it, so Hydra has nothing there. But OpenUSD can
 // put something there when things change, or leave it there when something turns into a material.
@@ -60,6 +61,8 @@ class Stage : public pxr::TfWeakBase {
     rust::Vec<Problem> problems() const;
     rust::Vec<PrimInfo> children(rust::Str path) const;
     Inspection inspect(rust::Str path) const;
+    SourceMesh source_mesh(rust::Str path, int64_t copy, rust::Str inside) const;
+    bool session_empty() const;
 
     Frames frames() const;
     void show_frame(double frame);

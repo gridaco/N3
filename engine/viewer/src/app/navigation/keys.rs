@@ -91,7 +91,16 @@ impl App {
                     continue;
                 }
                 if self.keys.pie.take().is_none() && held.is_none() && !self.hands.engaged() {
-                    self.selected = None;
+                    if let Some(mesh) = &mut self.vertices {
+                        if mesh.selected.is_empty() {
+                            self.toggle_vertices();
+                        } else if let Err(e) = mesh.update(Vec::new(), None) {
+                            self.drawing_failed(&e);
+                        }
+                    } else {
+                        self.selected = None;
+                        self.notice = None;
+                    }
                 }
                 continue;
             }
@@ -120,7 +129,11 @@ impl App {
                 continue;
             }
             self.keys.period = false;
-            if key == Key::R && held.shift_only() {
+            if key == Key::Enter && held.is_none() && !ui.memory(|m| m.focused().is_some()) {
+                self.toggle_vertices();
+            } else if key == Key::Z && held == Modifiers::ALT {
+                self.xray = !self.xray;
+            } else if key == Key::R && held.shift_only() {
                 self.rulers.on = !self.rulers.on;
             } else if key == Key::Slash && held.is_none() {
                 self.local_view();

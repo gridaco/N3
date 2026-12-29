@@ -132,6 +132,11 @@ impl World {
         self.stage().handle(&path)
     }
 
+    /// The surface itself, including its path inside the picked instance.
+    pub fn surface(&self, seen: Seen) -> Option<String> {
+        self.follower.path(seen)
+    }
+
     /// All that can be seen at a path and below it.
     pub fn parts(&self, path: &str) -> Vec<Seen> {
         let objects = self.follower.objects(path).into_iter().map(Seen::Object);

@@ -366,6 +366,71 @@ fn inspect_a_chess_piece() {
         window.frames(45);
     }
     snapshot(&window, &capture, "rulers.png");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frames(3);
+    let mesh = window
+        .app
+        .vertices
+        .as_ref()
+        .unwrap_or_else(|| panic!("no source mesh: {:?}", window.app.notice));
+    eprintln!(
+        "inspecting {} at {}, {} control points",
+        mesh.source.prim,
+        mesh.source.path,
+        mesh.source.points.len()
+    );
+    assert_eq!(mesh.source.path, format!("{path}/Geom_Body/Render"));
+    assert_eq!(
+        mesh.source.prim,
+        "/Table/ChessSet/Black/Pawns/Pawn/Geom_Body/Render"
+    );
+    assert_eq!(mesh.source.points.len(), 21354);
+    assert_eq!(mesh.source.copy_id, Some(0));
+    let positions = (0..mesh.source.points.len() as u32).map(|id| mesh.position(id));
+    let (lo, hi) = positions.fold((DVec3::MAX, DVec3::MIN), |(lo, hi), p| {
+        (lo.min(p), hi.max(p))
+    });
+    let width = (hi.x - lo.x) * 1000.;
+    eprintln!(
+        "source body spans {:.5} mm to {:.5} mm",
+        lo.x * 1000.,
+        hi.x * 1000.
+    );
+    assert!((width - 42.08).abs() < 0.002, "{lo:?} {hi:?}");
+    assert_eq!(selected(&window), Some(path));
+    if capture.is_some() {
+        window.frames(25);
+    }
+    snapshot(&window, &capture, "vertices.png");
+    window.click(window.text("Box"));
+    window.drag(pos2(475., 600.), vec2(84., 47.));
+    window.frames(3);
+    assert!(!chosen(&window).is_empty());
+    assert!(chosen(&window).len() < 21354);
+    let count = chosen(&window).len();
+    eprintln!("selected {count} source points around the foot");
+    window.key(Modifiers::SHIFT, Key::Num2);
+    window.settle(8);
+    if capture.is_some() {
+        window.frames(35);
+    }
+    snapshot(&window, &capture, "base.png");
+    // Inspect the other authored mesh in the very same copy.
+    window.click(window.text("Geom_Body/Render"));
+    window.frames(2);
+    window.click(window.text("Geom_Top/Render"));
+    window.frames(3);
+    let part = window.app.vertices.as_ref().unwrap();
+    assert!(part.selected.is_empty());
+    assert_eq!(part.source.path, format!("{path}/Geom_Top/Render"));
+    assert_eq!(part.source.points.len(), 1106);
+    assert_eq!(selected(&window), Some(path));
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frames(2);
+    assert!(window.app.vertices.is_none());
+    assert!(window.app.world.as_ref().unwrap().stage().session_empty());
+    window.key(Modifiers::SHIFT, Key::Num2);
+    window.settle(4);
     window.key(Modifiers::NONE, Key::Num6);
     window.frames(12);
     window.settle(6);
@@ -405,4 +470,271 @@ fn inspect_a_chess_piece() {
     if capture.is_some() {
         window.frames(25)
     }
+}
+
+const CUBE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/app/tests/cube.usda");
+
+fn cube() -> TestWindow {
+    let mut w = TestWindow::open(CUBE);
+    w.target = Target::new(WINDOW);
+    w.app.nav.duration_ms = 0;
+    w.settle(4);
+    w.key(Modifiers::NONE, Key::Num2);
+    w.settle(4);
+    let at = w.middle_of("/Cube");
+    w.click(at);
+    w.key(Modifiers::SHIFT, Key::Num2);
+    w.settle(8);
+    w.key(Modifiers::NONE, Key::Enter);
+    w.frames(2);
+    assert!(w.app.vertices.is_some(), "{:?}", w.app.notice);
+    w.text("0 of 8 vertices");
+    w.text("6 polygons · 12 display triangles");
+    w
+}
+
+/// With the box fitted around a sphere of radius sqrt(3)/2, the unit
+/// square in Front spans 1/sqrt(3) of the short side.
+fn corners(w: &TestWindow) -> [Pos2; 4] {
+    let rect = w.app.viewport_rect();
+    let half = rect.width().min(rect.height()) / 3_f32.sqrt() / 2.;
+    [(-1., 1.), (-1., -1.), (1., 1.), (1., -1.)]
+        .map(|(x, y)| rect.center() + vec2(x * half, y * half))
+}
+
+fn chosen(w: &TestWindow) -> &[u32] {
+    &w.app.vertices.as_ref().unwrap().selected
+}
+
+#[test]
+fn inspect_six_source_quads() {
+    let capture = std::env::var_os("N3_VERTEX_CAPTURE")
+        .or_else(|| std::env::var_os("N3_INSPECTOR_CAPTURE"))
+        .map(PathBuf::from);
+    let mut w = cube();
+    if let Some(folder) = &capture {
+        std::fs::create_dir_all(folder).unwrap();
+        w.recording = Some(std::fs::File::create(folder.join("cube.rgb")).unwrap());
+        w.frames(20);
+    }
+    let [bottom_left, top_left, bottom_right, top_right] = corners(&w);
+    let place = |at: Pos2| (at.y as u32 * WINDOW.x + at.x as u32) as usize;
+    let center = place(w.app.viewport_rect().center());
+    let initial = w.target.read();
+    w.click(bottom_left);
+    assert_eq!(chosen(&w), [1]);
+    w.held = Modifiers::SHIFT;
+    for place in [top_left, bottom_right] {
+        w.click(place);
+        if capture.is_some() {
+            w.frames(12);
+        }
+    }
+    assert_eq!(chosen(&w), [1, 3, 5]);
+    w.frame([Event::PointerGone]);
+    let three = w.target.read();
+    let same = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) < 12);
+    assert!(
+        same(three[center], initial[center]),
+        "{:?} {:?}",
+        three[center],
+        initial[center]
+    );
+    // Neither half of the face nor the diagonal has acquired an orange tint.
+    for sample in [0.25, 0.5, 0.75] {
+        for other in [0.25, 0.5, 0.75] {
+            let at = place(
+                top_left
+                    + vec2(
+                        (top_right.x - top_left.x) * sample,
+                        (bottom_left.y - top_left.y) * other,
+                    ),
+            );
+            assert!(
+                same(three[at], initial[at]),
+                "{:?} {:?}",
+                three[at],
+                initial[at]
+            );
+        }
+    }
+    // One selected endpoint gives a continuous color change. Both ends
+    // selected give the same full orange at both ends of the bottom edge.
+    let warmth = |at: Pos2| {
+        (-2..=2)
+            .map(|dy| {
+                let [r, _, b] = three[place(at + vec2(0., dy as f32))];
+                i32::from(r) - i32::from(b)
+            })
+            .max()
+            .unwrap()
+    };
+    let near = warmth(top_left + vec2(30., 0.));
+    let middle = warmth(top_left + vec2((top_right.x - top_left.x) / 2., 0.));
+    let far = warmth(top_right - vec2(30., 0.));
+    assert!(
+        near > middle + 40 && middle > far + 40,
+        "{near} {middle} {far}"
+    );
+    for point in [bottom_left + vec2(30., 0.), bottom_right - vec2(30., 0.)] {
+        assert!(warmth(point) > 190);
+    }
+    snapshot(&w, &capture, "three.png");
+    w.click(top_right);
+    w.held = Modifiers::NONE;
+    w.frame([Event::PointerGone]);
+    assert_eq!(chosen(&w), [1, 3, 5, 7]);
+    let four = w.target.read();
+    assert!(
+        four[center][0] > three[center][0] + 18,
+        "{:?} {:?}",
+        three[center],
+        four[center]
+    );
+    snapshot(&w, &capture, "four.png");
+    if capture.is_some() {
+        w.frames(30);
+    }
+    w.click(w.text("Box"));
+    let start = top_left - vec2(19., 19.);
+    let by = bottom_right + vec2(19., 19.) - start;
+    w.drag(start, by);
+    assert_eq!(chosen(&w), [1, 3, 5, 7]);
+    w.key(Modifiers::ALT, Key::Z);
+    assert!(w.app.xray);
+    w.click(top_right);
+    assert_eq!(chosen(&w), [7]);
+    w.drag(start, by);
+    assert_eq!(chosen(&w), [0, 1, 2, 3, 4, 5, 6, 7]);
+    if capture.is_some() {
+        w.frames(20);
+    }
+    w.key(Modifiers::ALT, Key::Z);
+    w.held = Modifiers::ALT;
+    w.drag(pos2(620., 360.), vec2(-80., -30.));
+    w.held = Modifiers::NONE;
+    w.settle(12);
+    assert_eq!(chosen(&w).len(), 8);
+    assert!(!w.app.xray);
+    if capture.is_some() {
+        w.frames(35);
+    }
+    // Three faces are exposed here. Only their opposite corner is hidden.
+    // Count the actual projected markers too, not just retained selection.
+    let picture = w.app.canvas.as_ref().unwrap().best().unwrap();
+    let map = w
+        .app
+        .vertices
+        .as_mut()
+        .unwrap()
+        .surface
+        .points(picture)
+        .unwrap();
+    let visible = map.within(glam::Vec2::ZERO, glam::Vec2::ONE, false);
+    assert_eq!(visible.len(), 7, "{visible:?}");
+    snapshot(&w, &capture, "orbit.png");
+    w.key(Modifiers::NONE, Key::Enter);
+    assert!(w.app.vertices.is_none());
+    assert_eq!(selected(&w), Some("/Cube"));
+    assert!(w.app.world.as_ref().unwrap().stage().session_empty());
+}
+
+#[test]
+fn a_single_vertex_centers_without_zoom_and_new_topology_clears_it() {
+    let mut w = cube();
+    w.click(corners(&w)[0]);
+    w.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(chosen(&w), [3]);
+    w.key(Modifiers::SHIFT, Key::Tab);
+    assert_eq!(chosen(&w), [1]);
+    let size = w.app.size();
+    let pixel = w.app.view.pixel(size);
+    w.key(Modifiers::SHIFT, Key::Num2);
+    w.settle(2);
+    assert_eq!(w.app.view.pixel(size), pixel);
+    assert!(
+        w.app
+            .view
+            .center()
+            .abs_diff_eq(dvec3(-0.5, -0.5, 0.5), 1e-6)
+    );
+    w.app.player.as_mut().unwrap().show(2.);
+    w.settle(4);
+    assert_eq!(selected(&w), Some("/Cube"));
+    assert!(w.app.vertices.is_none());
+    assert!(w.app.notice.as_deref().unwrap().contains("topology"));
+    w.frames(2);
+    w.click(w.text("Inspect vertices"));
+    w.frames(1);
+    assert_eq!(chosen(&w), []);
+    w.text("7 polygons");
+    assert!(w.app.world.as_ref().unwrap().stage().session_empty());
+}
+
+/// Compare the same steady hover and orbit path with one mesh active, then
+/// inactive. TestWindow waits for the GPU, so these are replay rates, not
+/// a claim about presentation on a particular display.
+#[test]
+#[ignore = "just fixtures chess-set · run alone on a quiet GPU"]
+fn time_chess_inspection() {
+    use std::time::Instant;
+    let mut w = TestWindow::open("n3/chess-set.usda");
+    w.target = Target::new(WINDOW);
+    w.settle(8);
+    let path = "/Table/ChessSet/Black/Pawns[0]";
+    w.app.choose_prim(Some(path.to_owned()), false, true);
+    w.key(Modifiers::SHIFT, Key::Num2);
+    w.settle(8);
+    let start = w.app.view;
+    let center = pos2(618., 507.);
+    for (run, on) in [false, true, true, false, false, true, true, false]
+        .into_iter()
+        .enumerate()
+    {
+        if w.app.vertices.is_some() != on {
+            w.key(Modifiers::NONE, Key::Enter);
+        }
+        assert_eq!(w.app.vertices.is_some(), on);
+        w.app.view = start;
+        w.frame([Event::PointerMoved(center)]);
+        w.settle(16);
+        let canvas = w.app.canvas.as_ref().unwrap();
+        let edition = canvas.edition();
+        let before = canvas.samples();
+        let mut stale = 0;
+        let mut missing = 0;
+        let mut frame = |w: &mut TestWindow, at| {
+            w.frame([Event::PointerMoved(at)]);
+            let canvas = w.app.canvas.as_ref().unwrap();
+            if canvas.best().is_none() {
+                missing += 1;
+            } else if !canvas.shows(&w.app.view.camera(canvas.size())) {
+                stale += 1;
+            }
+        };
+        const N: u32 = 32;
+        let begin = Instant::now();
+        for i in 0..N {
+            frame(&mut w, center + vec2((i as f32 - 16.) * 4., 0.));
+        }
+        let hover = begin.elapsed().as_secs_f64();
+        let canvas = w.app.canvas.as_ref().unwrap();
+        assert_eq!(canvas.edition(), edition);
+        assert!(canvas.samples() >= before);
+        let after = canvas.samples();
+        w.press(center);
+        let begin = Instant::now();
+        for i in 0..N {
+            frame(&mut w, center + vec2(4. * (i + 1) as f32, 0.));
+        }
+        let orbit = begin.elapsed().as_secs_f64();
+        w.release(center + vec2(4. * N as f32, 0.));
+        assert_ne!(w.app.view, start);
+        eprintln!(
+            "trial={run} inspection={on} hover={:.2} orbit={:.2} fps samples={before}..{after} stale={stale} missing={missing}",
+            f64::from(N) / hover,
+            f64::from(N) / orbit
+        );
+    }
+    assert!(w.app.world.as_ref().unwrap().stage().session_empty());
 }

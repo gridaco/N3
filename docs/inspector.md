@@ -68,6 +68,43 @@ Object spans use the renderer’s evaluated bounds. They can be wider than
 the silhouette on a rotated object. A subdivision surface can also be
 smaller than its original control mesh.
 
+## Inspect vertices
+
+Select a mesh or instance. Press **Enter** or choose **Inspect vertices**.
+The Stage selection stays with the object. When a piece has several meshes,
+choose one from the list. On a chess pawn, pick **Geom_Body/Render** to
+inspect the base and **Geom_Top/Render** for the ball.
+
+- Click near a dark point. Hold **Shift** to toggle more points. Drag
+  with **Box** to select an area. **Tab** and **Shift+Tab** cycle by
+  point index. **Command+A** selects eligible points in the picture.
+- Press **Shift+2** to frame the chosen points. A single point moves
+  to the center at the same zoom. In 2D the rulers measure the bounds
+  of all the chosen points together.
+- **Option+Z** or **X-ray** includes covered points. A click still
+  prefers the nearest of overlapping points. Turn X-ray off to hide
+  rear markers without clearing their selection.
+- An orange edge has both ends selected. A gradient means just one.
+  A face picks up the tint only when every corner is selected.
+- **/** isolates the current mesh. Press **Enter** again to leave
+  vertex inspection. **Escape** first cancels a box or clears selected
+  points, then leaves vertex inspection.
+
+![Eight selected points on a cube. Only visible corners are marked. Each of the six original faces is a quad.](pictures/vertices.webp)
+
+The active point’s position is in world meters with Y up. The list gives
+source indices and local positions in the mesh’s own units. Subdivision
+shows the original control cage. Its points can sit off the smooth
+surface. **Display triangles** counts the triangles N3 draws after
+subdivision and material splitting.
+
+Changing a point’s position over time preserves its number. A different
+topology, a different instance ID or a missing mesh clears the component
+selection. For a large group choose a specific mesh or copy. Nested
+point instancers, deformed skeletons and generated primitives without
+source mesh points have no reliable mapping here. N3 explains the
+limitation in the Inspector.
+
 ## Follow the light through glass
 
 Open [Drink, moving](../fixtures/usd/n3/drink-moves.usda) from the checkout with its

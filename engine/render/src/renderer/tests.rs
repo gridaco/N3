@@ -22,6 +22,7 @@ mod guides;
 mod heavy;
 mod holes;
 mod inside;
+mod inspection;
 mod layers;
 mod left_out;
 mod lights;

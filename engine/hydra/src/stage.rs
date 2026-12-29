@@ -1,3 +1,7 @@
+mod source;
+
+pub use source::SourceMesh;
+
 use std::fmt;
 use std::path::Path;
 

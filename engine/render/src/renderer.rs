@@ -8,6 +8,8 @@ use crate::scene::{Bound, Common, Demands};
 use crate::trace::Search;
 use crate::{Camera, Error, Guide, Layer, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
+mod inspection;
+pub use inspection::{Inspection, InspectionStyle, PointMap};
 mod later;
 mod painter;
 mod sampling;
@@ -35,6 +37,7 @@ pub struct Renderer {
     filter: wgpu::Buffer,
     waiting: Waiting,
     painter: Painter,
+    inspection: Option<std::sync::Arc<inspection::Programs>>,
 }
 
 impl Renderer {
@@ -77,6 +80,7 @@ impl Renderer {
                 steps: Steps::new(&gpu, &search, &layouts, SOURCES),
                 waiting: Waiting::new(&gpu, &count_layout, least),
                 painter: Painter::new(&gpu),
+                inspection: None,
                 gpu: gpu.clone(),
                 search,
                 scenes,

@@ -90,13 +90,21 @@ impl App {
             let Some(selected) = &self.selected else {
                 return;
             };
-            let Some(bounds) = selected.spans.iter().copied().reduce(Bounds::and) else {
+            let (paths, parts) = match &self.vertices {
+                Some(mesh) => (vec![mesh.source.path.clone()], mesh.parts.clone()),
+                None => (selected.paths.clone(), selected.parts.clone()),
+            };
+            let Some(bounds) = self
+                .world
+                .as_ref()
+                .and_then(|w| crate::inspector::bounds(w, &parts))
+            else {
                 return;
             };
             self.nav.finish(&mut self.view);
             self.local = Some(Local {
-                paths: selected.paths.clone(),
-                parts: selected.parts.clone().into(),
+                paths,
+                parts: parts.into(),
                 bounds: Some(bounds),
                 view: self.view,
                 nav: self.nav,
@@ -138,6 +146,8 @@ impl App {
         let Some(world) = &self.world else {
             return;
         };
+        self.vertices = None;
+        self.notice = None;
         self.selected = (!paths.is_empty()).then(|| Selected::many(world, paths));
         if let Some(selected) = &self.selected {
             if reveal {
@@ -151,6 +161,14 @@ impl App {
         let (Some(canvas), Some(world)) = (&self.canvas, &self.world) else {
             return Ok(());
         };
+        let view = self.viewport_rect();
+        if let Some(mesh) = &mut self.vertices {
+            if let Some(picture) = canvas.best() {
+                let point = mesh.nearest(picture, place, view, self.xray)?;
+                mesh.click(point, toggle)?;
+            }
+            return Ok(());
+        }
         let Some(hit) = canvas.first_hit(place)? else {
             return Ok(());
         };
@@ -166,6 +184,9 @@ impl App {
             return Ok(());
         };
         let view = self.viewport_rect();
+        if let Some(mesh) = &mut self.vertices {
+            return mesh.pick(picture, view, what, self.xray);
+        }
         let rect = match what {
             Pick::Box(area) => area.rect.intersect(view),
             _ => view,
@@ -242,6 +263,21 @@ impl App {
             || self.is_rendering()
             || egui::Popup::is_any_open(ctx)
             || ctx.input(|i| !i.focused || i.pointer.any_down());
+        if let Some(mesh) = &mut self.vertices {
+            let over = if !busy
+                && let Some(at) = picture.hover_pos()
+                && let Some(shown) = canvas.best()
+            {
+                mesh.nearest(shown, place_in(picture.rect, at), picture.rect, self.xray)?
+            } else {
+                None
+            };
+            if mesh.hover != over {
+                mesh.hover = over;
+                ctx.request_repaint();
+            }
+            return Ok(());
+        }
         let mut over_picture = false;
         let hover = if busy {
             None

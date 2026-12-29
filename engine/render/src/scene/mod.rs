@@ -617,6 +617,13 @@ impl Scene {
         Some(&self.objects.things.get(id.0)?.object)
     }
 
+    /// Triangles actually placed for one object, after any upstream processing.
+    /// Round curves have none.
+    pub fn triangle_count(&self, id: ObjectId) -> Option<usize> {
+        let shape = self.object(id)?.shape;
+        Some(self.shapes.things.get(shape.0)?.thing.triangles.len())
+    }
+
     /// Says who sees an object, and what it is in front of. It has the default until then.
     pub fn set_role(&mut self, id: ObjectId, role: Role) -> Result<(), SceneError> {
         let before = *self.stored(id)?;
