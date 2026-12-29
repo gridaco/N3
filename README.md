@@ -24,9 +24,10 @@ N3 is open source and young, and it runs on Macs with Apple silicon.
   One command draws a scene with both and shows where they differ. In most of our test
   scenes, the whole picture is as bright as in Cycles to within 1%.
   [What decides whether a picture is right](engine/AGENTS.md#what-decides-whether-a-picture-is-right)
-- **Quick enough to work in.** On an M4 Pro, most test scenes keep more than 30 pictures a
-  second in a 1920×1080 view while something moves. Those are drawn at half the width and
-  height. When it stops, about a second is enough for a picture close to the finished one.
+- **Quick enough to work in.** In a [test of nine scenes](docs/research/clear-glass-in-motion.md#timed-turn)
+  on our [reference Mac Studio](TESTING.md#comparing-performance), eight drew more than
+  30 new pictures a second at 1920×1080 during a camera move. The preview starts at half
+  the width and height and refines at full resolution when you stop.
 - **A part for other programs.** The renderer is a Rust library that draws with your
   program's `wgpu` device into your textures: color, depth, and which object is where. It
   knows nothing about files, windows or undo.
@@ -49,8 +50,8 @@ by Cristiano Siqueira with Charlene Teets, Intel Sample Library,
 
 ## What is missing
 
-- **Moving glass.** While something moves, glass looks visibly different from the finished
-  picture. It settles when you stop.
+- **Moving glass.** The preview can still lose fine detail through glass. Bright spots
+  and noise on the rim settle when you stop.
 - **Other geometry and materials.** Oriented ribbons, points, volumes and some MaterialX
   networks are still missing.
 - **Very large scenes.** Everything has to fit into memory. The jungle above takes 22 GB and

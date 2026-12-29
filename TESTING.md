@@ -18,6 +18,24 @@ Keep `N3_TEST_RAY_HARDWARE` unset. The experimental hardware path has hung a Mac
 | `just engine strands [ID…]`                                | [Check the plants, ropes and fur](fixtures/usd/strands.md) with verified external files. Render the same stage with N3 and Cycles, measure live camera moves and isolate individual material layers. |
 | `just pages`                                               | Inspect `build/pages/` at phone and desktop widths. After deployment, compare the served files and check that `demo.js`, `n3.js`, `pkg/n3.js` and `pkg/n3_bg.wasm` are gone.                         |
 
+## Comparing performance
+
+Use any supported machine with the features the workload needs. To check
+for a regression, run the baseline and the change on the **same physical
+machine**. Keep the scenes, camera path, resolution, quality settings, build
+profile, backend, cache state and power mode the same. Record both revisions,
+the hardware and OS. Run one build at a time, alternate the order and report
+the individual rates, their spread and any missing or stale pictures. Check
+image quality separately. If the direction changes with run order, report
+the uncertainty.
+
+N3's reference workstation is a Mac Studio (Mac14,14) with an Apple M2 Ultra,
+24 CPU cores, 76 GPU cores and 128 GB of memory. Use it for a consistent
+series of published measurements. Other machines can establish the same
+before-and-after comparison against their own baseline. Start a new series
+when the hardware or workload changes. A recorded frame rate describes
+that run. Keep any product target separate from those observations.
+
 ## Glass in motion
 
 [Repeat the nine turns](docs/research/clear-glass-in-motion.md) with

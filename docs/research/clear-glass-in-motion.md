@@ -8,14 +8,17 @@ A scene can still differ from Cycles even at the end.
 
 ## What changed
 
-These measurements compare the change with [db68b92](https://github.com/gridaco/n3/commit/db68b9206fc96d02bdb0ee4e987a5c4f4e1f83a1)
-on an Apple M2 Ultra with 128 GB, macOS 26.5.1 (25F80), plugged in with
+These measurements compare [db68b92](https://github.com/gridaco/n3/commit/db68b9206fc96d02bdb0ee4e987a5c4f4e1f83a1)
+with [dbab161](https://github.com/gridaco/n3/commit/dbab161dba9f3492a5e66dfcd79c6a27e75165df)
+on the same [reference Mac Studio](../../TESTING.md#comparing-performance)
+with an Apple M2 Ultra and 128 GB, macOS 26.5.1 (25F80), plugged in with
 Low Power Mode off. MetalFX was available. All runs used software ray
 search, 16 bounces and a 1920 × 1080 window. A moving picture starts
 at 960 × 540. In this table each finished reference has 1,024 samples per pixel.
 
-The two measured motion scores meet the 0.10 goal. **The speed check on an
-M4 Pro is still open.** These measurements only establish speed on the M2 Ultra.
+Glass and Drink both met the 0.10 goal in the timed turn. Both also got
+faster on this workstation. The original 31 and 19 fps were observations
+on an M4 Pro. We used the baseline on the same machine to judge speed.
 
 ### Timed turn
 
@@ -65,8 +68,11 @@ and the ranges of all the individual rates.
 | Many lights | 57.52        | 55.87       | 54.92–58.98  | 53.08–58.62 |
 | Neon        | 34.41        | 35.91       | 33.00–36.93  | 34.03–37.37 |
 
-Both optical previews got faster. Rooms averaged 1.20 fewer pictures a
-second and Many lights 1.65 fewer. The ranges overlap. The new enlargement
+Glass averaged 26% more new pictures per second and Drink 149% more.
+Both improved in all four adjacent pairs of blocks, whichever build ran
+first. For each, the slowest new turn was faster than the fastest old one.
+Rooms averaged 1.20 fewer pictures a second and Many lights 1.65 fewer.
+Their ranges overlap and the direction varied by pair. The new enlargement
 pass does extra work even in those scenes to keep small bright lights.
 In 9 of the 60 old pictures sampled during these turns, the window had
 yet to draw the requested pose. In the new set it had drawn all 60.
@@ -250,8 +256,8 @@ EEVEE appears separately on the sheet. Its picture never enters this score.
 
 ### Check just the speed
 
-On an M4 Pro the targets are 31 new pictures per second for Glass and 19 for
-Drink. After setup, this check needs no downloads. Run it in a new folder.
+Use the [same machine for both builds](../../TESTING.md#comparing-performance).
+After setup, this check needs no downloads. Run it in a new folder.
 
 ```sh
 just engine turns .cache/engine/glass-speed --speed
@@ -269,7 +275,9 @@ Each `exit` still belongs to the full comparison of that scene, including
 its noisy four-sample references. In speed mode the command itself returns
 1 for a stale or unexpected preview, missing effects or reported problems,
 and 2 for a missing comparison. A zero status means six valid measurements.
-Compare the rates with the targets on the specified Mac.
+To time an older build, follow the [baseline instructions](#repeat-the-comparison)
+above and add `--speed` to the Python command. Alternate builds and compare
+each scene with its own earlier rate. A single run cannot establish a speedup.
 
 ## Watch the same poses side by side
 

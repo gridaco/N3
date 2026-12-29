@@ -79,7 +79,7 @@ def timing():
 
 
 def machine():
-    # The number of cores or the architecture alone cannot identify the M4 Pro.
+    # Report the hardware for context. The chip never determines whether a run is valid.
     try:
         chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True)
     except (OSError, subprocess.CalledProcessError):
