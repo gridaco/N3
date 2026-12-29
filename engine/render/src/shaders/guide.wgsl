@@ -21,5 +21,16 @@ fn guide(corner: Corner) -> @location(0) vec4f {
     if IS_LAST {
         return vec4f(row.w);
     }
-    return vec4f(row.xyz, 1.0);
+    if ROWS == 4u && ROW == 0u {
+        // An extra pair of numbers fits in the motion row. The sign says
+        // whether reflection took the place of a transmission for this guide.
+        let hint = guides[pixel * ROWS + 3u].zw / samples;
+        let strength = 1.0 + clamp(hint.x, 0.0, 60000.0);
+        return vec4f(row.rgb, select(strength, -strength, hint.y >= 0.5));
+    }
+    if ROW == 3u {
+        return vec4f(row.xy, 0.0, 1.0);
+    }
+    // A mirror color also tells a lens how much farther away its detail is.
+    return vec4f(row.xyz, select(1.0, 1.0 - row.w, ROW == 2u));
 }

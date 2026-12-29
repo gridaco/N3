@@ -533,6 +533,15 @@ impl Renderer {
         // below the skin of something.
         let surfaces = slice.bounces + 1;
         let last = surfaces + slice.turns_in(scene) + if scene.skin { surfaces } else { 0 };
+        // In motion, a ray can cross several walls, turn in a cloudy liquid and go below
+        // the skin of an object. Give those events one shared budget instead of paying the
+        // maximum for each kind even when almost all the paths have ended. Keep all the
+        // light already collected. Plain mirrors and the full picture keep their own limits.
+        let last = if slice.optical_guides && (scene.skin || scene.has_clouds()) {
+            last.min(12)
+        } else {
+            last
+        };
         for round in 0..=last {
             run(&searches.search, search, Visits::Rays);
             if let Some(walk_below) = walk_below {

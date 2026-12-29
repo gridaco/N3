@@ -3,8 +3,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use n3_denoise::{Frame, Layer, Moving, Quality, Still};
-use n3_render::{Error, Guide, Guides, LivePicture, Picture, Renderer, Scene};
+use n3_denoise::{Frame, Layer, Moving, Optics, Quality, Still};
+use n3_render::{Error, Guide, Guides, LivePicture, Picture, Projection, Renderer, Scene};
 use wgpu::util::TextureBlitter;
 
 /// A [`LivePicture`] whose noise is taken out before anybody sees it.
@@ -177,7 +177,9 @@ impl CleanPicture {
             Ok(_) => Guides::Still,
             Err(_) => Guides::None,
         };
-        self.live.keep_guides(quick, full)
+        self.live.keep_guides(quick, full)?;
+        self.live.use_optical_guides(quick == Guides::Moving);
+        Ok(())
     }
 
     /// Why some pictures keep their noise or miss some light, if they do. Each is a sentence.
@@ -267,9 +269,14 @@ impl CleanPicture {
             |layer, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, format| {
                 paint(renderer, quick, layer, encoder, target, format);
             };
-        let clean = match moving.next(frame, &mut paint) {
+        // Use the camera that produced these pixels. The caller may already be
+        // asking for the next one, with a different lens.
+        let optics = optics_of(quick);
+        let clean = match moving.next_with_optics(frame, optics, &mut paint) {
             // That was about an earlier picture, and this one is not painted yet.
-            Err(n3_denoise::Error::NotPainted) => moving.next(frame, &mut paint),
+            Err(n3_denoise::Error::NotPainted) => {
+                moving.next_with_optics(frame, optics, &mut paint)
+            }
             clean => clean,
         };
         match clean {
@@ -391,6 +398,26 @@ fn quality_for(samples: u32) -> Quality {
         Quality::Fast
     } else {
         Quality::High
+    }
+}
+
+fn optics_of(picture: &Picture) -> Optics {
+    if !picture.uses_optical_guides() {
+        return Optics::Surface;
+    }
+    let camera = picture.camera();
+    if let Some(lens) = camera.lens
+        && lens.radius > 0.0
+        && camera.projection == Projection::Perspective
+    {
+        let window = (camera.window_high - camera.window_low).abs();
+        let scale = picture.size().as_vec2() / window * lens.radius;
+        Optics::Lens {
+            scale: scale.to_array(),
+            focus: lens.focus,
+        }
+    } else {
+        Optics::Through
     }
 }
 

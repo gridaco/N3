@@ -32,7 +32,10 @@ pub(super) struct Sources<'a> {
 /// A test may change them, to see that others notice.
 pub(super) const SOURCES: Sources = Sources {
     search: include_str!("../shaders/search.wgsl"),
-    shade: include_str!("../shaders/shade.wgsl"),
+    shade: concat!(
+        include_str!("../shaders/optical.wgsl"),
+        include_str!("../shaders/shade.wgsl"),
+    ),
     walk_below: include_str!("../shaders/walk_below.wgsl"),
 };
 

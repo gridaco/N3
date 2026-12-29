@@ -126,8 +126,18 @@ fn hand_in(
     points: &[Point],
     missing: Option<Layer>,
 ) -> Result<wgpu::Texture, Error> {
+    paint_with(moving, frame, points, missing, Optics::Surface)
+}
+
+fn paint_with(
+    moving: &mut Moving,
+    frame: Frame,
+    points: &[Point],
+    missing: Option<Layer>,
+    optics: Optics,
+) -> Result<wgpu::Texture, Error> {
     loop {
-        let result = moving.next(frame, |layer, encoder, view, format| {
+        let result = moving.next_with_optics(frame, optics, |layer, encoder, view, format| {
             if missing == Some(layer) {
                 return;
             }
@@ -208,6 +218,394 @@ fn levels(moving: &Moving) -> Levels {
 
 fn scale(moving: &Moving) -> f32 {
     levels(moving).scale
+}
+
+fn through_lens(
+    moving: &mut Moving,
+    size: [u32; 2],
+    scale: [f32; 2],
+    see: impl Fn([f32; 2]) -> Point,
+) -> Picture {
+    let frame = Frame {
+        from: size,
+        to: size,
+        place_in_pixel: [0.0; 2],
+        is_cut: true,
+    };
+    let points = points(frame, None, see);
+    let optics = Optics::Lens { scale, focus: 4.0 };
+    undisturbed(|| {
+        let texture = paint_with(moving, frame, &points, None, optics)?;
+        moving.wait()?;
+        Ok(test_gpu().read(&texture))
+    })
+}
+
+#[test]
+fn a_uniform_wall_stays_uniform_through_a_lens() {
+    let Some(mut moving) = open() else { return };
+    for (size, depth) in [([5, 7], 1.0), ([161, 95], 4.0), ([161, 95], 1.0e33)] {
+        let picture = through_lens(&mut moving, size, [64.0, 48.0], |_| Point {
+            light: [4.0; 3],
+            depth,
+            ..WALL
+        });
+        // Same allowance for the scaler as in a_flat_picture_stays_what_it_is.
+        assert!(picture.light().all(|part| (part / 4.0 - 1.0).abs() < 0.02));
+        assert!(picture.pixels.iter().all(|v| v[3] == 1.0));
+    }
+}
+
+/// A lamp one input pixel wide covers four output pixels at twice the size.
+/// Interpolating the compressed values can lose almost all that light.
+#[test]
+fn a_small_direct_light_keeps_its_energy_when_enlarged() {
+    let Some(mut moving) = open() else { return };
+    let frame = Frame {
+        from: [128, 96],
+        to: [256, 192],
+        place_in_pixel: [0.0; 2],
+        is_cut: true,
+    };
+    let background = 0.25;
+    let lamp = 128.0;
+    for width in [1, 2, 4] {
+        let input = points(frame, None, |[x, y]| {
+            if (64..64 + width).contains(&(x as usize)) && (48..48 + width).contains(&(y as usize))
+            {
+                Point {
+                    light: [lamp; 3],
+                    normal: [0.0; 3],
+                    surface: [1.0; 3],
+                    depth: 2.0,
+                    ..WALL
+                }
+            } else {
+                Point {
+                    light: [background; 3],
+                    ..WALL
+                }
+            }
+        });
+        for optics in [Optics::Surface, Optics::Through] {
+            let large = undisturbed(|| {
+                let texture = paint_with(&mut moving, frame, &input, None, optics)?;
+                moving.wait()?;
+                Ok(test_gpu().read(&texture))
+            });
+            // The largest lamp is eight pixels wide. Include a six-pixel
+            // margin so that light on both sides of its edges counts.
+            let mut above = 0.;
+            for y in 90..110 {
+                for x in 122..142 {
+                    above += large.pixels[256 * y + x][0] - background;
+                }
+            }
+            let right = (4 * width * width) as f32 * (lamp - background);
+            // As for a uniform wall, allow two percent for the half-float
+            // round trip and the scaler's share at the faint outer edge.
+            let fraction = above / right;
+            assert!(
+                (fraction - 1.).abs() < 0.02,
+                "{optics:?} width {width}: {fraction}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_aperture_spreads_a_near_light_across_a_sharp_background() {
+    let Some(mut moving) = open() else { return };
+    // One four-by-four tile of direct light. At two meters with focus at four,
+    // its radius is 64 * (1/2 - 1/4) = 16 pixels. Its neighbors are sharp.
+    let picture = through_lens(&mut moving, [128, 96], [64.0; 2], |[x, y]| {
+        let lamp = (60.0..64.0).contains(&x) && (44.0..48.0).contains(&y);
+        Point {
+            light: if lamp { [40.0; 3] } else { [0.0; 3] },
+            depth: if lamp { 2.0 } else { 4.0 },
+            normal: [0.0; 3],
+            ..WALL
+        }
+    });
+    let total = 16.0 * 40.0;
+    let expected = total / (std::f32::consts::PI * 16.0 * 16.0);
+    // The rim is integrated over one tile. Allow a tile's area relative to
+    // the squared radius for the discrete integral and half floats.
+    let allowance = (4.0f32 / 16.0).powi(2);
+    let mut sum = 0.0;
+    for y in 0..96 {
+        for x in 0..128 {
+            let light = picture.at(x, y)[0];
+            let radius = (x as f32 + 0.5 - 62.0).hypot(y as f32 + 0.5 - 46.0);
+            if radius < 12.0 {
+                assert!(
+                    (light / expected - 1.0).abs() < allowance,
+                    "{x} {y}: {light} vs {expected}"
+                );
+            } else if radius > 20.0 {
+                assert!(light < expected * allowance, "{x} {y}: {light}");
+            }
+            sum += light;
+        }
+    }
+    assert!((sum / total - 1.0).abs() < allowance, "{sum} vs {total}");
+}
+
+/// A bright point is in one corner of a four by four group. Its blurred
+/// image must stay centered on the point, not the middle of the group.
+#[test]
+fn a_small_lamp_keeps_its_place_under_the_lens() {
+    let Some(mut moving) = open() else { return };
+    let picture = through_lens(&mut moving, [127, 95], [64.0; 2], |place| {
+        let lamp = place == [60.5, 44.5];
+        Point {
+            light: if lamp { [40.0; 3] } else { [0.0; 3] },
+            depth: if lamp { 2.0 } else { 4.0 },
+            normal: [0.0; 3],
+            ..WALL
+        }
+    });
+    let (mut energy, mut x_sum, mut y_sum) = (0.0, 0.0, 0.0);
+    for y in 0..95 {
+        for x in 0..127 {
+            let value = picture.at(x, y)[0];
+            energy += value;
+            x_sum += value * (x as f32 + 0.5);
+            y_sum += value * (y as f32 + 0.5);
+        }
+    }
+    assert!((energy / 40.0 - 1.0).abs() < 0.0625, "{energy}");
+    // Within half an input pixel on both axes.
+    assert!((x_sum / energy - 60.5).abs() < 0.5, "{}", x_sum / energy);
+    assert!((y_sum / energy - 44.5).abs() < 0.5, "{}", y_sum / energy);
+}
+
+/// One path of a hundred found a lamp on a matte wall. The lens averages
+/// over many such paths. Removing the bright path loses half the light.
+#[test]
+fn a_wide_blur_keeps_light_that_only_a_few_paths_found() {
+    let Some(mut moving) = open() else { return };
+    let picture = through_lens(&mut moving, [200, 160], [64.0; 2], |[x, y]| {
+        let found = x as u32 % 10 == 5 && y as u32 % 10 == 5;
+        Point {
+            light: [if found { 101.0 } else { 1.0 }; 3],
+            depth: 2.0,
+            ..WALL
+        }
+    });
+    // Each ten-by-ten square has mean (99 + 101) / 100. Avoid the border
+    // where the lens has to guess what lies beyond the frame. Same allowance
+    // for a sixteen-pixel disc as in the near light test.
+    let mut sum = 0.0;
+    for y in 40..120 {
+        for x in 40..160 {
+            sum += f64::from(picture.at(x, y)[0]);
+        }
+    }
+    let mean = sum / (80.0 * 120.0);
+    assert!((mean / 2.0 - 1.0).abs() < 0.0625, "{mean}");
+}
+
+/// Light from in-focus neighbors must not shrink a lamp's blur disc.
+/// One bright point replaces one pixel of a sharp gray background.
+#[test]
+fn a_lamps_radius_is_independent_of_the_background() {
+    let Some(mut moving) = open() else { return };
+    for gray in [0.0, 1.0] {
+        let picture = through_lens(&mut moving, [127, 95], [64.0; 2], |place| {
+            let lamp = place == [60.5, 44.5];
+            Point {
+                light: if lamp { [40.0; 3] } else { [gray; 3] },
+                depth: if lamp { 2.0 } else { 4.0 },
+                normal: [0.0; 3],
+                ..WALL
+            }
+        });
+        // Well inside the disc, one pixel of the aperture sees the lamp.
+        // The rest sees the background. Same allowance as for a full tile.
+        let expected = (40.0 - gray) / (std::f32::consts::PI * 16.0 * 16.0);
+        for (x, y) in [(60, 44), (66, 45), (51, 44), (60, 33)] {
+            let extra = picture.at(x, y)[0] - gray;
+            assert!(
+                (extra / expected - 1.0).abs() < 0.0625,
+                "({x}, {y}) over {gray}: {extra} vs {expected}"
+            );
+        }
+    }
+}
+
+/// A known reflection should stay bright even when the ray took the other
+/// branch and the guide needs replacing. Ordinary outliers still get removed.
+#[test]
+fn one_known_highlight_keeps_its_light() {
+    let Some(mut moving) = open() else { return };
+    let frame = Frame {
+        from: [60, 40],
+        to: [60, 40],
+        place_in_pixel: [0.0; 2],
+        is_cut: true,
+    };
+    let hot = [40.0_f32, 8.0, 2.0];
+    let lit = hot.map(|channel| channel + 0.1);
+    let input = points(frame, None, |p| Point {
+        light: if p == [30.5, 20.5] {
+            hot
+        } else if p == [45.5, 20.5] {
+            lit
+        } else {
+            [0.1; 3]
+        },
+        roughness: 0.0,
+        ..WALL
+    });
+    let result = undisturbed(|| {
+        loop {
+            let texture = moving
+                .next_with_optics(frame, Optics::Through, |layer, encoder, view, format| {
+                    let mut picture = Picture {
+                        size: frame.from,
+                        pixels: input.iter().map(|p| p.layer(layer)).collect(),
+                    };
+                    if layer == Layer::SurfaceColor {
+                        // The first path missed the wall, the second saw it.
+                        picture.pixels[20 * 60 + 30][3] = -(1.0 + hot[0]);
+                        picture.pixels[20 * 60 + 45][3] = 1.0 + hot[0];
+                    }
+                    test_gpu().paint(&picture, encoder, view, format);
+                })?
+                .cloned();
+            moving.wait()?;
+            if let Some(texture) = texture {
+                break Ok(test_gpu().read(&texture));
+            }
+        }
+    });
+    for x in [30, 45] {
+        for (actual, expected) in result.at(x, 20).into_iter().zip(lit) {
+            // Same two percent as the flat wall, here on every color.
+            assert!(
+                (actual / expected - 1.0).abs() < 0.02,
+                "{x}: {actual} vs {expected}"
+            );
+        }
+        assert!(result.at(x - 1, 20)[0] < 0.2);
+    }
+}
+
+/// The light reflected by a window adds to both stripes equally. A filter
+/// that assumes the light is proportional to the stripe color alone will
+/// darken the black stripes or brighten the white ones.
+#[test]
+fn the_same_reflection_over_light_and_dark_stripes() {
+    let Some(mut moving) = open() else { return };
+    let frame = Frame {
+        from: [192, 128],
+        to: [192, 128],
+        place_in_pixel: [0.0; 2],
+        is_cut: true,
+    };
+    let stripe = |x: u32| (x / 8 % 2) as usize;
+    let colors = [0.05_f32, 0.75];
+    let expected = colors.map(|v| 0.2 + 0.8 * v);
+    let input = points(frame, Some(17), |[x, _]| {
+        let i = stripe(x as u32);
+        Point {
+            light: [expected[i]; 3],
+            surface: [0.0; 3],
+            mirror: [colors[i]; 3],
+            roughness: 0.0,
+            ..WALL
+        }
+    });
+    let picture = undisturbed(|| {
+        let texture = paint_with(&mut moving, frame, &input, None, Optics::Through)?;
+        moving.wait()?;
+        Ok(test_gpu().read(&texture))
+    });
+    let mut sum = [0.0; 2];
+    let mut count = [0_u32; 2];
+    for y in 8..120 {
+        for x in 8..184 {
+            // Leave the two pixels at each boundary to the scaler.
+            if (1..7).contains(&(x % 8)) {
+                sum[stripe(x)] += f64::from(picture.at(x, y)[0]);
+                count[stripe(x)] += 1;
+            }
+        }
+    }
+    for i in 0..2 {
+        let mean = sum[i] / f64::from(count[i]);
+        // The raw exponential noise alone gives a relative standard error
+        // of 1/sqrt(7392). Allow five such errors, including reconstruction.
+        assert!(
+            (mean / f64::from(expected[i]) - 1.0).abs() < 5.0 / f64::from(count[i]).sqrt(),
+            "stripe {i}: {mean}"
+        );
+    }
+}
+
+/// The mirror itself stands still. Its motion vector says nothing about
+/// the strip of white paper moving in its reflection.
+#[test]
+fn a_reflection_can_move_while_the_mirror_stands_still() {
+    let Some(mut moving) = open() else { return };
+    for optics in [
+        Optics::Through,
+        Optics::Lens {
+            scale: [32.0; 2],
+            focus: 4.0,
+        },
+    ] {
+        let last = undisturbed(|| {
+            let mut last = None;
+            for time in 0..=8 {
+                let middle = if time < 8 { 90.0 } else { 190.0 };
+                let input = points(frame(time), None, |[x, _]| {
+                    let color = if (x - middle).abs() < 24.0 { 0.8 } else { 0.2 };
+                    Point {
+                        light: [color; 3],
+                        surface: [0.0; 3],
+                        mirror: [color; 3],
+                        roughness: 0.0,
+                        ..WALL
+                    }
+                });
+                last = Some(paint_with(&mut moving, frame(time), &input, None, optics)?);
+                moving.wait()?;
+            }
+            Ok(test_gpu().read(&last.unwrap()))
+        });
+        let now = light_at(&last, [190.0, 90.0], 8.0);
+        let before = light_at(&last, [90.0, 90.0], 8.0);
+        // Same limits as a_shadow_leaves_nothing_behind. Here the color
+        // guide sees the change, so check the very first new picture.
+        assert!(
+            now > 0.7 && before < 0.24,
+            "{optics:?}, here {now}, there {before}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_also_discards_the_small_optical_history() {
+    let Some(mut moving) = open() else { return };
+    let mut paint = |time, value| {
+        let frame = frame(time);
+        let input = points(frame, None, |_| Point {
+            light: [value; 3],
+            ..WALL
+        });
+        undisturbed(|| {
+            let texture = paint_with(&mut moving, frame, &input, None, Optics::Through)?;
+            moving.wait()?;
+            Ok(test_gpu().read(&texture))
+        })
+    };
+    let alone = paint(0, 0.5);
+    paint(1, 3.0);
+    paint(2, 3.0);
+    let after = paint(0, 0.5);
+    assert!(alone == after, "off by {}", alone.distance(&after));
 }
 
 #[test]

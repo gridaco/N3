@@ -122,6 +122,36 @@ fn white_skin_vanishes() {
     }
 }
 
+/// The two domes add up to a uniform white sky. The brighter candidate on a
+/// given path must not displace the other one's color or add extra energy.
+#[test]
+fn choosing_light_on_the_way_out_preserves_white() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let red = vec3(0.95, 0.2, 0.1);
+    for color in [red, Vec3::ONE - red] {
+        let dome = KnownDome::new(UVec2::ONE, |_, _| color).light(&mut scene);
+        scene.add_light(dome).unwrap();
+    }
+    let white = skin(Vec3::ONE, vec3(0.02, 0.01, 0.005));
+    add(&mut scene, &ball(32), made_of(white), DAffine3::IDENTITY);
+    let shot = Shot {
+        eye: 3.0 * DVec3::Z,
+        target: DVec3::ZERO,
+        half_width: 0.25,
+        size: uvec2(64, 64),
+    };
+    let mut moving = renderer.new_picture(shot.size, shot.camera()).unwrap();
+    moving.set_guides(crate::Guides::Moving).unwrap();
+    moving.use_optical_guides(true);
+    renderer.finish(&mut scene, &mut moving, 128).unwrap();
+    assert_eq!(moving.broken_samples(), 0);
+    let colors = moving.read_color().unwrap();
+    let mean = colors.iter().sum::<Vec3>() / colors.len() as f32;
+    // As in white_skin_vanishes, about half a million paths in the mean.
+    assert!(mean.abs_diff_eq(Vec3::ONE, 0.004), "{mean}");
+}
+
 /// Where light hardly gets below, white skin looks like something matte, whatever is on top of it.
 /// How dark other skin is depends on how light goes in.
 #[test]

@@ -48,7 +48,7 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     let spread = view.spread * vec2f(spread_by_filter(u.x), spread_by_filter(u.y));
     let place = vec2f(pixel) + 0.5 + view.place_in_pixel + spread;
     var spot = vec2f(0.0);
-    if view.lens_radius > 0.0 {
+    if view.lens_radius > 0.0 && (view.optical_guides == 0u || view.parallel == 1u) {
         spot = view.lens_radius * on_disk(roll(dice, ROLL_SPOT_ON_LENS));
     }
     let sight = sight_through(place, spot);
@@ -185,13 +185,35 @@ fn follow(
             to_lamps.t_max = FARTHEST;
         }
         let asks = (*path).stops >> 8u;
-        var light = light_on_the_way(to_lamps, begins, reach, (*path).density, asks, medium_of_light, chances_of_light);
+        var spread = 0.0;
+        if view.optical_guides == 1u && view.lens_radius > 0.0 && has_guides && (*path).density < 0.0
+            && all(on_light.objects == vec4u(NOBODY)) {
+            spread = angle_at_lens(notes[index * ROWS_OF_MOVING].w, stops > 1u || rays == RAYS_GLASS);
+        }
+        var light = light_on_the_way(to_lamps, begins, reach, (*path).density, asks,
+            medium_of_light, chances_of_light, spread);
         if reach == FARTHEST {
             light += left_by_chance(medium_of_light, chances_of_light, FARTHEST) * surroundings.sky;
         }
+        if view.optical_guides == 1u && stops == 1u {
+            let detail = index * ROWS_OF_MOVING + 3u;
+            if notes[detail].z < 0.0 {
+                // The ray from in_window has already reported the direct light
+                // that reaches us by reflection from an unobstructed direction.
+                if rays == RAYS_MIRROR && reach == FARTHEST {
+                    light = vec3f(0.0);
+                }
+                let known = (*path).found;
+                notes[detail].z = max(0.0, max(known.r, max(known.g, known.b)));
+            }
+        }
         (*path).found += (*path).carries * light;
         if has_guides {
-            note_light(*path, index, light);
+            if view.optical_guides == 1u && hit.distance < 0.0 {
+                note_sky_behind(*path, index, light);
+            } else {
+                note_light(*path, index, light);
+            }
         }
         if hit.distance < 0.0 || (!IN_CLOUD && is_black(hit, rays)) {
             return ENDS;
@@ -204,7 +226,13 @@ fn follow(
     } else {
         (*path).carries *= left_by_chance(medium, chances, way);
     }
-    let stop = stop_at(ray, rays, hit, around, (*path).carries);
+    var sight = ray;
+    // Only the glass material programs can show a second surface through this one.
+    if from_camera && view.optical_guides == 1u && view.parallel == 0u && view.lens_radius > 0.0
+        && KIND >= 3u && KIND <= 5u && hit.distance > 0.0 {
+        sight = sight_from_lens(ray, hit.distance, (*path).pixel);
+    }
+    let stop = stop_at(sight, rays, hit, around, (*path).carries);
     let surface = stop.surface;
     let scattering = stop.scattering;
     let inside = inside_of(stop.look, scattering);
@@ -214,7 +242,7 @@ fn follow(
         go_in(&around, surface.object, inside);
     }
     var trusted = 1.0;
-    if CHOOSES_GLOW && !from_camera && any(scattering.glow > vec3f(0.0)) {
+    if CHOOSES_GLOW && !from_camera && (*path).density >= 0.0 && any(scattering.glow > vec3f(0.0)) {
         // `light_from_glow` could have found it as well.
         let left = receiver_from(ray.origin, (*path).stops >> 8u);
         let other = glow_density(ray, hit, left);
@@ -227,7 +255,18 @@ fn follow(
     (*path).found += glow;
     if has_guides {
         note_light(*path, index, scattering.glow);
-        note_surface(path, index, surface, traits_of(scattering, stop.viewer), hit.distance);
+        var traits = traits_of(scattering, stop.viewer);
+        // For a plain dielectric a change of view changes the reflected light, not
+        // the painted pattern. Give the filter the base and normal-incidence colors.
+        let p = stop.look.settings;
+        if view.optical_guides == 1u && KIND == 1u && p.base_metalness == 0.0
+            && p.subsurface_weight == 0.0 && p.base_weight > 0.0 && average(traits.even) > 0.015 {
+            let f = (p.specular_ior - 1.0) / (p.specular_ior + 1.0);
+            traits.even = p.base_weight * p.base_color;
+            traits.sharp = p.specular_weight * p.specular_color * f * f;
+            traits.roughness = p.specular_roughness;
+        }
+        note_surface(path, index, surface, traits, hit.distance);
     }
     // The last stretch only picks up light.
     if !IN_CLOUD && stops - turns > view.max_bounces {
@@ -255,8 +294,10 @@ fn send_on(
     let turns = turns_of(index);
     let dice = dice_of((*path).pixel);
     let first_roll = ROLLS_PER_STOP * stops + select(0u, ROLLS_OUT_OF_SKIN, COMES_OUT);
-    let choice = roll(dice, first_roll + ROLL_LIGHT_AND_END);
-    let place_on_light = roll(dice, first_roll + ROLL_PLACE_ON_LIGHT);
+    let several = COMES_OUT && !CHOOSES_GLOW && view.optical_guides == 1u;
+    let lamps = Dice(select(dice.sample, EXIT_CHOICES * dice.sample, several), dice.pixel);
+    let choice = draw_for_stop(lamps, first_roll, ROLL_LIGHT_AND_END, (*path).pixel);
+    let place_on_light = draw_for_stop(lamps, first_roll, ROLL_PLACE_ON_LIGHT, (*path).pixel);
     // From where the next ray starts if it does not go through, and with a direction as rough as
     // the path remembers it. So that ray knows exactly which lights could have been chosen here.
     let asks = asks_from(stop);
@@ -267,14 +308,26 @@ fn send_on(
         set_start_off(index, clearance(surface));
     }
     let receiver = receiver_from(leave(surface, surface.facing), asks);
-    let pick = light_by_chance(receiver, choice.x);
-    if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
-        *to_light = light_from_lamp(surface, look, scattering, receiver, pick, place_on_light);
-    } else if pick.chance > 0.0 && CHOOSES_GLOW {
-        let u = roll(dice, first_roll + ROLL_TRIANGLE);
-        *to_light = light_from_glow(surface, look, scattering, receiver, pick, u, place_on_light, goal);
+    let sharp = follows_light(look);
+    if sharp {
+        if stops == 0u && has_clear_front(stop, around) {
+            *to_light = in_window(stop, angle_at_lens(notes[index * ROWS_OF_MOVING].w, true));
+            notes[index * ROWS_OF_MOVING + 3u].z = -1.0;
+        }
+    } else {
+        let pick = light_by_chance(receiver, choice.x);
+        if pick.chance > 0.0 && (pick.what & GLOWS) == 0u {
+            *to_light = light_from_lamp(surface, look, scattering, receiver, pick, place_on_light);
+        } else if pick.chance > 0.0 && CHOOSES_GLOW {
+            let u = roll(dice, first_roll + ROLL_TRIANGLE);
+            *to_light = light_from_glow(surface, look, scattering, receiver, pick, u, place_on_light, goal);
+        }
+        // A glowing object's brightness is only known after the shadow ray.
+        if several {
+            *to_light = choose_for_exit(stop, receiver, (*path).carries, lamps, first_roll, *to_light);
+        }
+        (*to_light).light *= (*path).carries;
     }
-    (*to_light).light *= (*path).carries;
     // What is around light that goes on behind the surface.
     var behind = around;
     let turned = turns + select(0u, 1u, IN_CLOUD);
@@ -282,21 +335,29 @@ fn send_on(
         if is_open(look) {
             go_through(&behind, surface, inside_of(look, scattering));
         }
-        let is_behind = dot((*to_light).direction, surface.facing) < 0.0;
-        let kinds = select((*to_light).goal >> 24u, RAYS_SHADOW, (*to_light).goal == 0u);
-        let around_ray = seen_around(around_which(is_behind, around, behind), kinds);
-        let way = (*to_light).distance + gap_to_lamp(surface, (*to_light).direction);
-        (*to_light).light *= left_of_light(medium_of(around_ray, turned).extinction, way);
-        insides[index].of_shadow_ray = around_ray.objects;
+        if (*to_light).distance > 0.0 {
+            let is_behind = dot((*to_light).direction, surface.facing) < 0.0;
+            let kinds = select((*to_light).goal >> 24u, RAYS_SHADOW, (*to_light).goal == 0u);
+            let around_ray = seen_around(around_which(is_behind, around, behind), kinds);
+            let way = (*to_light).distance + gap_to_lamp(surface, (*to_light).direction);
+            (*to_light).light *= left_of_light(medium_of(around_ray, turned).extinction, way);
+            insides[index].of_shadow_ray = around_ray.objects;
+        }
     }
 
-    let way_through = roll(dice, first_roll + ROLL_WAY_THROUGH).x;
-    let next = scatter(scattering, vec3f(roll(dice, first_roll + ROLL_DIRECTION), way_through));
+    let way_through = draw_for_stop(dice, first_roll, ROLL_WAY_THROUGH, (*path).pixel).x;
+    let next = scatter(scattering, vec3f(draw_for_stop(dice, first_roll, ROLL_DIRECTION, (*path).pixel), way_through));
     if next.density <= 0.0 || !(next.is_below || can_go(surface, look, next.direction)) {
         return ENDS;
     }
     (*path).carries *= next.share;
-    if stops > 0u || COMES_OUT {
+    // Do not lose the guide halfway through a polished chain. Paths that continue
+    // without a lottery also keep their actual weight.
+    let finding_color = view.optical_guides == 1u && ((*path).guides & 0xffffffu) != 0u;
+    if finding_color && !IN_CLOUD && !COMES_OUT && next.rays == RAYS_MIRROR && can_refract(stop) {
+        notes[index * ROWS_OF_MOVING + 3u].w = 1.0;
+    }
+    if (stops > 0u || COMES_OUT) && !finding_color {
         // Paths that carry little end early, and the ones that survive carry more. The
         // square root matches how strongly the eye sees dark places.
         let most = max((*path).carries.x, max((*path).carries.y, (*path).carries.z));
@@ -317,7 +378,7 @@ fn send_on(
             skin.extinction, surface.object, skin.albedo, surface.triangle, surface.facing, clearance(surface), hit_weights);
         return GOES_BELOW;
     }
-    (*path).density = next.density;
+    (*path).density = select(next.density, -1.0, sharp);
     (*path).stops += 1u;
     (*path).guides = insertBits((*path).guides, next.rays, 24u, 7u);
     if HAS_INSIDES {
@@ -371,9 +432,10 @@ fn light_on_the_way(
     asks: u32,
     medium: Medium,
     chances: vec3f,
+    spread: f32,
 ) -> vec3f {
     var sum = vec3f(0.0);
-    var next = next_crossing(ray, reach, surroundings.first_light_node);
+    var next = in_beam(ray, reach, surroundings.first_light_node, spread);
     if next.row == NO_LIGHT {
         return sum;
     }
@@ -381,13 +443,18 @@ fn light_on_the_way(
     var way: WayDown;
     while next.row != NO_LIGHT {
         let light = surroundings.lights[next.row];
-        // `light_from_lamp` could have found it as well.
-        let chance = chance_of_light(receiver, light.leaf, &way);
-        let other = chance * light_density(light, receiver, ray.direction, next.distance);
         let left = left_by_chance(medium, chances, next.distance - begins);
         let arrives = left * radiance_against(light, ray.direction);
-        sum += trust_in(light, density, other) * arrives;
-        next = next_crossing(ray, reach, next.after);
+        if density < 0.0 {
+            // A polished path is the only way of finding this light.
+            sum += next.covered * arrives;
+        } else {
+            // `light_from_lamp` could have found it as well.
+            let chance = chance_of_light(receiver, light.leaf, &way);
+            let other = chance * light_density(light, receiver, ray.direction, next.distance);
+            sum += trust_in(light, density, other) * arrives;
+        }
+        next = in_beam(ray, reach, next.after, spread);
     }
     return sum;
 }
@@ -425,6 +492,50 @@ fn light_from_lamp(
     let other = scatter_density(scattering, towards.direction);
     ray.light = trust_in(light, density, other) * arrives / density;
     return ray;
+}
+
+const EXIT_CHOICES = 4u;
+
+// After a random walk below a surface, a rare, very bright choice of lamp
+// gives the noise remover a colored spot. Choose among four before tracing
+// the one shadow ray we have. A candidate with weight w wins with probability
+// w / total. Multiplying by total / (4 w) gives exactly the mean in expectation,
+// including visibility. A black candidate counts in that mean too.
+fn choose_for_exit(
+    stop: Stop,
+    receiver: Receiver,
+    carries: vec3f,
+    dice: Dice,
+    first_roll: u32,
+    first: ShadowRay,
+) -> ShadowRay {
+    var chosen = first;
+    var weight = average(first.light * carries);
+    var total = weight;
+    for (var i = 1u; i < EXIT_CHOICES; i++) {
+        if !may_do(WORK / 3u, WORK / 2u) {
+            break;
+        }
+        let more = Dice(dice.sample + i, dice.pixel);
+        let u = roll(more, first_roll + ROLL_LIGHT_AND_END);
+        let pick = light_by_chance(receiver, u.x);
+        if pick.chance <= 0.0 || (pick.what & GLOWS) != 0u {
+            continue;
+        }
+        let place = roll(more, first_roll + ROLL_PLACE_ON_LIGHT);
+        let candidate = light_from_lamp(stop.surface, stop.look, stop.scattering, receiver, pick, place);
+        let power = average(candidate.light * carries);
+        total += power;
+        // Independent of which lamps and which places on them were drawn.
+        if replaces(dice, ROLL_REPLACE + EXIT_CHOICES * first_roll, i, power, total) {
+            chosen = candidate;
+            weight = power;
+        }
+    }
+    if weight > 0.0 {
+        chosen.light *= total / (f32(EXIT_CHOICES) * weight);
+    }
+    return chosen;
 }
 
 // The same for an object that glows, as if it had a brightness of one. Which one it has at the
@@ -493,7 +604,7 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let to_light = shadow_rays[id.x];
-    if to_light.goal == 0u || all(to_light.light == vec3f(0.0)) {
+    if (to_light.goal & GOAL) == 0u || all(to_light.light == vec3f(0.0)) {
         return;
     }
     may_do(WORK / 2u, WORK);

@@ -50,6 +50,8 @@ impl Scaler {
         // SAFETY: these set what they say, and the sizes were checked.
         unsafe {
             let wishes = Descriptor::new();
+            wishes.setReactiveMaskTextureEnabled(true);
+            wishes.setReactiveMaskTextureFormat(MTLPixelFormat::R8Unorm);
             wishes.setColorTextureFormat(color);
             wishes.setDiffuseAlbedoTextureFormat(surface);
             wishes.setSpecularAlbedoTextureFormat(mirror);
@@ -69,7 +71,7 @@ impl Scaler {
     }
 
     /// What the textures have to allow.
-    pub fn usages(&self) -> (Layers<MTLTextureUsage>, MTLTextureUsage) {
+    pub fn usages(&self) -> (Layers<MTLTextureUsage>, MTLTextureUsage, MTLTextureUsage) {
         let scaler = &*self.0;
         // SAFETY: these only ask.
         unsafe {
@@ -82,7 +84,11 @@ impl Scaler {
                 scaler.depthTextureUsage(),
                 scaler.motionTextureUsage(),
             ];
-            (layers, scaler.outputTextureUsage())
+            (
+                layers,
+                scaler.outputTextureUsage(),
+                scaler.reactiveTextureUsage(),
+            )
         }
     }
 
@@ -92,6 +98,7 @@ impl Scaler {
         layers: Layers<&metal::Texture>,
         exposure: &metal::Texture,
         result: &metal::Texture,
+        reactive: &metal::Texture,
     ) {
         let [color, surface, mirror, normal, roughness, depth, motion] = layers.map(Some);
         let scaler = &*self.0;
@@ -105,6 +112,7 @@ impl Scaler {
             scaler.setDepthTexture(depth);
             scaler.setMotionTexture(motion);
             scaler.setExposureTexture(Some(exposure));
+            scaler.setReactiveMaskTexture(Some(reactive));
             scaler.setOutputTexture(Some(result));
             // Larger numbers are nearer.
             scaler.setDepthReversed(true);

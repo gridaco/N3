@@ -72,6 +72,80 @@ fn inspect_room_moving() {
 }
 
 #[test]
+fn follow_the_light_through_glass() {
+    let capture = std::env::var_os("N3_INSPECTOR_CAPTURE").map(PathBuf::from);
+    for (scene, camera, name) in [
+        ("n3/drink-moves.usda", "/World/Camera", "drink"),
+        ("n3/glass-moves.usda", "/Glass/Camera", "glass"),
+    ] {
+        let mut window = TestWindow::open(scene);
+        if let Some(folder) = &capture {
+            std::fs::create_dir_all(folder).unwrap();
+            window.target = Target::new(WINDOW);
+        }
+        window.settle(4);
+        let view = |window: &TestWindow| {
+            let size = window.app.canvas.as_ref().unwrap().size();
+            window.app.view.camera(size)
+        };
+        let first = view(&window);
+        assert_eq!(window.app.camera.as_deref(), Some(camera));
+        if name == "drink" {
+            let lens = first.lens.unwrap();
+            assert!((lens.radius - 0.0125).abs() < 1e-6);
+            assert!((lens.focus - 0.41).abs() < 1e-6);
+        }
+        // Play also changes the controls at the edge of the window. Count
+        // only pixels of the scene when checking for a new picture.
+        let picture = |window: &TestWindow| {
+            let [left, top, width, height] = window.app.area.map(|v| v as usize);
+            window
+                .target
+                .read()
+                .chunks_exact(window.target.view.texture().width() as usize)
+                .skip(top)
+                .take(height)
+                .flat_map(|row| &row[left..left + width])
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let start = picture(&window);
+        window.click(window.text("Play"));
+        let mut changed = false;
+        for _ in 0..26 {
+            window.frame([]);
+            let now = view(&window);
+            assert_eq!(now.lens, first.lens);
+            let canvas = window.app.canvas.as_ref().unwrap();
+            if !changed && now != first && canvas.shows(&now) && !canvas.is_sharp() {
+                assert_ne!(picture(&window), start);
+                changed = true;
+            }
+        }
+        assert!(
+            changed,
+            "the window never showed a quick picture of {scene}"
+        );
+        snapshot(&window, &capture, &format!("{name}-moving.png"));
+        window.click(window.text("Pause"));
+        let stopped = window.app.player.as_ref().unwrap().frame();
+        assert!((8.0..18.0).contains(&stopped), "{stopped}");
+        window.settle(8);
+        window.text("Play");
+        assert_eq!(window.app.world.as_ref().unwrap().frame(), Some(stopped));
+        assert_eq!(window.app.camera.as_deref(), Some(camera));
+        let last = view(&window);
+        assert_eq!(last.lens, first.lens);
+        assert!(last.to_world.translation.x > first.to_world.translation.x);
+        let canvas = window.app.canvas.as_ref().unwrap();
+        assert!(canvas.is_sharp() && canvas.shows(&last));
+        assert_eq!(canvas.full().unwrap().camera(), &last);
+        assert_eq!(canvas.problems().next(), None);
+        snapshot(&window, &capture, &format!("{name}-paused.png"));
+    }
+}
+
+#[test]
 fn inspect_a_strand() {
     let capture = std::env::var_os("N3_INSPECTOR_CAPTURE").map(PathBuf::from);
     let mut window = TestWindow::open(concat!(

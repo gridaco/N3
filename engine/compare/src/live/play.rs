@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::Watcher;
 use crate::compare::write_json;
-use crate::ours::patiently;
+use crate::ours::{OpenScene, patiently};
 use crate::visible::{self, screen_value};
 use crate::window::Photo;
 use crate::{Error, Note, OurError, Ours, View};
@@ -41,6 +41,11 @@ pub struct Film {
     pub bounces: u32,
     /// It played from the first of these moments of the scene to the second.
     pub frames: [f64; 2],
+    /// The scene time actually on screen for each numbered picture. Empty until the first
+    /// picture arrives. A slow window can show the same frame for several pictures.
+    pub shown_frames: Vec<Option<f64>>,
+    /// For each pixel of the finished pictures, including the one that sets the exposure.
+    pub samples: u32,
     /// How long that took.
     pub seconds: f64,
     /// How often the window showed something new in that time.
@@ -57,6 +62,16 @@ pub struct Film {
     pub problems: Vec<String>,
     #[serde(skip)]
     pictures: Vec<RgbImage>,
+    #[serde(skip)]
+    view: View,
+}
+
+/// One pair of numbered PNGs. There is no comparison before the window's first picture.
+#[derive(Serialize)]
+struct Pair {
+    number: usize,
+    frame: Option<f64>,
+    visible: Option<f64>,
 }
 
 impl Film {
@@ -70,6 +85,52 @@ impl Film {
         }
         Ok(())
     }
+
+    /// Writes the finished counterpart of each numbered picture, at the same exposure.
+    /// The accompanying `numbers.json` records FLIP for each pair of PNGs.
+    /// This happens after playback, so it cannot change the speed or poses in the film.
+    pub fn write_finished(&self, ours: &mut Ours, folder: &Path) -> Result<(), Error> {
+        std::fs::create_dir_all(folder).map_err(|why| Error::file(folder, why))?;
+        let mut scene = OpenScene::new(ours, &self.view).map_err(Error::Ours)?;
+        let [width, height] = self.size;
+        let mut previous = None;
+        let mut picture = RgbImage::new(width, height);
+        let mut scores = Vec::with_capacity(self.shown_frames.len());
+        for (index, (&frame, shown)) in self.shown_frames.iter().zip(&self.pictures).enumerate() {
+            let number = index + 1;
+            let path = folder.join(format!("{number:04}.png"));
+            if previous == Some(frame) {
+                let last = folder.join(format!("{index:04}.png"));
+                std::fs::copy(last, &path).map_err(|why| Error::file(&path, why))?;
+            } else {
+                if let Some(frame) = frame {
+                    scene.show_frame(frame).map_err(Error::Ours)?;
+                    let (finished, _) = ours.finish(&mut scene, &self.view).map_err(Error::Ours)?;
+                    let exposed = scene.exposed(&finished).map_err(Error::Ours)?;
+                    picture = super::displayed(&exposed, self.exposure);
+                }
+                picture.save(&path).map_err(|why| Error::file(&path, why))?;
+                previous = Some(frame);
+            }
+            // At rest the window can get better each time it shows the same pose.
+            let visible = frame.map(|_| visible::difference(&picture, shown, self.size).mean);
+            scores.push(Pair {
+                number,
+                frame,
+                visible,
+            });
+        }
+        #[derive(Serialize)]
+        struct Comparison {
+            samples: u32,
+            pairs: Vec<Pair>,
+        }
+        let comparison = Comparison {
+            samples: self.samples,
+            pairs: scores,
+        };
+        write_json("Ours", &comparison, folder)
+    }
 }
 
 /// Plays a scene in a window that nobody sees and keeps what that shows.
@@ -80,6 +141,8 @@ pub fn play(ours: &mut Ours, view: &View, how: Play) -> Result<Film, Error> {
 
 /// What becomes of a photo.
 struct Shot {
+    /// Index in the film, independent of when the read completes.
+    first: u32,
     exposure: f32,
     /// For how many pictures of the film it stands. When the window was late, for more than one.
     pictures: u32,
@@ -94,9 +157,13 @@ fn develop(photos: mpsc::Receiver<(Photo, Shot)>) -> Result<Vec<RgbImage>, OurEr
         let values = picture.pixels().iter().flatten();
         let values = values.map(|&light| screen.value(light)).collect();
         let picture = RgbImage::from_raw(width, height, values).expect("three for each pixel");
-        film.extend(std::iter::repeat_n(picture, shot.pictures as usize));
+        film.push((shot.first, picture, shot.pictures));
     }
-    Ok(film)
+    film.sort_unstable_by_key(|&(first, _, _)| first);
+    Ok(film
+        .into_iter()
+        .flat_map(|(_, picture, count)| std::iter::repeat_n(picture, count as usize))
+        .collect())
 }
 
 /// What [`visible::screen_value`] says for many amounts of light. Looking there is so much faster
@@ -143,6 +210,9 @@ impl Watcher<'_> {
         let all = pictures_by(AT_REST + seconds + AT_REST);
         // How many pictures the window had shown before things moved.
         let mut before = None;
+        let mut displayed = None;
+        let mut camera_exposure = self.scene.exposure();
+        let mut shown_frames = Vec::with_capacity(all as usize);
         while kept < all {
             let now = start.elapsed().as_secs_f64();
             let along = ((now - AT_REST) / seconds).clamp(0.0, 1.0);
@@ -153,12 +223,20 @@ impl Watcher<'_> {
                 shown = frame;
             }
             self.next_frame()?;
+            // Keep the previous time until this pose is ready. An exposure
+            // change alone can use the same picture with a new multiplier.
+            if self.window.is_ready_for_changes() {
+                displayed = Some(shown);
+                camera_exposure = self.scene.exposure();
+            }
             let due = pictures_by(start.elapsed().as_secs_f64()).min(all);
             if due > kept {
                 let shot = Shot {
-                    exposure: self.scene.exposure() * exposure as f32,
+                    first: kept,
+                    exposure: camera_exposure * exposure as f32,
                     pictures: due - kept,
                 };
+                shown_frames.extend(std::iter::repeat_n(displayed, shot.pictures as usize));
                 let hand_over = hand_over.clone();
                 // Nobody takes it when something went wrong with another one. That is told below.
                 let send = move |photo| drop(hand_over.send((photo, shot)));
@@ -179,6 +257,9 @@ impl Watcher<'_> {
             size: self.view.size,
             bounces: self.view.bounces,
             frames: [first_frame, last_frame],
+            samples: self.view.samples,
+            view: self.view.clone(),
+            shown_frames,
             seconds,
             new_pictures_a_second: f64::from(new_pictures) / seconds,
             kept_a_second: PICTURES_A_SECOND,
@@ -209,6 +290,34 @@ mod tests {
         );
     }
 
+    /// Changing just camera exposure need not create another quick picture.
+    /// The light on the wall stays the same from frame 1 to frame 5.
+    #[test]
+    fn the_picture_can_get_brighter_without_moving() {
+        let mut view = View::made_up([96, 48]);
+        view.scene = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corner.usda");
+        view.camera = "/Scene/Camera".into();
+        view.frame = 1.0;
+        view.samples = 16;
+        let mut ours = Ours::open().unwrap();
+        let how = Play {
+            last_frame: 5.0,
+            seconds: 0.5,
+            shows_noise: false,
+        };
+        let film = play(&mut ours, &view, how).unwrap();
+        assert_eq!(film.shown_frames[25], Some(view.frame));
+        assert!(
+            film.shown_frames
+                .iter()
+                .flatten()
+                .any(|&time| time > 1.0 && time < 5.0)
+        );
+        assert_eq!(film.shown_frames.last(), Some(&Some(how.last_frame)));
+        let light = |image: &RgbImage| image.pixels().map(|p| u32::from(p[1])).sum::<u32>();
+        assert!(light(film.pictures.last().unwrap()) > light(&film.pictures[25]));
+    }
+
     /// The box of the scene goes from one place to another. It stands still for a second before
     /// that and after it.
     #[test]
@@ -233,6 +342,11 @@ mod tests {
         let count = film.pictures.len();
         assert_eq!(count, 90, "three seconds, however busy this Mac is");
 
+        assert_eq!(film.shown_frames.len(), count);
+        assert_eq!(film.shown_frames[25], Some(view.frame));
+        assert_eq!(film.shown_frames[count - 1], Some(how.last_frame));
+        assert!((view.frame..how.last_frame).contains(&film.shown_frames[45].unwrap()));
+        assert!(film.shown_frames.is_sorted());
         let off = |a: usize, b: usize| {
             let pixels = std::iter::zip(film.pictures[a].as_raw(), film.pictures[b].as_raw());
             pixels.map(|(a, b)| u64::from(a.abs_diff(*b))).sum::<u64>()
@@ -246,6 +360,26 @@ mod tests {
         film.write(&folder).unwrap();
         assert!(folder.join(format!("{count:04}.png")).exists());
         assert!(folder.join("numbers.json").exists());
+        let finished = folder.join("finished");
+        film.write_finished(&mut ours, &finished).unwrap();
+        let pixels = |number| std::fs::read(finished.join(format!("{number:04}.png"))).unwrap();
+        assert_eq!(pixels(25), pixels(26));
+        assert_ne!(pixels(26), pixels(46));
+        assert_ne!(pixels(46), pixels(count));
+
+        let numbers = std::fs::read(finished.join("numbers.json")).unwrap();
+        let comparison: serde_json::Value = serde_json::from_slice(&numbers).unwrap();
+        let pairs = comparison["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), count);
+        let middle = &pairs[45];
+        assert_eq!(middle["number"], 46);
+        let shown = film.shown_frames[45].unwrap();
+        let reported = middle["frame"].as_f64().unwrap();
+        assert!((shown - reported).abs() <= f64::EPSILON * shown.abs());
+        let right = image::load_from_memory(&pixels(46)).unwrap().into_rgb8();
+        let measured = visible::difference(&right, &film.pictures[45], view.size);
+        let score = middle["visible"].as_f64().unwrap();
+        assert!((score - measured.mean).abs() <= f64::EPSILON);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

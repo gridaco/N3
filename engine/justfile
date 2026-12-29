@@ -53,7 +53,7 @@ capture:
     trap 'rm -rf "$N3_INSPECTOR_CAPTURE"' EXIT
     cargo test --locked -p n3-viewer -- app::tests::guide:: --test-threads=1
     ffmpeg -v error -y -f rawvideo -pixel_format rgb24 -video_size 1280x760 -framerate 60 -i "$N3_INSPECTOR_CAPTURE/guide.rgb" -an -vf fps=30 -c:v libx264 -pix_fmt yuv420p -crf 16 -movflags +faststart "$N3_INSPECTOR_CAPTURE/guide.mp4"
-    mv "$N3_INSPECTOR_CAPTURE/"{artwork.png,inspector.png,last.png,strand.png,unsupported.png,guide.mp4} ../build/inspector/
+    mv "$N3_INSPECTOR_CAPTURE/"{artwork.png,inspector.png,last.png,strand.png,unsupported.png,drink-moving.png,drink-paused.png,glass-moving.png,glass-paused.png,guide.mp4} ../build/inspector/
 
 # Make a film of a USD file in which something moves. `--help` lists the options.
 film *args:
@@ -68,6 +68,11 @@ usdview *args:
 compare *args:
     cargo build --locked --release -p n3-compare
     cd "$N3_CALLER" && "$CARGO_TARGET_DIR/release/n3-compare" "$@"
+
+# Compare nine turns in the live window, or time Glass and Drink with --speed.
+turns folder *args:
+    cargo build --locked --release -p n3-compare
+    cd "$N3_CALLER" && python3 -B "$N3_ENGINE_DIR/compare/turns.py" --out "$@"
 
 # Qualify verified Blender fixtures offline. Defaults to the four small scenes.
 blend *names:
@@ -101,12 +106,12 @@ docs:
 # Tests take turns, because they share one graphics card.
 test *args:
     cargo test --locked --workspace "$@" -- --test-threads=1
-    python3 -B -m unittest test_checks.py hydra/test_openusd.py macos/test_bundle.py
+    python3 -B -m unittest test_checks.py compare/test_turns.py hydra/test_openusd.py macos/test_bundle.py
 
 # Run the mixed suites on a Mac without a graphics card.
 test-cpu:
     python3 -B checks.py
-    python3 -B -m unittest test_checks.py hydra/test_openusd.py macos/test_bundle.py
+    python3 -B -m unittest test_checks.py compare/test_turns.py hydra/test_openusd.py macos/test_bundle.py
 
 # Check drawing on a Mac with Metal but without denoising. Isolate each test's device.
 test-metal:

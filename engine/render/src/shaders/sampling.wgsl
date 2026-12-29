@@ -18,6 +18,13 @@ fn roll(dice: Dice, purpose: u32) -> vec2f {
     return vec2f(vec2u(x, y) >> vec2u(8u)) / 16777216.0;
 }
 
+// Replacing a choice made from earlier weights needs an independent number
+// each time. Use different purposes. Successive samples for the same purpose
+// deliberately avoid the previous numbers.
+fn replaces(dice: Dice, first: u32, candidate: u32, weight: f32, total: f32) -> bool {
+    return roll(dice, first + candidate).x * total < weight;
+}
+
 // Sobol's second dimension with its bits reversed: each bit is the parity of all bits
 // of `index` at places that contain its own place.
 fn second_dimension(index: u32) -> u32 {

@@ -27,7 +27,7 @@ What to draw. The scene decides what is not said:
   --frame NUMBER             moment of an animated scene
   --front                    stand in front of a scene without a camera, not over its corner
   --samples NUMBER           paths of light through each pixel (256; for a window, those of
-                             the finished pictures, 1024)
+                             the finished pictures, 1024 for live and 64 for play)
   --bounces NUMBER           how often light may change direction (16)
   --threads NUMBER           processor cores for Blender (2)
 
@@ -37,6 +37,7 @@ For a sheet, also that of a window:
 
 For what a window shows while a scene plays:
   --seconds NUMBER           how long it plays (4), with a second of rest before and after
+  --finished                 also render the poses shown into FOLDER/finished after playback
   --noise                    keep the noise, to see what is taken out
   --out FOLDER               where the pictures go (.cache/engine/films/SCENE)
 
@@ -72,6 +73,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let (mut reference_samples, mut out) = (None, None);
     let (mut value, mut to, mut samples) = (None, None, None);
     let (mut seconds, mut shows_noise) = (4.0, false);
+    let mut finished = false;
     while let Some(argument) = arguments.next()? {
         match argument {
             Long("camera") => request.camera = Some(arguments.value()?.string()?),
@@ -86,6 +88,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             Long("out") => out = Some(PathBuf::from(arguments.value()?)),
             Long("value") => value = Some(arguments.value()?.parse()?),
             Long("seconds") => seconds = arguments.value()?.parse_with(length)?,
+            Long("finished") => finished = true,
             Long("noise") => shows_noise = true,
             Long("seed") => seed = arguments.value()?.parse()?,
             Long("artist") => look = Look::Artist,
@@ -102,6 +105,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     let (Some(command), Some(scene)) = (command, scene) else {
         return Err("say what to do and with which scene; --help explains".into());
     };
+    if finished && command != "play" {
+        return Err("--finished is only for play".into());
+    }
     if command == "blend" {
         n3_compare::run_blend(&scene).map_err(Error::Ours)?;
         return Ok(true);
@@ -109,7 +115,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     request.scene = scene;
     let for_a_window = match &*command {
         "live" => Some(1024),
-        // Only to find out how bright to show it.
+        // The last frame sets exposure, also when the finished pictures are not saved.
         "play" => Some(64),
         _ => None,
     };
@@ -177,6 +183,9 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             };
             let film = play(&mut ours, &view, how)?;
             film.write(&out)?;
+            if finished {
+                film.write_finished(&mut ours, &out.join("finished"))?;
+            }
             println!("{}", out.display());
             eprintln!("{:.0} new pictures a second.", film.new_pictures_a_second);
             for problem in &film.problems {

@@ -51,6 +51,11 @@ pub(super) struct Stage {
     pub layers: Vec<Painted>,
     /// Light without the color of what it fell on. Two of them, to go from one to the other.
     pub light: [Retained<metal::Texture>; 2],
+    /// Alternating pairs of light with uncertainty and color with log depth.
+    /// The old pair stays readable until all reprojections finish.
+    pub history: [[Retained<metal::Texture>; 2]; 2],
+    /// Where the current picture matters more than the earlier ones.
+    pub reactive: Retained<metal::Texture>,
     pub scaler: Scaler,
     /// What the scaler gives back.
     pub scaled: Retained<metal::Texture>,
@@ -95,7 +100,7 @@ impl Stage {
         let scaler = Scaler::new(metal, [from, to], LAYERS.map(|layer| layer.2), scaled);
         let scaler = scaler.ok_or(FULL)?;
         let ours = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite;
-        let (usages, scaled_usage) = scaler.usages();
+        let (usages, scaled_usage, reactive_usage) = scaler.usages();
 
         let mut layers = Vec::new();
         for ((layer, format, raw), usage) in LAYERS.into_iter().zip(usages) {
@@ -111,6 +116,7 @@ impl Stage {
             });
         }
         let light = || texture(metal, from, MTLPixelFormat::RGBA16Float, ours).ok_or(FULL);
+        let history = [[light()?, light()?], [light()?, light()?]];
         let light = [light()?, light()?];
         let scaled = texture(metal, to, scaled, scaled_usage | ours).ok_or(FULL)?;
         let finished = texture(metal, to, finished, ours).ok_or(FULL)?;
@@ -128,13 +134,18 @@ impl Stage {
             exposure: texture(metal, [1, 1], MTLPixelFormat::R16Float, ours).ok_or(FULL)?,
             layers,
             light,
+            history,
+            reactive: texture(metal, from, MTLPixelFormat::R8Unorm, reactive_usage | ours)
+                .ok_or(FULL)?,
             scaler,
             scaled,
             finished,
         };
         let layers = array::from_fn(|index| &*stage.layers[index].raw);
         let result = &stage.scaled;
-        stage.scaler.connect(layers, &stage.exposure, result);
+        stage
+            .scaler
+            .connect(layers, &stage.exposure, result, &stage.reactive);
         stage.practice(metal, programs)?;
         Ok(stage)
     }
@@ -153,7 +164,19 @@ impl Stage {
         let queue = device.newCommandQueue().ok_or(Error::DeviceLost)?;
         let commands = queue.commandBuffer().ok_or(Error::DeviceLost)?;
         Programs::clear(&commands, self);
-        programs.work(&commands, self, &found, &frame, true);
+        let history = super::History {
+            read: 0,
+            change: [0.0; 2],
+            fresh: true,
+        };
+        programs.work(
+            &commands,
+            self,
+            &found,
+            &frame,
+            history,
+            super::Settings::default(),
+        );
         commands.commit();
         Handed::new(commands).end()?;
         programs::read(&found).map(|_| ())

@@ -8,8 +8,15 @@ pub enum Layer {
     Color,
     /// How much the surface sends on evenly in all directions, or nearly so, from 0 to 1.
     /// Lamps and skies have their own color, cut at 1.
+    /// For [optical guides](crate::Optics) use alpha 1, or negate it if a
+    /// reflection took the place of a refraction for this sample. Where a
+    /// reflection is known without sampling, add its strongest channel in
+    /// linear light to the magnitude of alpha. This protects highlights.
     SurfaceColor,
     /// How much the surface sends on like a mirror or a window, from 0 to 1.
+    /// For [`crate::Optics::Lens`], alpha is the depth of the first surface divided by
+    /// the sum of that depth and the distance traveled beyond it. Use 1 for detail
+    /// at the front surface, 0 for the sky seen through a window.
     MirrorColor,
     /// Where the surface faces in the world, from -1 to 1. Shorter than one where a pixel
     /// shows several surfaces, and zero for lamps and skies.

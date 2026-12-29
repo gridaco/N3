@@ -3,6 +3,7 @@ use std::time::Duration;
 use glam::{UVec2, Vec2};
 
 use crate::picture::FULL_LOAD;
+use crate::scene::Kind;
 use crate::{Camera, Error, Guides, Picture, Renderer, Scene, Seen};
 
 /// The time for the card when many pictures a second are possible. It leaves some of a
@@ -28,6 +29,7 @@ pub struct LivePicture {
     asked: Option<(Camera, u64)>,
     /// How many quick pictures have begun since they keep guides.
     begun: u32,
+    optical_guides: bool,
 }
 
 impl LivePicture {
@@ -40,6 +42,7 @@ impl LivePicture {
             camera,
             asked: None,
             begun: 0,
+            optical_guides: false,
         })
     }
 
@@ -77,6 +80,21 @@ impl LivePicture {
         Ok(())
     }
 
+    /// Allow a noise remover to handle mirrors and focus in the small picture. Off by default.
+    ///
+    /// Requires [moving guides](Guides::Moving). When [active](Picture::uses_optical_guides),
+    /// the colors look through polished surfaces, but position, motion, normals and picking
+    /// stay on the front. A perspective lens is left to the caller. Use the camera of the
+    /// completed small picture, which can still be an earlier one.
+    ///
+    /// The full picture always traces the camera's actual lens.
+    pub fn use_optical_guides(&mut self, yes: bool) {
+        if yes != self.optical_guides {
+            self.optical_guides = yes;
+            self.quick.start_over();
+        }
+    }
+
     /// See [`Picture::keep_layers`].
     pub fn keep_layers(&mut self, keep: bool) -> Result<(), Error> {
         self.full.keep_layers(keep)?;
@@ -105,7 +123,9 @@ impl LivePicture {
     /// away what is half drawn, and when that happens at every call, nothing is ever
     /// shown.
     pub fn is_ready_for_changes(&self) -> bool {
-        !self.quick.is_underway()
+        // A new pose may still be waiting to start. When the last picture used the
+        // whole budget, no slice of this one has been submitted yet.
+        self.asked.is_none() || self.quick.samples() > 0
     }
 
     /// The time to give [`Self::advance`] next in a window that is painted up to sixty
@@ -117,7 +137,10 @@ impl LivePicture {
         if self.quick.shows((self.camera, scene.version())) {
             return LONGEST;
         }
-        budget_for(self.quick.time_after_a_change())
+        budget_for(
+            self.quick.time_after_a_change(),
+            self.quick.uses_optical_guides(),
+        )
     }
 
     /// Like [`Renderer::advance`].
@@ -144,18 +167,39 @@ impl LivePicture {
         }
         // What is half drawn is finished, unless the world has changed. Then it starts over
         // anyway, and must not show the new world through an old camera.
-        if !self.quick.is_underway() || !self.quick.draws(scene.version()) {
+        let begins = !self.quick.is_underway() || !self.quick.draws(scene.version());
+        let next = self.begun.wrapping_add(1);
+        if begins {
             self.quick.set_camera(self.camera);
-            self.begun = self.begun.wrapping_add(1);
+            // Diffuse rooms have no second image to recover. Leave their guide colors and
+            // the choice of noise filter alone.
+            let optical = self.optical_guides
+                && self.quick.guides() == Guides::Moving
+                && (self.camera.lens.is_some_and(|lens| lens.radius > 0.0)
+                    || scene.demands().kinds.iter().any(|kind| {
+                        matches!(
+                            kind,
+                            Kind::Plain
+                                | Kind::Layered
+                                | Kind::Glass
+                                | Kind::LayeredGlass
+                                | Kind::Everything
+                        )
+                    }));
+            self.quick.use_optical_guides(optical);
             // With the same noise in every picture, it would stick to the screen like dirt to a
             // window, and neither the eye nor a noise remover could average it out.
-            self.quick.set_seed(self.begun);
+            self.quick.set_seed(next);
             if self.quick.guides() == Guides::Moving {
-                self.quick.set_place_in_pixel(Some(place(self.begun)));
+                self.quick.set_place_in_pixel(Some(place(next)));
             }
         }
         let samples = samples_in(budget, self.quick.time_after_a_change());
-        renderer.submit(scene, &mut self.quick, budget, samples, false)
+        renderer.submit(scene, &mut self.quick, budget, samples, false)?;
+        if begins && self.quick.has_begun() {
+            self.begun = next;
+        }
+        Ok(())
     }
 
     /// The best picture there is. While there is none, keep showing the last one. The card may
@@ -188,14 +232,19 @@ impl LivePicture {
 }
 
 /// The time for a small picture that needs so long.
-fn budget_for(needed: Duration) -> Duration {
+fn budget_for(needed: Duration, optical: bool) -> Duration {
     // A small surprise should not cost a picture.
-    let needed = needed.mul_f64(1.1);
-    if needed > LONGEST {
-        FULL_LOAD
-    } else {
-        needed.max(SMOOTH)
+    let usual = needed.min(FULL_LOAD).mul_f64(1.1);
+    if usual > LONGEST {
+        return FULL_LOAD;
     }
+    // A picture with optical guides stays in one slice when possible. Once only one
+    // sample fits, leave room to queue it behind the previous one. Otherwise the card
+    // can sit idle until the next refresh. The limit for each slice stays the same.
+    if optical && needed > LONGEST / 2 {
+        return (usual + needed).min(FULL_LOAD);
+    }
+    usual.max(SMOOTH)
 }
 
 /// How many samples a small picture gets that needs so long for each. Only whole ones: for a few
@@ -306,9 +355,15 @@ mod tests {
             (ms(26), FULL_LOAD, 1),
             (ms(300), FULL_LOAD, 1),
         ] {
-            assert_eq!(budget_for(needed), budget, "{needed:?}");
+            assert_eq!(budget_for(needed, false), budget, "{needed:?}");
             assert_eq!(samples_in(budget, needed), samples, "{needed:?}");
         }
+
+        assert_eq!(budget_for(ms(10), true), ms(11));
+        let two = budget_for(ms(20), true);
+        assert!(two >= ms(40) && two < FULL_LOAD);
+        assert_eq!(samples_in(two, ms(20)), 1);
+        assert_eq!(budget_for(ms(30), true), FULL_LOAD);
 
         // Nobody knows yet that there is only sky, and this is a large window.
         let (mut renderer, mut scene, _) = open();
@@ -317,10 +372,21 @@ mod tests {
             .unwrap();
         assert_eq!(live.usual_budget(&scene), FULL_LOAD);
         // It stays that way until the small picture is there, however often somebody asks.
+        assert!(live.is_ready_for_changes());
         let budget = Duration::from_nanos(1);
         live.advance(&mut renderer, &mut scene, budget).unwrap();
         assert!(live.quick().is_none());
         assert_eq!(live.usual_budget(&scene), FULL_LOAD);
+        assert!(!live.is_ready_for_changes());
+
+        // An earlier picture can take the entire budget. Reproduce that state
+        // without depending on the speed of the card or how busy it is.
+        live.quick.start_over();
+        assert!(!live.quick.has_begun());
+        assert!(!live.is_ready_for_changes());
+        draw_until((&mut renderer, &mut scene, &mut live), |_| true);
+        assert!(live.is_ready_for_changes());
+        assert!(live.quick().is_some());
     }
 
     /// Each picture on the move looks through another place in its pixels, and together they look

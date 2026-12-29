@@ -5,6 +5,8 @@ const ROLL_PLACE_IN_PIXEL = 0u;
 const ROLL_SPOT_ON_LENS = 0x10000u;
 // How far the path gets until it turns in a cloud: one for every stretch, from here on.
 const ROLL_WAY_TO_TURN = 0x20000u;
+// A separate draw for choosing between candidates when light leaves the skin.
+const ROLL_REPLACE = 0x30000u;
 
 // The others start again wherever a path stops, at a surface or in a cloud.
 const ROLL_DIRECTION = 1u;

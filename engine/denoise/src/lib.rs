@@ -14,7 +14,7 @@ mod testing;
 
 pub use error::Error;
 pub use layer::Layer;
-pub use moving::{Frame, Moving};
+pub use moving::{Frame, Moving, Optics};
 pub use still::{Quality, Still};
 // Their types are part of this interface, so callers need exactly these versions.
 pub use wgpu;

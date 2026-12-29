@@ -7,11 +7,14 @@
 //   1   the normal, and how rough the surface is
 //   2   the color of what sends light on like a mirror or a window
 //   3   the way from the place in the picture to where it was in the picture before
+//       and, for optical guides, how much of the light is a known reflection and
+//       whether the ray took a reflection in place of refraction
 //
 // A picture that stands still has only the color and the normal of the first two. They are
 // about what the pixel shows in the end: a mirror hands on to what is seen in it, as far as it
 // is one. The rule for that is the one of Cycles. A moving picture has everything, about the
-// first surface that the pixel shows.
+// first surface that the pixel shows. With optical guides only the colors go on. Keep the
+// normal, depth and motion of the front so a moving mirror does not take its room along.
 
 // The sums of all samples, for every pixel.
 @group(2) @binding(2) var<storage, read_write> guides: array<vec4f>;
@@ -77,14 +80,39 @@ fn note_end(path: ptr<function, Path>, index: u32, light: vec3f, depth: f32, pla
     (*path).guides = 0u;
 }
 
+// A polished path that reaches the sky has found both its color and its distance.
+// What the ray still carries includes absorption in colored glass.
+fn note_sky_behind(path: Path, index: u32, light: vec3f) {
+    let first = index * ROWS_OF_MOVING;
+    notes[first] += vec4f(saturate(light * min(path.carries, vec3f(1.0))), 0.0);
+    notes[first + 2u] = vec4f(0.0, 0.0, 0.0, SKY_DEPTH);
+}
+
 fn note_surface(path: ptr<function, Path>, index: u32, surface: Surface, traits: Traits, depth: f32) {
     let first = index * guide_settings.rows;
     let to_find = still_to_find(*path);
     if guide_settings.rows == ROWS_OF_MOVING {
-        notes[first] += vec4f(traits.even, depth);
-        notes[first + 1u] = vec4f(traits.normal, traits.roughness);
-        notes[first + 2u] = vec4f(traits.sharp, 0.0);
-        notes[first + 3u] = vec4f(motion_of(surface), 0.0, 0.0);
+        let front = stops_of(*path) == 0u;
+        if front {
+            notes[first] += vec4f(traits.even, depth);
+            notes[first + 1u] = vec4f(traits.normal, traits.roughness);
+            notes[first + 2u] = vec4f(traits.sharp, 0.0);
+            notes[first + 3u] = vec4f(motion_of(surface), 0.0, 0.0);
+        } else {
+            notes[first + 2u].w += depth;
+        }
+        // Only an almost pure, polished reflection or transmission gives a second sharp
+        // image. On frost the color of what one ray reached would itself be noise.
+        let polished = traits.roughness < 0.175 && average(traits.even) < 0.02 && average(traits.sharp) > 0.02;
+        if view.optical_guides == 1u && polished {
+            let left = pack4x8unorm(vec4f(to_find * traits.sharp, 0.0));
+            (*path).guides = left | ((*path).guides & IN_A_CROWD);
+            return;
+        }
+        if !front {
+            notes[first] += vec4f(to_find * traits.even, 0.0);
+            notes[first + 2u] = vec4f(to_find * traits.sharp, notes[first + 2u].w);
+        }
         (*path).guides &= IN_A_CROWD;
         return;
     }
@@ -146,6 +174,16 @@ fn add_notes(index: u32, pixel: u32) {
             // Light may be brighter than any color, and what glows has a color as well. And where
             // nothing is, that is black.
             note = vec4f(saturate(note.rgb), note.w);
+        }
+        if row == 2u && note.w > 0.0 {
+            // The fraction of the distance beyond the front. Average fractions instead of
+            // distances, so a single ray that reaches the sky cannot hide all the others.
+            let front = max(0.0, notes[index * rows].w);
+            note.w /= front + note.w;
+        }
+        if row == 3u && note.z < 0.0 {
+            // The path ended before a second stop.
+            note.z = 0.0;
         }
         if is_usable(note) {
             guides[pixel * rows + row] += note;

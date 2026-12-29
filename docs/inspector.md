@@ -30,6 +30,18 @@ to see its binding. Large arrays are identified by type. A prim can be in the
 tree even when hidden or unsupported. Check **Not shown** for rendering
 limitations. A scene with no lights or emissive surfaces may use a preview light.
 
+## Follow the light through glass
+
+Open [Drink, moving](../fixtures/usd/n3/drink-moves.usda) from the checkout with its
+neighboring scene files. Leave **Camera** on `/World/Camera`. Press **Play**.
+Watch the lights behind the tumbler. They stay round and out of focus as the
+camera turns. The rim is closer to focus. Press **Pause** near frame 12. The
+same view gains detail as more light paths arrive.
+
+In [Glass, moving](../fixtures/usd/n3/glass-moves.usda), watch the checkerboard
+through the clear sphere. The squares bend around it. The adjacent frosted
+sphere blurs them.
+
 ## Inspect a strand
 
 In a stage with round **BasisCurves**, click a rope or strand in the picture.

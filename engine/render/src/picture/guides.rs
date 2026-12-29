@@ -20,7 +20,8 @@ pub enum Guides {
     /// show in the end. Mirrors and windows hand on to what is seen in them.
     Still,
     /// For pictures that follow each other: every [`Guide`], about the first surface that a
-    /// pixel shows, whatever it is.
+    /// pixel shows. [Optical guides](crate::LivePicture::use_optical_guides) let the two
+    /// colors follow a reflection or refraction.
     Moving,
 }
 
@@ -29,8 +30,15 @@ pub enum Guides {
 pub enum Guide {
     /// The color of what sends light on evenly or nearly so, from zero to one. What shines
     /// itself, like lamps and the sky, has the color of its light, but nothing above one.
+    /// With optical guides the painted alpha also tells a filter which samples
+    /// can guide it. It is negative where the path chose a reflection although
+    /// refraction was possible. Its magnitude is one plus the strongest channel
+    /// of direct reflection known without sampling, in picture units.
     SurfaceColor,
     /// The color of what sends light on like a mirror or a window, from zero to one.
+    /// When painted, alpha is one at the front surface. With optical guides it falls
+    /// with distance behind that surface, to zero at the sky. It is the depth of the
+    /// front divided by that depth plus the length of the ray beyond it.
     MirrorColor,
     /// Normals in the world. They are shorter than one where a pixel shows different ones, and
     /// zero for lamps and the sky.
