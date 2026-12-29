@@ -12,6 +12,7 @@ mod inspection;
 mod navigation;
 mod output;
 mod playing;
+mod selection;
 
 const ROOM: &str = "n3/room.usda";
 const CORNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/app/tests/corner.usda");

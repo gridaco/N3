@@ -1,9 +1,11 @@
 //! A path belongs to the stage. Object and light IDs belong to one evaluation of it.
 
+use std::collections::HashSet;
+
 use egui::{Button, RichText, ScrollArea, Sense, Ui, vec2};
 use glam::DAffine3;
 use n3_hydra::{Inspection, PrimInfo, Stage};
-use n3_render::Seen;
+use n3_render::{Bounds, Seen};
 
 use crate::world::World;
 
@@ -11,6 +13,9 @@ use crate::world::World;
 pub struct Selected {
     /// Includes the copy number for a point instancer.
     pub path: String,
+    /// In the order chosen. The last path drives the Inspector.
+    pub paths: Vec<String>,
+    pub spans: Vec<Bounds>,
     pub parts: Vec<Seen>,
     pub details: Result<Inspection, n3_hydra::Error>,
     pub transform: Result<DAffine3, n3_hydra::Error>,
@@ -18,10 +23,17 @@ pub struct Selected {
 }
 
 impl Selected {
-    pub fn new(world: &World, path: String) -> Self {
+    pub fn many(world: &World, paths: Vec<String>) -> Self {
+        let path = paths
+            .last()
+            .expect("a selection has an active prim")
+            .clone();
         let prim = prim_path(&path);
+        let (parts, spans) = geometry(world, &paths);
         Self {
-            parts: world.parts(&path),
+            parts,
+            spans,
+            paths,
             details: world.stage().inspect(prim),
             transform: world.stage().place_of(prim),
             frame: world.frame(),
@@ -35,7 +47,7 @@ impl Selected {
 
     pub fn refresh(&mut self, world: &World, changed: bool) {
         if changed {
-            self.parts = world.parts(&self.path);
+            (self.parts, self.spans) = geometry(world, &self.paths);
         }
         // A USD attribute can animate even if nothing changes in the picture.
         if self.frame != world.frame() {
@@ -46,8 +58,30 @@ impl Selected {
     }
 }
 
+pub fn bounds(world: &World, parts: &[Seen]) -> Option<Bounds> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            Seen::Object(id) => world.scene.bounds_of(*id).ok(),
+            Seen::Light(_) => None,
+        })
+        .reduce(Bounds::and)
+}
+
+pub fn geometry(world: &World, paths: &[String]) -> (Vec<Seen>, Vec<Bounds>) {
+    let mut known = HashSet::new();
+    let mut parts = Vec::new();
+    let mut spans = Vec::new();
+    for path in paths {
+        let group = world.parts(path);
+        spans.extend(bounds(world, &group));
+        parts.extend(group.into_iter().filter(|p| known.insert(*p)));
+    }
+    (parts, spans)
+}
+
 /// A numbered copy is an entry in an array. The instancer is the prim we can inspect.
-fn prim_path(path: &str) -> &str {
+pub fn prim_path(path: &str) -> &str {
     path.split_once('[').map_or(path, |(prim, _)| prim)
 }
 
@@ -127,7 +161,13 @@ impl Tree {
         self.reveal = self.rows.iter().position(|r| r.prim.path == path);
     }
 
-    pub fn show(&mut self, ui: &mut Ui, stage: &Stage, selected: Option<&str>) -> Option<String> {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        stage: &Stage,
+        selected: Option<&Selected>,
+        hover: &mut crate::app::Hover,
+    ) -> Option<String> {
         if let Some(problem) = &self.problem {
             ui.colored_label(ui.visuals().error_fg_color, problem);
         }
@@ -178,13 +218,30 @@ impl Tree {
                         } else {
                             "Inactive"
                         };
-                        let active = selected == Some(&prim.path);
+                        let active = selected
+                            .is_some_and(|s| s.paths.iter().any(|p| prim_path(p) == prim.path));
                         let kind = RichText::new(kind).small();
                         let label = Button::selectable(active, name)
                             .right_text(if active { kind } else { kind.weak() })
                             .truncate();
+                        // Show the nearest collapsed ancestor of a viewport pick.
+                        let over = hover.prim().is_some_and(|path| {
+                            path == prim.path
+                                || (!*open
+                                    && path
+                                        .strip_prefix(&prim.path)
+                                        .is_some_and(|rest| rest.starts_with('/')))
+                        });
+                        let label = if !active && over {
+                            label.fill(ui.visuals().widgets.hovered.bg_fill)
+                        } else {
+                            label
+                        };
                         let size = vec2(ui.available_width(), height);
                         let response = ui.add_sized(size, label).on_hover_text(&prim.path);
+                        if response.hovered() {
+                            hover.row = Some(prim.path.clone());
+                        }
                         if response.clicked() {
                             choice = Some(prim.path.clone());
                         }

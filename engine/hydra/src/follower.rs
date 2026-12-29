@@ -1,4 +1,9 @@
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
+
+use crate::name::Name;
 
 use n3_render as render;
 
@@ -13,11 +18,15 @@ use crate::stage::{Error, Stage};
 pub struct Follower {
     stage: Stage,
     following: Following<render::Scene>,
+    // A pointer can cross many parts of the same evaluation. Store one name per
+    // prototype part, never a formatted path for each of a million copies.
+    names: OnceCell<HashMap<render::Seen, (Arc<Name>, usize)>>,
 }
 
 impl Follower {
     pub fn new(stage: Stage) -> Self {
         Self {
+            names: OnceCell::new(),
             following: stage.follow(),
             stage,
         }
@@ -39,7 +48,11 @@ impl Follower {
     /// After an error the scene is half done, and the next call builds it again.
     pub fn update(&mut self, scene: &mut render::Scene) -> Result<bool, Error> {
         self.stage.hand_on_changes(&mut self.following)?;
-        self.following.update(scene)
+        let result = self.following.update(scene);
+        if !matches!(result, Ok(false)) {
+            self.names.take();
+        }
+        result
     }
 
     /// At first in the order of the file. New ones come behind the others, and those that
@@ -71,18 +84,26 @@ impl Follower {
     ///
     /// [`Scene::object_path`]: crate::Scene::object_path
     pub fn path(&self, seen: render::Seen) -> Option<String> {
-        let shown = &self.following.shown;
-        let (path, copy) = match seen {
-            render::Seen::Object(object) => shown.surfaces.iter().find_map(|(path, surface)| {
-                let (copy, _) = surface.shown().find(|(_, known)| *known == object)?;
-                Some((path.as_str(), copy))
-            })?,
-            render::Seen::Light(light) => {
-                let (path, copy, _) = shown.lamps.sent().find(|(.., known)| *known == light)?;
-                (path, copy)
+        let names = self.names.get_or_init(|| {
+            let shown = &self.following.shown;
+            let mut names = HashMap::new();
+            for (path, surface) in shown.surfaces.iter() {
+                if let Some(name) = self.following.things.name(path) {
+                    let name = Arc::new(name);
+                    for (copy, id) in surface.shown() {
+                        names.insert(render::Seen::Object(id), (name.clone(), copy));
+                    }
+                }
             }
-        };
-        Some(self.following.things.name(path)?.text(copy))
+            for (path, copy, id) in shown.lamps.sent() {
+                if let Some(name) = self.following.things.name(path) {
+                    names.insert(render::Seen::Light(id), (Arc::new(name), copy));
+                }
+            }
+            names
+        });
+        let (name, copy) = names.get(&seen)?;
+        Some(name.text(*copy))
     }
 
     /// Everything with a surface that is at a path or below it. A mesh whose faces have

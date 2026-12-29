@@ -30,6 +30,44 @@ to see its binding. Large arrays are identified by type. A prim can be in the
 tree even when hidden or unsupported. Check **Not shown** for rendering
 limitations. A scene with no lights or emissive surfaces may use a preview light.
 
+## Compare and isolate objects
+
+Point at a row to outline its visible geometry. Point at the picture to
+highlight its row or the closest collapsed parent. Click either way to
+select. **Shift-click** adds or removes an item. The last item selected
+supplies the properties in the Inspector.
+
+- Choose **Box** above the picture. Drag across the items you want and
+  release or press **Enter**. Hold **Shift** when you start to add them.
+  **Escape** cancels. You can still orbit with Option or the right button.
+  Turn **Box** off to orbit with the left button again.
+- With the picture active, **Tab** and **Shift+Tab** step through visible
+  items in path order. **Command+A** selects them all. A visible pixel in
+  the box is enough. A group picked in the tree includes its children.
+- Press **/** or choose **View → Local View** to fit the selection and
+  look past everything else. Other objects still cast shadows and appear
+  in reflections. Choose **Exit Local** or press **/** to restore the
+  previous view. You can still inspect hidden prims in the tree.
+- While dragging the playhead, press **Escape** to restore the starting
+  frame. Release to resume the previous playback state.
+
+## Measure a piece
+
+Isolate one pawn, press **2** for Front and **Shift+R** for rulers.
+You can also choose **2D rulers** from **View** or the right-click menu.
+The strips show stage coordinates from the projected origin. The blue
+intervals mark the selection. Each has endpoint labels and a span when
+there is room. Read the black pawn’s width at about **42.03 mm**.
+
+Switch to Top with **6** to see the footprint. **View → Display units**
+offers millimeters, centimeters, meters, inches and feet. The stage’s
+up axis and unit scale are applied automatically. Changing the labels
+leaves the geometry, zoom and output size alone. Rulers hide in free 3D.
+
+Object spans use the renderer’s evaluated bounds. They can be wider than
+the silhouette on a rotated object. A subdivision surface can also be
+smaller than its original control mesh.
+
 ## Follow the light through glass
 
 Open [Drink, moving](../fixtures/usd/n3/drink-moves.usda) from the checkout with its
@@ -126,7 +164,8 @@ Pause and let the picture load. Under **Render settings**, choose the number
 of samples per pixel. The default is 64. Use the view size or, when available,
 the stage’s render resolution. **Render PNG…** asks for a new file name. It
 renders a sharp, denoised still from the current view and exposure. Selection
-lines, controls and **Show the noise** stay out of the file. **Cancel** stops
+lines, rulers, controls and **Show the noise** stay out of the file.
+Local View affects only the preview. The render includes the full scene. **Cancel** stops
 the render before saving.
 
 For a film, run the same app from Terminal. Adjust the first line if you keep

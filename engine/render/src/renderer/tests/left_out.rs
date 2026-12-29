@@ -183,6 +183,17 @@ fn a_covered_thing_can_be_shown_alone() {
     picture.show_only(&[shape]);
     let (whole, alphas) = masks(&mut scene, &mut picture, &[shape]);
     assert_eq!(whole, alphas, "there is something else");
+    assert_eq!(
+        picture.read_visible(UVec2::ZERO, SIZE).unwrap(),
+        [shape].into()
+    );
+    assert!(picture.read_visible(SIZE, SIZE).unwrap().is_empty());
+    let hits = picture.read_first_hits().unwrap();
+    for (i, hit) in hits.iter().enumerate().step_by(79) {
+        let at = uvec2(i as u32 % SIZE.x, i as u32 / SIZE.x);
+        let visible = picture.read_visible(at, at + UVec2::ONE).unwrap();
+        assert_eq!(visible, hit.seen.into_iter().collect());
+    }
     let area = whole.iter().sum::<f32>() * 16.0 / SIZE.element_product() as f32;
     // The ball has a radius of half a meter, and it is not quite round.
     assert!((area - PI * 0.25).abs() < 0.02, "{area}");

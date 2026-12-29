@@ -35,7 +35,7 @@ METAL = {
     "trace::tests::": 21,
     "tests::the_poster_keeps_its_colors": 1,
     "handover::tests::": 1,
-    "app::tests::": 47,
+    "app::tests::": 53,
     "canvas::tests::": 6,
     "film::tests::": 16,
     "interface::tests::": 4,

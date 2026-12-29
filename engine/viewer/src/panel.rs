@@ -75,10 +75,11 @@ impl App {
 
     fn hierarchy(&mut self, ui: &mut Ui) {
         let Some(world) = &self.world else { return };
-        let path = self.selected.as_ref().map(Selected::prim_path);
-        if let Some(path) = self.tree.show(ui, world.stage(), path) {
-            self.selected = Some(Selected::new(world, path));
-            self.browsing = false;
+        if let Some(path) =
+            self.tree
+                .show(ui, world.stage(), self.selected.as_ref(), &mut self.hover)
+        {
+            self.choose_prim(Some(path), ui.input(|i| i.modifiers.shift), false);
         }
     }
 
@@ -122,10 +123,19 @@ impl App {
                         .fixed_decimals(decimals)
                         .smart_aim(false);
                     let slider = ui.add(slider);
-                    if slider.changed() {
+                    // Escape can make egui release the slider before the physical button.
+                    let holding = slider.dragged()
+                        || slider.is_pointer_button_down_on()
+                        || (player.cancelled() && ui.input(|i| i.pointer.primary_down()));
+                    if holding {
+                        player.hold(true);
+                    }
+                    if slider.changed() && !player.cancelled() {
                         player.show(frame);
                     }
-                    player.hold(slider.dragged());
+                    if !holding {
+                        player.hold(false);
+                    }
                     let speed = player.pictures_a_second();
                     slider.on_hover_text(format!("The file wants {speed} pictures a second."));
                 });
@@ -263,6 +273,9 @@ impl App {
             ui.weak("Select a prim in the stage or the picture.");
             return;
         };
+        if selected.paths.len() > 1 {
+            ui.weak(format!("{} selected · Active prim", selected.paths.len()));
+        }
         ui.add(Label::new(&selected.path).wrap().selectable(true));
         if selected.path != selected.prim_path() {
             ui.weak("Point instance · values below describe its instancer.");

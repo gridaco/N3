@@ -2,6 +2,9 @@
 //! tests can use it without a window.
 
 mod navigation;
+mod rulers;
+mod selection;
+pub(crate) use selection::Hover;
 mod still;
 
 use std::path::{Path, PathBuf};
@@ -63,6 +66,10 @@ pub struct App {
     pub(crate) shows_noise: bool,
     pub(crate) selected: Option<Selected>,
     hands: Hands,
+    local: Option<selection::Local>,
+    pub(crate) hover: Hover,
+    viewport_focus: bool,
+    rulers: rulers::Rulers,
     pub(crate) tree: Tree,
     pub(crate) browsing: bool,
     /// Only for a file with an animation.
@@ -170,6 +177,10 @@ impl App {
             shows_noise: false,
             selected: None,
             hands: Hands::default(),
+            local: None,
+            hover: Default::default(),
+            viewport_focus: true,
+            rulers: Default::default(),
             tree: Tree::default(),
             browsing: false,
             player: None,
@@ -221,6 +232,9 @@ impl App {
             Ok(world) => {
                 self.problem = None;
                 self.selected = None;
+                self.local = None;
+                self.hover = Default::default();
+                self.viewport_focus = true;
                 self.still = None;
                 self.use_stage_size = false;
                 self.export = None;
@@ -276,7 +290,7 @@ impl App {
 
     /// Steps back until everything is in the picture.
     pub(crate) fn show_everything(&mut self) {
-        let Some(bounds) = self.world.as_ref().and_then(|world| world.scene.bounds()) else {
+        let Some(bounds) = self.fitting_bounds() else {
             return;
         };
         self.nav.finish(&mut self.view);
@@ -315,7 +329,12 @@ impl App {
             self.open(dropped.path());
         }
         self.keys.begin(&input);
-        if !input.focused {
+        if !input.focused
+            || input
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+        {
             self.hands.reset();
         }
         let context = self.context.clone();
@@ -377,7 +396,12 @@ impl App {
         if let Some(canvas) = &mut self.canvas {
             let parts = self.selected.as_ref().map(|selected| &selected.parts[..]);
             canvas.show_noise(self.shows_noise);
-            canvas.copy(&mut self.renderer, parts.unwrap_or_default(), &mut encoder);
+            canvas.copy(
+                &mut self.renderer,
+                parts.unwrap_or_default(),
+                &self.hover.parts,
+                &mut encoder,
+            );
         }
         let background = theme::BACKGROUND.to_normalized_gamma_f32().map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -461,17 +485,24 @@ impl App {
             if let Some(selected) = &mut self.selected {
                 selected.refresh(world, changed);
             }
+            if changed {
+                if let Some(local) = &mut self.local {
+                    local.follow(world);
+                }
+                self.hover = Default::default();
+            }
             // Rebuilding the full diagnostic list can take longer than one frame.
             if !self.player.as_ref().is_some_and(Player::is_moving) {
                 world.look_again();
             }
         }
+        let scope_changed = canvas.isolate(self.local.as_ref().map(|local| &local.parts));
         let selected = self.selected.as_ref();
         canvas.outline(selected.is_some_and(|selected| !selected.parts.is_empty()))?;
         let asked = (self.view.camera(canvas.size()), world.scene.version());
         let moves = self.asked != Some(asked);
         self.asked = Some(asked);
-        if moves || !canvas.can_rest() {
+        if moves || scope_changed || !canvas.can_rest() {
             canvas.draw(&mut self.renderer, &mut world.scene, asked.0)?;
         }
         let edition = canvas.edition();
@@ -515,6 +546,7 @@ impl App {
                 .advance(&mut self.view, ui.input(|input| input.time));
             self.follow_keys(ui);
         }
+        self.hover.row = None;
         self.panel(ui);
         self.play_bar(ui);
         CentralPanel::no_frame().show(ui, |ui| {
@@ -529,11 +561,17 @@ impl App {
                 return;
             }
             let picture = ui.allocate_rect(rect, Sense::click_and_drag());
+            if ui.input(|i| i.pointer.any_pressed()) {
+                self.viewport_focus = picture.is_pointer_button_down_on();
+            }
             self.navigation(ui, &picture);
             if !self.is_rendering()
                 && !self.keys.showing_pie()
                 && let Err(error) = self.follow_hands(&picture)
             {
+                self.drawing_failed(&error);
+            }
+            if let Err(error) = self.feedback(&picture) {
                 self.drawing_failed(&error);
             }
         });
@@ -548,7 +586,10 @@ impl App {
             && !moved.consumed
             && let Some(at) = picture.interact_pointer_pos()
         {
-            self.select(place_in(rect, at))?;
+            self.select(place_in(rect, at), moved.add)?;
+        }
+        if let Some(area) = moved.selected {
+            self.pick(selection::Pick::Box(area))?;
         }
         if moved.motions.is_empty() {
             return Ok(());
@@ -591,21 +632,6 @@ impl App {
             }
         }
         self.detach();
-        Ok(())
-    }
-
-    /// Selects what is at a place of the picture, or nothing.
-    fn select(&mut self, place: DVec2) -> Result<(), Error> {
-        let (Some(canvas), Some(world)) = (&self.canvas, &self.world) else {
-            return Ok(());
-        };
-        let seen = canvas.first_hit(place)?.and_then(|hit| hit.seen);
-        let path = seen.and_then(|seen| world.thing(seen));
-        self.selected = path.map(|path| Selected::new(world, path));
-        if let Some(selected) = &self.selected {
-            self.tree.reveal(world.stage(), selected.prim_path());
-            self.browsing = false;
-        }
         Ok(())
     }
 
