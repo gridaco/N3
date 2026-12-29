@@ -27,6 +27,9 @@ enum Action {
 
 impl App {
     fn selected_bounds(&self) -> Option<Bounds> {
+        if let Some(mesh) = &self.vertices {
+            return mesh.span;
+        }
         self.selected
             .as_ref()?
             .spans
@@ -73,7 +76,11 @@ impl App {
                 } else {
                     self.nav.finish(&mut self.view);
                 }
-                self.view.show(bounds, size);
+                if action == Action::Selection && bounds.low == bounds.high {
+                    self.view.focus(bounds.low);
+                } else {
+                    self.view.show(bounds, size);
+                }
             }
         }
         self.detach();
@@ -150,7 +157,7 @@ impl App {
         };
         if ui
             .add_enabled(
-                self.local.is_some() || self.selected_bounds().is_some(),
+                self.local.is_some() || self.vertices.is_some() || self.selected_bounds().is_some(),
                 Button::new(local).shortcut_text("/"),
             )
             .clicked()
@@ -159,6 +166,13 @@ impl App {
             ui.close();
         }
         ui.checkbox(&mut self.hands.box_tool, "Box select");
+        if ui
+            .add(egui::Button::selectable(self.xray, "X-ray").shortcut_text("⌥Z"))
+            .clicked()
+        {
+            self.xray = !self.xray;
+            ui.close();
+        }
         self.rulers.menu(ui);
         ui.menu_button("Navigation", |ui| {
             ui.set_min_width(206.);

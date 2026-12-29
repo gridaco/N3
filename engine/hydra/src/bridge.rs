@@ -440,6 +440,14 @@ mod ffi {
         properties: Vec<Property>,
     }
 
+    /// Before subdivision, face cutting, and material splitting.
+    struct SourceMesh {
+        prim: String,
+        copy_id: i64,
+        points: Vec<f32>,
+        mesh: Mesh,
+    }
+
     /// The animation of a file. The first and the last one are the same when there is none.
     #[derive(Debug, Clone, Copy)]
     struct Frames {
@@ -558,6 +566,8 @@ mod ffi {
         fn problems(&self) -> Vec<Problem>;
         fn children(&self, path: &str) -> Result<Vec<PrimInfo>>;
         fn inspect(&self, path: &str) -> Result<Inspection>;
+        fn source_mesh(&self, path: &str, copy: i64, inside: &str) -> Result<SourceMesh>;
+        fn session_empty(&self) -> bool;
 
         fn frames(&self) -> Frames;
         /// Shows the scene at a frame of its animation. At first that is the file's first one.

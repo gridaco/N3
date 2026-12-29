@@ -205,6 +205,17 @@ fn a_split_mesh_selects_all_pieces_and_its_material_is_inspectable() {
     choose(&mut window, "Tiles");
     assert_eq!(selected(&window), Some("/Backsplash/Tiles"));
     assert_eq!(window.app.selected.as_ref().unwrap().parts.len(), 3);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frames(2);
+    let mesh = window.app.vertices.as_ref().unwrap();
+    assert_eq!(mesh.parts.len(), 3);
+    assert_eq!(mesh.source.prim, "/Backsplash/Tiles");
+    window.key(Modifiers::NONE, Key::Slash);
+    window.settle(3);
+    assert!(!window.shows(|p| p != "/Backsplash/Tiles"));
+    window.key(Modifiers::NONE, Key::Slash);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frames(2);
     let at = window.text("Looks");
     window.click(pos2(28.0, at.y));
     window.frames(2);

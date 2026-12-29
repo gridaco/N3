@@ -136,9 +136,16 @@ fn a_still_from_the_window_matches_a_sharp_film_frame_without_overlays() {
             window.app.exposure = -0.5;
             assert!(window.app.local.is_some());
             assert!(!window.shows(|path| path != BOX));
+            window.key(Modifiers::NONE, Key::Enter);
+            window.key(Modifiers::ALT, Key::Z);
+            window.key(Modifiers::COMMAND, Key::A);
+            window.frames(2);
+            assert_eq!(window.app.vertices.as_ref().unwrap().selected.len(), 8);
+            assert!(window.app.xray);
             let local = folder.0.join("local.png");
             render(&mut window, &local);
             assert!(image::open(local).unwrap().into_rgb8() == still);
+            assert!(window.app.world.as_ref().unwrap().stage().session_empty());
             assert!(window.app.local.is_some());
         }
     }

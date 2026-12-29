@@ -4,6 +4,7 @@
 mod navigation;
 mod rulers;
 mod selection;
+mod vertices;
 pub(crate) use selection::Hover;
 mod still;
 
@@ -67,6 +68,9 @@ pub struct App {
     pub(crate) selected: Option<Selected>,
     hands: Hands,
     local: Option<selection::Local>,
+    vertices: Option<vertices::Vertices>,
+    notice: Option<String>,
+    xray: bool,
     pub(crate) hover: Hover,
     viewport_focus: bool,
     rulers: rulers::Rulers,
@@ -178,6 +182,9 @@ impl App {
             selected: None,
             hands: Hands::default(),
             local: None,
+            vertices: None,
+            notice: None,
+            xray: false,
             hover: Default::default(),
             viewport_focus: true,
             rulers: Default::default(),
@@ -233,6 +240,9 @@ impl App {
                 self.problem = None;
                 self.selected = None;
                 self.local = None;
+                self.vertices = None;
+                self.notice = None;
+                self.xray = false;
                 self.hover = Default::default();
                 self.viewport_focus = true;
                 self.still = None;
@@ -393,6 +403,7 @@ impl App {
     /// Paints what the last update prepared over the whole window.
     pub fn paint(&mut self, target: &wgpu::TextureView) {
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let pixels_per_point = self.context.pixels_per_point();
         if let Some(canvas) = &mut self.canvas {
             let parts = self.selected.as_ref().map(|selected| &selected.parts[..]);
             canvas.show_noise(self.shows_noise);
@@ -402,6 +413,20 @@ impl App {
                 &self.hover.parts,
                 &mut encoder,
             );
+            if let Some(mesh) = &self.vertices {
+                let style = n3_render::InspectionStyle {
+                    size: canvas.size(),
+                    pixels_per_point,
+                    markers: true,
+                    edges: true,
+                    through: self.xray,
+                    rear_edges: false,
+                    hover: mesh.hover,
+                };
+                canvas.feedback(&mut encoder, |picture, pass| {
+                    mesh.surface.paint(picture, style, pass)
+                });
+            }
         }
         let background = theme::BACKGROUND.to_normalized_gamma_f32().map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -491,6 +516,13 @@ impl App {
                 }
                 self.hover = Default::default();
             }
+            if let Some(mesh) = &mut self.vertices
+                && let Err(why) = mesh.follow(world, &mut self.renderer, changed)
+            {
+                self.vertices = None;
+                self.notice = Some(why);
+                self.context.request_repaint();
+            }
             // Rebuilding the full diagnostic list can take longer than one frame.
             if !self.player.as_ref().is_some_and(Player::is_moving) {
                 world.look_again();
@@ -504,6 +536,11 @@ impl App {
         self.asked = Some(asked);
         if moves || scope_changed || !canvas.can_rest() {
             canvas.draw(&mut self.renderer, &mut world.scene, asked.0)?;
+        }
+        if let Some(mesh) = &mut self.vertices
+            && let Some(picture) = canvas.best()
+        {
+            mesh.surface.project(picture, mesh.to_world)?;
         }
         let edition = canvas.edition();
         let next_exposure = self.next_exposure.filter(|next| next.dark != edition);

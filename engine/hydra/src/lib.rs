@@ -71,4 +71,4 @@ pub use scene::{
     Camera, Curves, DomeLight, Lens, Light, Material, Missing, NamedValues, Object, Projection,
     Scene, Settings, Shape, Values,
 };
-pub use stage::{Error, Placed, Stage, Time};
+pub use stage::{Error, Placed, SourceMesh, Stage, Time};

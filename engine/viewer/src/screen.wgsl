@@ -11,6 +11,7 @@ struct Look {
     line_width: f32,
     exposure: f32,
     hovering: u32,
+    inspecting:u32,
 }
 
 // Linear light.
@@ -19,6 +20,7 @@ struct Look {
 @group(0) @binding(1) var selection: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> look: Look;
 @group(0) @binding(3) var hover: texture_2d<f32>;
+@group(0) @binding(4) var overlay: texture_2d<f32>;
 
 // One triangle, so large that it covers everything.
 @vertex
@@ -41,7 +43,12 @@ fn show(@builtin(position) position: vec4f) -> @location(0) vec4f {
     if look.hovering != 0u {
         result = mix(shown, vec3f(0.78, 0.89, 1.0), 0.72 * line_at(hover, place));
     }
-    return vec4f(mix(result, look.line_color, line_at(selection, place)), 1.0);
+    result = mix(result, look.line_color, line_at(selection, place));
+    if look.inspecting != 0u {
+        let controls = textureLoad(overlay, pixel_at(place), 0);
+        result = controls.rgb + (1.0 - controls.a) * result;
+    }
+    return vec4f(result, 1.0);
 }
 
 fn pixel_at(place: vec2f) -> vec2i {

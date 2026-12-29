@@ -31,6 +31,8 @@ pub struct Shown {
     selection: wgpu::TextureView,
     hover: Option<wgpu::TextureView>,
     hovering: bool,
+    overlay: Option<wgpu::TextureView>,
+    inspecting: bool,
 }
 
 /// Enough for lamps and for the smallest shades.
@@ -50,6 +52,8 @@ impl Shown {
             selection: texture(device, size, "selection", SELECTION),
             hover: None,
             hovering: false,
+            overlay: None,
+            inspecting: false,
         }
     }
 
@@ -62,6 +66,8 @@ impl Shown {
             selection: texture(device, size, "no selection", SELECTION),
             hover: None,
             hovering: false,
+            overlay: None,
+            inspecting: false,
         }
     }
 }
@@ -245,6 +251,7 @@ impl Canvas {
         let device = &self.device;
         let shown = self.shown.get_or_insert_with(|| Shown::new(device, size));
         renderer.paint_mask(picture, selected, encoder, &shown.selection, SELECTION);
+        shown.inspecting = false;
         shown.hovering = !hover.is_empty();
         if shown.hovering {
             let mask = shown
@@ -253,6 +260,41 @@ impl Canvas {
             renderer.paint_mask(picture, hover, encoder, mask, SELECTION);
         }
         self.clean.paint(renderer, encoder, &shown.color, COLOR);
+    }
+
+    /// The renderer draws the control mesh in its own transparent layer.
+    /// It never enters the denoiser, live sample history or the exported image.
+    pub fn feedback(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        paint: impl FnOnce(&Picture, &mut wgpu::RenderPass),
+    ) {
+        let (Some(shown), Some(picture)) = (&mut self.shown, self.clean.live().best()) else {
+            return;
+        };
+        let target = shown.overlay.get_or_insert_with(|| {
+            texture(
+                &self.device,
+                shown.size,
+                "inspection",
+                wgpu::TextureFormat::Rgba8Unorm,
+            )
+        });
+        shown.inspecting = true;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("inspection"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        paint(picture, &mut pass);
     }
 
     /// The last copy that was made.
@@ -374,7 +416,8 @@ struct LookRow {
     line_width: f32,
     exposure: f32,
     hovering: u32,
-    padding: [f32; 2],
+    inspecting: u32,
+    padding: f32,
 }
 
 /// Shows canvases on textures of one format.
@@ -416,6 +459,7 @@ impl Screen {
                 entry(1, texture),
                 entry(2, uniform),
                 entry(3, texture),
+                entry(4, texture),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -469,7 +513,8 @@ impl Screen {
             line_width: look.line_width,
             exposure: look.exposure.exp2(),
             hovering: shown.hovering.into(),
-            padding: [0.0; 2],
+            inspecting: shown.inspecting.into(),
+            padding: 0.0,
         };
         let content = wgpu::util::BufferInitDescriptor {
             label: Some("look"),
@@ -489,6 +534,12 @@ impl Screen {
                     3,
                     wgpu::BindingResource::TextureView(
                         shown.hover.as_ref().unwrap_or(&shown.selection),
+                    ),
+                ),
+                entry(
+                    4,
+                    wgpu::BindingResource::TextureView(
+                        shown.overlay.as_ref().unwrap_or(&shown.color),
                     ),
                 ),
             ],

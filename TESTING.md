@@ -38,6 +38,26 @@ Omit `N3_CHESS_CAPTURE` to skip writing images. Review-only captures stay
 in `build/`. Check a physical trackpad, mouse and separate number pad on
 the native window as well. Offscreen input cannot verify hardware delivery.
 
+The chess replay also checks the isolated pawn, its evaluated width,
+the body’s 21,354 source points, a box around the base and the separate
+1,106-point top. `just engine capture` writes `three.png`, `four.png`,
+`orbit.png` and `cube.mp4` in `build/inspector/`. The six-quad cube
+tests the original polygons, front and rear picks, topology change and
+the absence of a diagonal.
+
+Time the same hover and orbit with point inspection off and on. Run
+this separately with an idle GPU after fetching the chessboard.
+
+```sh
+just cargo test --locked -p n3-viewer -- --ignored --exact \
+  app::tests::guide::time_chess_inspection --nocapture --test-threads=1
+```
+
+Each trial waits for GPU completion after every window update. Compare
+the reported frames per second within that session. The first two trials
+warm the two modes. Repeated runs alternate order and report stale and
+missing pictures as well as the sample counts before and after hover.
+
 ## Comparing performance
 
 Use any supported machine with the features the workload needs. To check

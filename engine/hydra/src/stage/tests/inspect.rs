@@ -142,3 +142,73 @@ def Xform "Room" (
         assert_eq!(info.binding, "/Room.material:binding");
     }
 }
+#[test]
+fn control_mesh_preserves_copy_identity_polygons_and_holes() {
+    let mut stage = open_text(
+        "source-mesh",
+        r#"
+(
+    startTimeCode = 1
+    endTimeCode = 3
+)
+def PointInstancer "Set" {
+    rel prototypes = [</Set/Piece>]
+    int[] protoIndices = [0,0]
+    int64[] ids.timeSamples = {1:[20,30],3:[20,40]}
+    point3f[] positions = [(0,0,0),(10,0,0)]
+    def Xform "Piece" {
+        def Mesh "Body" {
+            int[] faceVertexCounts = [4,3]
+            int[] faceVertexIndices.timeSamples = {
+                1: [0,1,2,3,0,2,3], 2: [1,2,3,0,0,2,3]
+            }
+            int[] holeIndices = [1]
+            point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+        }
+    }
+}
+def Cube "Solid" {}
+"#,
+    );
+    let path = "/Set[1]/Body";
+    let original = stage.source_mesh(path).unwrap();
+    assert_eq!(original.prim, "/Set/Piece/Body");
+    assert_eq!(original.copy_id, Some(30));
+    assert_eq!(
+        original.points,
+        [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y, Vec3::Y]
+    );
+    assert_eq!(original.faces, [vec![0, 1, 2, 3], vec![]]);
+    assert_eq!(original.fill.len(), 2);
+    assert!(original.fill.iter().all(|&(face, _)| face == 0));
+    assert!(!original.corresponds(&stage.source_mesh("/Set[0]/Body").unwrap()));
+    stage.show_frame(2.);
+    let second = stage.source_mesh(path).unwrap();
+    assert!(!original.corresponds(&second));
+    stage.show_frame(3.);
+    assert!(!second.corresponds(&stage.source_mesh(path).unwrap()));
+    for bad in [
+        "/Solid",
+        "/Set[9]/Body",
+        "/Set[1]/Body[0]",
+        "/Set[1]/../Body",
+        "/Set[missing]",
+    ] {
+        assert!(stage.source_mesh(bad).is_err(), "{bad}");
+    }
+    assert!(stage.session_empty());
+}
+
+#[test]
+fn native_proxies_keep_their_authored_points_and_instance_path() {
+    let stage = room();
+    let first = stage.source_mesh("/Room/ShortBox/Mesh").unwrap();
+    let second = stage.source_mesh("/Room/TallBox/Mesh").unwrap();
+    assert_eq!(first.points.len(), 8);
+    assert_eq!(first.faces.len(), 6);
+    assert_eq!(first.fill.len(), 12);
+    assert_eq!(first.points, second.points);
+    assert_ne!(first.prim, second.prim);
+    assert!(!first.corresponds(&second));
+    assert!(stage.session_empty());
+}

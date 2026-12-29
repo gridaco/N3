@@ -95,7 +95,10 @@ impl App {
         let axes = world.stage().axes();
         let camera = self.view.camera(self.size());
         let background = Color32::from_gray(30);
-        let spans = self.selected.as_ref().map_or(&[][..], |sel| &sel.spans[..]);
+        let spans = match &self.vertices {
+            Some(mesh) => mesh.span.as_slice(),
+            None => self.selected.as_ref().map_or(&[][..], |sel| &sel.spans[..]),
+        };
         for vertical in [false, true] {
             let scale = Scale::new(camera, axes, vertical, rect, unit);
             scale.paint(&painter, spans, background);

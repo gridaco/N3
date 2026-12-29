@@ -280,6 +280,10 @@ impl App {
         if selected.path != selected.prim_path() {
             ui.weak("Point instance · values below describe its instancer.");
         }
+        self.vertex_panel(ui);
+        let Some(selected) = &self.selected else {
+            return;
+        };
         let info = match &selected.details {
             Ok(info) => info,
             Err(error) => {

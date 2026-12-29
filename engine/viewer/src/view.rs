@@ -57,6 +57,14 @@ impl View {
         view
     }
 
+    /// Move a point to the middle without changing lens, zoom or orientation.
+    pub fn focus(&mut self, point: DVec3) {
+        let half = (self.camera.window_high - self.camera.window_low) * 0.5;
+        self.camera.window_low = -half;
+        self.camera.window_high = half;
+        self.camera.to_world.translation += point - self.center();
+    }
+
     /// Steps back, or closer, until all of a box is in the picture and in its middle.
     pub fn show(&mut self, bounds: Bounds, size: UVec2) {
         self.see_everything();
