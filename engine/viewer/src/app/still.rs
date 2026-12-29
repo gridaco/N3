@@ -85,6 +85,7 @@ impl App {
         }) && self.opening.is_none()
             && !self.is_rendering()
             && !self.plays()
+            && !self.nav.moving()
             && !matches!(self.problem, Some(Problem::Drawing(_)))
     }
 

@@ -14,16 +14,35 @@ fn wide(scene: &str) -> TestWindow {
     window
 }
 
-/// Count only the picture. The tree uses the same accent for selection.
+/// Read the actual composed canvas before egui paints the compass. Its blue
+/// Z handle would pass the outline color test even with nothing selected.
 fn outline(window: &TestWindow) -> usize {
-    let [left, top, width, height] = window.app.area.map(|v| v as usize);
+    let app = &window.app;
+    let size = app.size();
+    let target = Target::new(size);
+    let mut encoder = app.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations::default(),
+            })],
+            ..Default::default()
+        });
+        let shown = app.canvas.as_ref().unwrap().shown().unwrap();
+        app.screen.show(
+            shown,
+            &app.look(window.pixels_per_point),
+            [0, 0, size.x, size.y],
+            &mut pass,
+        );
+    }
+    app.queue.submit([encoder.finish()]);
     let [red, green, blue, _] = SELECTED.to_array();
-    let pixels = window.target.read();
-    let rows = pixels.chunks_exact(window.target.view.texture().width() as usize);
-    let picture = rows
-        .skip(top)
-        .take(height)
-        .flat_map(|r| &r[left..left + width]);
+    let pixels = target.read();
+    let picture = pixels.iter();
     // On an antialiased edge these are mixed with the picture.
     picture
         .filter(|p| {

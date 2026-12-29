@@ -98,7 +98,21 @@ impl ApplicationHandler for Shell {
                 if let WindowEvent::Resized(size) = event {
                     open.resize(size);
                 }
-                if open.input.on_window_event(&open.window, &event).repaint {
+                let start = open.input.egui_input().events.len();
+                let response = open.input.on_window_event(&open.window, &event);
+                if let WindowEvent::KeyboardInput { event, .. } = event
+                    && let Some((index, _)) = open
+                        .input
+                        .egui_input()
+                        .events
+                        .iter()
+                        .enumerate()
+                        .skip(start)
+                        .find(|(_, event)| matches!(event, egui::Event::Key { .. }))
+                {
+                    open.app.remember_key(index, event.physical_key);
+                }
+                if response.repaint {
                     open.window.request_redraw();
                 }
             }

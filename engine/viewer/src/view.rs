@@ -1,5 +1,8 @@
 //! Where the scene is looked at from.
 
+mod navigation;
+pub use navigation::{Axis, Navigation, Return};
+
 use std::f64::consts::FRAC_PI_2;
 
 use glam::{DAffine3, DQuat, DVec2, DVec3, UVec2, dvec2, dvec3};
@@ -14,6 +17,8 @@ pub struct View {
     camera: Camera,
     /// How many meters ahead the point is.
     distance: f64,
+    /// Horizontal aperture at one meter, kept while travelling in an orthographic view.
+    perspective_width: f32,
 }
 
 /// Closer than this, the numbers of a scene run out of digits.
@@ -29,13 +34,21 @@ impl Default for View {
 impl View {
     pub fn new(camera: Camera, distance: f64) -> Self {
         let distance = distance.max(CLOSEST);
-        Self { camera, distance }
+        let perspective_width = if camera.projection == Projection::Perspective {
+            (camera.window_high.x - camera.window_low.x).abs()
+        } else {
+            0.72
+        };
+        Self {
+            camera,
+            distance,
+            perspective_width,
+        }
     }
 
     /// Looks at the scene from the front, a little from the right and from above.
     pub fn of_everything(bounds: Bounds) -> Self {
-        let turned =
-            DAffine3::from_quat(DQuat::from_rotation_y(0.5) * DQuat::from_rotation_x(-0.35));
+        let turned = DAffine3::from_quat(Self::default_angle());
         // The shorter side of a picture sees as much as with a 50 millimeter lens. So
         // everything is in pictures of all proportions.
         let camera = Camera::centered(turned, Projection::Perspective, 0.24, 1.0);
@@ -71,7 +84,7 @@ impl View {
 
     /// Sees what another camera sees, and still turns around something at the same distance.
     pub fn look_through(&mut self, camera: Camera) {
-        self.camera = camera;
+        *self = Self::new(camera, self.distance);
     }
 
     /// The camera for a picture of this size.
@@ -80,7 +93,7 @@ impl View {
     }
 
     /// The point everything turns around.
-    fn center(&self) -> DVec3 {
+    pub fn center(&self) -> DVec3 {
         let ahead = dvec3(0.0, 0.0, -self.distance);
         self.camera.to_world.transform_point3(ahead)
     }

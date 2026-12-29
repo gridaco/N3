@@ -385,15 +385,29 @@ fn property(ui: &mut Ui, attr: &n3_hydra::Property) {
 
 /// Long identifiers must never take space from the picture.
 fn field(ui: &mut Ui, name: &str, value: &str) -> egui::Response {
-    ui.columns_const(|[left, right]| {
-        let key = left.add(Label::new(RichText::new(name).weak()).truncate());
-        let value = right
-            .with_layout(Layout::top_down(Align::RIGHT), |ui| {
-                ui.add(Label::new(value).truncate().selectable(true))
-            })
-            .inner;
-        key.union(value)
-    })
+    // A pair of independently rounded columns can grow by one screen pixel.
+    // Reserve the row once so revealing a long USD property never reframes the view.
+    let size = vec2(
+        ui.available_width(),
+        ui.text_style_height(&egui::TextStyle::Body),
+    );
+    let (row, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let mut left = row;
+    let mut right = row;
+    left.max.x = row.center().x - 4.;
+    right.min.x = row.center().x + 4.;
+    let column = |rect, align| {
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(align))
+    };
+    let key = ui
+        .new_child(column(left, Align::LEFT))
+        .add(Label::new(RichText::new(name).weak()).truncate());
+    let value = ui
+        .new_child(column(right, Align::RIGHT))
+        .add(Label::new(value).truncate().selectable(true));
+    key.union(value)
 }
 
 /// `/Room/Lamp` is called `Lamp`.

@@ -9,6 +9,7 @@ use crate::theme::BACKGROUND;
 mod cameras;
 mod guide;
 mod inspection;
+mod navigation;
 mod output;
 mod playing;
 

@@ -7,6 +7,8 @@ use egui::{Event, Key, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Re
 pub enum Motion {
     /// Turns the scene, like something on a table that is dragged by this much.
     Turn(Vec2),
+    /// A trackpad twist around the viewing direction.
+    Roll(f32),
     /// Moves the scene sideways, from one place to another.
     Slide { from: Pos2, to: Pos2 },
     /// Makes the scene this many times as large around a place.
@@ -25,6 +27,7 @@ pub enum Motion {
 #[derive(Debug, Default)]
 pub struct Hands {
     drag: Option<Drag>,
+    pub scroll_zooms: bool,
     /// When fingers or a wheel did the last thing, in seconds.
     last: Option<f64>,
 }
@@ -33,12 +36,16 @@ pub struct Hands {
 enum Drag {
     Turn,
     Slide,
+    Space,
+    Option,
+    Consumed,
 }
 
 /// What happened since the last frame.
 #[derive(Debug, Default, PartialEq)]
 pub struct Moved {
     pub motions: Vec<Motion>,
+    pub consumed: bool,
     /// Where a new movement began that depends on what is under the pointer.
     pub begins_at: Option<Pos2>,
 }
@@ -53,68 +60,105 @@ const WHEEL_STEP: f32 = 1.15;
 const FINGERS_FOR_CLOSER: f32 = 200.0;
 
 impl Hands {
-    pub fn moved(&mut self, picture: &Response) -> Moved {
+    pub fn reset(&mut self) {
+        self.drag = None;
+        self.last = None;
+    }
+
+    pub fn engaged(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub fn moved(&mut self, picture: &Response, planar: bool) -> Moved {
         let mut moved = Moved::default();
         if !picture.ctx.input(|input| input.focused) {
-            *self = Self::default();
+            self.reset();
             return moved;
         }
         self.drag(picture, &mut moved);
-        if picture.hovered()
+        if self.drag.is_none()
+            && picture.hovered()
             && let Some(at) = picture.hover_pos()
         {
-            self.scroll(picture, at, &mut moved);
+            self.scroll(picture, at, planar, &mut moved);
         }
         moved
     }
 
     fn drag(&mut self, picture: &Response, moved: &mut Moved) {
-        let buttons = [
-            PointerButton::Primary,
-            PointerButton::Secondary,
-            PointerButton::Middle,
-        ];
-        let started = buttons.into_iter().find(|&b| picture.drag_started_by(b));
-        let (space, pressed_at) = picture
-            .ctx
-            .input(|input| (input.key_down(Key::Space), input.pointer.press_origin()));
-        if let Some(button) = started {
-            self.drag = match button {
-                PointerButton::Middle => Some(Drag::Slide),
-                PointerButton::Primary if space => Some(Drag::Slide),
-                _ => Some(Drag::Turn),
-            };
+        use PointerButton::{Middle, Primary, Secondary};
+        let (space, option, pressed, origin, down) = picture.ctx.input(|i| {
+            (
+                i.key_down(Key::Space),
+                i.modifiers.alt,
+                [Primary, Secondary, Middle]
+                    .into_iter()
+                    .find(|&b| i.pointer.button_pressed(b)),
+                i.pointer.press_origin(),
+                i.pointer.any_down(),
+            )
+        });
+        // Sample the tool at press, before egui has decided between a click and a drag.
+        if self.drag.is_none()
+            && let Some(button) = pressed
+            && (picture.is_pointer_button_down_on()
+                || picture.clicked()
+                || picture.secondary_clicked())
+        {
+            self.drag = Some(match button {
+                Middle => Drag::Slide,
+                Primary if space => Drag::Space,
+                Primary if option => Drag::Option,
+                _ => Drag::Turn,
+            });
         }
-        if let Some(to) = picture.interact_pointer_pos() {
-            // The first movements only told that this is no click. They count as well.
-            let from = match pressed_at {
-                Some(place) if started.is_some() => place,
-                _ => to - picture.drag_delta(),
+        if (self.drag == Some(Drag::Space) && !space)
+            || (self.drag == Some(Drag::Option) && !option)
+        {
+            self.drag = Some(Drag::Consumed);
+        }
+        moved.consumed = matches!(self.drag, Some(Drag::Space | Drag::Option | Drag::Consumed));
+        if picture.hovered() && (space || option) {
+            picture.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        if picture.dragged()
+            && self.drag != Some(Drag::Consumed)
+            && let Some(to) = picture.interact_pointer_pos()
+        {
+            picture.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let from = if picture.drag_started() {
+                origin.unwrap_or(to)
+            } else {
+                to - picture.drag_delta()
             };
-            match self.drag {
-                Some(_) if from == to => {}
-                Some(Drag::Turn) => moved.motions.push(Motion::Turn(to - from)),
-                Some(Drag::Slide) => {
-                    if started.is_some() {
-                        moved.begins_at = Some(from);
+            if from != to {
+                match self.drag {
+                    Some(Drag::Turn | Drag::Option) => moved.motions.push(Motion::Turn(to - from)),
+                    Some(Drag::Slide | Drag::Space) => {
+                        if picture.drag_started() {
+                            moved.begins_at = Some(from);
+                        }
+                        moved.motions.push(Motion::Slide { from, to });
                     }
-                    moved.motions.push(Motion::Slide { from, to });
+                    _ => {}
                 }
-                None => {}
             }
         }
-        if picture.drag_stopped() {
+        if !down || picture.drag_stopped() {
             self.drag = None;
         }
     }
 
-    fn scroll(&mut self, picture: &Response, at: Pos2, moved: &mut Moved) {
+    fn scroll(&mut self, picture: &Response, at: Pos2, planar: bool, moved: &mut Moved) {
         let (events, now) = picture
             .ctx
             .input(|input| (input.events.clone(), input.time));
         for event in events {
             let motion = match event {
-                Event::Zoom(times) => Motion::Closer { times, at },
+                Event::Rotate(angle) if !planar => Motion::Roll(angle),
+                Event::Zoom(times) if times.is_finite() && times > 0. => {
+                    Motion::Closer { times, at }
+                }
                 Event::MouseWheel {
                     source: MouseWheelSource::Momentum,
                     ..
@@ -126,10 +170,10 @@ impl Hands {
                     modifiers,
                     ..
                 } => {
-                    if modifiers.command {
+                    if !modifiers.shift && (modifiers.command || (self.scroll_zooms && !planar)) {
                         let times = (delta.y / FINGERS_FOR_CLOSER).exp();
                         Motion::Closer { times, at }
-                    } else if modifiers.shift {
+                    } else if modifiers.shift || planar {
                         let (from, to) = (at, at + delta);
                         Motion::Slide { from, to }
                     } else {
@@ -144,7 +188,7 @@ impl Hands {
                 _ => continue,
             };
             let is_new = self.last.is_none_or(|last| now - last > PAUSE);
-            if is_new && !matches!(motion, Motion::Turn(_)) {
+            if is_new && !matches!(motion, Motion::Turn(_) | Motion::Roll(_)) {
                 moved.begins_at = Some(at);
             }
             self.last = Some(now);
@@ -189,7 +233,7 @@ mod tests {
             let mut moved = Moved::default();
             let output = self.context.run_ui(input, |ui| {
                 let picture = ui.allocate_rect(ui.max_rect(), Sense::click_and_drag());
-                moved = self.hands.moved(&picture);
+                moved = self.hands.moved(&picture, false);
             });
             output.drop_without_applying_deltas();
             moved
