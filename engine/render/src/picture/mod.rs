@@ -7,7 +7,7 @@ mod receipts;
 mod sorted;
 mod tiles;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -1013,6 +1013,29 @@ impl Picture {
     pub fn read_first_hits(&self) -> Result<Vec<FirstHit>, Error> {
         let rows: Vec<_> = self.read(&self.first_hits, 0..self.first_hits.size())?;
         Ok(rows.into_iter().map(FirstHit::new).collect())
+    }
+
+    /// What can be picked in a rectangle, once per visible object or light. The
+    /// corners are in pixels from the upper left. The far corner is excluded.
+    /// Reads the affected rows in one trip, only when the host asks for a selection.
+    pub fn read_visible(&self, low: UVec2, high: UVec2) -> Result<HashSet<Seen>, Error> {
+        let high = high.min(self.size);
+        let mut visible = HashSet::new();
+        if !low.cmplt(high).all() {
+            return Ok(visible);
+        }
+        let width = self.size.x as usize;
+        let stride = FirstHit::BYTES * width as u64;
+        let rows = self.read(
+            &self.first_hits,
+            u64::from(low.y) * stride..u64::from(high.y) * stride,
+        )?;
+        for row in rows.chunks_exact(width) {
+            for &pixel in &row[low.x as usize..high.x as usize] {
+                visible.extend(FirstHit::new(pixel).seen);
+            }
+        }
+        Ok(visible)
     }
 
     /// What one pixel shows, for example the one somebody clicked on. Waits for the card.

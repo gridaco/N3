@@ -129,6 +129,18 @@ fn a_still_from_the_window_matches_a_sharp_film_frame_without_overlays() {
             0
         );
         assert!(still.pixels().any(|p| p[0] > 160));
+        if frame == 24. {
+            window.key(Modifiers::NONE, Key::Slash);
+            window.app.look_through(CAMERA);
+            window.settle(4);
+            window.app.exposure = -0.5;
+            assert!(window.app.local.is_some());
+            assert!(!window.shows(|path| path != BOX));
+            let local = folder.0.join("local.png");
+            render(&mut window, &local);
+            assert!(image::open(local).unwrap().into_rgb8() == still);
+            assert!(window.app.local.is_some());
+        }
     }
     for (file, bytes) in files.iter().zip(before) {
         assert!(

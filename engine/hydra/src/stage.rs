@@ -91,6 +91,15 @@ impl Stage {
         (self.units.meters, &self.units.up_axis)
     }
 
+    /// The file's positive X, Y and Z directions, expressed in the renderer's
+    /// coordinates. Distances in these directions are already in meters.
+    pub fn axes(&self) -> [glam::DVec3; 3] {
+        to_meters_y_up(1.0, &self.units.up_axis)
+            .matrix3
+            .to_cols_array_2d()
+            .map(glam::DVec3::from_array)
+    }
+
     /// The direct children at an absolute USD prim path. Start at `/`. Includes inactive
     /// prims, instance proxies and things that have no counterpart in the renderer.
     pub fn children(&self, path: &str) -> Result<Vec<crate::PrimInfo>, Error> {

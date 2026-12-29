@@ -4,6 +4,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 
 use super::pie::Pie;
 use super::{Action, App, Axis};
+use crate::app::selection::Pick;
 
 /// egui folds both rows into the same keys. Record the original digit beside
 /// the egui event, leaving the event itself untouched for text entry and menus.
@@ -75,9 +76,21 @@ impl App {
             pressed,
         } in strokes
         {
+            if pressed && self.hands.marquee.is_some() && matches!(key, Key::Enter | Key::Escape) {
+                if let Some(area) = self.hands.end_box()
+                    && key == Key::Enter
+                    && let Err(error) = self.pick(Pick::Box(area))
+                {
+                    self.drawing_failed(&error);
+                }
+                continue;
+            }
             if key == Key::Escape && pressed {
                 self.keys.period = false;
-                if self.keys.pie.take().is_none() && held.is_none() {
+                if self.player.as_mut().is_some_and(|p| p.cancel_scrub()) {
+                    continue;
+                }
+                if self.keys.pie.take().is_none() && held.is_none() && !self.hands.engaged() {
                     self.selected = None;
                 }
                 continue;
@@ -107,7 +120,23 @@ impl App {
                 continue;
             }
             self.keys.period = false;
-            if let Some(number) = number {
+            if key == Key::R && held.shift_only() {
+                self.rulers.on = !self.rulers.on;
+            } else if key == Key::Slash && held.is_none() {
+                self.local_view();
+            } else if self.viewport_focus
+                && key == Key::Tab
+                && (held.is_none() || held.shift_only())
+            {
+                ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                if let Err(e) = self.pick(Pick::Next { back: held.shift }) {
+                    self.drawing_failed(&e);
+                }
+            } else if self.viewport_focus && key == Key::A && held.command_only() {
+                if let Err(e) = self.pick(Pick::All) {
+                    self.drawing_failed(&e);
+                }
+            } else if let Some(number) = number {
                 if let Some(action) = number.action(held) {
                     self.choose_view(action);
                 }
@@ -121,7 +150,7 @@ impl App {
         }
     }
 
-    fn viewport_rect(&self) -> egui::Rect {
+    pub(in crate::app) fn viewport_rect(&self) -> egui::Rect {
         let [x, y, w, h] = self
             .area
             .map(|v| v as f32 / self.context.pixels_per_point());

@@ -27,6 +27,9 @@ pub enum Motion {
 #[derive(Debug, Default)]
 pub struct Hands {
     drag: Option<Drag>,
+    pub box_tool: bool,
+    pub marquee: Option<Marquee>,
+    add: bool,
     pub scroll_zooms: bool,
     /// When fingers or a wheel did the last thing, in seconds.
     last: Option<f64>,
@@ -38,7 +41,14 @@ enum Drag {
     Slide,
     Space,
     Option,
+    Select,
     Consumed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Marquee {
+    pub rect: egui::Rect,
+    pub add: bool,
 }
 
 /// What happened since the last frame.
@@ -46,6 +56,8 @@ enum Drag {
 pub struct Moved {
     pub motions: Vec<Motion>,
     pub consumed: bool,
+    pub add: bool,
+    pub selected: Option<Marquee>,
     /// Where a new movement began that depends on what is under the pointer.
     pub begins_at: Option<Pos2>,
 }
@@ -63,6 +75,14 @@ impl Hands {
     pub fn reset(&mut self) {
         self.drag = None;
         self.last = None;
+        self.marquee = None;
+    }
+
+    /// Enter and Escape own the release too, even outside the picture.
+    pub fn end_box(&mut self) -> Option<Marquee> {
+        let area = self.marquee.take()?;
+        self.drag = Some(Drag::Consumed);
+        Some(area)
     }
 
     pub fn engaged(&self) -> bool {
@@ -105,10 +125,12 @@ impl Hands {
                 || picture.clicked()
                 || picture.secondary_clicked())
         {
+            self.add = picture.ctx.input(|i| i.modifiers.shift);
             self.drag = Some(match button {
                 Middle => Drag::Slide,
                 Primary if space => Drag::Space,
                 Primary if option => Drag::Option,
+                Primary if self.box_tool => Drag::Select,
                 _ => Drag::Turn,
             });
         }
@@ -117,9 +139,29 @@ impl Hands {
         {
             self.drag = Some(Drag::Consumed);
         }
+        moved.add = self.add;
         moved.consumed = matches!(self.drag, Some(Drag::Space | Drag::Option | Drag::Consumed));
         if picture.hovered() && (space || option) {
             picture.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        if picture.hovered() && self.box_tool && !space && !option {
+            picture.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        if self.drag == Some(Drag::Select) {
+            if (picture.dragged() || picture.drag_stopped())
+                && let Some(to) = picture.interact_pointer_pos()
+                && let Some(from) = origin
+            {
+                self.marquee = Some(Marquee {
+                    rect: egui::Rect::from_two_pos(from, to).intersect(picture.rect),
+                    add: self.add,
+                });
+            }
+            if !down || picture.drag_stopped() {
+                moved.selected = self.marquee.take();
+                self.drag = None;
+            }
+            return;
         }
         if picture.dragged()
             && self.drag != Some(Drag::Consumed)

@@ -13,7 +13,14 @@ pub struct Player {
     passed: f64,
     /// When somebody last looked, in seconds. Only while it plays.
     seen_at: Option<f64>,
-    is_held: bool,
+    scrub: Option<Scrub>,
+}
+
+/// Keep the fractional time too, so playback resumes on the same beat.
+#[derive(Debug)]
+struct Scrub {
+    start: f64,
+    cancelled: bool,
 }
 
 impl Player {
@@ -24,7 +31,7 @@ impl Player {
             ends: time.ends?,
             passed: 0.0,
             seen_at: None,
-            is_held: false,
+            scrub: None,
         })
     }
 
@@ -57,12 +64,32 @@ impl Player {
 
     /// Whether a hand is on it. Then it stays where that wants it, and plays on from there.
     pub fn hold(&mut self, yes: bool) {
-        self.is_held = yes;
+        if yes {
+            self.scrub.get_or_insert(Scrub {
+                start: self.passed,
+                cancelled: false,
+            });
+        } else {
+            self.scrub = None;
+        }
+    }
+
+    pub fn cancel_scrub(&mut self) -> bool {
+        if let Some(scrub) = &mut self.scrub {
+            self.passed = scrub.start;
+            scrub.cancelled = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.scrub.as_ref().is_some_and(|s| s.cancelled)
     }
 
     /// Another frame may come at any moment.
     pub fn is_moving(&self) -> bool {
-        self.is_playing() || self.is_held
+        self.is_playing() || self.scrub.is_some()
     }
 
     /// Goes on to where it is now. After the last frame it starts over.
@@ -71,7 +98,7 @@ impl Player {
             return;
         };
         let seconds = now - std::mem::replace(before, now);
-        if !self.is_held {
+        if self.scrub.is_none() {
             let frames = seconds * self.time.frames_a_second;
             let all = (self.last_picture() + 1.0) * self.step();
             self.passed = (self.passed + frames).rem_euclid(all);

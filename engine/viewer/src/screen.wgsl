@@ -10,6 +10,7 @@ struct Look {
     // In pixels.
     line_width: f32,
     exposure: f32,
+    hovering: u32,
 }
 
 // Linear light.
@@ -17,6 +18,7 @@ struct Look {
 // One where the selection is, zero elsewhere.
 @group(0) @binding(1) var selection: texture_2d<f32>;
 @group(0) @binding(2) var<uniform> look: Look;
+@group(0) @binding(3) var hover: texture_2d<f32>;
 
 // One triangle, so large that it covers everything.
 @vertex
@@ -35,7 +37,11 @@ fn show(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let color = for_screen(look.exposure * textureLoad(picture, pixel_at(place), 0).rgb);
     // Half a step up or down, so that slow gradients show no steps.
     let shown = color + (noise(position.xy) - 0.5) / 255.0;
-    return vec4f(mix(shown, look.line_color, line_at(place)), 1.0);
+    var result = shown;
+    if look.hovering != 0u {
+        result = mix(shown, vec3f(0.78, 0.89, 1.0), 0.72 * line_at(hover, place));
+    }
+    return vec4f(mix(result, look.line_color, line_at(selection, place)), 1.0);
 }
 
 fn pixel_at(place: vec2f) -> vec2i {
@@ -48,15 +54,15 @@ fn for_screen(linear: vec3f) -> vec3f {
 }
 
 // Outside the selection, but not farther away than the line is wide.
-fn line_at(place: vec2f) -> f32 {
+fn line_at(mask: texture_2d<f32>, place: vec2f) -> f32 {
     let around = 16u;
     var close = 0.0;
     for (var i = 0u; i < around; i++) {
         let angle = f32(i) * 6.2831853 / f32(around);
         let neighbor = place + look.line_width * vec2f(cos(angle), sin(angle));
-        close = max(close, textureLoad(selection, pixel_at(neighbor), 0).r);
+        close = max(close, textureLoad(mask, pixel_at(neighbor), 0).r);
     }
-    return close * (1.0 - textureLoad(selection, pixel_at(place), 0).r);
+    return close * (1.0 - textureLoad(mask, pixel_at(place), 0).r);
 }
 
 // Interleaved gradient noise, by Jorge Jimenez: neighbors get values far apart.

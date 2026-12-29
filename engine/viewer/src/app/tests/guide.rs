@@ -345,6 +345,40 @@ fn inspect_a_chess_piece() {
     let center = window.app.view.center();
     assert!((center.x + 0.03125).abs() < 0.0001, "{center:?}");
     turn_at(&mut window, middle);
+    let free = window.app.view;
+    window.key(Modifiers::NONE, Key::Slash);
+    window.settle(8);
+    assert!(window.app.local.is_some());
+    assert_eq!(window.app.selected.as_ref().unwrap().parts.len(), 2);
+    assert!(window.shows(|p| p == path));
+    assert!(!window.shows(|p| p != path));
+    window.key(Modifiers::NONE, Key::Num2);
+    window.frames(10);
+    window.key(Modifiers::SHIFT, Key::R);
+    window.settle(12);
+    window.text("mm");
+    let span = window.app.selected.as_ref().unwrap().spans[0];
+    let width = (span.high.x - span.low.x) * 1000.;
+    eprintln!("pawn body and top, evaluated bounds in mm: {width:.4}");
+    assert!((width - 42.0305).abs() < 0.005, "{span:?}");
+    window.text("42.03 mm");
+    if capture.is_some() {
+        window.frames(45);
+    }
+    snapshot(&window, &capture, "rulers.png");
+    window.key(Modifiers::NONE, Key::Num6);
+    window.frames(12);
+    window.settle(6);
+    assert!(window.app.rulers_visible());
+    if capture.is_some() {
+        window.frames(35);
+    }
+    snapshot(&window, &capture, "top.png");
+    window.key(Modifiers::NONE, Key::Slash);
+    window.settle(4);
+    assert_eq!(window.app.view, free);
+    assert_eq!(selected(&window), Some(path));
+    assert!(window.app.local.is_none());
     window.key(Modifiers::SHIFT, Key::Num2);
     window.settle(8);
     assert_eq!(selected(&window), Some(path));

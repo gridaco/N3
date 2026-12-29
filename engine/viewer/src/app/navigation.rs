@@ -6,7 +6,7 @@ mod pie;
 
 use egui::{Button, Frame, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use glam::{DVec2, dvec2};
-use n3_render::{Bounds, Seen};
+use n3_render::Bounds;
 
 use super::{App, TURN};
 use crate::view::{Axis, Return};
@@ -27,15 +27,11 @@ enum Action {
 
 impl App {
     fn selected_bounds(&self) -> Option<Bounds> {
-        let scene = &self.world.as_ref()?.scene;
         self.selected
             .as_ref()?
-            .parts
+            .spans
             .iter()
-            .filter_map(|part| match part {
-                Seen::Object(id) => scene.bounds_of(*id).ok(),
-                Seen::Light(_) => None,
-            })
+            .copied()
             .reduce(Bounds::and)
     }
 
@@ -69,7 +65,7 @@ impl App {
                 let bounds = if action == Action::Selection {
                     self.selected_bounds()
                 } else {
-                    self.world.as_ref().and_then(|w| w.scene.bounds())
+                    self.fitting_bounds()
                 };
                 let Some(bounds) = bounds else { return };
                 if action == Action::FrameAll {
@@ -146,6 +142,24 @@ impl App {
         if let Some(action) = action {
             self.choose_view(action);
         }
+        ui.separator();
+        let local = if self.local.is_some() {
+            "Exit Local View"
+        } else {
+            "Local View"
+        };
+        if ui
+            .add_enabled(
+                self.local.is_some() || self.selected_bounds().is_some(),
+                Button::new(local).shortcut_text("/"),
+            )
+            .clicked()
+        {
+            self.local_view();
+            ui.close();
+        }
+        ui.checkbox(&mut self.hands.box_tool, "Box select");
+        self.rulers.menu(ui);
         ui.menu_button("Navigation", |ui| {
             ui.set_min_width(206.);
             ui.weak("Return to 3D");
@@ -173,7 +187,7 @@ impl App {
     }
 
     pub(super) fn navigation(&mut self, ui: &mut Ui, picture: &egui::Response) {
-        let rect = picture.rect;
+        let rect = self.rulers(ui, picture.rect);
         if rect.width() < 150. || rect.height() < 110. {
             return;
         }
@@ -189,7 +203,22 @@ impl App {
             .show(&mut left, |ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 ui.menu_button("View", |ui| self.view_choices(ui));
-                if rect.width() > 365. {
+                if rect.width() > 270. {
+                    ui.toggle_value(&mut self.hands.box_tool, "Box")
+                        .on_hover_text(
+                            "Drag a box to select · Shift adds · Option or right-drag orbits",
+                        );
+                }
+                if self.local.is_some()
+                    && rect.width() > 315.
+                    && ui
+                        .button("Exit Local")
+                        .on_hover_text("Restore the full picture  /")
+                        .clicked()
+                {
+                    self.local_view();
+                }
+                if rect.width() > 365. && self.local.is_none() {
                     let name = self.nav.plane.map_or("Free", Axis::name);
                     if self.camera.is_none() {
                         ui.weak(name);

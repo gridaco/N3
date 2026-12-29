@@ -1,5 +1,7 @@
 //! The picture in the window, from the renderer to the screen.
 
+use std::sync::Arc;
+
 use glam::{DAffine3, DVec2, UVec2, Vec3, uvec2};
 use n3_live::CleanPicture;
 use n3_render::{Camera, Error, FirstHit, Picture, Projection, Renderer, Scene, Seen};
@@ -16,6 +18,7 @@ pub struct Canvas {
     shown: Option<Shown>,
     /// The size asked for the last time.
     wanted: UVec2,
+    local: Option<Arc<[Seen]>>,
 }
 
 /// What a [`Screen`] can show.
@@ -26,6 +29,8 @@ pub struct Shown {
     color: wgpu::TextureView,
     /// Where the selection is.
     selection: wgpu::TextureView,
+    hover: Option<wgpu::TextureView>,
+    hovering: bool,
 }
 
 /// Enough for lamps and for the smallest shades.
@@ -43,6 +48,8 @@ impl Shown {
             size,
             color: texture(device, size, "canvas", COLOR),
             selection: texture(device, size, "selection", SELECTION),
+            hover: None,
+            hovering: false,
         }
     }
 
@@ -53,6 +60,8 @@ impl Shown {
             size,
             color: picture.create_view(&Default::default()),
             selection: texture(device, size, "no selection", SELECTION),
+            hover: None,
+            hovering: false,
         }
     }
 }
@@ -95,6 +104,7 @@ impl Canvas {
             clean: CleanPicture::new(device, queue, live, &crate::bundle::intel())?,
             shown: None,
             wanted: size,
+            local: None,
         })
     }
 
@@ -119,6 +129,7 @@ impl Canvas {
         if self.size() != size && self.wanted == size {
             let live = renderer.new_live_picture(size, no_camera())?;
             self.clean.go_on_with(live)?;
+            self.local = None;
         }
         self.wanted = size;
         Ok(())
@@ -190,6 +201,22 @@ impl Canvas {
         self.clean.live_mut().keep_masks(yes)
     }
 
+    /// Only the live picture has a scope. Hidden things still light the subject.
+    pub fn isolate(&mut self, local: Option<&Arc<[Seen]>>) -> bool {
+        match (self.local.as_ref(), local) {
+            (None, None) => return false,
+            (Some(old), Some(new)) if Arc::ptr_eq(old, new) => return false,
+            (_, Some(parts)) => self.clean.live_mut().show_only(parts),
+            (_, None) => self.clean.live_mut().leave_out(&[]),
+        }
+        self.local = local.cloned();
+        true
+    }
+
+    pub fn best(&self) -> Option<&Picture> {
+        self.clean.live().best()
+    }
+
     /// See [`CleanPicture::advance`].
     pub fn draw(
         &mut self,
@@ -207,6 +234,7 @@ impl Canvas {
         &mut self,
         renderer: &mut Renderer,
         selected: &[Seen],
+        hover: &[Seen],
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let Some(picture) = self.clean.live().best() else {
@@ -217,6 +245,13 @@ impl Canvas {
         let device = &self.device;
         let shown = self.shown.get_or_insert_with(|| Shown::new(device, size));
         renderer.paint_mask(picture, selected, encoder, &shown.selection, SELECTION);
+        shown.hovering = !hover.is_empty();
+        if shown.hovering {
+            let mask = shown
+                .hover
+                .get_or_insert_with(|| texture(device, size, "hover", SELECTION));
+            renderer.paint_mask(picture, hover, encoder, mask, SELECTION);
+        }
         self.clean.paint(renderer, encoder, &shown.color, COLOR);
     }
 
@@ -338,7 +373,8 @@ struct LookRow {
     line_color: [f32; 3],
     line_width: f32,
     exposure: f32,
-    padding: [f32; 3],
+    hovering: u32,
+    padding: [f32; 2],
 }
 
 /// Shows canvases on textures of one format.
@@ -375,7 +411,12 @@ impl Screen {
         };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("screen"),
-            entries: &[entry(0, texture), entry(1, texture), entry(2, uniform)],
+            entries: &[
+                entry(0, texture),
+                entry(1, texture),
+                entry(2, uniform),
+                entry(3, texture),
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("screen"),
@@ -427,7 +468,8 @@ impl Screen {
             line_color: look.line_color.into(),
             line_width: look.line_width,
             exposure: look.exposure.exp2(),
-            padding: [0.0; 3],
+            hovering: shown.hovering.into(),
+            padding: [0.0; 2],
         };
         let content = wgpu::util::BufferInitDescriptor {
             label: Some("look"),
@@ -443,6 +485,12 @@ impl Screen {
                 entry(0, wgpu::BindingResource::TextureView(&shown.color)),
                 entry(1, wgpu::BindingResource::TextureView(&shown.selection)),
                 entry(2, row.as_entire_binding()),
+                entry(
+                    3,
+                    wgpu::BindingResource::TextureView(
+                        shown.hover.as_ref().unwrap_or(&shown.selection),
+                    ),
+                ),
             ],
         });
         pass.set_pipeline(&self.pipeline);
@@ -517,7 +565,7 @@ mod tests {
         }
         let target = Target::new(uvec2(90, 40));
         let mut encoder = device.create_command_encoder(&Default::default());
-        canvas.copy(&mut renderer, &selected, &mut encoder);
+        canvas.copy(&mut renderer, &selected, &[], &mut encoder);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.view,
