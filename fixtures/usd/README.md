@@ -43,6 +43,8 @@ text, and `/Render/Settings` names its camera and size. One unit is one meter.
 | [Skin](n3/skin.usda)                              | Light that gets below a surface, and how far            | Shadows get softer from left to right, red the most            |
 | [Lens blur](n3/lens-blur.usda)                    | Depth of field                                          | The discs have the sizes given in the file                     |
 | [Drink](n3/drink.usda)                            | Glass and lens blur in their real size                  | The same as Cycles, but for clouds, as its text explains       |
+| [Glass, moving](n3/glass-moves.usda)              | A turn past clear, tinted and frosted glass             | The checkerboard stays visible through the clear sphere        |
+| [Drink, moving](n3/drink-moves.usda)              | A turn with focus on the tumbler                        | Distant lights stay round and the marble stays out of focus    |
 | [Chess set](n3/chess-set.usda)                    | A product picture with full materials; needs a download | The same as Cycles, or a reason why not                        |
 | [A million shapes](n3/million.usda)               | Copies of copies of copies                              | Every block is complete; time and memory are measured          |
 

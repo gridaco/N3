@@ -196,7 +196,8 @@ fn take_ray(task: ptr<function, Task>) -> bool {
     var rays = RAYS_SHADOW;
     if !TO_LAMPS {
         rays = rays_of(paths[path]);
-    } else if TO_GLOW {
+    } else if TO_GLOW || HAS_ROLES {
+        // An optical guide can use the lamp ray to check a mirror direction.
         let goal = shadow_rays[taken].goal;
         (*task).goal = goal & GOAL;
         if goal != 0u {

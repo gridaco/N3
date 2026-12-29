@@ -17,6 +17,25 @@ pub(super) const SOURCE: &str = "
 #include <metal_stdlib>
 using namespace metal;
 
+// Settings for the small picture. See Settings in moving.rs.
+struct Optics {
+    float2 axes;
+    float scale;
+    float inverse_focus;
+};
+
+constant float MAX_RADIUS = 48.f;
+
+float lens_radius(constant Optics& optics, float inverse_depth) {
+    return clamp(optics.scale * (inverse_depth - optics.inverse_focus), -MAX_RADIUS, MAX_RADIUS);
+}
+
+// One golden angle. With radii proportional to the square root of the
+// sample number this spreads a fixed number of samples evenly over a disc.
+float2 turn(float2 dir) {
+    return -0.737368879f * dir + 0.675490294f * float2(-dir.y, dir.x);
+}
+
 struct Levels {
     float scale;
     float exposure;

@@ -62,6 +62,8 @@ struct View {
     // 1: something lets light through, so it matters what touches what. `start_of` knows on what
     // the rays of each path start.
     has_starts: u32,
+    // 1: keep the colors behind polished surfaces for a small moving picture.
+    optical_guides: u32,
 }
 
 // The part of the picture these passes work on.

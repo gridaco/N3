@@ -366,6 +366,7 @@ mod tests {
             seconds_to_open: 0.1,
             opened: seconds(Vec::new()),
             moved: seconds(glances.next().into_iter().collect()),
+            on_the_way_frame: 12.5,
             on_the_way: glances.next().unwrap(),
             pictures_a_second,
             leaves_out: Vec::new(),

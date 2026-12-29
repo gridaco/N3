@@ -18,6 +18,16 @@ Keep `N3_TEST_RAY_HARDWARE` unset. The experimental hardware path has hung a Mac
 | `just engine strands [ID…]`                                | [Check the plants, ropes and fur](fixtures/usd/strands.md) with verified external files. Render the same stage with N3 and Cycles, measure live camera moves and isolate individual material layers. |
 | `just pages`                                               | Inspect `build/pages/` at phone and desktop widths. After deployment, compare the served files and check that `demo.js`, `n3.js`, `pkg/n3.js` and `pkg/n3_bg.wasm` are gone.                         |
 
+## Glass in motion
+
+[Repeat the nine turns](docs/research/clear-glass-in-motion.md) with
+`just engine turns FOLDER` after `just fixtures chess-set`. Compare each moving
+view with the finished one at the scene time in `on_the_way_frame`. To check
+just the speed on Glass and Drink, run `just engine turns FOLDER --speed` in
+a new folder. It needs no downloaded scene. Use `just engine compare play` with
+`--finished` to keep both sides of a film. The window replay also captures
+Glass and Drink in motion and after pausing.
+
 ## A scene through every path
 
 [Room Moving](fixtures/usd/n3/room-moves.usda) composes [the room](fixtures/usd/n3/room.usda)

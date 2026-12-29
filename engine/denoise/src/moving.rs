@@ -45,6 +45,18 @@ pub struct Moving {
     row: u64,
     /// Whether the next one has nothing to remember.
     is_fresh: bool,
+    through: bool,
+    last_place: [f32; 2],
+    read: usize,
+}
+
+/// The previous small picture. Motion vectors point between unshifted
+/// pixels. Our own samples also move inside each pixel.
+#[derive(Clone, Copy)]
+struct History {
+    read: usize,
+    change: [f32; 2],
+    fresh: bool,
 }
 
 /// The pixels that the caller paints, and those that it wants back.
@@ -75,6 +87,85 @@ pub struct Frame {
     /// After a mere pause they are still good, if [`Layer::Motion`] is about the last picture
     /// that was painted here.
     pub is_cut: bool,
+}
+
+/// Which details the guides show, and whether the picture still needs its lens.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Optics {
+    /// Colors and geometry of the first surface. Trace the lens in the input.
+    #[default]
+    Surface,
+    /// The colors follow reflections and refractions. Geometry stays at the front.
+    Through,
+    /// As [`Self::Through`], with a pinhole input. For a perspective camera a point
+    /// at depth `z` covers a disc of radius `scale * abs(1/z - 1/focus)`.
+    /// The preview limits this to 48 input pixels and cannot see hidden backgrounds.
+    Lens {
+        /// Aperture radius in meters times the number of input pixels per meter
+        /// on the plane one meter ahead. Give both axes for non-square pixels.
+        scale: [f32; 2],
+        /// Meters straight ahead that are sharp. May be infinite.
+        focus: f32,
+    },
+}
+
+/// Also `Optics` in the Metal programs. A zero axis pair means surface guides.
+#[derive(Default, Clone, Copy)]
+#[repr(C)]
+struct Settings {
+    axes: [f32; 2],
+    scale: f32,
+    inverse_focus: f32,
+}
+
+impl Optics {
+    fn settings(self) -> Result<Settings, Error> {
+        match self {
+            Self::Surface => Ok(Settings::default()),
+            Self::Through => Ok(Settings {
+                axes: [1.0; 2],
+                ..Default::default()
+            }),
+            Self::Lens { scale, focus } => {
+                let longest = scale[0].max(scale[1]);
+                let axes = scale.map(|side| side / longest);
+                if !axes.into_iter().all(|v| v > 0.0 && v.is_finite())
+                    || longest <= 0.0
+                    || !(focus > 0.0 && focus.recip().is_finite())
+                {
+                    return Err(Error::Unsupported(
+                        "invalid lens for moving pictures".into(),
+                    ));
+                }
+                Ok(Settings {
+                    axes,
+                    scale: longest,
+                    inverse_focus: focus.recip(),
+                })
+            }
+        }
+    }
+}
+
+/// The largest radius sets the search range. The two axes still preserve
+/// the shape of the aperture in pixels.
+#[test]
+fn a_moving_lens_keeps_both_axes_and_can_focus_at_infinity() {
+    let make = |scale, focus| Optics::Lens { scale, focus }.settings();
+    let settings = make([2.0, 8.0], 4.0).unwrap();
+    assert_eq!(settings.scale, 8.0);
+    assert_eq!(settings.axes, [0.25, 1.0]);
+    assert_eq!(settings.inverse_focus, 0.25);
+    assert_eq!(make([1.0, 1.0], f32::INFINITY).unwrap().inverse_focus, 0.0);
+    assert_eq!(size_of::<Settings>(), 16);
+
+    for bad in [0.0, -1.0, f32::NAN, f32::NEG_INFINITY] {
+        assert!(make([1.0, 1.0], bad).is_err());
+        assert!(make([bad, 1.0], 1.0).is_err());
+        assert!(make([1.0, bad], 1.0).is_err());
+    }
+    assert!(make([f32::INFINITY, 1.0], 1.0).is_err());
+    assert!(make([1.0, f32::INFINITY], 1.0).is_err());
 }
 
 /// A picture in the hands of the card.
@@ -126,6 +217,9 @@ impl Moving {
             running: VecDeque::new(),
             row: 0,
             is_fresh: true,
+            through: false,
+            read: 0,
+            last_place: [0.0; 2],
         })
     }
 
@@ -167,17 +261,35 @@ impl Moving {
     pub fn next(
         &mut self,
         frame: Frame,
+        paint: impl FnMut(Layer, &mut wgpu::CommandEncoder, &wgpu::TextureView, wgpu::TextureFormat),
+    ) -> Result<Option<&wgpu::Texture>, Error> {
+        self.next_with_optics(frame, Optics::Surface, paint)
+    }
+
+    /// Like [`Self::next`], with guides that can follow light through a window or a
+    /// mirror. See [`Optics`] and [`Layer::MirrorColor`].
+    pub fn next_with_optics(
+        &mut self,
+        frame: Frame,
+        optics: Optics,
         mut paint: impl FnMut(Layer, &mut wgpu::CommandEncoder, &wgpu::TextureView, wgpu::TextureFormat),
     ) -> Result<Option<&wgpu::Texture>, Error> {
         self.look_back(false)?;
-        if frame.is_cut {
+        let settings = optics.settings()?;
+        let through = optics != Optics::Surface;
+        if frame.is_cut || self.through != through {
             self.start_afresh();
+            self.through = through;
         }
         let Some(stage) = self.stage([frame.from, frame.to])? else {
             return Ok(None);
         };
         let found = Found::memory(&self.metal)?;
-        let is_fresh = std::mem::take(&mut self.is_fresh);
+        let history = History {
+            read: self.read,
+            change: std::array::from_fn(|i| frame.place_in_pixel[i] - self.last_place[i]),
+            fresh: std::mem::take(&mut self.is_fresh),
+        };
         let handed = metal::around(
             &self.device,
             &self.queue,
@@ -189,10 +301,12 @@ impl Moving {
             },
             |commands| {
                 self.programs
-                    .work(commands, &stage, &found, &frame, is_fresh);
+                    .work(commands, &stage, &found, &frame, history, settings);
             },
         );
         let handed = handed.inspect_err(|_| self.start_afresh())?;
+        self.last_place = frame.place_in_pixel;
+        self.read = 1 - self.read;
         self.running.push_back(Run {
             _stage: stage,
             handed,

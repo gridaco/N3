@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    doc = """The camera turns through thirty degrees. At time 12 it sees the original still."""
+    defaultPrim = "World"
+    startTimeCode = 0
+    endTimeCode = 24
+    timeCodesPerSecond = 24
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/Settings"
+    subLayers = [@./drink.usda@]
+)
+over "World" {
+    over "Camera" {
+        float xformOp:rotateY:orbit.timeSamples = { 0: -15, 24: 15 }
+        uniform token[] xformOpOrder = ["xformOp:rotateY:orbit", "xformOp:translate", "xformOp:rotateX"]
+    }
+}

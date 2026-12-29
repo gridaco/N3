@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::UVec2;
+use image::RgbImage;
 use n3_render::Seen;
 use serde::Serialize;
 
@@ -52,7 +53,10 @@ pub struct Live {
     /// How often the window showed something new while things went there and back. They went a
     /// bit further each time it was ready for that.
     pub pictures_a_second: f64,
-    /// In the middle of the way there.
+    /// Scene time in the picture taken near the middle of the way there. It depends on
+    /// when the window was ready for the next change.
+    pub on_the_way_frame: f64,
+    /// Compared to a finished picture at exactly that time.
     pub on_the_way: Glance,
     /// Then everything jumped to its last place and stayed there.
     pub moved: FirstSeconds,
@@ -119,12 +123,29 @@ impl Live {
             .expect("somebody looked at the window")
     }
 
-    /// Writes `sheet.png` and `numbers.json` into a folder. `draft` is what a faster and
-    /// less exact renderer makes of the last place, to look at next to ours.
+    /// Writes `sheet.png`, `numbers.json` and the two full-size PNGs used to measure
+    /// motion. `draft` is what a faster renderer makes of the last place.
     pub fn write(&self, draft: &Drawing, folder: &Path) -> Result<(), Error> {
         write_json("Ours", self, folder)?;
+        // The sheet scales the pictures and marks a detail. Keep the exact
+        // inputs to FLIP as well, so anyone can check the number independently.
+        for (name, picture) in [
+            ("moving.png", &self.on_the_way.picture),
+            ("finished.png", &self.finished_on_the_way),
+        ] {
+            let path = folder.join(name);
+            displayed(picture, self.exposure)
+                .save(&path)
+                .map_err(|why| Error::file(&path, why))?;
+        }
         sheet::write_live(self, draft, &folder.join("sheet.png"))
     }
+}
+
+fn displayed(picture: &Picture, exposure: f64) -> RgbImage {
+    let [width, height] = picture.size();
+    let rgb = visible::on_screen(picture, exposure);
+    RgbImage::from_raw(width, height, rgb).expect("three for each pixel")
 }
 
 /// Opens a scene in a window that nobody sees and moves everything in it to where it is at
@@ -206,6 +227,7 @@ impl<'a> Watcher<'a> {
             seconds_to_open: self.seconds_to_open,
             opened: self.judge_all(opened, &before, exposure)?,
             pictures_a_second: on_the_way.pictures_a_second,
+            on_the_way_frame: on_the_way.frame,
             on_the_way: glance,
             moved,
             leaves_out: self.scene.leaves_out(),
@@ -444,6 +466,8 @@ mod tests {
         // Every number is far from what this Mac reaches, so a busy one passes as well.
         assert!(live.pictures_a_second > 2.0, "{}", live.pictures_a_second);
         assert!(live.moved.until_first_picture < 0.5);
+        assert!((view.frame..24.0).contains(&live.on_the_way_frame));
+        assert!(live.on_the_way.samples > 0);
         let after = live.after_a_second();
         assert!(after.samples > 8, "{}", after.samples);
         assert!(after.closeness.visible < 0.1, "{:?}", after.closeness);
@@ -457,6 +481,13 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("n3-live-{}", std::process::id()));
         live.write(&live.finished, &folder).unwrap();
         assert!(folder.join("sheet.png").exists() && folder.join("numbers.json").exists());
+        let [reference, shown] = ["finished.png", "moving.png"].map(|name| {
+            let image = image::open(folder.join(name)).unwrap().into_rgb8();
+            assert_eq!(image.dimensions(), (view.size[0], view.size[1]));
+            image
+        });
+        let measured = visible::difference(&reference, &shown, view.size);
+        assert_eq!(measured.mean, live.on_the_way.closeness.visible);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

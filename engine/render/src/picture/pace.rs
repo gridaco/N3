@@ -151,6 +151,17 @@ impl Pace {
         (load.slices < most_slices && worth_it).then_some(paths)
     }
 
+    /// Optical previews have expensive passes even for a few paths. Filling a gap
+    /// behind another picture can double that cost. Wait for room to finish the
+    /// sample, or for as large a slice as we could send on an idle card.
+    pub fn preview_slice(&self, load: Load, budget: Duration, left: u32) -> Option<u32> {
+        let paths = self.next_slice(load, budget)?;
+        if load.slices > 0 && paths < left && paths < self.next_slice(Load::default(), budget)? {
+            return None;
+        }
+        Some(paths)
+    }
+
     /// The card gives up a slice of so many paths when it counts more work than this.
     pub fn most_work(&self, paths: u32) -> u32 {
         if paths <= ONE_GROUP {
@@ -418,6 +429,47 @@ mod tests {
         };
         let time = UNIT * toll.all();
         assert!((0.02..0.034).contains(&time), "{time} s for {paths} paths");
+    }
+
+    #[test]
+    fn a_preview_waits_for_room_but_an_idle_card_always_makes_progress() {
+        let pace = pace_for(QUIET, SKY);
+        let cells = 960 * 544;
+        let busy = Load {
+            slices: 2,
+            paths: 2 * cells,
+        };
+        let remaining = PATHS_AT_ONCE - busy.paths;
+        assert_eq!(pace.next_slice(busy, FULL_LOAD), Some(remaining));
+        assert_eq!(pace.preview_slice(busy, FULL_LOAD, cells), None);
+        let idle = Load::default();
+        assert!(pace.preview_slice(idle, FULL_LOAD, cells) >= Some(cells));
+        // Even a picture needing two slices would need a third if it took
+        // this small one. But the same room can finish a picture in progress.
+        assert_eq!(pace.preview_slice(busy, FULL_LOAD, 2 * cells), None);
+        assert_eq!(
+            pace.preview_slice(busy, FULL_LOAD, remaining),
+            Some(remaining)
+        );
+        // When a large frame cannot fit, the next full slice can still
+        // queue behind the first.
+        let half = Load {
+            slices: 1,
+            paths: MOST_PATHS,
+        };
+        assert_eq!(
+            pace.preview_slice(half, FULL_LOAD, 2 * cells),
+            Some(MOST_PATHS)
+        );
+        // Even the smallest budget on an idle card still makes progress.
+        assert_eq!(
+            pace.preview_slice(idle, Duration::ZERO, cells),
+            Some(FEWEST_PATHS)
+        );
+        assert_eq!(
+            pace.preview_slice(idle, Duration::ZERO, 2 * cells),
+            Some(FEWEST_PATHS)
+        );
     }
 
     #[test]

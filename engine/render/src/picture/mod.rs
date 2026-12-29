@@ -44,6 +44,7 @@ pub struct Picture {
     bounces: u32,
     /// See [`Self::end_early`].
     ends_early: bool,
+    optical_guides: bool,
     turns: Option<u32>,
     seed: u32,
     /// Where all samples are in their pixels, seen from the middle, unless they are spread.
@@ -188,7 +189,7 @@ struct ViewRow {
     max_turns: u32,
     max_turns_below: u32,
     has_starts: u32,
-    padding: u32,
+    optical_guides: u32,
 }
 
 /// Matches `Slice` in `paths.wgsl`.
@@ -240,6 +241,7 @@ pub(crate) struct Slice {
     /// The picture begins from nothing.
     starts_over: bool,
     pub bounces: u32,
+    pub optical_guides: bool,
     turns: u32,
 }
 
@@ -312,6 +314,7 @@ impl Picture {
                 camera,
                 bounces: 16,
                 ends_early: false,
+                optical_guides: false,
                 turns: None,
                 seed: 0,
                 place_in_pixel: None,
@@ -398,6 +401,19 @@ impl Picture {
             self.start_over();
         }
         Ok(())
+    }
+
+    /// Whether the small picture has the colors seen through mirrors and windows, with
+    /// a perspective lens still to apply. See [`LivePicture::use_optical_guides`](crate::LivePicture::use_optical_guides).
+    pub fn uses_optical_guides(&self) -> bool {
+        self.optical_guides
+    }
+
+    pub(crate) fn use_optical_guides(&mut self, yes: bool) {
+        if self.optical_guides != yes {
+            self.optical_guides = yes;
+            self.start_over();
+        }
     }
 
     pub fn guides(&self) -> Guides {
@@ -674,7 +690,13 @@ impl Picture {
         if self.samples() >= samples.min(Self::MOST_SAMPLES) {
             return None;
         }
-        let paths = self.pace.next_slice(self.receipts.load(), budget)?;
+        let load = self.receipts.load();
+        let paths = if self.optical_guides && self.again.is_empty() {
+            self.pace
+                .preview_slice(load, budget, self.tiles.cells() - self.next_cell)?
+        } else {
+            self.pace.next_slice(load, budget)?
+        };
         let part = self.next_part(paths);
         self.scene = Some(scene_version);
         self.goes_on = false;
@@ -683,6 +705,7 @@ impl Picture {
             ticket: self.receipts.next_ticket(&self.gpu, part, most_work),
             starts_over,
             bounces: self.bounces,
+            optical_guides: self.optical_guides,
             turns: self.turns.unwrap_or(self.bounces).min(MOST_TURNS),
         })
     }
@@ -713,7 +736,7 @@ impl Picture {
     }
 
     pub(crate) fn starts_in(&self, scene: &Bound) -> Starts {
-        let starts = self.camera.starts_of_sight();
+        let starts = self.camera_for_rays().starts_of_sight();
         if !scene.insides.iter().any(|bounds| bounds.meets(&starts)) {
             Starts::InNothing
         } else if starts.low == starts.high {
@@ -721,6 +744,16 @@ impl Picture {
         } else {
             Starts::Apart
         }
+    }
+
+    // Keep the camera as asked for. Only the rays of this particular picture use a
+    // pinhole. The same camera decides where they start and what might surround them.
+    fn camera_for_rays(&self) -> Camera {
+        let mut camera = self.camera;
+        if self.optical_guides && camera.projection == Projection::Perspective {
+            camera.lens = None;
+        }
+        camera
     }
 
     /// Prepares the buffers for a slice.
@@ -733,6 +766,7 @@ impl Picture {
         let mut to_world = self.camera.to_world;
         to_world.translation -= scene.origin;
         let place_in_pixel = self.place_in_pixel.unwrap_or_default();
+        let lens = self.camera.lens;
         let view = ViewRow {
             to_world: rows(&Affine3A::from(to_world.as_affine3())),
             window_low: self.camera.window_low.into(),
@@ -746,15 +780,22 @@ impl Picture {
             tile_step: self.tiles.step,
             place_in_pixel: place_in_pixel.into(),
             spread: f32::from(self.place_in_pixel.is_none()),
-            lens_radius: self.camera.lens.map_or(0.0, |lens| lens.radius),
-            one_by_focus: self.camera.lens.map_or(0.0, |lens| 1.0 / lens.focus),
+            lens_radius: lens.map_or(0.0, |lens| lens.radius),
+            one_by_focus: lens.map_or(0.0, |lens| 1.0 / lens.focus),
             first_light_left_out: self.marks.first_light,
             has_insides: (!scene.insides.is_empty()).into(),
             is_in_something: (self.starts_in(scene) != Starts::InNothing).into(),
-            max_turns: slice.turns_in(scene),
+            // With a short preview budget, give scattered light a chance to
+            // leave its enclosure. After these turns the existing approximation
+            // keeps absorption but no longer scatters or traps it.
+            max_turns: if slice.optical_guides {
+                slice.turns_in(scene).min(4)
+            } else {
+                slice.turns_in(scene)
+            },
             max_turns_below: slice.turns_below(),
             has_starts: scene.touch.into(),
-            padding: 0,
+            optical_guides: u32::from(self.optical_guides),
         };
         let part = slice.ticket.part;
         let row = SliceRow {
@@ -949,6 +990,8 @@ impl Picture {
                 let row = rows[place.row as usize] / pixel.divisor();
                 if place.is_last {
                     Vec3::splat(row.w)
+                } else if guide == Guide::Motion {
+                    Vec3::new(row.x, row.y, 0.0)
                 } else {
                     row.xyz()
                 }

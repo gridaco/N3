@@ -398,6 +398,49 @@ fn the_noise_can_be_seen() {
     assert!(after < 0.6 * noise, "{after} {noise}");
 }
 
+/// Only the small picture handed to the moving filter is a pinhole view.
+/// The same camera has to trace the real aperture at rest or without that filter.
+#[test]
+fn the_lens_follows_the_picture_that_was_drawn() {
+    let mut window = Window::open(&CleanPicture::intel());
+    window.add_room();
+    if !window.has_apple() {
+        return;
+    }
+    let mut first = camera_at(0.1);
+    first.lens = Some(n3_render::Lens {
+        radius: 0.025,
+        focus: 3.0,
+    });
+    window.look_through(first);
+    let quick = window.clean.live().quick().unwrap();
+    assert_eq!(quick.camera(), &first);
+    let window_size = (first.window_high - first.window_low).abs();
+    let scale = (SIZE / 2).as_vec2() / window_size * 0.025;
+    assert_eq!(
+        optics_of(quick),
+        Optics::Lens {
+            scale: scale.to_array(),
+            focus: 3.0
+        }
+    );
+
+    window.frames_until(|clean| clean.live().full().is_some());
+    let full = window.clean.live().full().unwrap();
+    assert_eq!(full.camera(), &first);
+    assert_eq!(optics_of(full), Optics::Surface);
+
+    window.clean.moving.tool = Err(n3_denoise::Error::Unsupported("test".into()));
+    window.clean.keep_guides().unwrap();
+    let mut next = camera_at(0.2);
+    next.lens = first.lens;
+    window.look_through(next);
+    let quick = window.clean.live().quick().unwrap();
+    assert_eq!(quick.camera(), &next);
+    assert_eq!(optics_of(quick), Optics::Surface);
+    assert_eq!(quick.guides(), Guides::None);
+}
+
 /// Somebody walks along the room.
 #[test]
 fn pictures_in_motion_get_clean() {

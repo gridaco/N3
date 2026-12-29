@@ -115,7 +115,7 @@ fn mirrors_and_windows_hand_on_to_what_is_seen_in_them() {
         for (mesh, glass, wall, color, share) in cases.clone() {
             let mut renderer = renderer(search);
             let mut scene = renderer.new_scene().unwrap();
-            add(&mut scene, &mesh, glass, moved(-DVec3::Z));
+            let front = add(&mut scene, &mesh, glass, moved(-DVec3::Z));
             let wall = moved(dvec3(0.0, 0.0, wall)) * DAffine3::from_scale(DVec3::splat(50.0));
             add(&mut scene, &sheet(), Material::matte(blue), wall);
 
@@ -132,7 +132,7 @@ fn mirrors_and_windows_hand_on_to_what_is_seen_in_them() {
                 );
             }
 
-            // On the move, only the first surface counts.
+            // Ordinary motion guides describe the first surface.
             let mut moving = picture(&renderer, camera(DVec3::Z), Guides::Moving);
             renderer.finish(&mut scene, &mut moving, 1).unwrap();
             let read = |guide| moving.read_guide(guide).unwrap()[middle];
@@ -144,6 +144,21 @@ fn mirrors_and_windows_hand_on_to_what_is_seen_in_them() {
             let mirrored = read(Guide::MirrorColor);
             let right = if share == 0.92 { Vec3::ONE } else { gold };
             assert!(mirrored.abs_diff_eq(right, 0.01), "{mirrored}, not {right}");
+
+            // With optical guides only color goes on. Use the same sample count
+            // and Fresnel tolerance as the still, including total internal reflection.
+            moving.use_optical_guides(true);
+            renderer.finish(&mut scene, &mut moving, 256).unwrap();
+            let read = |guide| moving.read_guide(guide).unwrap()[middle];
+            let through = read(Guide::SurfaceColor);
+            assert!(through.abs_diff_eq(color, 0.02), "{through} vs {color}");
+            assert_eq!(read(Guide::Depth).x, depth);
+            assert!(read(Guide::Normal).abs_diff_eq(Vec3::Z, 1e-6));
+            assert!(read(Guide::Roughness).x < 0.01);
+            assert_eq!(read(Guide::Motion), Vec3::ZERO);
+            let hit = moving.read_first_hits().unwrap()[middle];
+            assert_eq!(hit.seen, Some(crate::Seen::Object(front)));
+            assert_eq!(hit.depth, depth);
         }
     }
 }
@@ -846,10 +861,10 @@ fn what_was_behind_the_camera_comes_from_far_outside() {
 #[test]
 fn what_is_no_number_does_not_count() {
     let mut renderer = renderer(RaySearch::Software);
-    let right = "traits_of(scattering, stop.viewer), hit.distance)";
+    let right = "note_surface(path, index, surface, traits, hit.distance)";
     assert_eq!(SOURCES.shade.matches(right).count(), 1);
     // The second sample does not know how far away it is.
-    let wrong = "traits_of(scattering, stop.viewer), \
+    let wrong = "note_surface(path, index, surface, traits, \
         select(hit.distance, bitcast<f32>(0x7fc00000u + index), slice.sample == 1u))";
     let shade = &SOURCES.shade.replace(right, wrong);
     change(&mut renderer, Sources { shade, ..SOURCES });
@@ -891,6 +906,183 @@ fn a_picture_looks_where_it_is_told() {
         both.iter().all(|color| (color - 0.5).abs() < 0.1),
         "{both:?}"
     );
+}
+
+/// A mirror in focus reflects the opening of the lens toward a ball two
+/// meters away. At that distance a radius of 0.04 covers a disc of radius
+/// 0.08. A lamp one fourth as wide fills one sixteenth of it. Two equal
+/// discs a radius apart share two 120 degree sectors less two triangles.
+#[test]
+fn a_small_lamp_in_a_mirror_covers_part_of_the_aperture() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut camera = camera(DVec3::Z);
+    camera.lens = Some(crate::Lens {
+        radius: 0.04,
+        focus: 1.0,
+    });
+    let light = vec3(1.0, 4.0, 16.0);
+    let overlap = 2.0 / 3.0 - 3.0_f32.sqrt() / (2.0 * std::f32::consts::PI);
+    for (offset, radius, fraction) in [
+        (0.0, 0.02, 1.0 / 16.0),
+        (0.08, 0.08, overlap),
+        (0.14, 0.02, 0.0),
+    ] {
+        let mut scene = renderer.new_scene().unwrap();
+        add(
+            &mut scene,
+            &sheet(),
+            metal(Vec3::ONE, 0.0),
+            DAffine3::IDENTITY,
+        );
+        let ball = LightForm::Ball {
+            center: dvec3(offset, 0.0, 2.0),
+            radius,
+        };
+        scene.add_light(seen(ball, light)).unwrap();
+        let mut moving = picture(&renderer, camera, Guides::Moving);
+        moving.set_place_in_pixel(Some(Vec2::splat(-0.5)));
+        moving.use_optical_guides(true);
+        let at = index(uvec2(4, 4));
+        renderer.finish(&mut scene, &mut moving, 1).unwrap();
+        let seen = moving.read_color().unwrap()[at] / light;
+        // The test treats the sphere as a planar disc. At 0.04 radians
+        // that costs less than 0.002, including the offset of the ray.
+        assert!(
+            seen.abs_diff_eq(Vec3::splat(fraction), 0.002),
+            "{offset}: {seen} instead of {fraction}"
+        );
+        add(
+            &mut scene,
+            &sheet(),
+            Material::matte(Vec3::ZERO),
+            moved(1.5 * DVec3::Z),
+        );
+        moving.start_over();
+        renderer.finish(&mut scene, &mut moving, 1).unwrap();
+        assert_eq!(moving.read_color().unwrap()[at], Vec3::ZERO);
+    }
+}
+
+/// The lens stays on the camera. A motion filter asking for a sharp input
+/// sees one side of a straight edge. The ordinary picture integrates both.
+#[test]
+fn only_the_optical_input_uses_a_pinhole() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let wall = moved(dvec3(1.125, 0.0, 0.0));
+    let id = add(&mut scene, &sheet(), Material::matte(Vec3::ONE), wall);
+    let mut lens = camera(DVec3::Z);
+    lens.lens = Some(crate::Lens {
+        radius: 0.3,
+        focus: 2.0,
+    });
+    let middle = index(uvec2(4, 4));
+    let mut moving = picture(&renderer, lens, Guides::Moving);
+    // Just inside the edge. A radius of 0.15 at the wall easily straddles it.
+    moving.set_place_in_pixel(Some(vec2(0.01, 0.0)));
+    moving.use_optical_guides(true);
+    renderer.finish(&mut scene, &mut moving, 32).unwrap();
+    assert_eq!(moving.camera(), &lens);
+    assert_eq!(
+        moving.read_guide(Guide::SurfaceColor).unwrap()[middle],
+        Vec3::ONE
+    );
+    assert_eq!(
+        moving.read_first_hits().unwrap()[middle].seen,
+        Some(crate::Seen::Object(id))
+    );
+
+    moving.use_optical_guides(false);
+    assert_eq!(moving.samples(), 0);
+    renderer.finish(&mut scene, &mut moving, 64).unwrap();
+    let gray = moving.read_guide(Guide::SurfaceColor).unwrap()[middle];
+    // The edge bisects the aperture to within a few percent. Allow the same
+    // sampling error as in a_picture_looks_where_it_is_told.
+    assert!(gray.abs_diff_eq(Vec3::splat(0.5), 0.1), "{gray:?}");
+}
+
+/// Looking straight into a glass half space backed by black. Even a single
+/// sample knows the reflection, ((1.5 - 1) / (1.5 + 1))² = 4%. The occasional
+/// mirror path must not add that sky a second time. A wall behind the camera
+/// hides it from the reflection as well.
+#[test]
+fn a_clear_front_reflects_the_sky_once_and_only_when_visible() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let sky = vec3(1.0, 3.0, 0.5);
+    scene.set_sky(Sky::even(sky)).unwrap();
+    let camera = Camera::centered(moved(DVec3::Z), Projection::Parallel, 0.5, 1.0);
+    let mut moving = picture(&renderer, camera, Guides::Moving);
+    moving.use_optical_guides(true);
+    let glass = made_of(OpenPbr {
+        transmission_weight: 1.0,
+        specular_roughness: 0.0,
+        specular_ior: 1.5,
+        ..Default::default()
+    });
+    add(&mut scene, &sheet(), glass, DAffine3::IDENTITY);
+    let black = Material::matte(Vec3::ZERO);
+    add(&mut scene, &sheet(), black.clone(), moved(-DVec3::Z));
+    for blocked in [false, true] {
+        if blocked {
+            add(&mut scene, &sheet(), black.clone(), moved(2.0 * DVec3::Z));
+            moving.start_over();
+        }
+        let expected = if blocked { Vec3::ZERO } else { sky * 0.04 };
+        for samples in [1, 64] {
+            renderer.finish(&mut scene, &mut moving, samples).unwrap();
+            for light in moving.read_color().unwrap() {
+                assert!(
+                    light.abs_diff_eq(expected, 0.0002),
+                    "{blocked}, {samples}, {light}"
+                );
+            }
+            assert!(
+                moving
+                    .read_guide(Guide::Motion)
+                    .unwrap()
+                    .iter()
+                    .all(|v| v.z == 0.0)
+            );
+        }
+    }
+}
+
+/// The reflection that the first interface reports exactly and the paths that
+/// enter a lossless block must together return the entire sky. This also checks
+/// paths that reflect again inside the block.
+#[test]
+fn clear_glass_disappears_in_even_light() {
+    let mut renderer = renderer(RaySearch::Software);
+    let mut scene = renderer.new_scene().unwrap();
+    let sky = vec3(1.0, 3.0, 0.5);
+    scene.set_sky(Sky::even(sky)).unwrap();
+    let glass = made_of(OpenPbr {
+        transmission_weight: 1.0,
+        specular_roughness: 0.0,
+        specular_ior: 1.5,
+        ..Default::default()
+    });
+    add(&mut scene, &cube(), glass, moved(-DVec3::Z));
+    let parallel = Camera::centered(moved(DVec3::Z), Projection::Parallel, 0.25, 1.0);
+    let mut lens = Camera::centered(moved(DVec3::Z), Projection::Perspective, 0.1, 1.0);
+    lens.lens = Some(crate::Lens {
+        radius: 0.04,
+        focus: 1.5,
+    });
+    for camera in [parallel, lens] {
+        let mut moving = picture(&renderer, camera, Guides::Moving);
+        moving.use_optical_guides(true);
+        renderer.finish(&mut scene, &mut moving, 64).unwrap();
+        let light = moving.read_color().unwrap();
+        let returned = light.iter().sum::<Vec3>() / light.len() as f32 / sky;
+        // Near normal incidence the 4% reflection can take the place of
+        // transmission. Five standard errors in 64 x 64 paths are 0.0154.
+        assert!(
+            returned.abs_diff_eq(Vec3::ONE, 0.016),
+            "{camera:?}: {returned}"
+        );
+    }
 }
 
 /// The color of fog is the part of the light that is not lost when it turns there.

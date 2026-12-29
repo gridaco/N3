@@ -6,10 +6,10 @@ use objc2_metal::{
     MTLLoadAction, MTLRenderPassDescriptor, MTLStoreAction,
 };
 
-use super::Frame;
 use super::calm::Calm;
 use super::levels;
 use super::stage::Stage;
+use super::{Frame, History, Settings};
 use crate::Error;
 use crate::metal::{self, Memory};
 
@@ -19,6 +19,10 @@ pub(super) struct Programs {
     decide: Retained<metal::Program>,
     calm: Calm,
     prepare: Retained<metal::Program>,
+    focus: Retained<metal::Program>,
+    group_lens: Retained<metal::Program>,
+    overlap: Retained<metal::Program>,
+    soften: Retained<metal::Program>,
     finish: Retained<metal::Program>,
 }
 
@@ -143,23 +147,69 @@ kernel void decide(
 // The scaler only wants to know what is in front of what, with larger numbers in front. A camera
 // whose rays are parallel can also see what is behind it.
 kernel void prepare(
+    texture2d<float> roughness [[texture(4)]],
     texture2d<float, access::read_write> depth [[texture(5)]],
+    texture2d<float> motion [[texture(6)]],
+    texture2d<float, access::write> reactive [[texture(10)]],
+    constant Optics& optics [[buffer(4)]],
     uint2 at [[thread_position_in_grid]]
 ) {
     float far = depth.read(at).r;
     depth.write(far < 0 ? 1 - 0.5 / (1 - far) : 0.5 / (1 + far), at);
+
+    // Motion describes the first surface. Reflected detail can move quite
+    // differently. Ask for less history on moving, polished surfaces.
+    float use_current = 0;
+    if (optics.axes.x > 0) {
+        float speed = length(motion.read(at).rg);
+        float rough = roughness.read(at).r;
+        use_current = smoothstep(0.f, 2.f, speed) * (1.f - smoothstep(0.f, 1.f, rough));
+    }
+    reactive.write(use_current, at);
 }
 
 // Brings the light back. If something was missing, the picture before stays.
 kernel void finish(
     texture2d<float> from [[texture(0)]],
     texture2d<float, access::write> to [[texture(1)]],
+    texture2d<float> spatial [[texture(2)]],
+    texture2d<half> soft [[texture(7)]],
     device Found& found [[buffer(0)]],
     device const Levels& levels [[buffer(1)]],
+    constant float2& jitter [[buffer(3)]],
+    constant Optics& optics [[buffer(4)]],
     uint2 at [[thread_position_in_grid]]
 ) {
     if (atomic_load_explicit(&found.is_left, memory_order_relaxed) == 0) {
         float3 light = unsqueezed(max(from.read(at).rgb - BLACK, 0));
+        // Only the scaler has already undone the subpixel shift. Keep some
+        // current light so a newly visible highlight need not wait for it.
+        float2 uv = (float2(at) + 0.5f) / float2(to.get_width(), to.get_height());
+        uv -= jitter / float2(spatial.get_width(), spatial.get_height());
+        constexpr sampler linear(filter::linear, address::clamp_to_edge);
+        // Interpolate in linear light. Expanding a blend of compressed
+        // samples can make a small lamp lose most of its energy.
+        int2 end = int2(spatial.get_width(), spatial.get_height()) - 1;
+        float2 at_input = uv * float2(end + 1) - 0.5f;
+        int2 first = int2(floor(at_input));
+        float2 phase = fract(at_input);
+        float3 current = 0;
+        for (int i = 0; i < 4; i++) {
+            int2 offset = int2(i & 1, i >> 1);
+            uint2 p = uint2(clamp(first + offset, int2(0), end));
+            float2 weight = 1.f - abs(float2(offset) - phase);
+            current += weight.x * weight.y * unsqueezed(spatial.read(p).rgb);
+        }
+        // Even without glass a small lamp can disappear when enlarged.
+        // Keep the scaler on ordinary surfaces, but trust very bright
+        // light measured in the current picture in either case.
+        float peak = smoothstep(2.f, 5.f, most_of(current));
+        float detail = optics.axes.x > 0.f ? 0.75f : 0.f;
+        light = mix(light, current, mix(detail, 1.f, peak));
+        if (optics.scale > 0) {
+            float4 disc = float4(soft.sample(linear, uv));
+            light = mix(light, disc.rgb, disc.a);
+        }
         to.write(float4(light / levels.scale, 1), at);
     }
 }
@@ -167,13 +217,17 @@ kernel void finish(
 
 impl Programs {
     pub fn new(device: &metal::Device) -> Result<Self, Error> {
-        let source = [levels::SOURCE, SOURCE].concat();
+        let source = [levels::SOURCE, SOURCE, include_str!("lens.metal")].concat();
         let program = metal::compile(device, &source)?;
         Ok(Self {
             look: program("look")?,
             decide: program("decide")?,
             calm: Calm::new(device)?,
             prepare: program("prepare")?,
+            focus: program("focus")?,
+            group_lens: program("group_lens")?,
+            overlap: program("overlap")?,
+            soften: program("soften")?,
             finish: program("finish")?,
         })
     }
@@ -188,6 +242,38 @@ impl Programs {
         fill(commands, stage, 0.0);
     }
 
+    /// After the scaler, its inputs and both work textures are free again.
+    /// The first work texture holds light and signed radius, the second the
+    /// grouped tiles. Across an edge, use surface color for the second layer
+    /// and motion for the split and coverage. Roughness holds tile reach and
+    /// normals hold the result.
+    fn apply_lens(&self, pass: &metal::Pass, stage: &Stage, size: [usize; 2]) {
+        let groups = size.map(|side| side.div_ceil(4));
+        // SAFETY: these are the formats of the kernels in lens.metal. Each pass
+        // only reads completed results and writes a different texture.
+        unsafe {
+            pass.setTexture_atIndex(Some(&stage.layers[5].raw), 5);
+            pass.setTexture_atIndex(Some(&stage.light[0]), 8);
+        }
+        metal::dispatch(pass, &self.focus, size);
+        unsafe {
+            pass.setTexture_atIndex(Some(&stage.light[0]), 7);
+            pass.setTexture_atIndex(Some(&stage.light[1]), 8);
+            pass.setTexture_atIndex(Some(&stage.layers[1].raw), 9);
+            pass.setTexture_atIndex(Some(&stage.layers[6].raw), 10);
+        }
+        metal::dispatch(pass, &self.group_lens, groups);
+        unsafe {
+            pass.setTexture_atIndex(Some(&stage.light[1]), 6);
+            pass.setTexture_atIndex(Some(&stage.layers[4].raw), 4);
+        }
+        metal::dispatch(pass, &self.overlap, groups);
+        unsafe {
+            pass.setTexture_atIndex(Some(&stage.layers[3].raw), 8);
+        }
+        metal::dispatch(pass, &self.soften, size);
+    }
+
     /// Records everything that happens after the caller has painted.
     pub fn work(
         &self,
@@ -195,10 +281,11 @@ impl Programs {
         stage: &Stage,
         found: &Memory,
         frame: &Frame,
-        is_fresh: bool,
+        history: History,
+        settings: Settings,
     ) {
         let painted = stage.from.map(|side| side as usize);
-        let is_fresh_too = u32::from(is_fresh);
+        let is_fresh_too = u32::from(history.fresh);
         if let Some(pass) = commands.computeCommandEncoder() {
             // SAFETY: these are the textures and numbers that the programs name.
             unsafe {
@@ -206,6 +293,12 @@ impl Programs {
                     pass.setTexture_atIndex(Some(&layer.raw), index);
                 }
                 pass.setTexture_atIndex(Some(&stage.exposure), 9);
+                pass.setTexture_atIndex(Some(&stage.reactive), 10);
+                pass.setBytes_length_atIndex(
+                    NonNull::from(&settings).cast(),
+                    size_of::<Settings>(),
+                    4,
+                );
                 pass.setBuffer_offset_atIndex(Some(found), 0, 0);
                 pass.setBuffer_offset_atIndex(Some(&stage.levels), 0, 1);
                 pass.setBytes_length_atIndex(NonNull::from(&is_fresh_too).cast(), 4, 2);
@@ -213,19 +306,35 @@ impl Programs {
             // One after the other, as Metal does it unless it is told otherwise.
             metal::dispatch(&pass, &self.look, painted);
             metal::dispatch(&pass, &self.decide, [1, 1]);
-            self.calm.work(&pass, stage);
+            self.calm.work(&pass, stage, settings, history);
             metal::dispatch(&pass, &self.prepare, painted);
             pass.endEncoding();
         }
-        stage.scaler.work(commands, frame, is_fresh);
+        stage.scaler.work(commands, frame, history.fresh);
         if let Some(pass) = commands.computeCommandEncoder() {
             // SAFETY: as above.
             unsafe {
                 pass.setTexture_atIndex(Some(&stage.scaled), 0);
                 pass.setTexture_atIndex(Some(&stage.finished), 1);
+                pass.setTexture_atIndex(Some(&stage.layers[0].raw), 2);
+                pass.setBytes_length_atIndex(
+                    NonNull::from(&frame.place_in_pixel).cast(),
+                    size_of::<[f32; 2]>(),
+                    3,
+                );
+                pass.setBytes_length_atIndex(
+                    NonNull::from(&settings).cast(),
+                    size_of::<Settings>(),
+                    4,
+                );
                 pass.setBuffer_offset_atIndex(Some(found), 0, 0);
                 pass.setBuffer_offset_atIndex(Some(&stage.levels), 0, 1);
             }
+            if settings.scale > 0.0 {
+                self.apply_lens(&pass, stage, painted);
+            }
+            // SAFETY: a half-float texture of the input size, read only with a lens.
+            unsafe { pass.setTexture_atIndex(Some(&stage.layers[3].raw), 7) };
             metal::dispatch(&pass, &self.finish, stage.to.map(|side| side as usize));
             pass.endEncoding();
         }

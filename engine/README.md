@@ -32,7 +32,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - **Live pictures.** While something moves, the renderer draws half the width and height with one
   path of light through each pixel, and Apple's noise remover makes a clean, large picture of it. As
   soon as it stands still, more and more light comes in, and Intel's noise remover takes over. A
-  window works without either of them.
+  window works without either of them. For [clear glass in motion](../docs/research/clear-glass-in-motion.md)
+  the small picture follows reflections and refractions for color. The first surface still
+  decides depth, motion and picking. A perspective lens is applied after noise removal.
 - **Films.** One command makes a video of a scene that moves. Every path of light has a moment of
   its own while the shutter is open, so what is fast gets as blurred as in a real camera. Films need
   Intel's noise remover.
@@ -76,7 +78,9 @@ wall and box is as bright as in Cycles to within a tenth of a percent._
 - The last turns of light in deep milk or fog. It turns there as often as it may bounce, 16 times if
   nobody says anything else, and then leaves straight. So a cloud that is 60 turns wide and swallows
   some of the light is up to a third too bright.
-- Moving glass can look different from still glass. Some films flicker from frame to frame.
+- Moving glass can lose fine detail and reflected light. A preview lens spreads light up to
+  48 small pixels from its source and cannot see behind an out-of-focus silhouette. The
+  finished picture traces the actual aperture. Some films flicker from frame to frame.
 - MetalFX makes the moving picture opaque. If a host needs a transparent background while
   the camera moves, use `LivePicture` and `Renderer::paint_layer` before noise removal.
 - Everything but Macs with Apple silicon. Removing noise in motion needs macOS 26 or newer
