@@ -1,6 +1,7 @@
 //! Everything the window shows and does. It only gets input and a texture to paint on, so
 //! tests can use it without a window.
 
+mod navigation;
 mod still;
 
 use std::path::{Path, PathBuf};
@@ -8,8 +9,8 @@ use std::time::Duration;
 
 use egui::epaint::{ImageDelta, TextureAtlas};
 use egui::{
-    CentralPanel, Key, Modifiers, PlatformOutput, Popup, Pos2, RawInput, Rect, Sense, TextureId,
-    TexturesDelta, Ui, ViewportId,
+    CentralPanel, PlatformOutput, Pos2, RawInput, Rect, Sense, TextureId, TexturesDelta, Ui,
+    ViewportId,
 };
 use glam::{DVec2, UVec2, Vec3, dvec2, uvec2};
 use n3_render::{Camera, RaySearch, Renderer};
@@ -45,6 +46,8 @@ pub struct App {
     asked: Option<(Camera, u64)>,
 
     view: View,
+    nav: crate::view::Navigation,
+    keys: navigation::Keys,
     /// The camera of the file that the view still shows, by its path.
     pub(crate) camera: Option<String>,
     /// The next picture that shows this view will tell how far away its middle is.
@@ -157,6 +160,8 @@ impl App {
             area: [0; 4],
             asked: None,
             view: View::default(),
+            nav: Default::default(),
+            keys: Default::default(),
             camera: None,
             needs_distance: false,
             exposure: 0.0,
@@ -221,7 +226,9 @@ impl App {
                 self.export = None;
                 self.tree = Tree::new(world.stage());
                 self.browsing = false;
-                self.hands = Hands::default();
+                self.hands.reset();
+                self.keys.cancel();
+                self.nav.interrupt();
                 self.asked = None;
                 self.needs_distance = false;
                 self.canvas = None;
@@ -261,6 +268,7 @@ impl App {
                 .dot(-to_world.matrix3.z_axis)
                 .max(bounds.radius() / 100.0)
         });
+        self.nav.interrupt();
         self.view = View::new(camera, ahead);
         self.camera = Some(path.to_owned());
         self.needs_distance = true;
@@ -271,6 +279,8 @@ impl App {
         let Some(bounds) = self.world.as_ref().and_then(|world| world.scene.bounds()) else {
             return;
         };
+        self.nav.finish(&mut self.view);
+        self.needs_distance = false;
         if self.canvas.is_none() {
             self.view = View::of_everything(bounds);
         } else {
@@ -303,6 +313,10 @@ impl App {
         }
         if !rendering && let Some(dropped) = input.dropped_files.first() {
             self.open(dropped.path());
+        }
+        self.keys.begin(&input);
+        if !input.focused {
+            self.hands.reset();
         }
         let context = self.context.clone();
         let mut output = context.run_ui(input, |ui| self.interface(ui, size));
@@ -342,7 +356,12 @@ impl App {
         let shown = &output.viewport_output[&ViewportId::ROOT];
         Frame {
             platform: output.platform_output,
-            again: if rendering || self.is_drawing() || self.plays() || self.opening.is_some() {
+            again: if rendering
+                || self.nav.moving()
+                || self.is_drawing()
+                || self.plays()
+                || self.opening.is_some()
+            {
                 Duration::ZERO
             } else {
                 shown.repaint_delay
@@ -489,8 +508,11 @@ impl App {
 
     fn interface(&mut self, ui: &mut Ui, size: UVec2) {
         if self.is_rendering() {
+            self.keys.cancel();
             ui.disable();
         } else {
+            self.nav
+                .advance(&mut self.view, ui.input(|input| input.time));
             self.follow_keys(ui);
         }
         self.panel(ui);
@@ -507,7 +529,11 @@ impl App {
                 return;
             }
             let picture = ui.allocate_rect(rect, Sense::click_and_drag());
-            if let Err(error) = self.follow_hands(&picture) {
+            self.navigation(ui, &picture);
+            if !self.is_rendering()
+                && !self.keys.showing_pie()
+                && let Err(error) = self.follow_hands(&picture)
+            {
                 self.drawing_failed(&error);
             }
         });
@@ -515,29 +541,26 @@ impl App {
         self.render_progress(ui);
     }
 
-    fn follow_keys(&mut self, ui: &Ui) {
-        // At Escape the text has already lost the keys when this one comes here. So what
-        // counts is who had them at the end of the last frame.
-        if self.is_typing || Popup::is_any_open(ui.ctx()) {
-            return;
-        }
-        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
-            self.selected = None;
-        }
-    }
-
     fn follow_hands(&mut self, picture: &egui::Response) -> Result<(), Error> {
         let rect = picture.rect;
+        let moved = self.hands.moved(picture, self.nav.plane.is_some());
         if picture.clicked()
+            && !moved.consumed
             && let Some(at) = picture.interact_pointer_pos()
         {
             self.select(place_in(rect, at))?;
         }
-        let moved = self.hands.moved(picture);
         if moved.motions.is_empty() {
             return Ok(());
         }
-        if let Some(at) = moved.begins_at
+        if matches!(
+            moved.motions.first(),
+            Some(Motion::Slide { .. } | Motion::Closer { .. })
+        ) {
+            self.nav.finish(&mut self.view);
+        }
+        if !self.view.parallel()
+            && let Some(at) = moved.begins_at
             && let Some(canvas) = &self.canvas
             && let Some(depth) = canvas.depth_at(place_in(rect, at))?
         {
@@ -547,7 +570,12 @@ impl App {
         let size = self.size();
         for motion in moved.motions {
             match motion {
+                Motion::Roll(by) => {
+                    self.nav.interrupt();
+                    self.view.roll(by.into());
+                }
                 Motion::Turn(by) => {
+                    self.nav.interrupt();
                     // The scene follows the hand, so the eye goes the other way.
                     let by = -TURN * dvec2(by.x.into(), by.y.into());
                     self.view.turn(by);
@@ -562,9 +590,7 @@ impl App {
                 }
             }
         }
-        self.view.see_everything();
-        self.camera = None;
-        self.needs_distance = false;
+        self.detach();
         Ok(())
     }
 
@@ -630,5 +656,7 @@ fn place_in(picture: Rect, at: Pos2) -> DVec2 {
     dvec2(place.x.into(), place.y.into())
 }
 
+#[cfg(test)]
+use egui::{Key, Modifiers};
 #[cfg(test)]
 mod tests;

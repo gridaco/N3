@@ -62,10 +62,63 @@ properties even when it can’t be drawn.
 | Pan    | Middle drag or hold Space and drag | Shift and two fingers            |
 | Zoom   | Wheel                              | Pinch or Command and two fingers |
 
-Dragging over a selection moves the view. Choose a stage camera from **Camera**
-to return to its view, or select a camera prim and choose **Look through camera**.
-**Show all** frames the scene. **Exposure** changes the displayed brightness in
-stops. **Fit** estimates it from the picture.
+Dragging over a selection moves the view. Option and left drag also orbit.
+Hold Space before starting a left drag to pan, even with Option held. Let go
+of the temporary tool to stop. The rest of that drag does nothing. Zoom
+keeps the point under the pointer in place. In 2D, two fingers pan and a
+twist does nothing. In 3D a twist rolls the view on supported trackpads.
+
+Navigation leaves the file camera. Choose it from **Camera** to return to
+its view at the current time, or select its prim and choose **Look through
+camera**. **Show all** fits the scene at the current angle. **Exposure**
+changes the displayed brightness in stops. **Fit** estimates it from the
+picture.
+
+### Look squarely at a selection
+
+1. In **Room Moving**, pause and select **ShortBox**. Orbit slightly.
+   Press **Shift+2** to frame the box without changing your angle.
+2. Tap **.** to face the nearest axis. The change starts on release.
+   The **2D** tab below the colored axes does the same thing.
+3. Click a red X, green Y or blue Z handle. An outline marks the negative
+   side. Click the facing handle again to see the opposite side.
+   Press **6** to look down from above.
+4. Pan or zoom, then tap **.** again. Your previous angle returns in
+   perspective with your new framing. Press **Shift+2** to center the box
+   again. Dragging the compass or orbiting instead starts from the angle
+   on the screen.
+5. Choose **Camera** in the camera list to return to the scene camera.
+
+Try the same sequence on one pawn in the Open Chess Set. A click selects
+that copy. Frame it to see the whole piece, including both the top and the
+body. Other pieces can still block the view.
+
+The **Persp** or **Ortho** button beside the tabs shows the current projection.
+Switch it to keep the same angle and scale at the target. In 3D you can
+orbit with either projection. Switching to perspective leaves 2D.
+
+### View shortcuts
+
+Choose **View** above the picture or right-click the picture. Hold the
+backtick key over the picture for a circular menu. Point at a direction or
+**Frame** and release the key to choose. Return to the center or press
+**Escape** to cancel.
+
+| Action                             | Keyboard              | Number pad               |
+| ---------------------------------- | --------------------- | ------------------------ |
+| Change projection                  | 0                     | 5                        |
+| Default perspective view           | 1                     | 0                        |
+| Front, right, back, left           | 2, 3, 4, 5            | 1 for front, 3 for right |
+| Top, bottom                        | 6, 7                  | 7 for top                |
+| Orbit left, right, down, up by 15° | **View → Viewpoints** | 4, 6, 2, 8               |
+| Fit all at the default angle       | Shift+1               |                          |
+| Fit the selection                  | Shift+2               |                          |
+
+Under **View → Navigation**, choose what to restore on return to 3D,
+set the transition time (120 ms initially, zero for instant) or use precise
+scrolling for zoom in 3D. These choices last for the window session.
+Panning and zooming finish an alignment first. Text fields and open menus
+keep their keys.
 
 ## Make a still or a film
 

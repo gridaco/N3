@@ -18,6 +18,26 @@ Keep `N3_TEST_RAY_HARDWARE` unset. The experimental hardware path has hung a Mac
 | `just engine strands [ID…]`                                | [Check the plants, ropes and fur](fixtures/usd/strands.md) with verified external files. Render the same stage with N3 and Cycles, measure live camera moves and isolate individual material layers. |
 | `just pages`                                               | Inspect `build/pages/` at phone and desktop widths. After deployment, compare the served files and check that `demo.js`, `n3.js`, `pkg/n3.js` and `pkg/n3_bg.wasm` are gone.                         |
 
+## Inspect a chess piece
+
+The regular viewer suite replays framing, navigation and cancellation in
+small scenes. For the downloaded chessboard, run from the repository root
+on a Mac with Metal. The replay follows the black pawn at index 0 through
+the camera changes in [the guide](docs/inspector.md#look-squarely-at-a-selection).
+
+```sh
+just fixtures chess-set
+N3_CHESS_CAPTURE="$PWD/build/chess" just cargo test --locked -p n3-viewer -- \
+  --ignored --exact app::tests::guide::inspect_a_chess_piece --nocapture
+ffmpeg -v error -f rawvideo -pixel_format rgb24 -video_size 1280x760 \
+  -framerate 60 -i build/chess/turn.rgb -an -vf fps=30 -c:v libx264 \
+  -pix_fmt yuv420p -crf 16 build/chess/turn.mp4
+```
+
+Omit `N3_CHESS_CAPTURE` to skip writing images. Review-only captures stay
+in `build/`. Check a physical trackpad, mouse and separate number pad on
+the native window as well. Offscreen input cannot verify hardware delivery.
+
 ## Comparing performance
 
 Use any supported machine with the features the workload needs. To check

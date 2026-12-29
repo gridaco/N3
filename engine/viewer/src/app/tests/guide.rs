@@ -244,3 +244,131 @@ fn inspect_study() {
     }
     assert_ne!(count, 0, "no study layers in {}", root.display());
 }
+
+fn turn_at(window: &mut TestWindow, at: egui::Pos2) {
+    use crate::view::Axis;
+    let angle = window.app.view.angle();
+    let expected = Axis::nearest(&window.app.view);
+    let scale = window.app.view.pixel(window.app.size());
+    window.key(Modifiers::NONE, Key::Period);
+    window.frames(3);
+    assert_eq!(window.app.nav.plane, Some(expected));
+    window.frames(6);
+    assert!(window.app.view.parallel());
+    assert!((window.app.view.pixel(window.app.size()) / scale - 1.).abs() < 1e-5);
+    if window.recording.is_some() {
+        window.frames(30)
+    }
+    window.key(Modifiers::NONE, Key::Num6);
+    window.frames(10);
+    if window.recording.is_some() {
+        window.frames(30)
+    }
+    assert_eq!(window.app.nav.plane, Some(Axis::Top));
+    window.frame([Event::PointerMoved(at), Event::Zoom(1.25)]);
+    let pan = |pressed| Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    window.frame([pan(true)]);
+    window.drag(at, vec2(19., -23.));
+    window.frame([pan(false)]);
+    if window.recording.is_some() {
+        window.frames(30)
+    }
+    let center = window.app.view.center();
+    window.key(Modifiers::NONE, Key::Period);
+    window.frames(10);
+    assert!(angle.dot(window.app.view.angle()).abs() > 1. - 1e-9);
+    assert!(!window.app.view.parallel());
+    assert!(center.abs_diff_eq(window.app.view.center(), 1e-8));
+    assert!((window.app.view.pixel(window.app.size()) / scale - 0.8).abs() < 1e-5);
+}
+
+#[test]
+fn frame_the_box_and_return_from_above() {
+    let mut window = TestWindow::open(ROOM);
+    window.target = Target::new(WINDOW);
+    window.settle(2);
+    let picked = window.middle_of(BOX);
+    window.click(picked);
+    window.drag(picked, vec2(23., -35.));
+    window.key(Modifiers::SHIFT, Key::Num2);
+    let target = window.app.view.center();
+    assert_eq!(selected(&window), Some(BOX));
+    let middle = pos2(620., 380.);
+    turn_at(&mut window, middle);
+    assert!(!target.abs_diff_eq(window.app.view.center(), 1e-6));
+    window.key(Modifiers::SHIFT, Key::Num2);
+    assert!(target.abs_diff_eq(window.app.view.center(), 1e-6));
+    assert!(window.app.camera.is_none());
+    window.settle(2);
+    assert_eq!(window.thing_at(middle).as_deref(), Some(BOX));
+}
+
+/// The large external fixture is not a dependency of the normal test suite.
+#[test]
+#[ignore = "just fixtures chess-set"]
+fn inspect_a_chess_piece() {
+    let capture = std::env::var_os("N3_CHESS_CAPTURE").map(PathBuf::from);
+    let mut window = TestWindow::open("n3/chess-set.usda");
+    window.target = Target::new(WINDOW);
+    window.settle(8);
+    assert_eq!(window.app.camera.as_deref(), Some("/Table/Camera"));
+    let start = window.app.view.camera(window.app.size());
+    if let Some(folder) = &capture {
+        std::fs::create_dir_all(folder).unwrap();
+        window.recording = Some(std::fs::File::create(folder.join("turn.rgb")).unwrap());
+        window.frames(24);
+    }
+    let middle = pos2(620., 380.);
+    window.drag(middle, vec2(27., 5.));
+    window.settle(3);
+    let path = "/Table/ChessSet/Black/Pawns[0]";
+    let pawn = window.middle_of(path);
+    window.click(pawn);
+    window.settle(4);
+    assert_eq!(selected(&window), Some(path));
+    if capture.is_some() {
+        window.frames(20)
+    }
+    snapshot(&window, &capture, "pick.png");
+    window.key(Modifiers::SHIFT, Key::Num2);
+    window.settle(12);
+    if capture.is_some() {
+        window.frames(30)
+    }
+    snapshot(&window, &capture, "framed.png");
+    let center = window.app.view.center();
+    assert!((center.x + 0.03125).abs() < 0.0001, "{center:?}");
+    turn_at(&mut window, middle);
+    window.key(Modifiers::SHIFT, Key::Num2);
+    window.settle(8);
+    assert_eq!(selected(&window), Some(path));
+    assert!(center.abs_diff_eq(window.app.view.center(), 1e-6));
+    assert!(window.app.camera.is_none());
+    if capture.is_some() {
+        window.frames(25)
+    }
+    snapshot(&window, &capture, "return.png");
+    window.click(window.text("Free"));
+    window.frames(2);
+    // The first camera label also appears in the tree. Use the list on the right.
+    let at = window
+        .app
+        .texts
+        .iter()
+        .find(|(text, rect)| text == "Camera" && rect.center().x > 1000. && rect.top() > 30.)
+        .unwrap()
+        .1
+        .center();
+    window.click(at);
+    window.settle(8);
+    assert_eq!(window.app.view.camera(window.app.size()), start);
+    if capture.is_some() {
+        window.frames(25)
+    }
+}
