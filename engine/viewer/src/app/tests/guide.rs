@@ -352,6 +352,23 @@ fn inspect_a_chess_piece() {
     assert_eq!(window.app.selected.as_ref().unwrap().parts.len(), 2);
     assert!(window.shows(|p| p == path));
     assert!(!window.shows(|p| p != path));
+    let isolated = window.app.view;
+    let same = window.app.canvas.as_ref().unwrap().edition();
+    shade(&mut window, vec2(80., 0.), n3_render::Shading::Solid);
+    if capture.is_some() {
+        window.frames(32);
+    }
+    snapshot(&window, &capture, "pawn-solid.png");
+    shade(&mut window, vec2(-80., 0.), n3_render::Shading::Wireframe);
+    assert_eq!(window.app.display.wires.as_ref().unwrap().status(), None);
+    if capture.is_some() {
+        window.frames(32);
+    }
+    snapshot(&window, &capture, "pawn-wire.png");
+    shade(&mut window, vec2(0., 80.), n3_render::Shading::Rendered);
+    assert_eq!(window.app.view, isolated);
+    assert_eq!(window.app.canvas.as_ref().unwrap().edition(), same);
+    assert_eq!(selected(&window), Some(path));
     window.key(Modifiers::NONE, Key::Num2);
     window.frames(10);
     window.key(Modifiers::SHIFT, Key::R);
@@ -409,6 +426,29 @@ fn inspect_a_chess_piece() {
     assert!(chosen(&window).len() < 21354);
     let count = chosen(&window).len();
     eprintln!("selected {count} source points around the foot");
+    // Keep the framed piece in view as the wider, clean picture takes
+    // over. Neither Local View nor a component selection is a panel.
+    let pixel = window.app.view.pixel(window.app.size());
+    window.key(Modifiers::COMMAND, Key::Backslash);
+    window.frames(3);
+    window.settle(8);
+    assert!(window.app.clean);
+    assert!((window.app.view.pixel(window.app.size()) / pixel - 1.).abs() < 1e-5);
+    assert_eq!(window.thing_at(pos2(640., 15.)), None);
+    assert_eq!(window.thing_at(pos2(640., 745.)), None);
+    assert!(window.shows(|p| p == path));
+    assert!(!window.shows(|p| p != path));
+    if capture.is_some() {
+        window.frames(32);
+    }
+    snapshot(&window, &capture, "clean.png");
+    window.key(Modifiers::COMMAND, Key::Backslash);
+    window.frames(3);
+    window.settle(8);
+    assert!(!window.app.clean);
+    assert!(window.app.local.is_some());
+    assert_eq!(selected(&window), Some(path));
+    assert_eq!(chosen(&window).len(), count);
     window.key(Modifiers::SHIFT, Key::Num2);
     window.settle(8);
     if capture.is_some() {
@@ -469,6 +509,24 @@ fn inspect_a_chess_piece() {
     assert_eq!(window.app.view.camera(window.app.size()), start);
     if capture.is_some() {
         window.frames(25)
+    }
+    let before = std::time::Instant::now();
+    shade(&mut window, vec2(-80., 0.), n3_render::Shading::Wireframe);
+    let wires = window.app.display.wires.as_ref().unwrap();
+    eprintln!(
+        "full board edges in {:?}, status {:?}",
+        before.elapsed(),
+        wires.status()
+    );
+    if capture.is_some() {
+        window.frames(28);
+    }
+    snapshot(&window, &capture, "board-wire.png");
+    shade(&mut window, vec2(0., 80.), n3_render::Shading::Rendered);
+    assert_eq!(window.app.camera.as_deref(), Some("/Table/Camera"));
+    assert_eq!(window.app.view.camera(window.app.size()), start);
+    if capture.is_some() {
+        window.frames(28);
     }
 }
 
@@ -604,6 +662,10 @@ fn inspect_six_source_quads() {
     assert!(w.app.xray);
     w.click(top_right);
     assert_eq!(chosen(&w), [7]);
+    w.quick_drag(start, start + by);
+    assert_eq!(chosen(&w), [0, 1, 2, 3, 4, 5, 6, 7]);
+    w.click(top_right);
+    assert_eq!(chosen(&w), [7]);
     w.drag(start, by);
     assert_eq!(chosen(&w), [0, 1, 2, 3, 4, 5, 6, 7]);
     if capture.is_some() {
@@ -737,4 +799,170 @@ fn time_chess_inspection() {
         );
     }
     assert!(w.app.world.as_ref().unwrap().stage().session_empty());
+}
+
+fn shade(w: &mut TestWindow, by: egui::Vec2, expected: n3_render::Shading) {
+    use super::navigation::stroke;
+    let at = w.app.viewport_rect().center();
+    let original = w.app.display.shading;
+    w.frame([Event::PointerMoved(at), stroke(Key::Z, true)]);
+    w.frame([Event::PointerMoved(at + by)]);
+    assert_eq!(w.app.display.shading, original);
+    assert!(w.app.keys.showing_pie());
+    if w.recording.is_some() {
+        w.frames(19);
+    }
+    w.frame([stroke(Key::Z, false)]);
+    assert_eq!(w.app.display.shading, expected);
+    assert!(!w.app.keys.showing_pie());
+    w.frames(2);
+    for _ in 0..512 {
+        if !w.app.display.pending() {
+            return;
+        }
+        w.frames(1);
+    }
+    panic!("loading edges did not finish");
+}
+
+#[test]
+fn inspect_the_same_picture_in_three_modes() {
+    use super::navigation::stroke;
+    use n3_render::Shading::*;
+    let capture = std::env::var_os("N3_DISPLAY_CAPTURE")
+        .or_else(|| std::env::var_os("N3_INSPECTOR_CAPTURE"))
+        .map(PathBuf::from);
+    let mut w = cube();
+    w.key(Modifiers::NONE, Key::Enter);
+    w.drag(w.app.viewport_rect().center(), vec2(70., 43.));
+    w.settle(16);
+    let (pose, at) = (w.app.view, w.app.viewport_rect().center());
+    let edition = w.app.canvas.as_ref().unwrap().edition();
+    let time = w.app.world.as_ref().unwrap().frame();
+    assert_eq!(w.app.display.shading, Rendered);
+    for (by, escape) in [
+        (vec2(0., -85.), false),
+        (vec2(0., 0.), false),
+        (vec2(85., 0.), true),
+    ] {
+        w.frame([Event::PointerMoved(at), stroke(Key::Z, true)]);
+        w.frame([Event::PointerMoved(at + by)]);
+        if escape {
+            w.key(Modifiers::NONE, Key::Escape);
+        }
+        w.frame([stroke(Key::Z, false)]);
+        assert_eq!(w.app.display.shading, Rendered);
+    }
+    if let Some(folder) = &capture {
+        std::fs::create_dir_all(folder).unwrap();
+        w.recording = Some(std::fs::File::create(folder.join("display.rgb")).unwrap());
+        w.frames(22);
+    }
+    let index = (at.y as u32 * WINDOW.x + at.x as u32) as usize;
+    let color = w.target.read()[index];
+    shade(&mut w, vec2(84., 0.), Solid);
+    if capture.is_some() {
+        w.frames(25);
+    }
+    let solid = w.target.read()[index];
+    assert_eq!(solid[0], solid[2]);
+    assert_ne!(color, solid);
+    snapshot(&w, &capture, "solid.png");
+    w.click(w.text("Solid"));
+    w.frames(2);
+    w.click(w.text("Grid"));
+    w.frames(2);
+    assert!(w.app.display.grid);
+    if !w.has_text("Polygon edges") {
+        w.click(w.text("Solid"));
+        w.frames(2);
+    }
+    w.click(w.text("Polygon edges"));
+    w.frames(2);
+    if egui::Popup::is_any_open(w.app.context()) {
+        w.key(Modifiers::NONE, Key::Escape);
+    }
+    w.frames(4);
+    assert!(w.app.display.grid && w.app.display.edges);
+    assert_eq!(w.app.display.shading, Solid);
+    assert_eq!(selected(&w), Some("/Cube"));
+    if capture.is_some() {
+        w.frames(25);
+    }
+    snapshot(&w, &capture, "grid.png");
+    shade(&mut w, vec2(-84., 0.), Wireframe);
+    if capture.is_some() {
+        w.frames(30);
+    }
+    assert!(!w.app.xray);
+    let wire = w.target.read();
+    assert!(wire[index][0] < solid[0]);
+    snapshot(&w, &capture, "wire.png");
+    shade(&mut w, vec2(0., 85.), Rendered);
+    if capture.is_some() {
+        w.frames(25);
+    }
+    assert!(w.app.display.grid && w.app.display.edges);
+    assert_eq!(w.app.view, pose);
+    assert_eq!(selected(&w), Some("/Cube"));
+    assert_eq!(w.app.canvas.as_ref().unwrap().edition(), edition);
+    assert_eq!(w.app.world.as_ref().unwrap().frame(), time);
+    assert!(w.app.world.as_ref().unwrap().stage().session_empty());
+}
+
+#[test]
+fn restore_the_resized_workspace_and_its_selection() {
+    let mut w = TestWindow::open(ROOM);
+    w.target = Target::new(WINDOW);
+    w.settle(4);
+    let object = w.middle_of(BOX);
+    w.click(object);
+    w.frames(4);
+    let start = w.app.viewport_rect();
+    let pose = w.app.view;
+    w.quick_drag(start.left_center(), start.left_center() + vec2(40., 0.));
+    w.frames(3);
+    w.drag(start.right_center(), vec2(-47., 0.));
+    w.settle(4);
+    let resized = w.app.viewport_rect();
+    assert!(
+        resized.left() >= start.left() + 35. && resized.right() <= start.right() - 42.,
+        "{start:?} -> {resized:?}"
+    );
+    assert_eq!(w.app.view, pose);
+    w.click(w.text("View"));
+    w.frames(2);
+    w.click(w.text("Show FPS"));
+    w.frames(3);
+    assert!(w.app.meter.is_some());
+    if egui::Popup::is_any_open(w.app.context()) {
+        w.key(Modifiers::NONE, Key::Escape);
+    }
+    w.frames(2);
+    w.key(Modifiers::COMMAND, Key::Backslash);
+    w.settle(4);
+    assert_eq!(w.app.area, [0, 0, WINDOW.x, WINDOW.y]);
+    assert!(w.app.clean);
+    assert!(!w.has_text("Stage hierarchy") && !w.has_text("Show all"));
+    assert_eq!(selected(&w), Some(BOX));
+    w.click(w.app.viewport_rect().center());
+    assert_eq!(selected(&w), Some(BOX));
+    w.key(Modifiers::COMMAND, Key::Backslash);
+    w.settle(4);
+    assert_eq!(w.app.viewport_rect(), resized);
+    assert!(w.app.meter.is_some());
+    assert_eq!(w.app.view, pose);
+    w.text("Stage hierarchy");
+    w.text(BOX);
+    w.target = Target::new(uvec2(1160, 800));
+    w.pixels_per_point = 2.;
+    w.frames(4);
+    assert_eq!(w.app.area, [0, 0, 600, 800]);
+    w.text("Stage");
+    w.text("Inspector");
+    w.pixels_per_point = 1.;
+    w.target = Target::new(WINDOW);
+    w.frames(3);
+    assert_eq!(w.app.viewport_rect(), resized);
+    assert_eq!(selected(&w), Some(BOX));
 }

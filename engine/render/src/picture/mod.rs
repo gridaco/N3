@@ -1,5 +1,6 @@
 //! A picture that gets better the longer it is drawn.
 
+mod bounds;
 mod guides;
 mod left_out;
 mod pace;

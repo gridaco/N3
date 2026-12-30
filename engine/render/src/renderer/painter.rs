@@ -247,6 +247,14 @@ mod tests {
         size: UVec2,
         paint: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
     ) -> Vec<[f32; 4]> {
+        read_target(size, FORMAT, paint)
+    }
+
+    fn read_target<T: bytemuck::Pod>(
+        size: UVec2,
+        format: wgpu::TextureFormat,
+        paint: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+    ) -> Vec<T> {
         let gpu = test_gpu();
         let extent = wgpu::Extent3d {
             width: size.x,
@@ -259,12 +267,13 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let row = (16 * size.x).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let row = (std::mem::size_of::<T>() as u32 * size.x)
+            .next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let copy = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("copy"),
             size: u64::from(row * size.y),
@@ -286,11 +295,79 @@ mod tests {
             extent,
         );
         gpu.queue.submit([encoder.finish()]);
-        let content: Vec<[f32; 4]> = gpu.read(&copy).unwrap();
-        let rows = content.chunks_exact(row as usize / 16);
+        let content: Vec<T> = gpu.read(&copy).unwrap();
+        let rows = content.chunks_exact(row as usize / std::mem::size_of::<T>());
         rows.flat_map(|row| &row[..size.x as usize])
             .copied()
             .collect()
+    }
+
+    #[test]
+    fn neutral_views_follow_depth_and_never_paint_a_grid_over_foreground() {
+        use crate::{Grid, Shading};
+        let (mut renderer, mut scene) = open();
+        let points = [
+            vec3(0., -1., 0.5),
+            vec3(1., -1., 0.5),
+            vec3(1., 1., 0.5),
+            vec3(0., 1., 0.5),
+        ];
+        let plane = Shape {
+            points: &points,
+            triangles: &[[0, 1, 2], [0, 2, 3]],
+            normals: None,
+            named: &[],
+        };
+        let object = Object {
+            shape: scene.add_shape(&plane).unwrap(),
+            material: scene.add_material(Material::matte(Vec3::X)).unwrap(),
+            to_world: DAffine3::IDENTITY,
+        };
+        scene.add_object(object).unwrap();
+        let camera = Camera::centered(
+            DAffine3::from_translation(2. * glam::DVec3::Z),
+            Projection::Parallel,
+            1.,
+            1.,
+        );
+        let size = uvec2(64, 64);
+        let mut picture = renderer.new_picture(size, camera).unwrap();
+        renderer.finish(&mut scene, &mut picture, 1).unwrap();
+        let edition = picture.edition();
+        let view = renderer.inspection_view().unwrap();
+        let read = |mode, grid| {
+            read_target::<[u8; 4]>(size, wgpu::TextureFormat::Rgba8Unorm, |encoder, target| {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations::default(),
+                    })],
+                    ..Default::default()
+                });
+                view.paint(&picture, size, 1., mode, grid, &mut pass);
+            })
+        };
+        let front = 32 * 64 + 48;
+        let behind = 32 * 64 + 16;
+        let solid = read(Shading::Solid, None);
+        let [r, g, b, a] = solid[front];
+        assert_eq!([r, g, b, a], [r, r, r, 255]);
+        assert!(r > 135 && solid[behind][0] < 50);
+        let wire = read(Shading::Wireframe, None);
+        assert!(wire[front][0] < r && wire[front][0] > wire[behind][0]);
+        let grid = Some(Grid {
+            axes: [Vec3::X, Vec3::Y],
+            spacing: 0.5,
+        });
+        let lines = read(Shading::Rendered, grid);
+        assert_eq!(lines[front], [0; 4]);
+        assert!(lines[behind][3] > 75);
+        let both = read(Shading::Solid, grid);
+        assert_eq!(both[front], solid[front]);
+        assert_ne!(both[behind], solid[behind]);
+        assert_eq!((picture.edition(), picture.samples()), (edition, 1));
     }
 
     const SKY: Vec3 = vec3(0.25, 0.5, 100.0);

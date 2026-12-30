@@ -11,7 +11,8 @@ struct Look {
     line_width: f32,
     exposure: f32,
     hovering: u32,
-    inspecting:u32,
+    inspecting: u32,
+    changed_backdrop: u32,
 }
 
 // Linear light.
@@ -21,6 +22,7 @@ struct Look {
 @group(0) @binding(2) var<uniform> look: Look;
 @group(0) @binding(3) var hover: texture_2d<f32>;
 @group(0) @binding(4) var overlay: texture_2d<f32>;
+@group(0) @binding(5) var backdrop: texture_2d<f32>;
 
 // One triangle, so large that it covers everything.
 @vertex
@@ -38,7 +40,11 @@ fn show(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let place = (position.xy - look.corner - look.size / 2.0) / scale + size / 2.0;
     let color = for_screen(look.exposure * textureLoad(picture, pixel_at(place), 0).rgb);
     // Half a step up or down, so that slow gradients show no steps.
-    let shown = color + (noise(position.xy) - 0.5) / 255.0;
+    var shown = color + (noise(position.xy) - 0.5) / 255.0;
+    if look.changed_backdrop != 0u {
+        let controls = textureLoad(backdrop, pixel_at(place), 0);
+        shown = controls.rgb + (1.0 - controls.a) * shown;
+    }
     var result = shown;
     if look.hovering != 0u {
         result = mix(shown, vec3f(0.78, 0.89, 1.0), 0.72 * line_at(hover, place));

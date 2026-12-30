@@ -11,7 +11,7 @@ pub(in crate::renderer) struct Programs {
     pub fill: wgpu::RenderPipeline,
 }
 
-fn bind<const N: usize>(
+pub(super) fn bind<const N: usize>(
     gpu: &Gpu,
     layout: &wgpu::BindGroupLayout,
     buffers: [&wgpu::Buffer; N],

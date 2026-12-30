@@ -76,7 +76,20 @@ impl App {
             pressed,
         } in strokes
         {
-            if pressed && self.hands.marquee.is_some() && matches!(key, Key::Enter | Key::Escape) {
+            if pressed
+                && held.command_only()
+                && matches!(key, Key::Backslash | Key::IntlBackslash)
+                && !self.hands.engaged()
+                && self.keys.pie.is_none()
+                && !ui.input(|i| i.pointer.any_down())
+            {
+                self.toggle_clean();
+                continue;
+            }
+            if self.clean {
+                continue;
+            }
+            if pressed && self.hands.boxing() && matches!(key, Key::Enter | Key::Escape) {
                 if let Some(area) = self.hands.end_box()
                     && key == Key::Enter
                     && let Err(error) = self.pick(Pick::Box(area))
@@ -105,7 +118,7 @@ impl App {
                 continue;
             }
             if let Some(pie) = self.keys.pie {
-                if key == Key::Backtick && !pressed {
+                if key == pie.key && !pressed {
                     self.keys.pie = None;
                     if let Some(action) = pie.choice(ui.ctx().pointer_hover_pos()) {
                         self.choose_view(action);
@@ -153,12 +166,12 @@ impl App {
                 if let Some(action) = number.action(held) {
                     self.choose_view(action);
                 }
-            } else if key == Key::Backtick
+            } else if matches!(key, Key::Backtick | Key::Z)
                 && held.is_none()
                 && let Some(at) = ui.ctx().pointer_hover_pos()
                 && self.viewport_rect().contains(at)
             {
-                self.keys.pie = Some(Pie::new(at, ui.ctx().viewport_rect()));
+                self.keys.pie = Some(Pie::new(at, ui.ctx().viewport_rect(), key));
             }
         }
     }
@@ -233,7 +246,15 @@ impl Keys {
                 pressed,
             });
         }
-        self.numbers.clear();
+        // A drag may split the native event queue into several UI passes.
+        self.numbers.retain_mut(|(index, _)| {
+            if let Some(next) = index.checked_sub(input.events.len()) {
+                *index = next;
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 

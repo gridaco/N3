@@ -60,6 +60,11 @@ pub(super) struct Rulers {
 }
 
 impl Rulers {
+    pub fn spacing(&self, pixel: f64) -> f32 {
+        let meters = self.unit.meters();
+        (nice_step(pixel * 68. / meters) * meters) as f32
+    }
+
     pub fn menu(&mut self, ui: &mut Ui) {
         if ui
             .add(Button::selectable(self.on, "2D rulers").shortcut_text("⇧R"))

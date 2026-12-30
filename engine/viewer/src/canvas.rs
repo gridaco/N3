@@ -21,6 +21,26 @@ pub struct Canvas {
     local: Option<Arc<[Seen]>>,
 }
 
+/// Outlines belong between the two layers. A selected edge must stay
+/// orange even on the blue silhouette of its object.
+pub enum Feedback {
+    Backdrop(Backdrop),
+    Vertices,
+}
+
+/// The geometry and grid do not change when another light sample arrives.
+/// Cache their layer separately from hover, selection and point feedback.
+#[derive(Debug, PartialEq)]
+pub struct Backdrop {
+    pub shading: n3_render::Shading,
+    pub grid: Option<n3_render::Grid>,
+    pub frame: Option<f64>,
+    pub surfaces: usize,
+    pub scale: f32,
+    pub through: bool,
+    pub active: Option<String>,
+}
+
 /// What a [`Screen`] can show.
 #[derive(Debug)]
 pub struct Shown {
@@ -33,6 +53,9 @@ pub struct Shown {
     hovering: bool,
     overlay: Option<wgpu::TextureView>,
     inspecting: bool,
+    backdrop: Option<wgpu::TextureView>,
+    changed_backdrop: bool,
+    cached: Option<(u64, Backdrop)>,
 }
 
 /// Enough for lamps and for the smallest shades.
@@ -54,6 +77,9 @@ impl Shown {
             hovering: false,
             overlay: None,
             inspecting: false,
+            backdrop: None,
+            changed_backdrop: false,
+            cached: None,
         }
     }
 
@@ -68,6 +94,9 @@ impl Shown {
             hovering: false,
             overlay: None,
             inspecting: false,
+            backdrop: None,
+            changed_backdrop: false,
+            cached: None,
         }
     }
 }
@@ -252,6 +281,7 @@ impl Canvas {
         let shown = self.shown.get_or_insert_with(|| Shown::new(device, size));
         renderer.paint_mask(picture, selected, encoder, &shown.selection, SELECTION);
         shown.inspecting = false;
+        shown.changed_backdrop = false;
         shown.hovering = !hover.is_empty();
         if shown.hovering {
             let mask = shown
@@ -266,13 +296,26 @@ impl Canvas {
     /// It never enters the denoiser, live sample history or the exported image.
     pub fn feedback(
         &mut self,
+        layer: Feedback,
         encoder: &mut wgpu::CommandEncoder,
         paint: impl FnOnce(&Picture, &mut wgpu::RenderPass),
     ) {
         let (Some(shown), Some(picture)) = (&mut self.shown, self.clean.live().best()) else {
             return;
         };
-        let target = shown.overlay.get_or_insert_with(|| {
+        let (slot, used) = match layer {
+            Feedback::Backdrop(key) => {
+                let key = (picture.edition(), key);
+                if shown.cached.as_ref() == Some(&key) {
+                    shown.changed_backdrop = true;
+                    return;
+                }
+                shown.cached = Some(key);
+                (&mut shown.backdrop, &mut shown.changed_backdrop)
+            }
+            Feedback::Vertices => (&mut shown.overlay, &mut shown.inspecting),
+        };
+        let target = slot.get_or_insert_with(|| {
             texture(
                 &self.device,
                 shown.size,
@@ -280,7 +323,7 @@ impl Canvas {
                 wgpu::TextureFormat::Rgba8Unorm,
             )
         });
-        shown.inspecting = true;
+        *used = true;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("inspection"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -417,7 +460,7 @@ struct LookRow {
     exposure: f32,
     hovering: u32,
     inspecting: u32,
-    padding: f32,
+    changed_backdrop: u32,
 }
 
 /// Shows canvases on textures of one format.
@@ -460,6 +503,7 @@ impl Screen {
                 entry(2, uniform),
                 entry(3, texture),
                 entry(4, texture),
+                entry(5, texture),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -514,7 +558,7 @@ impl Screen {
             exposure: look.exposure.exp2(),
             hovering: shown.hovering.into(),
             inspecting: shown.inspecting.into(),
-            padding: 0.0,
+            changed_backdrop: shown.changed_backdrop.into(),
         };
         let content = wgpu::util::BufferInitDescriptor {
             label: Some("look"),
@@ -540,6 +584,12 @@ impl Screen {
                     4,
                     wgpu::BindingResource::TextureView(
                         shown.overlay.as_ref().unwrap_or(&shown.color),
+                    ),
+                ),
+                entry(
+                    5,
+                    wgpu::BindingResource::TextureView(
+                        shown.backdrop.as_ref().unwrap_or(&shown.color),
                     ),
                 ),
             ],

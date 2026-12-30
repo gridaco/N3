@@ -116,6 +116,18 @@ fn a_picture_that_stands_still_gets_sharp_and_then_rests() {
     window.frames(60);
     assert_eq!(samples(&window), done);
 
+    // Neither the passive meter nor the inspection shader should cause a
+    // finished picture to ask the host for another frame.
+    window.app.meter = Some(Default::default());
+    window.app.display.shading = n3_render::Shading::Solid;
+    window.app.display.grid = true;
+    window.frames(8);
+    let idle = window.frame([]);
+    assert!(!idle.again.is_zero());
+    assert_eq!(samples(&window), done);
+    window.app.display = Default::default();
+    window.app.meter = None;
+
     // It goes on until the line around what is selected is smooth. Nothing starts over for that.
     let ball = window.middle_of("/World/Ball");
     window.click(ball);
@@ -265,6 +277,24 @@ fn a_point_pick_keeps_its_number_and_inspects_its_instancer() {
         "PointInstancer"
     );
     window.text("Point instance");
+    window.app.display.edges = true;
+    window.frames(3);
+    let wires = window.app.display.wires.as_ref().unwrap();
+    assert_eq!(wires.count(), 0);
+    assert!(wires.status().unwrap().1.contains("Local View"));
+    assert!(!window.app.display.pending());
+    window.key(Modifiers::NONE, Key::Enter);
+    assert!(window.app.vertices.is_none());
+    assert!(
+        window
+            .app
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains("nested point instancers"),
+        "{:?}",
+        window.app.notice
+    );
     let view = window.app.view;
     window.drag(on_a_copy, vec2(30.0, 0.0));
     assert_ne!(window.app.view, view);

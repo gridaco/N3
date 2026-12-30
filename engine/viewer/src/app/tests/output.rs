@@ -142,6 +142,11 @@ fn a_still_from_the_window_matches_a_sharp_film_frame_without_overlays() {
             window.frames(2);
             assert_eq!(window.app.vertices.as_ref().unwrap().selected.len(), 8);
             assert!(window.app.xray);
+            window.app.display.shading = n3_render::Shading::Wireframe;
+            window.app.display.grid = true;
+            window.app.display.edges = true;
+            window.frames(3);
+            assert!(window.app.display.wires.is_some());
             let local = folder.0.join("local.png");
             render(&mut window, &local);
             assert!(image::open(local).unwrap().into_rgb8() == still);

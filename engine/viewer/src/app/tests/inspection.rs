@@ -173,6 +173,23 @@ fn a_stage_without_geometry_keeps_its_properties_and_no_previous_view() {
     choose(&mut window, "Catalog");
     assert_eq!(selected(&window), Some("/Catalog"));
     assert!(window.app.selected.as_ref().unwrap().parts.is_empty());
+    // Denoiser diagnostics can push properties below the fold. Exercise
+    // the same scrolling route on devices with or without a denoiser.
+    window.target = Target::new(uvec2(1100, 420));
+    window.frames(3);
+    let view = window.app.view;
+    window.frame([
+        Event::PointerMoved(pos2(980., 340.)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Trackpad,
+            delta: vec2(0., -750.),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    window.frames(10);
+    assert_eq!(window.app.view, view);
     window.text("read me");
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
 }

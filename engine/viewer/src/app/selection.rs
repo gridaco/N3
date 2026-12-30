@@ -192,13 +192,21 @@ impl App {
             _ => view,
         };
         let at = |p| place_in(view, p) * picture.size().as_dvec2();
-        let visible = match picture.read_visible(
+        let mut visible = match picture.read_visible(
             at(rect.min).floor().as_uvec2(),
             at(rect.max).ceil().as_uvec2(),
         ) {
             Err(n3_render::Error::NotDrawnYet) => return Ok(()),
             other => other?,
         };
+        if self.xray {
+            let [low, high] = [rect.min, rect.max].map(|p| place_in(view, p).as_vec2());
+            visible.extend(
+                picture
+                    .objects_in(&world.scene, low, high)
+                    .map(Seen::Object),
+            );
+        }
         let mut paths: Vec<_> = visible
             .into_iter()
             .filter_map(|id| world.thing(id))

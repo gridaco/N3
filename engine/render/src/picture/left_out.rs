@@ -34,6 +34,14 @@ impl LeftOut {
         }
     }
 
+    pub fn allows(&self, thing: Seen) -> bool {
+        let listed = self
+            .things
+            .binary_search_by_key(&thing.name().serial, |id| id.name().serial)
+            .is_ok();
+        listed == self.is_the_rest
+    }
+
     /// The bits for a scene with room for so many objects and lights. Things that it does not
     /// know have none.
     fn words(&self, [objects, lights]: [usize; 2], knows: impl Fn(Seen) -> bool) -> Vec<u32> {
