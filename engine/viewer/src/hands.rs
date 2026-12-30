@@ -1,6 +1,8 @@
 //! What hands do over the picture: with a mouse, or with fingers on a trackpad.
 
-use egui::{Event, Key, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Response, Vec2};
+use egui::{
+    Event, Key, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, Response, Vec2,
+};
 
 /// One movement. Places and lengths are in points, as on the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -71,6 +73,31 @@ const WHEEL_STEP: f32 = 1.15;
 /// How far fingers move to make the scene as large as `exp(1)` times, with Command.
 const FINGERS_FOR_CLOSER: f32 = 200.0;
 
+/// egui hit-tests at the final pointer position in each pass. A busy
+/// picture can receive a whole drag at once. Give the press its own hit
+/// test and let widgets see the last motion before they see the release.
+/// Ordinary movement needs just one pass, however many samples arrive.
+pub(crate) fn before_button_change(input: &mut RawInput) -> Option<RawInput> {
+    let mut moved = false;
+    for (index, event) in input.events.iter().enumerate() {
+        let end = match event {
+            Event::PointerMoved(_) => {
+                moved = true;
+                continue;
+            }
+            Event::PointerButton { pressed: false, .. } if moved => index,
+            Event::PointerButton { .. } => index + 1,
+            _ => continue,
+        };
+        if end < input.events.len() {
+            let mut first = input.take();
+            input.events = first.events.split_off(end);
+            return Some(first);
+        }
+    }
+    None
+}
+
 impl Hands {
     pub fn reset(&mut self) {
         self.drag = None;
@@ -78,11 +105,14 @@ impl Hands {
         self.marquee = None;
     }
 
+    pub fn boxing(&self) -> bool {
+        self.drag == Some(Drag::Select)
+    }
+
     /// Enter and Escape own the release too, even outside the picture.
     pub fn end_box(&mut self) -> Option<Marquee> {
-        let area = self.marquee.take()?;
         self.drag = Some(Drag::Consumed);
-        Some(area)
+        self.marquee.take()
     }
 
     pub fn engaged(&self) -> bool {
@@ -207,22 +237,45 @@ impl Hands {
                 } => continue,
                 Event::MouseWheel { delta, .. } if delta == Vec2::ZERO => continue,
                 Event::MouseWheel {
-                    unit: MouseWheelUnit::Point,
+                    unit,
                     delta,
                     modifiers,
                     ..
+                } if modifiers.shift => {
+                    // Match the host's normal scroll distance even when the
+                    // mouse reports discrete steps instead of points.
+                    let points = match unit {
+                        MouseWheelUnit::Point => 1.,
+                        MouseWheelUnit::Line => {
+                            picture.ctx.options(|o| o.input_options.line_scroll_speed)
+                        }
+                        MouseWheelUnit::Page => picture.rect.height(),
+                    };
+                    Motion::Slide {
+                        from: at,
+                        to: at + delta * points,
+                    }
+                }
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta,
+                    modifiers,
+                    source,
+                    ..
                 } => {
-                    if !modifiers.shift && (modifiers.command || (self.scroll_zooms && !planar)) {
+                    if modifiers.command
+                        || source == MouseWheelSource::Wheel
+                        || (self.scroll_zooms && !planar)
+                    {
                         let times = (delta.y / FINGERS_FOR_CLOSER).exp();
                         Motion::Closer { times, at }
-                    } else if modifiers.shift || planar {
+                    } else if planar {
                         let (from, to) = (at, at + delta);
                         Motion::Slide { from, to }
                     } else {
                         Motion::Turn(delta)
                     }
                 }
-                // With Shift, the system turns a wheel's steps sideways.
                 Event::MouseWheel { delta, .. } => Motion::Closer {
                     times: WHEEL_STEP.powf(delta.x + delta.y),
                     at,
@@ -326,6 +379,40 @@ mod tests {
     }
 
     #[test]
+    fn a_button_keeps_its_own_position_even_when_the_pointer_moves_again() {
+        let start = pos2(50., 50.);
+        let to = pos2(80., 71.);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut input = RawInput {
+            events: vec![
+                button(start, true),
+                Event::PointerMoved(to),
+                button(to, false),
+                Event::PointerMoved(start),
+            ],
+            ..Default::default()
+        };
+        let mut window = Window::new();
+        window.hands.box_tool = true;
+        let mut selected = None;
+        while let Some(part) = before_button_change(&mut input) {
+            let [event] = part.events.try_into().unwrap();
+            let moved = window.frame(Modifiers::NONE, [event]);
+            if let Some(area) = moved.selected {
+                assert!(selected.replace(area).is_none());
+            }
+        }
+        assert_eq!(selected.unwrap().rect, Rect::from_two_pos(start, to));
+        assert_eq!(input.events, [Event::PointerMoved(start)]);
+        assert!(!window.hands.engaged());
+    }
+
+    #[test]
     fn a_mouse_turns_and_slides() {
         let turns = vec![
             Motion::Turn(vec2(10.0, 0.0)),
@@ -403,5 +490,26 @@ mod tests {
         };
         assert_eq!(moved.motions, [closer; 2]);
         assert_eq!(moved.begins_at, Some(at));
+
+        let shifted = Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(1., 0.),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            modifiers: Modifiers::SHIFT,
+        };
+        let moved = window.frame(Modifiers::SHIFT, [shifted]);
+        let line = window
+            .context
+            .options(|o| o.input_options.line_scroll_speed);
+        assert_eq!(
+            moved.motions,
+            [Motion::Slide {
+                from: at,
+                to: at + vec2(line, 0.)
+            }]
+        );
+        let moved = window.fingers(Modifiers::NONE, MouseWheelSource::Wheel);
+        assert!(matches!(moved.motions[..], [Motion::Closer { .. }]));
     }
 }

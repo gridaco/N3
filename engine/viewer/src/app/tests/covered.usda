@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    doc = "Two boxes with the same outline from Front. A third is hidden in USD."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Mesh "Front" (references = @../../../../../fixtures/usd/n3/shapes.usda@</Box>)
+{
+    double3 xformOp:translate = (0,0,1)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Mesh "Rear" (references = @../../../../../fixtures/usd/n3/shapes.usda@</Box>)
+{
+    double3 xformOp:translate = (0,0,-1)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Mesh "Hidden" (references = @../../../../../fixtures/usd/n3/shapes.usda@</Box>)
+{
+    token visibility = "invisible"
+}

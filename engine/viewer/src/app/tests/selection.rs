@@ -55,6 +55,10 @@ fn boxes_cancel_commit_and_extend_without_moving_the_camera() {
     assert!(w.app.hands.box_tool);
     let by = vec2(6., 6.);
     let (from, to) = (tall - by, tall + by);
+    w.quick_drag(from, to);
+    assert_eq!(selected(&w), Some(TALL));
+    assert_eq!(w.app.view, view);
+    w.click(short);
     for key in [Key::Escape, Key::Enter] {
         w.press(from);
         w.frame([Event::PointerMoved(to)]);
@@ -191,4 +195,45 @@ fn escape_cancels_the_whole_scrub_including_its_release() {
         assert_eq!(player.frame(), before);
         assert_eq!(selected(&w), Some(BOX));
     }
+}
+
+#[test]
+fn through_selection_is_independent_of_wireframe_and_respects_local_view() {
+    let mut w = wide(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/app/tests/covered.usda"
+    ));
+    w.app.nav.duration_ms = 0;
+    w.key(Modifiers::NONE, Key::Num2);
+    w.settle(4);
+    w.click(w.text("Rendered"));
+    w.frames(2);
+    w.click(w.text("Wireframe"));
+    w.frames(3);
+    assert_eq!(w.app.display.shading, n3_render::Shading::Wireframe);
+    assert!(!w.app.xray);
+    w.click(w.text("Box"));
+    let center = w.app.viewport_rect().center();
+    let area = vec2(35., 35.);
+    w.drag(center - area, 2. * area);
+    assert_eq!(w.app.selected.as_ref().unwrap().paths, ["/Front"]);
+    w.key(Modifiers::ALT, Key::Z);
+    w.drag(center - area, 2. * area);
+    assert_eq!(w.app.selected.as_ref().unwrap().paths, ["/Front", "/Rear"]);
+    w.click(center);
+    assert_eq!(selected(&w), Some("/Front"));
+    w.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(selected(&w), Some("/Rear"));
+    w.key(Modifiers::NONE, Key::Slash);
+    w.settle(5);
+    w.key(Modifiers::COMMAND, Key::A);
+    assert_eq!(w.app.selected.as_ref().unwrap().paths, ["/Rear"]);
+    w.key(Modifiers::NONE, Key::Slash);
+    w.settle(4);
+    w.key(Modifiers::COMMAND, Key::A);
+    assert_eq!(w.app.selected.as_ref().unwrap().paths, ["/Front", "/Rear"]);
+    w.key(Modifiers::ALT, Key::Z);
+    assert!(!w.app.xray);
+    w.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(selected(&w), Some("/Front"));
 }

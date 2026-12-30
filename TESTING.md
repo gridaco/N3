@@ -43,7 +43,14 @@ the body’s 21,354 source points, a box around the base and the separate
 1,106-point top. `just engine capture` writes `three.png`, `four.png`,
 `orbit.png` and `cube.mp4` in `build/inspector/`. The six-quad cube
 tests the original polygons, front and rear picks, topology change and
-the absence of a diagonal.
+the absence of a diagonal. The same command writes `solid.png`,
+`grid.png`, `wire.png` and `display.mp4`. Check the pie’s highlight before
+release, the difference between front and rear lines, and that the grid
+and edge choices survive a return to Rendered. The chess replay also
+captures both diagnostic views on one isolated copy and the complete
+wireframe after restoring the authored camera. Check `clean.png` in the
+chess captures. The entire pawn must stay in frame when the panels go
+away. Its selected base points return with the interface.
 
 Time the same hover and orbit with point inspection off and on. Run
 this separately with an idle GPU after fetching the chessboard.

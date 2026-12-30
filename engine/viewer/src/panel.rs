@@ -19,22 +19,44 @@ const TREE_WIDTH: f32 = 240.0;
 impl App {
     pub(crate) fn panel(&mut self, ui: &mut Ui) {
         // At the minimum window size the two sidebars share a column.
-        let wide = self.world.is_some() && ui.available_width() >= 1000.0;
+        let width = ui.available_width();
+        let wide = self.world.is_some() && width >= 1000.0;
         if wide {
             Panel::left("stage")
-                .exact_size(TREE_WIDTH)
-                .resizable(false)
+                .default_size(TREE_WIDTH)
+                .size_range(180.0..=(width * 0.32).min(480.))
+                .resizable(true)
                 .show(ui, |ui| {
                     ui.add_space(6.0);
                     self.file(ui);
                     ui.separator();
-                    ui.label(title("Stage hierarchy"));
+                    ui.horizontal(|ui| {
+                        ui.label(title("Stage hierarchy"));
+                        if let Some(world) = &self.world {
+                            let count = world.scene.object_count();
+                            let label = if count == 1 {
+                                "1 object".to_owned()
+                            } else {
+                                format!("{count} objects")
+                            };
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(Label::new(RichText::new(label).weak().small()).truncate())
+                                    .on_hover_text(
+                                        "Render objects · counts copies and material parts separately, excludes lights",
+                                    );
+                            });
+                        }
+                    });
                     self.hierarchy(ui);
                 });
         }
-        Panel::right("panel")
-            .exact_size(WIDTH)
-            .resizable(false)
+        // Preserve the user's two-column widths when the narrower layout
+        // collapses the tree into an Inspector tab.
+        let limit = (ui.available_width() - 280.).clamp(WIDTH, 480.);
+        Panel::right(if wide { "panel" } else { "shared panel" })
+            .default_size(WIDTH)
+            .size_range(260.0..=limit)
+            .resizable(true)
             .show(ui, |ui| {
                 ui.add_space(6.0);
                 if !wide {
@@ -240,6 +262,8 @@ impl App {
         let samples = self.canvas.as_ref().map_or(0, Canvas::samples);
         let text = if self.canvas.as_ref().is_some_and(Canvas::is_finished) {
             "Finished".to_owned()
+        } else if samples >= ENOUGH {
+            "Finishing…".to_owned()
         } else {
             format!("{samples} of {ENOUGH} samples")
         };

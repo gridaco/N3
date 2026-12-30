@@ -1,10 +1,12 @@
 //! Everything the window shows and does. It only gets input and a texture to paint on, so
 //! tests can use it without a window.
 
+mod display;
 mod navigation;
 mod rulers;
 mod selection;
 mod vertices;
+mod workspace;
 pub(crate) use selection::Hover;
 mod still;
 
@@ -71,6 +73,9 @@ pub struct App {
     vertices: Option<vertices::Vertices>,
     notice: Option<String>,
     xray: bool,
+    display: display::Display,
+    clean: bool,
+    meter: Option<workspace::Meter>,
     pub(crate) hover: Hover,
     viewport_focus: bool,
     rulers: rulers::Rulers,
@@ -185,6 +190,9 @@ impl App {
             vertices: None,
             notice: None,
             xray: false,
+            display: Default::default(),
+            clean: false,
+            meter: None,
             hover: Default::default(),
             viewport_focus: true,
             rulers: Default::default(),
@@ -215,6 +223,7 @@ impl App {
     /// Shows another file, but not at once. A large one takes minutes, and nothing moves in the
     /// window meanwhile. So the next frame says what is being read, and the one after it does.
     pub fn open(&mut self, path: &Path) {
+        self.clean = false;
         self.opening = Some(Opening {
             path: path.to_owned(),
             is_told: false,
@@ -243,6 +252,7 @@ impl App {
                 self.vertices = None;
                 self.notice = None;
                 self.xray = false;
+                self.display = Default::default();
                 self.hover = Default::default();
                 self.viewport_focus = true;
                 self.still = None;
@@ -328,7 +338,7 @@ impl App {
 
     /// Takes the input since the last frame, for a window of `size` pixels, and gives the
     /// card its work. Whatever has to wait for the screen comes after it.
-    pub fn update(&mut self, input: RawInput, size: UVec2) -> Frame {
+    pub fn update(&mut self, mut input: RawInput, size: UVec2) -> Frame {
         // This frame still contains the progress dialog when its last sample finishes
         // or the user cancels. Schedule the frame that replaces it, even at rest.
         let rendering = self.is_rendering();
@@ -338,17 +348,27 @@ impl App {
         if !rendering && let Some(dropped) = input.dropped_files.first() {
             self.open(dropped.path());
         }
-        self.keys.begin(&input);
-        if !input.focused
+        let lost_focus = !input.focused
             || input
                 .events
                 .iter()
-                .any(|e| matches!(e, egui::Event::WindowFocused(false)))
-        {
+                .any(|e| matches!(e, egui::Event::WindowFocused(false)));
+        if lost_focus {
             self.hands.reset();
         }
         let context = self.context.clone();
-        let mut output = context.run_ui(input, |ui| self.interface(ui, size));
+        let mut pass = |input| {
+            self.keys.begin(&input);
+            context.run_ui(input, |ui| self.interface(ui, size))
+        };
+        // Process input in order, then draw just the final pose.
+        let mut output = egui::FullOutput::default();
+        if !lost_focus {
+            while let Some(earlier) = crate::hands::before_button_change(&mut input) {
+                output.append(pass(earlier));
+            }
+        }
+        output.append(pass(input));
         if let Some(opening) = &mut self.opening {
             opening.is_told = true;
         }
@@ -387,6 +407,7 @@ impl App {
             platform: output.platform_output,
             again: if rendering
                 || self.nav.moving()
+                || self.display.pending() && self.problem.is_none()
                 || self.is_drawing()
                 || self.plays()
                 || self.opening.is_some()
@@ -409,23 +430,52 @@ impl App {
             canvas.show_noise(self.shows_noise);
             canvas.copy(
                 &mut self.renderer,
-                parts.unwrap_or_default(),
-                &self.hover.parts,
+                if self.clean {
+                    &[]
+                } else {
+                    parts.unwrap_or_default()
+                },
+                if self.clean { &[] } else { &self.hover.parts },
                 &mut encoder,
             );
-            if let Some(mesh) = &self.vertices {
-                let style = n3_render::InspectionStyle {
-                    size: canvas.size(),
-                    pixels_per_point,
-                    markers: true,
-                    edges: true,
-                    through: self.xray,
-                    rear_edges: false,
-                    hover: mesh.hover,
-                };
-                canvas.feedback(&mut encoder, |picture, pass| {
-                    mesh.surface.paint(picture, style, pass)
-                });
+            if !self.clean && (self.vertices.is_some() || self.display.active()) {
+                let style = self
+                    .display
+                    .style(canvas.size(), pixels_per_point, self.xray);
+                let spacing = self
+                    .rulers
+                    .spacing(self.view.pixel(canvas.size()) * f64::from(pixels_per_point));
+                let grid = self.display.grid(self.nav.plane, spacing);
+                use crate::canvas::Feedback;
+                if self.display.active() {
+                    let key = crate::canvas::Backdrop {
+                        frame: self.world.as_ref().and_then(World::frame),
+                        shading: self.display.shading,
+                        grid,
+                        scale: pixels_per_point,
+                        through: self.xray,
+                        surfaces: self.display.wires.as_ref().map_or(0, |w| w.count()),
+                        active: self.vertices.as_ref().map(|mesh| mesh.source.path.clone()),
+                    };
+                    canvas.feedback(Feedback::Backdrop(key), &mut encoder, |picture, pass| {
+                        self.display
+                            .paint(picture, style, grid, self.vertices.as_ref(), pass)
+                    });
+                }
+                if let Some(mesh) = &self.vertices {
+                    canvas.feedback(Feedback::Vertices, &mut encoder, |picture, pass| {
+                        mesh.surface.paint(
+                            picture,
+                            n3_render::InspectionStyle {
+                                markers: true,
+                                edges: !self.display.hide_cage || style.rear_edges,
+                                hover: mesh.hover,
+                                ..style
+                            },
+                            pass,
+                        );
+                    });
+                }
             }
         }
         let background = theme::BACKGROUND.to_normalized_gamma_f32().map(f64::from);
@@ -456,6 +506,9 @@ impl App {
         }
         drop(pass);
         self.queue.submit([encoder.finish()]);
+        if let Some(meter) = &mut self.meter {
+            meter.submitted(std::time::Instant::now());
+        }
         self.forget_interface();
     }
 
@@ -511,6 +564,7 @@ impl App {
                 selected.refresh(world, changed);
             }
             if changed {
+                self.display.wires = None;
                 if let Some(local) = &mut self.local {
                     local.follow(world);
                 }
@@ -529,6 +583,16 @@ impl App {
             }
         }
         let scope_changed = canvas.isolate(self.local.as_ref().map(|local| &local.parts));
+        let moving = self.player.as_ref().is_some_and(Player::is_moving);
+        if scope_changed
+            || self
+                .display
+                .wires
+                .as_ref()
+                .is_some_and(|w| w.paused != moving || w.frame != world.frame())
+        {
+            self.display.wires = None;
+        }
         let selected = self.selected.as_ref();
         canvas.outline(selected.is_some_and(|selected| !selected.parts.is_empty()))?;
         let asked = (self.view.camera(canvas.size()), world.scene.version());
@@ -541,6 +605,10 @@ impl App {
             && let Some(picture) = canvas.best()
         {
             mesh.surface.project(picture, mesh.to_world)?;
+        }
+        if let Some(picture) = canvas.best() {
+            self.display
+                .prepare(world, &mut self.renderer, picture, moving)?;
         }
         let edition = canvas.edition();
         let next_exposure = self.next_exposure.filter(|next| next.dark != edition);
@@ -584,8 +652,12 @@ impl App {
             self.follow_keys(ui);
         }
         self.hover.row = None;
-        self.panel(ui);
-        self.play_bar(ui);
+        if !self.clean {
+            self.panel(ui);
+            self.play_bar(ui);
+        } else if let Some(player) = &mut self.player {
+            player.go_on(ui.input(|i| i.time));
+        }
         CentralPanel::no_frame().show(ui, |ui| {
             let rect = ui.max_rect();
             self.area = pixels(rect * ui.ctx().pixels_per_point(), size);
@@ -597,18 +669,38 @@ impl App {
                 ui.centered_and_justified(|ui| ui.weak(text));
                 return;
             }
+            // The later picture widget would otherwise win the shared
+            // border over both panel resize handles. Keep the entire image
+            // rectangle for camera math and reserve only the input strip.
+            let previous = ui.clip_rect();
+            if !self.clean {
+                let grab = ui.style().interaction.resize_grab_radius_side;
+                let mut hit = rect;
+                if rect.left() > 0. {
+                    hit.min.x += grab;
+                }
+                hit.max.x -= grab;
+                ui.set_clip_rect(previous.intersect(hit));
+            }
             let picture = ui.allocate_rect(rect, Sense::click_and_drag());
+            ui.set_clip_rect(previous);
             if ui.input(|i| i.pointer.any_pressed()) {
                 self.viewport_focus = picture.is_pointer_button_down_on();
             }
-            self.navigation(ui, &picture);
+            if self.clean {
+                picture.context_menu(|ui| self.clean_choice(ui));
+            } else {
+                self.navigation(ui, &picture);
+            }
             if !self.is_rendering()
                 && !self.keys.showing_pie()
                 && let Err(error) = self.follow_hands(&picture)
             {
                 self.drawing_failed(&error);
             }
-            if let Err(error) = self.feedback(&picture) {
+            if !self.clean
+                && let Err(error) = self.feedback(&picture)
+            {
                 self.drawing_failed(&error);
             }
         });
@@ -618,8 +710,12 @@ impl App {
 
     fn follow_hands(&mut self, picture: &egui::Response) -> Result<(), Error> {
         let rect = picture.rect;
+        let box_tool = self.hands.box_tool;
+        self.hands.box_tool &= !self.clean;
         let moved = self.hands.moved(picture, self.nav.plane.is_some());
-        if picture.clicked()
+        self.hands.box_tool = box_tool;
+        if !self.clean
+            && picture.clicked()
             && !moved.consumed
             && let Some(at) = picture.interact_pointer_pos()
         {
@@ -684,6 +780,7 @@ impl App {
 
     /// Stops drawing and says why, unless it is worth going on.
     fn drawing_failed(&mut self, error: &Error) {
+        self.clean = false;
         if matches!(error, Error::Draw(n3_render::Error::LostWork)) {
             self.needs_letters = true;
             let now = self.context.input(|input| input.time);

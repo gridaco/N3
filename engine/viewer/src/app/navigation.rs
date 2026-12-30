@@ -6,7 +6,7 @@ mod pie;
 
 use egui::{Button, Frame, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use glam::{DVec2, dvec2};
-use n3_render::Bounds;
+use n3_render::{Bounds, Shading};
 
 use super::{App, TURN};
 use crate::view::{Axis, Return};
@@ -15,6 +15,7 @@ pub(super) use keys::Keys;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
+    Shade(Shading),
     Align(Axis),
     Return,
     Projection,
@@ -51,6 +52,10 @@ impl App {
             return;
         }
         match action {
+            Action::Shade(mode) => {
+                self.display.shading = mode;
+                return;
+            }
             Action::Align(axis) => self.nav.align(&mut self.view, axis, now),
             Action::Return => {
                 if self.nav.plane.is_none() {
@@ -173,6 +178,7 @@ impl App {
             self.xray = !self.xray;
             ui.close();
         }
+        ui.menu_button("Display", |ui| self.display_choices(ui));
         self.rulers.menu(ui);
         ui.menu_button("Navigation", |ui| {
             ui.set_min_width(206.);
@@ -198,6 +204,8 @@ impl App {
             });
             ui.checkbox(&mut self.hands.scroll_zooms, "Two fingers zoom in 3D");
         });
+        ui.separator();
+        self.workspace_choices(ui);
     }
 
     pub(super) fn navigation(&mut self, ui: &mut Ui, picture: &egui::Response) {
@@ -223,6 +231,11 @@ impl App {
                             "Drag a box to select · Shift adds · Option or right-drag orbits",
                         );
                 }
+                if rect.width() > 435. {
+                    ui.menu_button(self.display.name(), |ui| self.display_choices(ui))
+                        .response
+                        .on_hover_text("Display modes and overlays  Z");
+                }
                 if self.local.is_some()
                     && rect.width() > 315.
                     && ui
@@ -240,6 +253,22 @@ impl App {
                     }
                 }
             });
+        if let Some(wires) = &self.display.wires
+            && let Some((label, details)) = wires.status()
+        {
+            let position = rect.left_bottom() + vec2(10., -38.);
+            let mut info = ui.new_child(
+                UiBuilder::new()
+                    .id_salt("edge status")
+                    .max_rect(Rect::from_min_size(position, vec2(rect.width() - 20., 32.)))
+                    .layout(Layout::left_to_right(egui::Align::Center)),
+            );
+            Frame::popup(info.style()).show(&mut info, |ui| {
+                ui.add(egui::Label::new(label).truncate())
+                    .on_hover_text(details);
+            });
+        }
+        self.status(ui, rect);
         self.compass(ui, rect);
         picture.context_menu(|ui| self.view_choices(ui));
         self.paint_pie(ui);

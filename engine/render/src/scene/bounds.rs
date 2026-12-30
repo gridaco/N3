@@ -1,6 +1,7 @@
 use glam::{DAffine3, DVec3, Vec3};
 
 use super::{ObjectId, Scene};
+use crate::Rays;
 use crate::SceneError;
 
 /// The smallest box around something, with its sides along the axes.
@@ -53,6 +54,16 @@ impl Bounds {
 }
 
 impl Scene {
+    pub(crate) fn camera_objects(&self) -> impl Iterator<Item = ObjectId> {
+        self.objects.things.iter().filter_map(|(key, entry)| {
+            entry
+                .role
+                .seen_by
+                .contains(Rays::CAMERA)
+                .then_some(ObjectId(key))
+        })
+    }
+
     /// The box around all objects. Lights do not count. `None` in an empty scene.
     pub fn bounds(&self) -> Option<Bounds> {
         let ids = self.objects.things.iter().map(|(key, _)| ObjectId(key));

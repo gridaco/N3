@@ -38,6 +38,12 @@ impl Vertices {
         // of a forest should never format paths for every leaf instance.
         let parts = world.parts(owner);
         if parts.len() > 4096 {
+            if owner.contains('[')
+                && let Some(first) = parts.first().and_then(|&id| world.surface(id))
+                && first.matches('[').count() > 1
+            {
+                return Err("This copy contains nested point instancers. Its source points cannot be matched reliably.".into());
+            }
             return Err("Choose a mesh or a single instance inside this group.".into());
         }
         let paths: BTreeSet<_> = parts

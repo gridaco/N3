@@ -73,8 +73,14 @@ impl View {
         let half = (camera.window_high - camera.window_low).abs() / 2.0;
         camera.window_low = -half;
         camera.window_high = half;
-        let window = camera.for_picture(size).window_high;
-        let narrow = f64::from(window.min_element());
+        // Frame against the short side actually on screen. A wide USD
+        // aperture may see extra height in a square viewport. Keep that
+        // height when the panels disappear or the window gets wider.
+        let gate = camera.for_picture(size).window_high.min_element();
+        self.perspective_width *= gate / half.x;
+        camera.window_high = glam::Vec2::splat(gate);
+        camera.window_low = -camera.window_high;
+        let narrow = f64::from(gate);
         match camera.projection {
             Projection::Perspective => {
                 self.distance = (radius / narrow.atan().sin()).max(CLOSEST);
@@ -153,7 +159,6 @@ impl View {
         to_world.translation += to_world.matrix3 * (by * reach).extend(0.0);
     }
 
-    #[cfg(test)]
     /// How many meters wide a pixel is at the center's distance.
     pub fn pixel(&self, size: UVec2) -> f64 {
         let [left, right] = [0.0, 1.0].map(|x| self.on_window(dvec2(x, 0.5), size).x);
@@ -353,6 +358,24 @@ mod tests {
             let mut walking = View::new(narrow, view.distance);
             walking.see_everything();
             assert_eq!(walking, view);
+        }
+    }
+
+    #[test]
+    fn a_fit_survives_wider_and_taller_windows() {
+        let bounds = Bounds {
+            low: -DVec3::Y,
+            high: DVec3::Y,
+        };
+        let square = uvec2(760, 760);
+        for mut view in views() {
+            view.camera.to_world = DAffine3::IDENTITY;
+            view.show(bounds, square);
+            let original = view.pixel(square);
+            for size in [uvec2(1280, 760), uvec2(760, 1280)] {
+                let relative = view.pixel(size) / original;
+                assert!((relative - 1.).abs() < 1e-6, "{size} {relative}");
+            }
         }
     }
 

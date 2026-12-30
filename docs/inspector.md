@@ -18,7 +18,11 @@ saves changes to your stage.
 
 ![ShortBox at frame 1. The tree, outline and properties all refer to the same instance.](pictures/inspector.webp)
 
-In a small window, use **Stage** and **Inspector** to switch between panels.
+Drag either panel border to resize it. In a small window, use **Stage** and
+**Inspector** to switch between panels. Widen the window to return to your
+previous layout. The Stage count includes each placed render object.
+A mesh split into three materials can count as three. Lights are separate.
+
 Use a disclosure arrow to explore children. Click a surface in the picture to
 find it in the tree. Clicking an instance selects the whole instance. Expand
 it to inspect an individual child. A numbered point instance shows values for
@@ -44,6 +48,10 @@ supplies the properties in the Inspector.
 - With the picture active, **Tab** and **Shift+Tab** step through visible
   items in path order. **Command+A** selects them all. A visible pixel in
   the box is enough. A group picked in the tree includes its children.
+- Turn on **X-ray** with **Option+Z** to reach covered objects with Box,
+  Tab or Command+A. Their projected bounds count, including empty space
+  inside a box. A click keeps picking the first surface. X-ray respects
+  Local View and the file’s visibility.
 - Press **/** or choose **View → Local View** to fit the selection and
   look past everything else. Other objects still cast shadows and appear
   in reflections. Choose **Exit Local** or press **/** to restore the
@@ -105,6 +113,50 @@ point instancers, deformed skeletons and generated primitives without
 source mesh points have no reliable mapping here. N3 explains the
 limitation in the Inspector.
 
+## Compare shape and materials
+
+Hold **Z** over the picture. Point in one of three directions and release.
+Move back to the center, point to an empty sector or press **Escape** to
+cancel. You can also click the current mode above the picture or use
+**View → Display**.
+
+| Direction | Mode          | What you see                                                                                              |
+| --------- | ------------- | --------------------------------------------------------------------------------------------------------- |
+| Down      | **Rendered**  | The live path tracer, with the scene’s materials, lighting and exposure. This is the default.             |
+| Right     | **Solid**     | A neutral view of the first surface at each pixel. Light follows the view.                                |
+| Left      | **Wireframe** | Original polygon loops. The fainter lines are rear edges. A faint silhouette keeps other objects visible. |
+
+![A six-quad cube in Wireframe with a blue selection outline, fainter rear edges and a grid](pictures/wireframe.webp)
+
+Switching views keeps the camera, time, selection and live samples.
+**Rendered** is the material view. It keeps the stage lighting, including
+reflections. **Solid** recovers shape from depth, so small details can
+disappear at the current pixel size. It shows the first surface of glass.
+
+- **Grid** marks the ground through the stage origin. In a planar view
+  it turns to the plane you face. The interval follows zoom and display units.
+- **Polygon edges** adds loops to Solid or Rendered. **Active mesh edges**
+  controls the cage during vertex inspection. Wireframe always includes
+  edges. Only **X-ray** extends selection through surfaces.
+- Pause playback to see the scene’s polygon edges. A surface without a
+  matching USD mesh keeps its silhouette. Hover over the status message
+  for details. For a large stage, use **Local View** to narrow the scope.
+  The scene overlay covers up to 512 displayed parts and two million
+  source points. You can still inspect one mesh directly.
+
+### Give the picture more room
+
+Choose **View → Clean view** or press **Command+\\**. The live render
+fills the window. A piece framed with **Shift+2** stays in view when the
+panels disappear. Orbit, pan and zoom as usual. Press the shortcut again
+or right-click and choose **Restore interface**. The panels, selection,
+display mode and overlays return. Playback continues while the controls
+are hidden.
+
+**View → Show FPS** displays the last sample of application frames
+submitted per second. The meter includes idle time and never requests
+extra frames. It cannot measure how many frames reached the display.
+
 ## Follow the light through glass
 
 Open [Drink, moving](../fixtures/usd/n3/drink-moves.usda) from the checkout with its
@@ -131,11 +183,11 @@ properties even when it can’t be drawn.
 
 ## Look around
 
-| Action | Mouse                              | Trackpad                         |
-| ------ | ---------------------------------- | -------------------------------- |
-| Orbit  | Drag with the left or right button | Scroll with two fingers          |
-| Pan    | Middle drag or hold Space and drag | Shift and two fingers            |
-| Zoom   | Wheel                              | Pinch or Command and two fingers |
+| Action | Mouse                                             | Trackpad                         |
+| ------ | ------------------------------------------------- | -------------------------------- |
+| Orbit  | Drag with the left or right button                | Scroll with two fingers          |
+| Pan    | Middle drag, Shift + wheel or hold Space and drag | Shift and two fingers            |
+| Zoom   | Wheel                                             | Pinch or Command and two fingers |
 
 Dragging over a selection moves the view. Option and left drag also orbit.
 Hold Space before starting a left drag to pan, even with Option held. Let go
@@ -202,8 +254,9 @@ of samples per pixel. The default is 64. Use the view size or, when available,
 the stage’s render resolution. **Render PNG…** asks for a new file name. It
 renders a sharp, denoised still from the current view and exposure. Selection
 lines, rulers, controls and **Show the noise** stay out of the file.
-Local View affects only the preview. The render includes the full scene. **Cancel** stops
-the render before saving.
+Local View, Grid, Solid, Wireframe, X-ray and vertex feedback affect
+only the preview. The render includes the full scene and its materials.
+**Cancel** stops the render before saving.
 
 For a film, run the same app from Terminal. Adjust the first line if you keep
 N3 elsewhere. This command writes 24 numbered PNGs into a new or empty folder.

@@ -1,11 +1,12 @@
 use std::f32::consts::{FRAC_PI_4, TAU};
 
-use egui::{Align2, FontId, Pos2, Vec2};
+use egui::{Align2, FontId, Key, Pos2, Vec2};
 
 use super::*;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Pie {
+    pub(super) key: Key,
     start: Pos2,
     center: Pos2,
 }
@@ -21,10 +22,26 @@ const ITEMS: [Option<(&str, Action)>; 8] = [
     Some(("Back", Action::Align(Axis::Back))),
 ];
 
+const MODES: [Option<(&str, Action)>; 8] = [
+    Some(("Solid", Action::Shade(Shading::Solid))),
+    None,
+    Some(("Rendered", Action::Shade(Shading::Rendered))),
+    None,
+    Some(("Wireframe", Action::Shade(Shading::Wireframe))),
+    None,
+    None,
+    None,
+];
+
 impl Pie {
-    pub(super) fn new(at: Pos2, window: Rect) -> Self {
+    fn entries(self) -> [Option<(&'static str, Action)>; 8] {
+        if self.key == Key::Z { MODES } else { ITEMS }
+    }
+
+    pub(super) fn new(at: Pos2, window: Rect, key: Key) -> Self {
         let margin = (window.size() * 0.5).min(Vec2::splat(130.));
         Self {
+            key,
             start: at,
             center: window.shrink2(margin).clamp(at),
         }
@@ -40,7 +57,7 @@ impl Pie {
     }
 
     pub(super) fn choice(self, at: Option<Pos2>) -> Option<Action> {
-        Some(ITEMS[self.sector(at)?]?.1)
+        Some(self.entries()[self.sector(at)?]?.1)
     }
 }
 
@@ -63,11 +80,11 @@ impl App {
         paint.text(
             pie.center,
             Align2::CENTER_CENTER,
-            "View",
+            if pie.key == Key::Z { "Shading" } else { "View" },
             FontId::proportional(12.),
             visuals.text_color(),
         );
-        for (index, entry) in ITEMS.into_iter().enumerate() {
+        for (index, entry) in pie.entries().into_iter().enumerate() {
             let Some((name, action)) = entry else {
                 continue;
             };
@@ -85,7 +102,12 @@ impl App {
             };
             let rect = Rect::from_center_size(at, vec2(74., 30.));
             paint.rect_filled(rect, 7, fill);
-            paint.rect_stroke(rect, 7, visuals.window_stroke, egui::StrokeKind::Inside);
+            let border = if action == Action::Shade(self.display.shading) {
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(129, 184, 252))
+            } else {
+                visuals.window_stroke
+            };
+            paint.rect_stroke(rect, 7, border, egui::StrokeKind::Inside);
             paint.text(
                 at,
                 Align2::CENTER_CENTER,

@@ -9,7 +9,7 @@ use crate::trace::Search;
 use crate::{Camera, Error, Guide, Layer, LivePicture, Picture, RaySearch, Scene, Seen, filter};
 
 mod inspection;
-pub use inspection::{Inspection, InspectionStyle, PointMap};
+pub use inspection::{Grid, Inspection, InspectionStyle, InspectionView, PointMap, Shading};
 mod later;
 mod painter;
 mod sampling;

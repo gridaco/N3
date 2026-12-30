@@ -31,7 +31,9 @@ pub use error::{Error, SceneError};
 pub use gpu::Needs;
 pub use live::LivePicture;
 pub use picture::{FirstHit, Guide, Guides, Picture, Seen};
-pub use renderer::{Inspection, InspectionStyle, PointMap, Renderer};
+pub use renderer::{
+    Grid, Inspection, InspectionStyle, InspectionView, PointMap, Renderer, Shading,
+};
 pub use scene::{
     Beam, Beyond, Binary, Bounds, Curves, Encoding, Layer, Light, LightForm, LightId, Material,
     MaterialId, NamedValues, Network, Object, ObjectId, OpenPbr, Rays, Role, Scene, Setting, Shape,

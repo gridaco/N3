@@ -186,11 +186,17 @@ impl TestWindow {
         let size = self.target.size;
         let points = vec2(size.x as f32, size.y as f32) / self.pixels_per_point;
         let dropped = self.dropped.take().map(|path| Arc::new(Dropped(path)) as _);
+        let mut events = events.into();
+        // A synthetic change on every empty frame would itself request a
+        // repaint, hiding whether a finished window really goes idle.
+        if !events.is_empty() || self.app.context().input(|i| i.modifiers) != self.held {
+            events.insert(0, Event::ModifiersChanged(self.held));
+        }
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
             time: Some(self.time),
             focused: true,
-            events: [vec![Event::ModifiersChanged(self.held)], events.into()].concat(),
+            events,
             dropped_files: dropped.into_iter().collect(),
             ..Default::default()
         };
@@ -238,6 +244,16 @@ impl TestWindow {
             self.frame([Event::PointerMoved(from + by * (step as f32 / 4.0))]);
         }
         self.release(from + by);
+    }
+
+    /// A busy renderer may receive all of these events together.
+    pub fn quick_drag(&mut self, from: Pos2, to: Pos2) {
+        self.frame([
+            Event::PointerMoved(from),
+            self.button(from, true),
+            Event::PointerMoved(to),
+            self.button(to, false),
+        ]);
     }
 
     pub fn press(&mut self, at: Pos2) {

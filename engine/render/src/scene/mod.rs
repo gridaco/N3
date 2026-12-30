@@ -617,6 +617,12 @@ impl Scene {
         Some(&self.objects.things.get(id.0)?.object)
     }
 
+    /// Placed render objects. Each placement counts, including separate
+    /// pieces of one mesh that use different materials. Lights do not.
+    pub fn object_count(&self) -> usize {
+        self.objects.things.len()
+    }
+
     /// Triangles actually placed for one object, after any upstream processing.
     /// Round curves have none.
     pub fn triangle_count(&self, id: ObjectId) -> Option<usize> {

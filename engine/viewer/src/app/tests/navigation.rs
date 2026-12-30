@@ -5,7 +5,7 @@ use crate::view::Axis;
 use egui::{PointerButton, Popup};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-fn stroke(key: Key, pressed: bool) -> Event {
+pub(super) fn stroke(key: Key, pressed: bool) -> Event {
     Event::Key {
         key,
         physical_key: None,
@@ -67,10 +67,26 @@ fn the_number_rows_and_the_compass_offer_distinct_routes() {
     w.app.nav.duration_ms = 0;
     w.key(Modifiers::NONE, Key::Num1);
     assert!(!w.app.view.parallel());
-    // The first input event tells the current modifiers.
-    w.app.remember_key(1, PhysicalKey::Code(KeyCode::Numpad1));
-    w.key(Modifiers::NONE, Key::Num1);
+    // Physical digits keep their place when the preceding click and
+    // the number pad events arrive in the same native update.
+    let pos = pos2(226., 204.);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    w.app.remember_key(4, PhysicalKey::Code(KeyCode::Numpad1));
+    w.frame([
+        Event::PointerMoved(pos),
+        button(true),
+        button(false),
+        stroke(Key::Num1, true),
+        stroke(Key::Num1, false),
+    ]);
     assert_eq!(w.app.nav.plane, Some(Axis::Front));
+    w.key(Modifiers::NONE, Key::Escape);
+    w.frames(1);
     w.click(w.text("Z"));
     assert_eq!(w.app.nav.plane, Some(Axis::Back));
     w.click(w.text("3D"));

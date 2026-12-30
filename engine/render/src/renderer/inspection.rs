@@ -4,6 +4,8 @@
 
 mod points;
 mod programs;
+mod view;
+pub use view::{Grid, InspectionView, Shading};
 
 use glam::{DAffine3, UVec2, Vec3};
 use std::sync::Arc;
